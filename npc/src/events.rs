@@ -63,6 +63,13 @@ impl EventSink {
         Self { tx: None }
     }
 
+    /// Un puits dont on lit les événements émis (tests).
+    #[cfg(test)]
+    pub fn capture() -> (Self, mpsc::Receiver<NewEvent>) {
+        let (tx, rx) = mpsc::channel(64);
+        (Self { tx: Some(tx) }, rx)
+    }
+
     pub fn emit(
         &self,
         npc_id: Option<Uuid>,

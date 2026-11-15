@@ -1,3 +1,4 @@
+pub mod llm;
 pub mod misc;
 pub mod npcs;
 pub mod router;

@@ -10,6 +10,7 @@ pub mod error;
 pub mod events;
 pub mod horizon;
 pub mod keycloak;
+pub mod llm;
 pub mod logs;
 pub mod npc;
 pub mod resources_dynamic;
@@ -171,6 +172,11 @@ async fn main() -> anyhow::Result<()> {
         events.clone(),
     ));
 
+    let llm = llm::LlmRuntime::from_settings(
+        &config.llm,
+        Some(Arc::new(db::memories::PgMemoryStore::new(pool.clone()))),
+        events.clone(),
+    );
     let svc = Arc::new(Services {
         config: Arc::clone(&config),
         pool: pool.clone(),
@@ -180,6 +186,7 @@ async fn main() -> anyhow::Result<()> {
         workforce: Arc::new(DepotWorkforce::new()),
         tokens,
         events,
+        llm,
     });
     let manager = NpcManager::new(svc, kc, usim, roles, names, passwords, logs);
     manager.start();

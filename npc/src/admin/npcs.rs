@@ -261,7 +261,7 @@ fn non_empty(v: String, field: &str) -> Result<String> {
 /// Every action name an NPC profile may list.
 pub fn catalogue_names() -> Vec<&'static str> {
     let spec: NpcSpec = serde_json::from_value(json!({ "uuid": "" })).expect("bare spec");
-    ActionRegistry::catalogue(&spec).iter().map(|a| a.name()).collect()
+    ActionRegistry::catalogue(&spec, None).iter().map(|a| a.name()).collect()
 }
 
 pub async fn patch(

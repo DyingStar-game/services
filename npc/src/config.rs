@@ -93,6 +93,9 @@ pub struct Config {
     pub clock_override_unix: Option<f64>,
     /// Test hook: speed up planetary time (`1.0` = real time).
     pub clock_time_scale: f64,
+
+    /// Backend LLM local (Ollama / LM Studio) des PNJ ; coupé par défaut.
+    pub llm: crate::llm::LlmSettings,
 }
 
 /// See [`Config::horizon_transport`].
@@ -284,6 +287,7 @@ impl Config {
             schedules_path,
             clock_override_unix,
             clock_time_scale,
+            llm: crate::llm::LlmSettings::from_env(),
         }
     }
 }
@@ -326,6 +330,9 @@ impl std::fmt::Debug for Config {
             .field("schedules_path", &self.schedules_path)
             .field("spawn_stagger_ms", &self.spawn_stagger_ms)
             .field("tick_interval_ms", &self.tick_interval_ms)
+            .field("llm_enabled", &self.llm.enabled)
+            .field("llm_base_url", &self.llm.base_url)
+            .field("llm_model", &self.llm.default_model)
             .finish_non_exhaustive()
     }
 }

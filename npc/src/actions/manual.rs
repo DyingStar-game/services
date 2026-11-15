@@ -36,7 +36,7 @@ const POLL: Duration = Duration::from_millis(500);
 const IDLE_DONE: Duration = Duration::from_secs(150);
 
 /// Actions that cannot be run by hand (stubs).
-const NOT_MANUAL: [&str; 2] = ["check_vehicle_components", "go_sell_object"];
+const NOT_MANUAL: [&str; 3] = ["check_vehicle_components", "go_sell_object", "llm_turn"];
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -79,7 +79,7 @@ fn default_duration() -> u64 {
 /// Names of the actions an admin may run by hand.
 pub fn manual_actions() -> Vec<&'static str> {
     let spec: NpcSpec = serde_json::from_value(json!({ "uuid": "" })).expect("bare spec");
-    ActionRegistry::catalogue(&spec)
+    ActionRegistry::catalogue(&spec, None)
         .iter()
         .map(|a| a.name())
         .filter(|n| !NOT_MANUAL.contains(n))
@@ -206,7 +206,7 @@ async fn run_action(ctx: &mut ActionContext, spec: &NpcSpec, params: &Value) -> 
         spec = serde_json::from_value(v)
             .map_err(|e| NpcError::BadRequest(format!("invalid config for {}: {e}", p.action)))?;
     }
-    let action = ActionRegistry::catalogue(&spec)
+    let action = ActionRegistry::catalogue(&spec, None)
         .into_iter()
         .find(|a| a.name() == p.action)
         .ok_or_else(|| NpcError::BadRequest(format!("unknown action '{}'", p.action)))?;

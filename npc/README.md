@@ -71,6 +71,11 @@ Environment (see `.env.example`):
 | `AUTH_DEV_BYPASS` | `false` | Dev: `X-Player-Id` / `X-Player-Roles` headers instead of a token |
 | `UNIVERSESIMULATOR_URL` | — | Main warehouse of a village (storekeepers) |
 | `NPC_EVENTS_RETENTION_DAYS` | `7` | Events kept in the database |
+| `LLM_ENABLED` | `false` | Global kill switch of the LLM harness (`src/llm`); NPCs stay scripted unless `true` **and** their spec has an `llm:` block |
+| `LLM_BASE_URL` | `http://localhost:11434/v1` | OpenAI-compatible API, `/v1` included (Ollama `:11434`, LM Studio `:1234`) |
+| `LLM_MODEL` | _(empty)_ | Default model; overridden by `llm.model` per NPC |
+| `LLM_API_KEY` | _(unset)_ | Bearer token, only for a remote backend |
+| `LLM_TIMEOUT_MS` | `3000` | Total budget of one decision (retry included) |
 | `NPC_LOG_BUFFER_LINES` | `500` | Log lines kept in memory per NPC |
 | `ROLES_PATH` | `config/roles.yaml` | Role templates |
 | `SCHEDULES_PATH` | `config/schedules.yaml` | Imported into the database |

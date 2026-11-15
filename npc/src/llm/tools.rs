@@ -1,0 +1,278 @@
+//! Contrat d'outils : liste fermée, schéma JSON, parsing strict.
+//!
+//! Le modèle répond par **un** objet JSON plat (`RawTurn`). Un schéma plat,
+//! sans `oneOf`, est décodé de façon fiable par Ollama et LM Studio
+//! (grammaire llama.cpp) même avec de petits modèles ; la cohérence
+//! outil ↔ champs est vérifiée ensuite par `validate`.
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::validate::ValidationContext;
+
+/// Un outil exposable au modèle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolKind {
+    Say,
+    GoToPlace,
+    Wait,
+    NoOp,
+    Remember,
+    Stop,
+    Follow,
+    EnterVehicle,
+    ExitVehicle,
+    StartEngine,
+    StopEngine,
+    DriveTo,
+}
+
+impl ToolKind {
+    pub const ALL: [ToolKind; 12] = [
+        Self::Say,
+        Self::GoToPlace,
+        Self::Wait,
+        Self::NoOp,
+        Self::Remember,
+        Self::Stop,
+        Self::Follow,
+        Self::EnterVehicle,
+        Self::ExitVehicle,
+        Self::StartEngine,
+        Self::StopEngine,
+        Self::DriveTo,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Say => "say",
+            Self::GoToPlace => "go_to_place",
+            Self::Wait => "wait",
+            Self::NoOp => "no_op",
+            Self::Remember => "remember",
+            Self::Stop => "stop",
+            Self::Follow => "follow",
+            Self::EnterVehicle => "enter_vehicle",
+            Self::ExitVehicle => "exit_vehicle",
+            Self::StartEngine => "start_engine",
+            Self::StopEngine => "stop_engine",
+            Self::DriveTo => "drive_to",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.name() == name)
+    }
+
+    /// Une ligne d'aide pour le prompt système.
+    pub fn help(self) -> &'static str {
+        match self {
+            Self::Say => "say : dire une courte réplique à un joueur proche (champs `text`, `to`)",
+            Self::GoToPlace => "go_to_place : aller à un lieu de la liste (champ `place_id`) ; ajoute `text` pour dire une phrase en partant, par exemple pour emmener un joueur (« Suivez-moi ! »). Dire que tu emmènes quelqu'un sans utiliser cet outil ne te fait pas bouger",
+            Self::Wait => "wait : attendre sur place (champ `seconds`)",
+            Self::NoOp => "no_op : ne rien faire",
+            Self::EnterVehicle => "enter_vehicle : monter dans le véhicule en vue (camion, voiture…) quand on te demande d'y monter ou d'y rentrer ; si tu en es loin tu t'en approches d'abord. `go_to_place` ne fait que t'en approcher, jamais monter ; `text` pour dire une phrase en même temps",
+            Self::DriveTo => "drive_to : conduire le véhicule par la route jusqu'à une destination de la liste (champ `place_id`), quand on te demande d'y aller ou de t'y emmener et que tu es au volant ; `text` pour dire une phrase en partant. Tu te gares et tu descends à l'arrivée",
+            Self::StartEngine => "start_engine : démarrer le moteur du véhicule que tu conduis, quand on te demande de démarrer (`text` pour dire une phrase)",
+            Self::StopEngine => "stop_engine : couper le moteur du véhicule que tu conduis (`text` pour dire une phrase)",
+            Self::ExitVehicle => "exit_vehicle : descendre du véhicule où tu es assis (`text` pour dire une phrase)",
+            Self::Stop => "stop : t'arrêter sur place et cesser de marcher ou de suivre, quand on te dit d'arrêter, de rester là ou de ne plus bouger",
+            Self::Follow => "follow : te mettre à suivre le joueur qui te parle, quand il te demande de le suivre ou de venir avec lui",
+            Self::Remember => "remember : retenir une information utile pour plus tard, sans rien dire (champ `note`)",
+        }
+    }
+}
+
+/// Sortie brute du modèle, avant toute validation.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct RawTurn {
+    pub tool: String,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub to: Option<String>,
+    #[serde(default)]
+    pub place_id: Option<String>,
+    /// Les petits modèles écrivent parfois `5.0` ou `"5"` ; on accepte les deux.
+    #[serde(default, deserialize_with = "lenient_number")]
+    pub seconds: Option<f64>,
+    /// Journalisé, jamais montré au joueur.
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// Souvenir à écrire, avec n'importe quel outil (outil `remember` autorisé).
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default, deserialize_with = "lenient_number")]
+    pub importance: Option<f64>,
+}
+
+fn lenient_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+    Ok(match Option::<Value>::deserialize(d)? {
+        Some(Value::Number(n)) => n.as_f64(),
+        Some(Value::String(s)) => s.trim().parse().ok(),
+        _ => None,
+    })
+}
+
+/// Intention validée : seule forme que le reste du service accepte du modèle.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Intent {
+    Say { to: String, text: String },
+    /// `say` : phrase dite en partant (validée comme une réplique), si le modèle en a donné une.
+    GoToPlace { place_id: String, say: Option<String> },
+    Wait { seconds: u32 },
+    NoOp,
+    /// Rien à faire sur le moment : la note du tour est l'effet.
+    Remember,
+    /// S'arrêter net (trajet et suivi coupés).
+    Stop,
+    /// Suivre l'interlocuteur.
+    Follow,
+    /// Monter dans le véhicule en vue ; `say` : phrase dite en même temps.
+    EnterVehicle { say: Option<String> },
+    /// Descendre du véhicule ; `say` : phrase dite en même temps.
+    ExitVehicle { say: Option<String> },
+    /// Allumer le moteur du véhicule conduit.
+    StartEngine { say: Option<String> },
+    /// Couper le moteur du véhicule conduit.
+    StopEngine { say: Option<String> },
+    /// Conduire jusqu'à la destination `place_id` (village d'usines).
+    DriveTo { place_id: String, say: Option<String> },
+}
+
+impl Intent {
+    pub fn tool(&self) -> ToolKind {
+        match self {
+            Self::Say { .. } => ToolKind::Say,
+            Self::GoToPlace { .. } => ToolKind::GoToPlace,
+            Self::Wait { .. } => ToolKind::Wait,
+            Self::NoOp => ToolKind::NoOp,
+            Self::Remember => ToolKind::Remember,
+            Self::Stop => ToolKind::Stop,
+            Self::Follow => ToolKind::Follow,
+            Self::EnterVehicle { .. } => ToolKind::EnterVehicle,
+            Self::ExitVehicle { .. } => ToolKind::ExitVehicle,
+            Self::StartEngine { .. } => ToolKind::StartEngine,
+            Self::StopEngine { .. } => ToolKind::StopEngine,
+            Self::DriveTo { .. } => ToolKind::DriveTo,
+        }
+    }
+}
+
+/// Extrait l'objet JSON d'une sortie de modèle : retire les blocs de réflexion
+/// (`<think>…</think>`) et les clôtures Markdown, puis prend le premier objet
+/// `{…}` équilibré. Les petits modèles enrobent souvent leur JSON.
+pub fn extract_json(raw: &str) -> Option<&str> {
+    let mut s = raw;
+    if let Some(end) = s.rfind("</think>") {
+        s = &s[end + "</think>".len()..];
+    }
+    let start = s.find('{')?;
+    let bytes = s.as_bytes();
+    let (mut depth, mut in_str, mut escaped) = (0usize, false, false);
+    for (i, &b) in bytes.iter().enumerate().skip(start) {
+        if in_str {
+            match (escaped, b) {
+                (true, _) => escaped = false,
+                (false, b'\\') => escaped = true,
+                (false, b'"') => in_str = false,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_str = true,
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(&s[start..=i]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Parsing strict d'une sortie de modèle.
+pub fn parse_turn(raw: &str) -> Result<RawTurn, String> {
+    let json = extract_json(raw).ok_or_else(|| "aucun objet JSON dans la réponse".to_string())?;
+    serde_json::from_str(json).map_err(|e| format!("JSON non conforme : {e}"))
+}
+
+/// Schéma JSON de la réponse, dérivé de la liste fermée du tour : un outil
+/// absent du contexte n'est même pas décodable (`enum`), et `place_id` ne peut
+/// valoir qu'un lieu connu.
+pub fn response_schema(ctx: &ValidationContext) -> Value {
+    let tools: Vec<&str> = ctx.allowed_tools.iter().map(|t| t.name()).collect();
+    let mut place = json!({ "type": "string" });
+    if !ctx.places.is_empty() {
+        place["enum"] = json!(ctx.places);
+    }
+    let mut schema = json!({
+        "type": "object",
+        "properties": {
+            "tool": { "type": "string", "enum": tools },
+            "text": { "type": "string", "maxLength": ctx.max_text_chars },
+            "to": { "type": "string" },
+            "place_id": place,
+            "seconds": { "type": "integer", "minimum": ctx.wait_range.0, "maximum": ctx.wait_range.1 },
+            "reason": { "type": "string", "maxLength": 200 }
+        },
+        "required": ["tool"],
+        "additionalProperties": false
+    });
+    if ctx.allowed_tools.contains(&ToolKind::Remember) {
+        schema["properties"]["note"] = json!({ "type": "string", "maxLength": super::memory::MAX_NOTE_CHARS });
+        schema["properties"]["importance"] = json!({ "type": "integer", "minimum": 1, "maximum": 5 });
+    }
+    schema
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_plain_and_wrapped_json() {
+        assert_eq!(extract_json(r#"{"tool":"no_op"}"#), Some(r#"{"tool":"no_op"}"#));
+        let fenced = "Voici :\n```json\n{\"tool\":\"say\",\"text\":\"a } b\"}\n```";
+        assert_eq!(extract_json(fenced), Some(r#"{"tool":"say","text":"a } b"}"#));
+        let thinking = "<think>je pense à {autre chose}</think>{\"tool\":\"wait\"}";
+        assert_eq!(extract_json(thinking), Some(r#"{"tool":"wait"}"#));
+        assert_eq!(extract_json("pas de json"), None);
+        assert_eq!(extract_json(r#"{"tool":"say""#), None, "objet non refermé");
+    }
+
+    #[test]
+    fn parses_turn_leniently_on_seconds_only() {
+        let t = parse_turn(r#"{"tool":"wait","seconds":"5"}"#).unwrap();
+        assert_eq!(t.seconds, Some(5.0));
+        let t = parse_turn(r#"{"tool":"wait","seconds":7.0,"extra":1}"#).unwrap();
+        assert_eq!(t.seconds, Some(7.0));
+        assert!(parse_turn(r#"{"text":"sans outil"}"#).is_err());
+        assert!(parse_turn("[1,2]").is_err());
+    }
+
+    #[test]
+    fn tool_names_round_trip() {
+        for k in ToolKind::ALL {
+            assert_eq!(ToolKind::parse(k.name()), Some(k));
+        }
+        assert_eq!(ToolKind::parse("fly"), None);
+    }
+
+    #[test]
+    fn schema_lists_only_allowed_tools_and_places() {
+        let ctx = ValidationContext {
+            allowed_tools: vec![ToolKind::Say, ToolKind::GoToPlace],
+            places: vec!["home".into(), "work".into()],
+            ..ValidationContext::default()
+        };
+        let s = response_schema(&ctx);
+        assert_eq!(s["properties"]["tool"]["enum"], json!(["say", "go_to_place"]));
+        assert_eq!(s["properties"]["place_id"]["enum"], json!(["home", "work"]));
+        assert_eq!(s["required"], json!(["tool"]));
+    }
+}

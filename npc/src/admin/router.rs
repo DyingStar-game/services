@@ -4,7 +4,7 @@ use axum::{
 };
 use tower_http::trace::TraceLayer;
 
-use super::{misc, npcs, schedule};
+use super::{llm, misc, npcs, schedule};
 use crate::{auth, state::AppState};
 
 pub fn build_router(st: AppState) -> Router {
@@ -21,6 +21,9 @@ pub fn build_router(st: AppState) -> Router {
         .route("/npcs/{id}/events", get(npcs::npc_events))
         .route("/npcs/{id}/tasks", get(npcs::list_tasks).post(npcs::create_task))
         .route("/npcs/{id}/tasks/{task_id}", delete(npcs::cancel_task))
+        .route("/npcs/{id}/memories", get(llm::list_memories).delete(llm::clear_memories))
+        .route("/npcs/{id}/memories/{memory_id}", delete(llm::delete_memory))
+        .route("/llm", get(llm::status).put(llm::set_switch))
         .route("/events", get(npcs::all_events))
         .route("/task-kinds", get(npcs::task_kinds))
         .route("/schedule/patterns", get(schedule::list).post(schedule::create))

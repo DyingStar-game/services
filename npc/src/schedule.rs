@@ -397,6 +397,8 @@ fn default_activity_actions() -> HashMap<Activity, Vec<String>> {
 fn default_always_allowed() -> Vec<String> {
     vec![
         "detect_player_and_greet".to_string(),
+        // Dialogue par modèle local : éligible à toute heure (inerte sans bloc `llm:`).
+        "llm_turn".to_string(),
         // Eligible in every activity so a magasinier can hand its reception claim
         // back (release) the moment it stops working — meal, mandatory, or home —
         // not only during Work. `can_run` is edge-triggered, so it stays inert

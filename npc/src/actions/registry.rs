@@ -34,9 +34,14 @@ pub struct ActionRegistry {
 impl ActionRegistry {
     /// Build the catalogue of every known action for one NPC. Actions that are
     /// configured per NPC read what they need from `spec`.
-    pub fn catalogue(spec: &NpcSpec) -> Vec<Arc<dyn Action>> {
+    pub fn catalogue(
+        spec: &NpcSpec,
+        llm: Option<&Arc<crate::llm::LlmRuntime>>,
+    ) -> Vec<Arc<dyn Action>> {
         vec![
             Arc::new(super::detect_player_and_greet::DetectPlayerAndGreet::default()),
+            // Dialogue par modèle local ; inerte sans bloc `llm:` ni LLM_ENABLED.
+            Arc::new(super::llm_turn::LlmTurn::new(spec, llm.cloned())),
             Arc::new(super::go_to_point::GoToPoint::default()),
             Arc::new(super::reception_players::ReceptionPlayers::new(
                 spec.place_where_work.as_ref().map(|p| p.uuid.clone()),
@@ -90,6 +95,8 @@ impl ActionRegistry {
                 crate::npc::state::NpcStatus::DoingMandatory,
                 120,
             )),
+            // Suit le premier joueur croisé.
+            Arc::new(super::follow_player::FollowPlayer::default()),
             // Ambient strolling: hop to a random point nearby, pause, repeat.
             Arc::new(super::take_a_walk::TakeAWalk::new(spec.take_a_walk.clone())),
             // Mining village → garage kiosk → truck → by road → Factory village.
@@ -104,8 +111,8 @@ impl ActionRegistry {
     /// Keep only catalogue entries named in the NPC's `action_profile`, and
     /// resolve each one's effective timing = code default merged with any
     /// per-NPC override in `spec.action_timing`.
-    pub fn from_spec(spec: &NpcSpec) -> Self {
-        let entries = Self::catalogue(spec)
+    pub fn from_spec(spec: &NpcSpec, llm: Option<&Arc<crate::llm::LlmRuntime>>) -> Self {
+        let entries = Self::catalogue(spec, llm)
             .into_iter()
             .filter(|a| spec.action_profile.iter().any(|n| n == a.name()))
             .map(|action| {

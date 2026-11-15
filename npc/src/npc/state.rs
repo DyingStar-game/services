@@ -46,6 +46,8 @@ pub enum NpcStatus {
     Walking,
     /// Standing at the point a stroll reached, before setting off again.
     WalkPause,
+    /// Walking after the player it follows (`follow_player`).
+    Following,
 }
 
 impl Default for NpcStatus {

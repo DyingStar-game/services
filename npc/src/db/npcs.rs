@@ -10,11 +10,12 @@ use crate::{
 };
 
 /// Per-action config blocks of [`NpcSpec`] stored in `npcs.action_config`.
-pub const ACTION_CONFIG_KEYS: [&str; 4] = [
+pub const ACTION_CONFIG_KEYS: [&str; 5] = [
     "depot_store_reception_to_temp_area",
     "depot_store_item",
     "take_a_walk",
     "drive_to_factory",
+    "llm",
 ];
 
 pub const ROLES: [&str; 4] = ["unassigned", "storekeeper", "villager", "custom"];
@@ -89,8 +90,13 @@ impl NpcRow {
         obj.insert("meal_place".into(), place(&self.meal_place));
         obj.insert("mandatory_place".into(), place(&self.mandatory_place));
         obj.insert("action_timing".into(), self.action_timing.0.clone());
-        serde_json::from_value(Value::Object(obj))
-            .map_err(|e| NpcError::BadRequest(format!("invalid NPC configuration: {e}")))
+        let spec: NpcSpec = serde_json::from_value(Value::Object(obj))
+            .map_err(|e| NpcError::BadRequest(format!("invalid NPC configuration: {e}")))?;
+        if let Some(llm) = &spec.llm {
+            llm.validate()
+                .map_err(|e| NpcError::BadRequest(format!("invalid llm configuration: {e}")))?;
+        }
+        Ok(spec)
     }
 
     /// The automatic assignment (storekeeper / villager) has yet to run.
@@ -442,6 +448,19 @@ pub(crate) mod tests {
         let mut r = row();
         r.place_where_work = Some(Json(json!({"uuid": "x"})));
         assert!(r.to_spec().is_err(), "position is required");
+    }
+
+    #[test]
+    fn llm_block_is_stored_in_action_config_and_validated() {
+        let mut r = row();
+        r.action_config = Json(json!({"llm": {"model": "qwen2.5:3b", "tools": ["say"]}}));
+        let llm = r.to_spec().unwrap().llm.unwrap();
+        assert_eq!(llm.model.as_deref(), Some("qwen2.5:3b"));
+
+        r.action_config = Json(json!({"llm": {"tools": ["fly"]}}));
+        assert!(r.to_spec().is_err(), "outil inconnu refusé avant écriture");
+        r.action_config = Json(json!({"llm": {"modle": "x"}}));
+        assert!(r.to_spec().is_err(), "champ inconnu refusé");
     }
 
     #[test]

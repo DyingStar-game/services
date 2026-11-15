@@ -4,6 +4,7 @@
 
 pub mod connection;
 pub mod events;
+pub mod memories;
 pub mod npcs;
 pub mod patterns;
 pub mod settings;

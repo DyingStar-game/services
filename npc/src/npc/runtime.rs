@@ -329,7 +329,7 @@ async fn session_loop(
     // Actions are rebuilt per session, alongside the WorldView: a fresh
     // connection means a freshly spawned NPC, so per-session action state
     // (e.g. "already went to work") starts clean.
-    let mut registry = Arc::new(ActionRegistry::from_spec(&plan.cfg.spec));
+    let mut registry = Arc::new(ActionRegistry::from_spec(&plan.cfg.spec, ctx.svc.llm.as_ref()));
     let mut depot_uuid = plan.depot_uuid();
     let my_uuid = plan.cfg.spec.uuid.clone();
     let mut running: Option<Running> = None;
@@ -374,7 +374,7 @@ async fn session_loop(
                 if ctx.cfg_rx.has_changed().unwrap_or(false) {
                     let cfg = ctx.cfg_rx.borrow_and_update().clone();
                     *plan = Plan::resolve(ctx, cfg).await;
-                    registry = Arc::new(ActionRegistry::from_spec(&plan.cfg.spec));
+                    registry = Arc::new(ActionRegistry::from_spec(&plan.cfg.spec, ctx.svc.llm.as_ref()));
                     depot_uuid = plan.depot_uuid();
                     info!(npc = %ctx.login, actions = ?plan.cfg.spec.action_profile, "spec reloaded");
                     ctx.svc.events.info(ctx.id, "spec_reloaded", "configuration updated", None);

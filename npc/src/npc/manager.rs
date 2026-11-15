@@ -62,6 +62,8 @@ pub struct Services {
     pub workforce: Arc<DepotWorkforce>,
     pub tokens: Arc<TokenManager>,
     pub events: EventSink,
+    /// Backend LLM partagé ; `None` tant que `LLM_ENABLED` n'est pas `true`.
+    pub llm: Option<Arc<crate::llm::LlmRuntime>>,
 }
 
 impl Services {
@@ -556,6 +558,7 @@ impl NpcManager {
             let depot = spec.place_where_work.as_ref().map(|p| p.uuid.clone());
             let status = h.state.read().unwrap().as_ref().map(|s| format!("{:?}", s.status()));
             let trip = h.state.read().unwrap().as_ref().and_then(|s| s.get("drive_to_factory"));
+            let state_board_follow = h.state.read().unwrap().as_ref().and_then(|s| s.get("follow_target"));
             let world = h.world.read().unwrap().clone();
             let Some(world) = world else {
                 out.push(json!({
@@ -567,6 +570,54 @@ impl NpcManager {
             let depot_view = depot.as_ref().and_then(|d| world.objects.get(d)).map(|o| {
                 json!({ "object_type": o.object_type, "in_view": true, "props": o.props })
             });
+            // Chaîne des repères parents du PNJ (position et rotation de chacun) :
+            // `resolve_global` n'applique que les translations.
+            let mut frames = Vec::new();
+            let mut cursor = world.my_parent();
+            while let Some(id) = cursor.filter(|p| !p.is_empty()).filter(|_| frames.len() < 8) {
+                let Some(o) = world.objects.get(&id) else {
+                    frames.push(json!({ "id": id, "in_view": false }));
+                    break;
+                };
+                frames.push(json!({
+                    "id": id, "type": o.object_type, "position": o.position,
+                    "rotation": o.rotation, "parent": o.parent_id,
+                }));
+                cursor = o.parent_id.clone();
+            }
+            // Ce que le harnais LLM propose comme destinations / lieu courant.
+            let wd = crate::world_data::WorldData::shared();
+            let places: Vec<Value> = match h.state.read().unwrap().as_ref() {
+                Some(state) => crate::llm::perception::known_places(&spec, state, &world, wd.as_deref())
+                    .into_iter()
+                    .map(|p| json!({ "id": p.id, "desc": p.desc, "frame": p.frame }))
+                    .collect(),
+                None => Vec::new(),
+            };
+            let orientation = wd.as_deref().and_then(|wd| crate::llm::geography::orientation_line(&world, wd));
+            let mut object_types: std::collections::BTreeMap<String, usize> = Default::default();
+            for o in world.objects.iter() {
+                *object_types.entry(o.object_type.clone()).or_default() += 1;
+            }
+            let vehicles: Vec<Value> = world
+                .objects
+                .iter()
+                .filter(|o| o.object_type == "vehicle")
+                .take(10)
+                .map(|o| {
+                    json!({
+                        "id": o.uuid, "parent": o.parent_id, "position": o.position,
+                        "scenename": o.property("scenename"),
+                        "seats": o.property("seats"),
+                        "doors": o.property("doors"),
+                        "boarding": crate::actions::vehicle_access::boarding_plan(&o)
+                            .map(|b| json!({ "seat": b.seat, "door": b.door })),
+                        "distance_m": world.my_global_position()
+                            .zip(world.resolve_global(o.position, o.parent_id.as_deref()))
+                            .map(|(a, b)| ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt()),
+                    })
+                })
+                .collect();
             out.push(json!({
                 "id": h.id,
                 "login": h.login,
@@ -580,6 +631,23 @@ impl NpcManager {
                 "npc_arrived": world.npc_arrived(),
                 "objects_in_view": world.objects.len(),
                 "players_in_view": world.players.len(),
+                "players": world.players.iter().map(|p| json!({
+                    "uuid": p.uuid,
+                    "name": p.name,
+                    "parent": p.parent_id,
+                    "position": p.position,
+                    "conversation": p.conversation,
+                    "conversation_age_s": p.conversation_since.map(|t| t.elapsed().as_secs()),
+                    "distance_m": world.my_global_position()
+                        .zip(world.resolve_global(p.position, p.parent_id.as_deref()))
+                        .map(|(a, b)| ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt()),
+                })).collect::<Vec<_>>(),
+                "follow_target": state_board_follow,
+                "frames": frames,
+                "object_types": object_types,
+                "places": places,
+                "orientation": orientation,
+                "vehicles": vehicles,
                 "depot": depot_view.unwrap_or(json!({"in_view": false})),
                 "drive_to_factory": trip,
             }));

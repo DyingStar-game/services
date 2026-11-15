@@ -155,3 +155,17 @@ npcs:
       - drive_to_factory
     # destination: null = le Factory choisi pour son village (routing.yaml)
     drive_to_factory: { destination: null, max_speed_kmh: 40 }
+
+# Dialogue par modèle local (Ollama / LM Studio) — optionnel. Exige aussi
+# LLM_ENABLED=true côté service et `llm_turn` dans action_profile. Sans le bloc
+# `llm:`, le PNJ reste entièrement scripté.
+#
+#  - uuid: "00000000-0000-4000-8000-000000000001"
+#    name: Karl
+#    action_profile: [llm_turn, detect_player_and_greet]
+#    llm:
+#      model: qwen2.5:3b          # défaut : LLM_MODEL
+#      tools: [say, go_to_place, wait, no_op]
+#      cooldown_ms: 5000
+#      max_text_chars: 140
+#      persona: "Magasinier bourru mais honnête. Parle peu."

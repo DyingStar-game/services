@@ -10,12 +10,15 @@ pub mod depot_store_item;
 pub mod depot_store_reception_to_temp_area;
 pub mod detect_player_and_greet;
 pub mod drive_to_factory;
+pub mod follow_player;
 pub mod go_to_place;
+pub mod llm_turn;
 pub mod go_to_point;
 pub mod going_to_work;
 pub mod manual;
 pub mod reception_players;
 pub mod take_a_walk;
+pub mod vehicle_access;
 
 // stubs — compile, registered, but `can_run` returns false
 pub mod check_vehicle_components;

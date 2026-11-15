@@ -173,6 +173,11 @@ pub struct NpcSpec {
     /// sane default — only `action_profile` gates it.
     #[serde(default)]
     pub drive_to_factory: Option<DriveToFactoryConfig>,
+
+    /// Harnais LLM (dialogue et décisions via un modèle local). `None` = PNJ
+    /// entièrement scripté, comme avant : aucun appel réseau, aucun changement.
+    #[serde(default)]
+    pub llm: Option<crate::llm::LlmConfig>,
 }
 
 /// YAML schema for `config/npcs.yaml`.
@@ -333,6 +338,23 @@ npcs:
         )
         .unwrap();
         assert!(roster.npcs[0].take_a_walk.is_none());
+    }
+
+    #[test]
+    fn parses_llm_block_and_defaults_to_none() {
+        let roster: RosterFile = serde_yaml::from_str(
+            r#"
+npcs:
+  - uuid: "b4a36a46-4424-4f66-bd14-caaf8be287cb"
+    llm: { model: "qwen2.5:3b", tools: [say, no_op] }
+  - uuid: "c4a36a46-4424-4f66-bd14-caaf8be287cb"
+"#,
+        )
+        .unwrap();
+        let llm = roster.npcs[0].llm.as_ref().unwrap();
+        assert_eq!(llm.model.as_deref(), Some("qwen2.5:3b"));
+        assert!(llm.enabled, "enabled vaut true par défaut quand le bloc existe");
+        assert!(roster.npcs[1].llm.is_none(), "sans bloc : PNJ scripté");
     }
 
     #[test]

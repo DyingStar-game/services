@@ -1,0 +1,188 @@
+//! Compteurs du harnais (lot 8), exposés par `GET /api/admin/llm`.
+//!
+//! En mémoire, remis à zéro au redémarrage : ils servent à régler un modèle et
+//! un budget (latence, taux de repli), pas à l'audit — celui-ci est dans
+//! `npc_events` (`llm_turn`, `llm_fallback`).
+
+use std::{
+    collections::VecDeque,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering::Relaxed},
+    },
+};
+
+use serde::Serialize;
+
+use super::{Decision, LlmError};
+
+/// Latences gardées pour les percentiles (les plus récentes).
+const WINDOW: usize = 200;
+
+#[derive(Default)]
+pub struct LlmStats {
+    ok: AtomicU64,
+    retried: AtomicU64,
+    timeouts: AtomicU64,
+    backend_errors: AtomicU64,
+    rejected: AtomicU64,
+    other_errors: AtomicU64,
+    tokens_in: AtomicU64,
+    tokens_out: AtomicU64,
+    latencies_ms: Mutex<VecDeque<u32>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatsSnapshot {
+    /// Tours tentés (réussis + replis).
+    pub turns: u64,
+    pub ok: u64,
+    /// Réussis au second essai (sortie invalide au premier).
+    pub retried: u64,
+    /// Replis sur le comportement scripté, par cause.
+    pub fallbacks: Fallbacks,
+    /// `replis / tours`, 0 s'il n'y a pas eu de tour.
+    pub fallback_rate: f64,
+    pub tokens_in: u64,
+    pub tokens_out: u64,
+    pub latency_ms: Latency,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Fallbacks {
+    pub timeout: u64,
+    /// Réseau, statut HTTP ou réponse illisible : le backend ne répond pas bien.
+    pub backend: u64,
+    /// Sortie du modèle rejetée par le validateur, deux fois.
+    pub rejected: u64,
+    pub other: u64,
+    pub total: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Latency {
+    /// Nombre de tours réussis dans la fenêtre.
+    pub samples: usize,
+    pub p50: Option<u32>,
+    pub p95: Option<u32>,
+}
+
+impl LlmStats {
+    pub fn record_ok(&self, d: &Decision) {
+        self.ok.fetch_add(1, Relaxed);
+        if d.attempts > 1 {
+            self.retried.fetch_add(1, Relaxed);
+        }
+        self.tokens_in.fetch_add(u64::from(d.prompt_tokens.unwrap_or(0)), Relaxed);
+        self.tokens_out.fetch_add(u64::from(d.completion_tokens.unwrap_or(0)), Relaxed);
+        let mut w = self.latencies_ms.lock().unwrap();
+        if w.len() == WINDOW {
+            w.pop_front();
+        }
+        w.push_back(d.latency.as_millis().min(u128::from(u32::MAX)) as u32);
+    }
+
+    pub fn record_err(&self, e: &LlmError) {
+        let counter = match e {
+            LlmError::Timeout => &self.timeouts,
+            LlmError::Http(_) | LlmError::Status { .. } | LlmError::BadResponse(_) => &self.backend_errors,
+            LlmError::Rejected(_) => &self.rejected,
+            _ => &self.other_errors,
+        };
+        counter.fetch_add(1, Relaxed);
+    }
+
+    pub fn snapshot(&self) -> StatsSnapshot {
+        let mut sorted: Vec<u32> = self.latencies_ms.lock().unwrap().iter().copied().collect();
+        sorted.sort_unstable();
+        let pct = |p: f64| {
+            (!sorted.is_empty()).then(|| sorted[(((sorted.len() - 1) as f64) * p).round() as usize])
+        };
+        let fb = Fallbacks {
+            timeout: self.timeouts.load(Relaxed),
+            backend: self.backend_errors.load(Relaxed),
+            rejected: self.rejected.load(Relaxed),
+            other: self.other_errors.load(Relaxed),
+            total: 0,
+        };
+        let total = fb.timeout + fb.backend + fb.rejected + fb.other;
+        let ok = self.ok.load(Relaxed);
+        let turns = ok + total;
+        StatsSnapshot {
+            turns,
+            ok,
+            retried: self.retried.load(Relaxed),
+            fallbacks: Fallbacks { total, ..fb },
+            fallback_rate: if turns == 0 { 0.0 } else { total as f64 / turns as f64 },
+            tokens_in: self.tokens_in.load(Relaxed),
+            tokens_out: self.tokens_out.load(Relaxed),
+            latency_ms: Latency { samples: sorted.len(), p50: pct(0.50), p95: pct(0.95) },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::llm::{Intent, validate::Rejection};
+
+    fn ok(ms: u64, attempts: u8) -> Decision {
+        Decision {
+            intent: Intent::NoOp,
+            note: None,
+            reason: None,
+            attempts,
+            latency: Duration::from_millis(ms),
+            prompt_tokens: Some(300),
+            completion_tokens: Some(20),
+        }
+    }
+
+    #[test]
+    fn empty_stats_are_zero_not_nan() {
+        let s = LlmStats::default().snapshot();
+        assert_eq!((s.turns, s.fallback_rate), (0, 0.0));
+        assert_eq!((s.latency_ms.p50, s.latency_ms.p95), (None, None));
+    }
+
+    #[test]
+    fn counts_successes_retries_and_each_kind_of_fallback() {
+        let st = LlmStats::default();
+        st.record_ok(&ok(100, 1));
+        st.record_ok(&ok(300, 2));
+        st.record_err(&LlmError::Timeout);
+        st.record_err(&LlmError::Http("x".into()));
+        st.record_err(&LlmError::Status { status: 500, body: String::new() });
+        st.record_err(&LlmError::Rejected(Rejection::EmptyText));
+        st.record_err(&LlmError::Disabled);
+        let s = st.snapshot();
+        assert_eq!((s.turns, s.ok, s.retried), (7, 2, 1));
+        assert_eq!(
+            s.fallbacks,
+            Fallbacks { timeout: 1, backend: 2, rejected: 1, other: 1, total: 5 }
+        );
+        assert!((s.fallback_rate - 5.0 / 7.0).abs() < 1e-9);
+        assert_eq!((s.tokens_in, s.tokens_out), (600, 40));
+    }
+
+    #[test]
+    fn percentiles_use_the_latest_window_only() {
+        let st = LlmStats::default();
+        for ms in 1..=100 {
+            st.record_ok(&ok(ms, 1));
+        }
+        let l = st.snapshot().latency_ms;
+        assert_eq!((l.samples, l.p50, l.p95), (100, Some(51), Some(95)));
+        // Au-delà de la fenêtre, les plus anciennes sortent.
+        for _ in 0..WINDOW {
+            st.record_ok(&ok(7, 1));
+        }
+        let l = st.snapshot().latency_ms;
+        assert_eq!((l.samples, l.p50, l.p95), (WINDOW, Some(7), Some(7)));
+    }
+}

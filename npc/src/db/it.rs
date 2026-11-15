@@ -163,6 +163,7 @@ async fn manager(pool: sqlx::PgPool) -> Arc<NpcManager> {
         workforce: Arc::new(DepotWorkforce::new()),
         tokens,
         events: EventSink::disabled(),
+        llm: None,
     });
     NpcManager::new(
         svc,
