@@ -34,6 +34,10 @@ impl Action for GoToPoint {
         "go_to_point"
     }
 
+    fn layer(&self) -> super::Layer {
+        super::Layer::Ambient
+    }
+
     fn priority(&self) -> i32 {
         10
     }

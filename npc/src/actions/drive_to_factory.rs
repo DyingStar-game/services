@@ -178,6 +178,11 @@ struct Plan {
     seat_key: String,
     params: VehicleParams,
     max_speed_kmh: f64,
+    /// Contourner les bâtiments du village (emprises du plan de scène) en sortant, en
+    /// se garant et en doublant. Vrai pour le trajet scripté ; faux pour la conduite à
+    /// la demande, où l'on ne s'y fie pas (la détection en route, elle, ne compte déjà
+    /// que véhicules, personnes et accessoires).
+    avoid_buildings: bool,
 }
 
 pub struct DriveToFactory {
@@ -269,6 +274,7 @@ impl DriveToFactory {
                 return_speed_rad_s: veh.steer_return_speed.unwrap_or(RETURN_SPEED_RAD_S),
             },
             max_speed_kmh: self.cfg.max_speed_kmh.unwrap_or(wd.config.max_speed_kmh),
+            avoid_buildings: true,
             truck_layout: truck_l.clone(),
             wd,
         })
@@ -692,12 +698,16 @@ fn origin_leg(ctx: &ActionContext, plan: &Plan, truck_pos: Vec3) -> Option<Vec<V
     };
     let entry = plan.wd.road_point_near(outside)?;
     let layouts = SceneLayouts::shared();
-    let obstacles = village_object_near(ctx, truck_pos, r, VILLAGE_SEARCH_M)
-        .and_then(|v| village_layout(ctx, &v, &layouts).map(|l| village_obstacles(ctx, &v, l, r)))
-        .unwrap_or_else(|| {
-            warn!(npc = %npc, "home village layout unknown; no buildings to drive around");
-            Vec::new()
-        });
+    let obstacles = if !plan.avoid_buildings {
+        Vec::new()
+    } else {
+        village_object_near(ctx, truck_pos, r, VILLAGE_SEARCH_M)
+            .and_then(|v| village_layout(ctx, &v, &layouts).map(|l| village_obstacles(ctx, &v, l, r)))
+            .unwrap_or_else(|| {
+                warn!(npc = %npc, "home village layout unknown; no buildings to drive around");
+                Vec::new()
+            })
+    };
     let mut leg = vec![truck_pos];
     leg.extend(offroad_path(npc, outside, entry, &obstacles, "garage to road"));
     info!(
@@ -716,6 +726,10 @@ fn origin_leg(ctx: &ActionContext, plan: &Plan, truck_pos: Vec3) -> Option<Vec<V
 /// not the village centre — and winds round the buildings to park in front of
 /// it. The first point is on the road. `None` while the village is not in view.
 fn destination_leg(ctx: &ActionContext, plan: &Plan) -> Option<Vec<Vec3>> {
+    if !plan.avoid_buildings {
+        // Conduite à la demande : on s'arrête au point de la route le plus proche du village.
+        return None;
+    }
     let r = plan.radius;
     let layouts = SceneLayouts::shared();
     let centre = plan.wd.village_position(&plan.dest);
@@ -768,9 +782,13 @@ fn plan_detour(
     start: Vec3,
 ) -> Option<(Controller, f64)> {
     let layouts = SceneLayouts::shared();
-    let buildings = village_object_near(ctx, start, plan.radius, VILLAGE_SEARCH_M)
-        .and_then(|v| village_layout(ctx, &v, &layouts).map(|l| village_obstacles(ctx, &v, l, plan.radius)))
-        .unwrap_or_default();
+    let buildings = if plan.avoid_buildings {
+        village_object_near(ctx, start, plan.radius, VILLAGE_SEARCH_M)
+            .and_then(|v| village_layout(ctx, &v, &layouts).map(|l| village_obstacles(ctx, &v, l, plan.radius)))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let (pts, detour_m) = traffic::detour(on, req, obstacles, &buildings, start, traffic::DETOUR_KMH)?;
     Some((Controller::new(pts, plan.params, traffic::detour_tuning(tuning_for(plan))), detour_m))
 }
@@ -1146,12 +1164,17 @@ pub(crate) async fn drive_truck_to(ctx: &mut ActionContext, truck: &str, dest_vi
             return_speed_rad_s: veh.steer_return_speed.unwrap_or(RETURN_SPEED_RAD_S),
         },
         max_speed_kmh: wd.config.max_speed_kmh,
+        avoid_buildings: false,
         truck_layout: truck_l.clone(),
         wd,
     };
     info!(npc = %npc, %truck, origin = %plan.origin.name, dest = %plan.dest.name, "driving on request");
     DriveToFactory::set_phase(ctx, "drive", json!({"destination": plan.dest.name, "on_request": true}));
     ctx.state.set_status(NpcStatus::Driving);
+    // Un arrêt précédent a pu serrer le frein à main : on le desserre avant de partir.
+    if !set_control(ctx, truck, "vehicle_handbrake", false, |s| s.handbrake).await? {
+        warn!(npc = %npc, %truck, "hand brake would not release");
+    }
     let arrived = drive(ctx, &plan, truck, None).await;
     let out = park_and_exit(ctx, &plan, truck).await;
     ctx.state.set_status(NpcStatus::Idle);

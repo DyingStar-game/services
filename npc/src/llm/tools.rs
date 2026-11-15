@@ -43,6 +43,10 @@ impl ToolKind {
         Self::DriveTo,
     ];
 
+    /// Outils véhicule : capacité de base de tout PNJ (voir `LlmConfig::vehicle`).
+    pub const VEHICLE: [ToolKind; 5] =
+        [Self::EnterVehicle, Self::ExitVehicle, Self::StartEngine, Self::StopEngine, Self::DriveTo];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Say => "say",
@@ -68,11 +72,11 @@ impl ToolKind {
     pub fn help(self) -> &'static str {
         match self {
             Self::Say => "say : dire une courte réplique à un joueur proche (champs `text`, `to`)",
-            Self::GoToPlace => "go_to_place : aller à un lieu de la liste (champ `place_id`) ; ajoute `text` pour dire une phrase en partant, par exemple pour emmener un joueur (« Suivez-moi ! »). Dire que tu emmènes quelqu'un sans utiliser cet outil ne te fait pas bouger",
+            Self::GoToPlace => "go_to_place : marcher jusqu'à un lieu de la liste (`place_id`) ; `text` : une courte phrase en partant. Le dire sans l'outil ne te fait pas bouger",
             Self::Wait => "wait : attendre sur place (champ `seconds`)",
             Self::NoOp => "no_op : ne rien faire",
-            Self::EnterVehicle => "enter_vehicle : monter dans le véhicule en vue (camion, voiture…) quand on te demande d'y monter ou d'y rentrer ; si tu en es loin tu t'en approches d'abord. `go_to_place` ne fait que t'en approcher, jamais monter ; `text` pour dire une phrase en même temps",
-            Self::DriveTo => "drive_to : conduire le véhicule par la route jusqu'à une destination de la liste (champ `place_id`), quand on te demande d'y aller ou de t'y emmener et que tu es au volant ; `text` pour dire une phrase en partant. Tu te gares et tu descends à l'arrivée",
+            Self::EnterVehicle => "enter_vehicle : monter dans le véhicule en vue (tu t'en approches seul si besoin) ; `seat` : `driver` (défaut) ou `passenger` pour monter à côté ; `text` : une phrase en même temps",
+            Self::DriveTo => "drive_to : conduire le véhicule par la route jusqu'à une destination de la liste (`place_id`) ; `text` : une phrase en partant. Tu te gares et tu descends à l'arrivée",
             Self::StartEngine => "start_engine : démarrer le moteur du véhicule que tu conduis, quand on te demande de démarrer (`text` pour dire une phrase)",
             Self::StopEngine => "stop_engine : couper le moteur du véhicule que tu conduis (`text` pour dire une phrase)",
             Self::ExitVehicle => "exit_vehicle : descendre du véhicule où tu es assis (`text` pour dire une phrase)",
@@ -104,6 +108,9 @@ pub struct RawTurn {
     pub note: Option<String>,
     #[serde(default, deserialize_with = "lenient_number")]
     pub importance: Option<f64>,
+    /// `enter_vehicle` : `driver` (défaut) ou `passenger`.
+    #[serde(default)]
+    pub seat: Option<String>,
 }
 
 fn lenient_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
@@ -129,7 +136,7 @@ pub enum Intent {
     /// Suivre l'interlocuteur.
     Follow,
     /// Monter dans le véhicule en vue ; `say` : phrase dite en même temps.
-    EnterVehicle { say: Option<String> },
+    EnterVehicle { say: Option<String>, passenger: bool },
     /// Descendre du véhicule ; `say` : phrase dite en même temps.
     ExitVehicle { say: Option<String> },
     /// Allumer le moteur du véhicule conduit.
@@ -206,9 +213,12 @@ pub fn parse_turn(raw: &str) -> Result<RawTurn, String> {
 /// valoir qu'un lieu connu.
 pub fn response_schema(ctx: &ValidationContext) -> Value {
     let tools: Vec<&str> = ctx.allowed_tools.iter().map(|t| t.name()).collect();
+    // `place_id` désigne un lieu où marcher (`go_to_place`) ou une destination où
+    // conduire (`drive_to`) : l'union des deux, chacun validé par son outil.
     let mut place = json!({ "type": "string" });
-    if !ctx.places.is_empty() {
-        place["enum"] = json!(ctx.places);
+    let all: Vec<&String> = ctx.places.iter().chain(&ctx.drive_places).collect();
+    if !all.is_empty() {
+        place["enum"] = json!(all);
     }
     let mut schema = json!({
         "type": "object",
@@ -223,6 +233,9 @@ pub fn response_schema(ctx: &ValidationContext) -> Value {
         "required": ["tool"],
         "additionalProperties": false
     });
+    if ctx.allowed_tools.contains(&ToolKind::EnterVehicle) {
+        schema["properties"]["seat"] = json!({ "type": "string", "enum": ["driver", "passenger"] });
+    }
     if ctx.allowed_tools.contains(&ToolKind::Remember) {
         schema["properties"]["note"] = json!({ "type": "string", "maxLength": super::memory::MAX_NOTE_CHARS });
         schema["properties"]["importance"] = json!({ "type": "integer", "minimum": 1, "maximum": 5 });
@@ -253,6 +266,14 @@ mod tests {
         assert_eq!(t.seconds, Some(7.0));
         assert!(parse_turn(r#"{"text":"sans outil"}"#).is_err());
         assert!(parse_turn("[1,2]").is_err());
+    }
+
+    #[test]
+    fn no_tool_help_hands_the_model_a_sentence_to_parrot() {
+        // Un petit modèle recopie les exemples de phrases : l'aide n'en contient aucune.
+        for k in ToolKind::ALL {
+            assert!(!k.help().contains('«'), "{} donne une phrase en exemple : {}", k.name(), k.help());
+        }
     }
 
     #[test]

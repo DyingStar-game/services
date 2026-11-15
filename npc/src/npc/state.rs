@@ -14,6 +14,16 @@ use dashmap::DashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Clé du blackboard : fin (ms Unix) de la conversation en cours.
+pub const CONVERSATION_UNTIL_KEY: &str = "conversation_until_ms";
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 /// Where the NPC is in its work lifecycle. Actions gate their triggers on this
 /// (`can_run`) and advance it as they complete (`run`), forming a lightweight
 /// finite state machine. Extend as new behaviours are implemented.
@@ -81,6 +91,19 @@ impl NpcState {
     /// Advance the lifecycle status.
     pub fn set_status(&self, status: NpcStatus) {
         *self.status.write().unwrap() = status;
+    }
+
+    /// Marque une conversation en cours pendant `hold` : les actions d'ambiance (promenade)
+    /// restent alors sur place au lieu de s'éloigner au milieu d'une phrase. Prolongée à
+    /// chaque réplique entendue ou dite.
+    pub fn talk_for(&self, hold: std::time::Duration) {
+        let until = unix_ms().saturating_add(hold.as_millis() as u64);
+        self.set(CONVERSATION_UNTIL_KEY, Value::from(until));
+    }
+
+    /// Une conversation est-elle en cours ?
+    pub fn in_conversation(&self) -> bool {
+        self.get(CONVERSATION_UNTIL_KEY).and_then(|v| v.as_u64()).is_some_and(|t| unix_ms() < t)
     }
 
     /// Read a blackboard value, or `None` if unset.

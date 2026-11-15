@@ -295,7 +295,8 @@ mod tests {
         tokio::time::pause();
         let mut b = FakeBackend::replying(&["bla", r#"{"tool":"no_op"}"#]);
         b.delay = Duration::from_secs(2);
-        let err = run(&b).await.unwrap_err();
+        let tight = LlmSettings { timeout: Duration::from_secs(3), ..settings() };
+        let err = decide(&b, &tight, &LlmConfig::default(), &turn(), &ctx()).await.unwrap_err();
         assert!(matches!(err, LlmError::Timeout), "{err:?}");
     }
 
@@ -476,5 +477,92 @@ mod live {
             total_ms / scenarios.len() as u128,
             cfg.effective_model(&settings)
         );
+    }
+
+    /// Ce que le modèle dit à partir d'un fait (échec, arrivée), sans phrase toute faite.
+    ///
+    /// ```text
+    /// LLM_ENABLED=true LLM_BASE_URL=http://<hôte>:1234/v1 LLM_MODEL=qwen/qwen3-4b \
+    ///   cargo test llm_live_reports -- --ignored --nocapture
+    /// ```
+    #[tokio::test]
+    #[ignore = "nécessite un serveur Ollama / LM Studio (voir la doc du module)"]
+    async fn llm_live_reports() {
+        let mut settings = LlmSettings::from_env();
+        settings.enabled = true;
+        settings.timeout = std::time::Duration::from_secs(30);
+        let backend = OpenAiBackend::new(&settings).unwrap();
+        let cfg = LlmConfig::default();
+        let ctx = ValidationContext {
+            allowed_tools: vec![ToolKind::Say],
+            nearby_players: vec![ALICE.into()],
+            default_target: Some(ALICE.into()),
+            ..Default::default()
+        };
+        let facts = [
+            "tu n'as pas réussi à monter dans le véhicule : tu n'as pas pu t'asseoir",
+            "le moteur n'a pas démarré",
+            "tu n'as pas pu prendre le volant : la place du conducteur n'est pas disponible pour toi",
+            "vous êtes arrivés à F0001 : tu y as conduit le camion et tu l'as garé",
+            "tu n'as pas pu conduire jusqu'à F0001 : il n'y a pas de route jusque là",
+            "tu es trop loin du véhicule pour y monter",
+        ];
+        for fact in facts {
+            let turn = Turn {
+                persona: "Karl, habitant du coin, serviable et chaleureux, phrases courtes.".into(),
+                situation: format!(
+                    "Tu t'appelles Karl. Actuellement, tu n'as rien de particulier à faire.\nTu t'adresses à Alice.\n\
+                     À l'instant : {fact}. Dis-le au joueur en une courte phrase avec tes mots, sans rien inventer : \
+                     aucune raison, excuse ni promesse qui ne soit pas dans ce fait."
+                ),
+                history: vec![HistoryLine::Player("emmène-moi à l'usine".into()), HistoryLine::Event(fact.into())],
+                ..Default::default()
+            };
+            let t0 = std::time::Instant::now();
+            let r = decide(&backend, &settings, &cfg, &turn, &ctx).await;
+            let ms = t0.elapsed().as_millis();
+            match r {
+                Ok(d) => println!("{ms:4} ms  {fact}\n          → {:?}\n", d.intent),
+                Err(e) => println!("{ms:4} ms  {fact}\n          → ERREUR {e}\n"),
+            }
+        }
+    }
+
+    /// Ce que le modèle dit quand un joueur arrive sans rien dire, avec la persona donnée
+    /// par `LLM_PERSONA` (sinon une persona neutre) : sert à vérifier qu'une persona ne
+    /// fait pas recopier une phrase d'exemple.
+    ///
+    /// ```text
+    /// LLM_ENABLED=true LLM_BASE_URL=http://<hôte>:1234/v1 LLM_MODEL=qwen/qwen3-4b \
+    ///   cargo test llm_live_greeting -- --ignored --nocapture
+    /// ```
+    #[tokio::test]
+    #[ignore = "nécessite un serveur Ollama / LM Studio (voir la doc du module)"]
+    async fn llm_live_greeting() {
+        let mut settings = LlmSettings::from_env();
+        settings.enabled = true;
+        settings.timeout = std::time::Duration::from_secs(30);
+        let backend = OpenAiBackend::new(&settings).unwrap();
+        let cfg = LlmConfig::default();
+        let ctx = ValidationContext {
+            allowed_tools: vec![ToolKind::Say],
+            nearby_players: vec![ALICE.into()],
+            default_target: Some(ALICE.into()),
+            ..Default::default()
+        };
+        let persona = std::env::var("LLM_PERSONA").unwrap_or_else(|_| "Karl, habitant du coin, serviable et chaleureux, phrases courtes.".into());
+        let turn = Turn {
+            persona,
+            situation: format!(
+                "Tu t'appelles Karl. Actuellement, tu n'as rien de particulier à faire.\nJoueurs près de toi : Alice [{ALICE}] à 2 m\n\
+                 Tu t'adresses à Alice.\nUn joueur vient d'arriver près de toi, sans rien dire : accueille-le brièvement avec \
+                 tes mots, comme on salue quelqu'un qu'on croise. Il ne t'a rien demandé."
+            ),
+            ..Default::default()
+        };
+        for _ in 0..4 {
+            let r = decide(&backend, &settings, &cfg, &turn, &ctx).await;
+            println!("→ {:?}", r.map(|d| d.intent));
+        }
     }
 }

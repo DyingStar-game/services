@@ -1,20 +1,20 @@
-//! `follow_player` : suit le premier joueur croisé.
+//! `follow_player` : suit le joueur **que le PNJ a été prié de suivre**.
 //!
-//! Le PNJ retient le premier joueur qu'il voit (clé `follow_target` du
-//! blackboard) et reste à ~2 m de lui. Tant que ce joueur est en vue, il n'en
-//! change pas, même si un autre passe plus près ; s'il disparaît, le prochain
-//! joueur vu devient la cible.
+//! Le PNJ ne suit personne de lui-même : le mode « suivre » commence quand le joueur le lui
+//! demande (l'outil `follow` du harnais LLM écrit son UUID sous la clé `follow_target` du
+//! blackboard) et s'arrête quand on lui dit d'arrêter. Il reste alors à ~2 m du joueur
+//! désigné, sans en changer même si un autre passe plus près ; si ce joueur sort de la zone,
+//! il attend qu'il revienne.
 //!
-//! Action scriptée, sans LLM : elle avance par petits pas (une relance par
-//! `STEP_INTERVAL`), donc `llm_turn` (priorité 101) peut la couper pour parler
-//! et elle reprend ensuite. Les autres PNJ du monde sont vus comme des joueurs
-//! (Horizon ne les distingue pas ici) : elle peut donc suivre un autre PNJ.
+//! Action scriptée, sans LLM : elle avance par petits pas (une relance par `STEP_INTERVAL`),
+//! donc `llm_turn` (couche `Goal`) peut la couper pour parler et elle reprend ensuite. Les
+//! autres PNJ du monde sont vus comme des joueurs (Horizon ne les distingue pas ici).
 
 use std::{sync::Mutex, time::{Duration, Instant}};
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use tracing::info;
+use tracing::debug;
 
 use super::{Action, ActionContext, ActionTiming};
 use crate::{error::Result, horizon::messages::Vec3, npc::state::NpcStatus};
@@ -45,24 +45,14 @@ fn dist(a: Vec3, b: Vec3) -> f64 {
 }
 
 impl FollowPlayer {
-    /// Joueur suivi (UUID) : celui retenu s'il est encore en vue, sinon le
-    /// premier joueur dont la position se résout (le plus proche, au départ).
-    fn target(&self, ctx: &ActionContext, here: Vec3) -> Option<(String, Vec3)> {
-        let global = |uuid: &str| {
-            let p = ctx.world.players.get(uuid)?;
-            ctx.world.resolve_global(p.position, p.parent_id.as_deref())
-        };
-        if let Some(uuid) = ctx.state.get(FOLLOW_TARGET_KEY).and_then(|v| v.as_str().map(str::to_string)) {
-            if let Some(g) = global(&uuid) {
-                return Some((uuid, g));
-            }
-            ctx.state.remove(FOLLOW_TARGET_KEY); // parti : on passe au suivant
-        }
-        ctx.world
-            .players
-            .iter()
-            .filter_map(|p| global(p.key()).map(|g| (p.key().clone(), g)))
-            .min_by(|a, b| dist(a.1, here).total_cmp(&dist(b.1, here)))
+    /// Le joueur à suivre (UUID, position globale) : celui qu'on a prié de suivre, s'il
+    /// est en vue. `None` : personne à suivre (aucun ordre, ou il est parti).
+    fn target(&self, ctx: &ActionContext, _here: Vec3) -> Option<(String, Vec3)> {
+        // Seulement le joueur désigné par un ordre explicite : jamais « le premier venu ».
+        let uuid = ctx.state.get(FOLLOW_TARGET_KEY).and_then(|v| v.as_str().map(str::to_string))?;
+        let p = ctx.world.players.get(&uuid)?;
+        let g = ctx.world.resolve_global(p.position, p.parent_id.as_deref())?;
+        Some((uuid, g))
     }
 
     /// Faut-il (re)partir maintenant ? Point visé : à `KEEP_DISTANCE_M` du joueur,
@@ -101,6 +91,10 @@ impl Action for FollowPlayer {
 
     /// Au-dessus de la promenade (20), sous la salutation (100), `llm_turn` (101)
     /// et le planning.
+    fn layer(&self) -> super::Layer {
+        super::Layer::Ambient
+    }
+
     fn priority(&self) -> i32 {
         30
     }
@@ -133,10 +127,7 @@ impl Action for FollowPlayer {
             "y": local.y + (goal.y - here.y),
             "z": local.z + (goal.z - here.z),
         });
-        if ctx.state.get(FOLLOW_TARGET_KEY).is_none() {
-            info!(npc = %ctx.npc_name, player = %uuid, "premier joueur croisé : je le suis");
-            ctx.state.set(FOLLOW_TARGET_KEY, json!(uuid));
-        }
+        debug!(npc = %ctx.npc_name, player = %uuid, "je suis le joueur que j'ai promis de suivre");
         // Un `npc_arrived` périmé validerait le trajet sur-le-champ (cf. GoToPlace).
         ctx.send.send("player", "client_action", ack(&frame)).await?;
         ctx.world.clear_arrived();
@@ -207,13 +198,30 @@ mod tests {
         std::iter::from_fn(|| rx.try_recv().ok()).collect()
     }
 
+    /// Contexte d'un PNJ prié de suivre `who`.
+    fn following(w: Arc<WorldView>, who: &str) -> (ActionContext, tokio::sync::mpsc::Receiver<Value>) {
+        let (c, rx) = ctx(w);
+        c.state.set(FOLLOW_TARGET_KEY, json!(who));
+        (c, rx)
+    }
+
     #[test]
-    fn idle_without_any_player_or_self_position() {
-        let (c, _rx) = ctx(world());
-        assert!(!FollowPlayer::default().can_run(&c));
-        let w = Arc::new(WorldView::new("me".into()));
+    fn follows_nobody_unless_asked_to() {
+        // Un joueur est là, à 10 m : sans ordre explicite, le PNJ ne bouge pas.
+        let w = world();
         at(&w, "p", 1010.0);
         let (c, _rx) = ctx(w);
+        let a = FollowPlayer::default();
+        assert!(!a.can_run(&c), "pas de « premier joueur croisé » : il faut le lui demander");
+        c.state.set(FOLLOW_TARGET_KEY, json!("p"));
+        assert!(a.can_run(&c), "prié de suivre p : il y va");
+    }
+
+    #[test]
+    fn idle_without_a_self_position() {
+        let w = Arc::new(WorldView::new("me".into()));
+        at(&w, "p", 1010.0);
+        let (c, _rx) = following(w, "p");
         assert!(!FollowPlayer::default().can_run(&c), "pas de position propre : on ne mesure pas depuis l'origine");
     }
 
@@ -221,7 +229,7 @@ mod tests {
     fn stays_put_when_the_player_is_already_close() {
         let w = world();
         at(&w, "p", 1002.4);
-        let (c, _rx) = ctx(w);
+        let (c, _rx) = following(w, "p");
         assert!(!FollowPlayer::default().can_run(&c));
     }
 
@@ -229,7 +237,7 @@ mod tests {
     fn a_halted_npc_does_not_follow_until_told_to() {
         let w = world();
         at(&w, "p", 1010.0);
-        let (c, _rx) = ctx(w);
+        let (c, _rx) = following(w, "p");
         let a = FollowPlayer::default();
         assert!(a.can_run(&c));
         c.state.set(FOLLOW_HALTED_KEY, json!(true));
@@ -239,10 +247,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn walks_toward_the_first_player_and_stops_two_metres_short() {
+    async fn walks_toward_the_chosen_player_and_stops_two_metres_short() {
         let w = world();
         at(&w, "p", 1010.0);
-        let (mut c, mut rx) = ctx(w);
+        let (mut c, mut rx) = following(w, "p");
         let a = FollowPlayer::default();
         assert!(a.can_run(&c));
         a.run(&mut c).await.unwrap();
@@ -252,39 +260,38 @@ mod tests {
         let x = sent[1]["data"]["position"]["x"].as_f64().unwrap();
         assert!((x - 1008.0).abs() < 1e-9, "à 2 m du joueur, pas sur lui : {x}");
         assert_eq!(c.state.status(), NpcStatus::Following);
-        assert_eq!(c.state.get(FOLLOW_TARGET_KEY), Some(json!("p")));
     }
 
-    #[tokio::test]
-    async fn keeps_following_the_first_player_even_if_another_is_nearer() {
+    #[test]
+    fn keeps_following_the_chosen_player_even_if_another_is_nearer() {
         let w = world();
         at(&w, "first", 1020.0);
-        let (mut c, _rx) = ctx(w.clone());
-        FollowPlayer::default().run(&mut c).await.unwrap();
         at(&w, "second", 1005.0);
-        let a = FollowPlayer::default();
-        let (uuid, _, _) = a.plan(&c).unwrap();
+        let (c, _rx) = following(w, "first");
+        let (uuid, _, _) = FollowPlayer::default().plan(&c).unwrap();
         assert_eq!(uuid, "first");
     }
 
-    #[tokio::test]
-    async fn switches_to_the_next_player_when_the_target_leaves() {
+    #[test]
+    fn when_the_chosen_player_leaves_it_waits_and_never_picks_someone_else() {
         let w = world();
         at(&w, "first", 1020.0);
-        let (mut c, _rx) = ctx(w.clone());
-        FollowPlayer::default().run(&mut c).await.unwrap();
+        let (c, _rx) = following(w.clone(), "first");
+        let a = FollowPlayer::default();
+        assert!(a.can_run(&c));
         w.players.remove("first");
         at(&w, "second", 1015.0);
-        let (uuid, _, _) = FollowPlayer::default().plan(&c).unwrap();
-        assert_eq!(uuid, "second");
-        assert_eq!(c.state.get(FOLLOW_TARGET_KEY), None, "l'ancienne cible est oubliée");
+        assert!(!a.can_run(&c), "l'autre joueur n'est pas celui qu'on lui a demandé de suivre");
+        assert_eq!(c.state.get(FOLLOW_TARGET_KEY), Some(json!("first")), "l'ordre tient toujours");
+        at(&w, "first", 1018.0); // il revient
+        assert!(a.can_run(&c));
     }
 
     #[tokio::test]
     async fn does_not_flood_the_server_while_the_player_barely_moves() {
         let w = world();
         at(&w, "p", 1010.0);
-        let (mut c, _rx) = ctx(w.clone());
+        let (mut c, _rx) = following(w.clone(), "p");
         let a = FollowPlayer::default();
         a.run(&mut c).await.unwrap();
         assert!(!a.can_run(&c), "même cible, trop tôt");
@@ -294,7 +301,7 @@ mod tests {
     async fn acknowledges_arrival_and_goes_idle() {
         let w = world();
         at(&w, "p", 1010.0);
-        let (mut c, mut rx) = ctx(w.clone());
+        let (mut c, mut rx) = following(w.clone(), "p");
         let a = FollowPlayer::default();
         a.run(&mut c).await.unwrap();
         drain(&mut rx);

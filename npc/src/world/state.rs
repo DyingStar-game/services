@@ -29,6 +29,9 @@ pub struct PlayerState {
     /// est donc rafraîchi sans cesse, alors que celui-ci ne bouge que pour une
     /// nouvelle réplique (clé de déduplication de `llm_turn`).
     pub conversation_since: Option<Instant>,
+    /// Propriété répliquée `is_npc` : un PNJ (compte du service `npc`) et non une personne.
+    /// Faux tant que Horizon ne l'a pas annoncée.
+    pub is_npc: bool,
     pub last_seen: Instant,
 }
 
@@ -43,6 +46,7 @@ impl PlayerState {
             conversation: None,
             conversation_at: None,
             conversation_since: None,
+            is_npc: false,
             last_seen: Instant::now(),
         }
     }

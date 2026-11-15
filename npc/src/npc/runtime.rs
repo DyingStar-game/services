@@ -333,6 +333,8 @@ async fn session_loop(
     let mut depot_uuid = plan.depot_uuid();
     let my_uuid = plan.cfg.spec.uuid.clone();
     let mut running: Option<Running> = None;
+    // Réponse de vive voix pendant qu'une autre action tient l'emplacement.
+    let mut chat_running: Option<tokio::task::JoinHandle<()>> = None;
     // Last depot role logged, so only the changes are reported.
     let mut last_depot_role: Option<DepotRole> = None;
     // Last scheduled action started, so only changes become events.
@@ -449,6 +451,38 @@ async fn session_loop(
                 }
 
                 if running.is_some() {
+                    // Une autre action tient l'emplacement (tâche d'admin, trajet scripté…) :
+                    // le PNJ ne devient pas sourd pour autant. `llm_turn` répond de vive voix,
+                    // en parallèle, sans bouger ni interrompre l'action en cours.
+                    let busy_with_llm =
+                        ctx.current.read().unwrap().as_ref().is_some_and(|c| c.name == "llm_turn");
+                    if !busy_with_llm && chat_running.as_ref().is_none_or(|h| h.is_finished()) {
+                        let allowed = plan
+                            .pattern
+                            .as_deref()
+                            .and_then(|p| schedule.allowed_actions_at(p, plan.clock.now()));
+                        let chat_ctx = |allowed| ActionContext {
+                            npc_name: ctx.login.clone(),
+                            world: Arc::clone(&world),
+                            state: Arc::clone(&state),
+                            send: sender.clone(),
+                            rng: StdRng::from_entropy(),
+                            allowed_actions: allowed,
+                            depot_role: DepotRole::Uncoordinated,
+                        };
+                        if let Some(action) = registry.chat_candidate(&chat_ctx(allowed.clone())) {
+                            let mut c = chat_ctx(allowed);
+                            let login = ctx.login.clone();
+                            chat_running = Some(tokio::spawn(
+                                async move {
+                                    if let Err(e) = action.run_chat(&mut c).await {
+                                        warn!(npc = %login, error = %e, "réponse de fond échouée");
+                                    }
+                                }
+                                .in_current_span(),
+                            ));
+                        }
+                    }
                     continue;
                 }
 
@@ -603,6 +637,9 @@ async fn session_loop(
         }
     };
 
+    if let Some(h) = chat_running.take() {
+        h.abort();
+    }
     if let Some(r) = running.take() {
         r.handle.abort();
         if let Some(task_id) = r.task_id {

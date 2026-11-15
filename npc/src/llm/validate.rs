@@ -28,6 +28,8 @@ pub struct ValidationContext {
     pub player_names: Vec<(String, String)>,
     /// Lieux nommés connus du PNJ (cibles de `go_to_place`).
     pub places: Vec<String>,
+    /// Destinations où conduire le véhicule (cibles de `drive_to`).
+    pub drive_places: Vec<String>,
     /// Longueur maximale d'une réplique, en caractères.
     pub max_text_chars: usize,
     /// Bornes (incluses) de `wait`, en secondes.
@@ -42,6 +44,7 @@ impl Default for ValidationContext {
             player_names: Vec::new(),
             default_target: None,
             places: Vec::new(),
+            drive_places: Vec::new(),
             max_text_chars: 140,
             wait_range: (1, 60),
         }
@@ -104,7 +107,10 @@ pub fn validate(turn: &RawTurn, ctx: &ValidationContext) -> Result<Intent, Rejec
     match tool {
         ToolKind::NoOp => Ok(Intent::NoOp),
         ToolKind::Stop => Ok(Intent::Stop),
-        ToolKind::EnterVehicle => Ok(Intent::EnterVehicle { say: companion_say(turn, ctx) }),
+        ToolKind::EnterVehicle => Ok(Intent::EnterVehicle {
+            say: companion_say(turn, ctx),
+            passenger: turn.seat.as_deref().is_some_and(|s| s.trim().eq_ignore_ascii_case("passenger")),
+        }),
         ToolKind::ExitVehicle => Ok(Intent::ExitVehicle { say: companion_say(turn, ctx) }),
         ToolKind::DriveTo => {
             let id = turn
@@ -113,7 +119,7 @@ pub fn validate(turn: &RawTurn, ctx: &ValidationContext) -> Result<Intent, Rejec
                 .map(str::trim)
                 .filter(|p| !p.is_empty())
                 .ok_or(Rejection::MissingField("place_id"))?;
-            ctx.places
+            ctx.drive_places
                 .iter()
                 .find(|p| p.as_str() == id)
                 .map(|p| Intent::DriveTo { place_id: p.clone(), say: companion_say(turn, ctx) })
@@ -382,7 +388,7 @@ mod tests {
 
     #[test]
     fn drive_to_needs_a_listed_destination() {
-        let c = ValidationContext { places: vec!["usine".into(), "f0007".into()], ..ctx() };
+        let c = ValidationContext { drive_places: vec!["usine".into(), "f0007".into()], ..ctx() };
         let ok = RawTurn { place_id: Some("usine".into()), text: Some("En route !".into()), ..turn("drive_to") };
         assert_eq!(
             validate(&ok, &c),

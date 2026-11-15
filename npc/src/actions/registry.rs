@@ -95,7 +95,7 @@ impl ActionRegistry {
                 crate::npc::state::NpcStatus::DoingMandatory,
                 120,
             )),
-            // Suit le premier joueur croisé.
+            // Suit le joueur qu'on l'a prié de suivre (jamais de lui-même).
             Arc::new(super::follow_player::FollowPlayer::default()),
             // Ambient strolling: hop to a random point nearby, pause, repeat.
             Arc::new(super::take_a_walk::TakeAWalk::new(spec.take_a_walk.clone())),
@@ -166,7 +166,20 @@ impl ActionRegistry {
                 None => true,
             })
             .filter(|e| e.action.can_run(ctx))
-            .max_by_key(|e| e.action.priority())
+            .max_by_key(|e| (e.action.layer(), e.action.priority()))
+            .map(|e| Arc::clone(&e.action))
+    }
+
+    /// L'action, s'il y en a une, qui peut répondre à un joueur pendant qu'une autre action
+    /// occupe l'emplacement (mêmes garde-fous horaires que `pick`).
+    pub fn chat_candidate(&self, ctx: &ActionContext) -> Option<Arc<dyn Action>> {
+        self.entries
+            .iter()
+            .filter(|e| match &ctx.allowed_actions {
+                Some(allowed) => allowed.contains(e.action.name()),
+                None => true,
+            })
+            .find(|e| e.action.chat_while_busy(ctx))
             .map(|e| Arc::clone(&e.action))
     }
 
@@ -205,7 +218,7 @@ mod tests {
     use async_trait::async_trait;
     use rand::{SeedableRng, rngs::StdRng};
 
-    use super::*;
+    use super::{super::Layer, *};
     use crate::{
         error::Result, horizon::client::HorizonSender, npc::state::NpcState,
         world::view::WorldView,
@@ -231,6 +244,133 @@ mod tests {
         async fn run(&self, _ctx: &mut ActionContext) -> Result<()> {
             Ok(())
         }
+    }
+
+    /// Dummy rangé dans une couche donnée.
+    struct Layered {
+        name: &'static str,
+        layer: Layer,
+        priority: i32,
+    }
+
+    #[async_trait]
+    impl Action for Layered {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+        fn layer(&self) -> Layer {
+            self.layer
+        }
+        fn priority(&self) -> i32 {
+            self.priority
+        }
+        fn can_run(&self, _ctx: &ActionContext) -> bool {
+            true
+        }
+        async fn run(&self, _ctx: &mut ActionContext) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    fn registry_of(actions: Vec<Layered>) -> ActionRegistry {
+        ActionRegistry {
+            entries: actions
+                .into_iter()
+                .map(|a| Entry {
+                    timing: ActionTiming::default(),
+                    action: Arc::new(a),
+                    sched: Mutex::new(SchedState::default()),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_higher_layer_beats_a_higher_priority_in_a_lower_one() {
+        let r = registry_of(vec![
+            Layered { name: "work", layer: Layer::Routine, priority: 200 },
+            Layered { name: "player_request", layer: Layer::Goal, priority: 1 },
+            Layered { name: "stroll", layer: Layer::Ambient, priority: 999 },
+        ]);
+        assert_eq!(r.pick(&dummy_ctx()).unwrap().name(), "player_request", "but explicite > routine");
+        let r = registry_of(vec![
+            Layered { name: "work", layer: Layer::Routine, priority: 1 },
+            Layered { name: "stroll", layer: Layer::Ambient, priority: 999 },
+        ]);
+        assert_eq!(r.pick(&dummy_ctx()).unwrap().name(), "work", "routine > ambiance, même à priorité plus basse");
+    }
+
+    #[test]
+    fn priority_still_ranks_actions_within_a_layer() {
+        let r = registry_of(vec![
+            Layered { name: "meal", layer: Layer::Routine, priority: 120 },
+            Layered { name: "work", layer: Layer::Routine, priority: 200 },
+            Layered { name: "greet", layer: Layer::Routine, priority: 100 },
+        ]);
+        assert_eq!(r.pick(&dummy_ctx()).unwrap().name(), "work");
+    }
+
+    #[test]
+    fn existing_actions_without_a_layer_keep_their_old_ordering() {
+        // `Dummy` ne déclare pas de couche : tous en Routine, donc départagés par la priorité seule.
+        let a = Dummy { name: "a", timing: ActionTiming::default() };
+        assert_eq!(a.layer(), Layer::Routine);
+    }
+
+    /// Action qui sait répondre pendant qu'une autre tient l'emplacement.
+    struct Chatty {
+        name: &'static str,
+        chatty: bool,
+    }
+
+    #[async_trait]
+    impl Action for Chatty {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+        fn can_run(&self, _ctx: &ActionContext) -> bool {
+            false
+        }
+        fn chat_while_busy(&self, _ctx: &ActionContext) -> bool {
+            self.chatty
+        }
+        async fn run(&self, _ctx: &mut ActionContext) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    fn registry_of_chatty(actions: Vec<Chatty>) -> ActionRegistry {
+        ActionRegistry {
+            entries: actions
+                .into_iter()
+                .map(|a| Entry {
+                    timing: ActionTiming::default(),
+                    action: Arc::new(a),
+                    sched: Mutex::new(SchedState::default()),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn the_chat_candidate_is_an_action_that_can_talk_while_busy() {
+        let r = registry_of_chatty(vec![
+            Chatty { name: "mute", chatty: false },
+            Chatty { name: "talker", chatty: true },
+        ]);
+        assert_eq!(r.chat_candidate(&dummy_ctx()).unwrap().name(), "talker");
+        let none = registry_of_chatty(vec![Chatty { name: "mute", chatty: false }]);
+        assert!(none.chat_candidate(&dummy_ctx()).is_none());
+    }
+
+    #[test]
+    fn the_chat_candidate_still_obeys_the_schedule_gate() {
+        let r = registry_of_chatty(vec![Chatty { name: "talker", chatty: true }]);
+        let mut ctx = dummy_ctx();
+        ctx.allowed_actions = Some(["go_home".to_string()].into_iter().collect());
+        assert!(r.chat_candidate(&ctx).is_none(), "action non permise à cette heure");
+        ctx.allowed_actions = Some(["talker".to_string()].into_iter().collect());
+        assert!(r.chat_candidate(&ctx).is_some());
     }
 
     fn registry_with(action: Dummy) -> ActionRegistry {

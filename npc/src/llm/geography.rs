@@ -114,7 +114,13 @@ fn describe(label: &str, me: Vec3, at: Vec3, radius: f64) -> String {
 /// Le point où monter dans `vehicle` : à sa portière conducteur d'après le plan de
 /// scène (comme `drive_to_factory`), dans le repère de la planète. `None` sans
 /// plan de scène, ou hors planète : l'appelant se rabat sur un point près du centre.
-pub fn vehicle_door_place(world: &WorldView, wd: &WorldData, vehicle: &str, label: String) -> Option<Place> {
+pub fn vehicle_door_place(
+    world: &WorldView,
+    wd: &WorldData,
+    vehicle: &str,
+    label: String,
+    pref: crate::actions::vehicle_access::SeatPref,
+) -> Option<Place> {
     let frame = planet_frame(world)?;
     let scene = {
         let o = world.objects.get(vehicle)?;
@@ -122,7 +128,17 @@ pub fn vehicle_door_place(world: &WorldView, wd: &WorldData, vehicle: &str, labe
     };
     let layouts = crate::scene_layouts::SceneLayouts::shared();
     let layout = layouts.get(crate::scene_layouts::normalize(&scene))?;
-    let door = layout.door(&layout.driver_seat()?.door_id)?;
+    // La portière de la place qu'on va prendre (libre, selon la préférence) : le côté
+    // passager n'est pas le côté du conducteur. À défaut, celle du siège conducteur.
+    let seat_door = {
+        let o = world.objects.get(vehicle)?;
+        crate::actions::vehicle_access::candidate_seats(&o, pref).into_iter().find_map(|s| s.door)
+    };
+    let door_id = match seat_door {
+        Some(d) => d,
+        None => layout.driver_seat()?.door_id.clone(),
+    };
+    let door = layout.door(&door_id)?;
     let position = crate::actions::driving::object_point_to_planet(world, vehicle, door.approach(), wd.radius_m())?;
     Some(Place { id: "vehicule".to_string(), desc: label, frame, position })
 }
@@ -411,7 +427,7 @@ mod tests {
                 "scenename": "res://scenes/_universe/vehicles/ground/trucks/truck.tscn",
             }),
         });
-        let place = vehicle_door_place(&w, &wd, "truck", "x".into()).expect("plan de scène du camion");
+        let place = vehicle_door_place(&w, &wd, "truck", "x".into(), crate::actions::vehicle_access::SeatPref::Driver).expect("plan de scène du camion");
         assert_eq!((place.id.as_str(), place.frame.as_str()), ("vehicule", "pl"));
         let (dx, dy, dz) = (place.position.x - truck.x, place.position.y - truck.y, place.position.z - truck.z);
         let d = (dx * dx + dy * dy + dz * dz).sqrt();

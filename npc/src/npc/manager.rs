@@ -610,8 +610,26 @@ impl NpcManager {
                         "scenename": o.property("scenename"),
                         "seats": o.property("seats"),
                         "doors": o.property("doors"),
+                        // Ce que le pilotage voit comme obstacles autour de ce véhicule (60 m).
+                        "obstacles": crate::world_data::WorldData::shared().and_then(|wd| {
+                            let r = wd.radius_m();
+                            let at = crate::actions::driving::object_planet_position(&world, &o.uuid, r)?;
+                            let seen = crate::actions::driving::obstacles::snapshot(
+                                &world, &o.uuid, at, 60.0, r, &mut Default::default(), 0.0);
+                            Some(seen.iter().map(|ob| json!({
+                                "id": ob.id,
+                                "type": world.objects.get(&ob.id).map(|x| x.object_type.clone()).or_else(|| world.players.get(&ob.id).map(|_| "player".to_string())),
+                                "kind": format!("{:?}", ob.kind),
+                                "parent": world.objects.get(&ob.id).and_then(|x| x.parent_id.clone()),
+                                "half_w": ob.half_w, "half_l": ob.half_l, "occupied": ob.occupied,
+                                "distance_m": crate::world_data::geo::arc_m(ob.pos, at, r),
+                            })).collect::<Vec<_>>())
+                        }),
                         "boarding": crate::actions::vehicle_access::boarding_plan(&o)
                             .map(|b| json!({ "seat": b.seat, "door": b.door })),
+                        "free_seats": crate::actions::vehicle_access::candidate_seats(
+                            &o, crate::actions::vehicle_access::SeatPref::Driver
+                        ).iter().map(|s| s.key.clone()).collect::<Vec<_>>(),
                         "distance_m": world.my_global_position()
                             .zip(world.resolve_global(o.position, o.parent_id.as_deref()))
                             .map(|(a, b)| ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt()),
@@ -634,6 +652,7 @@ impl NpcManager {
                 "players": world.players.iter().map(|p| json!({
                     "uuid": p.uuid,
                     "name": p.name,
+                    "is_npc": p.is_npc,
                     "parent": p.parent_id,
                     "position": p.position,
                     "conversation": p.conversation,

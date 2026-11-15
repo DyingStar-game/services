@@ -33,6 +33,22 @@ pub use context::ActionContext;
 pub use registry::ActionRegistry;
 pub use timing::ActionTiming;
 
+/// Arbitration layers, highest first in effect. This is the root of the decision
+/// tree that the numeric priorities used to encode implicitly:
+/// an explicit goal (what a player asked for, what the LLM decided) outranks the
+/// schedule's routine, which outranks ambient behaviour (strolling, following).
+/// Safety reflexes ("stop") sit above all of it, inside the actions that own a
+/// long-running body (see `llm_turn`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Layer {
+    /// Idle filler: wandering, tagging along.
+    Ambient,
+    /// The schedule's activities and standing duties (work, meals, depot, trips).
+    Routine,
+    /// An explicit goal set by a player or the LLM.
+    Goal,
+}
+
 /// Anything an NPC can decide to do. Implementations live in one file per
 /// behavior under `src/actions/`. The scheduler polls `can_run` on every tick
 /// and `await`s `run` for the chosen action.
@@ -41,9 +57,32 @@ pub trait Action: Send + Sync {
     /// Unique short identifier — matches entries in `NpcSpec.action_profile`.
     fn name(&self) -> &'static str;
 
-    /// Higher priority wins when multiple actions are eligible. Default 0.
+    /// Which arbitration layer the action belongs to. A higher layer always beats a
+    /// lower one, whatever their numeric priorities; `priority` only ranks actions
+    /// *within* a layer. Default [`Layer::Routine`], so existing actions keep the
+    /// ordering they had.
+    fn layer(&self) -> Layer {
+        Layer::Routine
+    }
+
+    /// Higher priority wins when multiple actions are eligible within a layer.
+    /// Default 0.
     fn priority(&self) -> i32 {
         0
+    }
+
+    /// Peut-elle répondre à un joueur **pendant qu'une autre action tient l'emplacement**
+    /// (tâche d'administration, trajet scripté…) ? Prédicat bon marché, sans réseau. Par
+    /// défaut non. Voir [`Action::run_chat`].
+    fn chat_while_busy(&self, _ctx: &ActionContext) -> bool {
+        false
+    }
+
+    /// Répond *de vive voix seulement*, en parallèle de l'action en cours : sans bouger,
+    /// sans l'interrompre, sans changer l'état du PNJ. Lancé par le planificateur quand
+    /// `chat_while_busy` est vrai.
+    async fn run_chat(&self, _ctx: &mut ActionContext) -> Result<()> {
+        Ok(())
     }
 
     /// Declarative cadence and run timeout. The scheduler enforces this on top

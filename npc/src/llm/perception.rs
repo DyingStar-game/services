@@ -13,7 +13,7 @@ use crate::{
 };
 
 /// Au-delà, un joueur n'est ni écouté ni interpellé.
-pub const TALK_RANGE_M: f64 = 6.0;
+pub const TALK_RANGE_M: f64 = 15.0;
 /// Âge maximal d'une réplique entendue pour encore mériter une réponse.
 pub const HEARD_MAX_AGE: Duration = Duration::from_secs(20);
 /// Joueurs listés dans le prompt (les plus proches) : borne la taille du contexte.
@@ -24,6 +24,7 @@ pub struct NearbyPlayer {
     pub uuid: String,
     pub name: Option<String>,
     pub distance_m: f64,
+    pub is_npc: bool,
 }
 
 /// Une réplique entendue, avec l'instant où elle a été répliquée (clé de
@@ -34,6 +35,8 @@ pub struct Heard {
     pub name: Option<String>,
     pub text: String,
     pub at: Instant,
+    /// L'émetteur est un PNJ (propriété répliquée `is_npc`), pas une personne.
+    pub is_npc: bool,
 }
 
 /// Un véhicule en vue.
@@ -78,10 +81,10 @@ pub fn perceive(world: &WorldView, now: Instant) -> Perception {
         if d > TALK_RANGE_M {
             continue;
         }
-        nearby.push(NearbyPlayer { uuid: p.uuid.clone(), name: p.name.clone(), distance_m: d });
+        nearby.push(NearbyPlayer { uuid: p.uuid.clone(), name: p.name.clone(), distance_m: d, is_npc: p.is_npc });
         if let (Some(text), Some(at)) = (&p.conversation, p.conversation_since) {
             if now.saturating_duration_since(at) <= HEARD_MAX_AGE && !text.trim().is_empty() {
-                heard.push(Heard { uuid: p.uuid.clone(), name: p.name.clone(), text: text.clone(), at });
+                heard.push(Heard { uuid: p.uuid.clone(), name: p.name.clone(), text: text.clone(), at, is_npc: p.is_npc });
             }
         }
     }
@@ -116,6 +119,69 @@ pub struct Place {
     pub position: Vec3,
 }
 
+/// Où s'arrêter pour monter dans le véhicule en vue le plus proche : à sa portière
+/// conducteur d'après le plan de scène quand la carte est connue, sinon à
+/// `VEHICLE_STAND_M` du véhicule, côté PNJ, dans le repère du PNJ (comme
+/// `follow_player`). `None` sans véhicule en vue.
+pub fn vehicle_place(
+    world: &WorldView,
+    map: Option<&crate::world_data::WorldData>,
+    pref: crate::actions::vehicle_access::SeatPref,
+) -> Option<Place> {
+    let near = perceive(world, Instant::now()).vehicles.first().cloned()?;
+    if let Some(place) = map.and_then(|wd| {
+        super::geography::vehicle_door_place(
+            world,
+            wd,
+            &near.uuid,
+            format!("le véhicule le plus proche, à {:.0} m (tu t'arrêtes à sa portière)", near.distance_m),
+            pref,
+        )
+    }) {
+        return Some(place);
+    }
+    let (here, local) = (world.my_global_position()?, world.my_position()?);
+    let v = world.objects.get(&near.uuid)?;
+    let g = world.resolve_global(v.position, v.parent_id.as_deref())?;
+    let k = (VEHICLE_STAND_M / near.distance_m.max(f64::EPSILON)).min(1.0);
+    Some(Place {
+        id: "vehicule".into(),
+        desc: format!("le véhicule le plus proche, à {:.0} m", near.distance_m),
+        frame: world.my_parent().unwrap_or_default(),
+        position: Vec3 {
+            x: local.x + (g.x - here.x) + (here.x - g.x) * k,
+            y: local.y + (g.y - here.y) + (here.y - g.y) * k,
+            z: local.z + (g.z - here.z) + (here.z - g.z) * k,
+        },
+    })
+}
+
+/// Distance (m) de conversation : sous ce seuil le PNJ ne s'approche pas ; au-delà, quand le
+/// joueur lui parle, il vient jusqu'à `CONVERSATION_STAND_M`.
+pub const CONVERSATION_START_M: f64 = 2.6;
+pub const CONVERSATION_STAND_M: f64 = 2.0;
+
+/// Un point à `stand_m` du joueur `uuid`, côté PNJ, dans le repère du PNJ (comme
+/// `follow_player`) : où s'arrêter pour lui parler. `None` si l'un des deux n'a pas de
+/// position résoluble.
+pub fn player_place(world: &WorldView, uuid: &str, stand_m: f64) -> Option<Place> {
+    let (here, local) = (world.my_global_position()?, world.my_position()?);
+    let p = world.players.get(uuid)?;
+    let g = world.resolve_global(p.position, p.parent_id.as_deref())?;
+    let d = ((g.x - here.x).powi(2) + (g.y - here.y).powi(2) + (g.z - here.z).powi(2)).sqrt();
+    let k = (stand_m / d.max(f64::EPSILON)).min(1.0);
+    Some(Place {
+        id: "joueur".into(),
+        desc: format!("le joueur qui te parle, à {d:.0} m"),
+        frame: world.my_parent().unwrap_or_default(),
+        position: Vec3 {
+            x: local.x + (g.x - here.x) + (here.x - g.x) * k,
+            y: local.y + (g.y - here.y) + (here.y - g.y) * k,
+            z: local.z + (g.z - here.z) + (here.z - g.z) * k,
+        },
+    })
+}
+
 /// Lieux connus, du plus utile au moins utile : le véhicule en vue, les repères
 /// et lieux de la carte (si fournie), puis ceux du roster et enfin le domicile
 /// (mémorisé au spawn quand le roster n'en donne pas) : `maison` en dernier,
@@ -127,39 +193,7 @@ pub fn known_places(
     map: Option<&crate::world_data::WorldData>,
 ) -> Vec<Place> {
     let mut out = Vec::new();
-    // « vehicule » : le plus proche en vue. Le point visé est à `VEHICLE_STAND_M`
-    // du véhicule, côté PNJ, exprimé dans le repère du PNJ (comme `follow_player`).
-    let nearest_vehicle = perceive(world, Instant::now()).vehicles.first().cloned();
-    let door_place = nearest_vehicle.as_ref().zip(map).and_then(|(v, wd)| {
-        super::geography::vehicle_door_place(
-            world,
-            wd,
-            &v.uuid,
-            format!("le véhicule le plus proche, à {:.0} m (tu t'arrêtes à sa portière)", v.distance_m),
-        )
-    });
-    if let Some(place) = door_place {
-        out.push(place);
-    } else if let (Some(here), Some(local), Some(near)) =
-        (world.my_global_position(), world.my_position(), nearest_vehicle)
-    {
-        if let Some(v) = world.objects.get(&near.uuid) {
-            if let Some(g) = world.resolve_global(v.position, v.parent_id.as_deref()) {
-                let d = near.distance_m.max(f64::EPSILON);
-                let k = (VEHICLE_STAND_M / d).min(1.0);
-                out.push(Place {
-                    id: "vehicule".into(),
-                    desc: format!("le véhicule le plus proche, à {:.0} m", near.distance_m),
-                    frame: world.my_parent().unwrap_or_default(),
-                    position: Vec3 {
-                        x: local.x + (g.x - here.x) + (here.x - g.x) * k,
-                        y: local.y + (g.y - here.y) + (here.y - g.y) * k,
-                        z: local.z + (g.z - here.z) + (here.z - g.z) * k,
-                    },
-                });
-            }
-        }
-    }
+    out.extend(vehicle_place(world, map, crate::actions::vehicle_access::SeatPref::Driver));
     if let Some(wd) = map {
         out.extend(super::geography::map_places(world, wd));
     }
@@ -282,7 +316,7 @@ mod tests {
     #[test]
     fn lists_players_in_range_nearest_first() {
         let w = world();
-        at(&w, "far", 1010.0);
+        at(&w, "far", 1030.0); // au-delà de la portée d'écoute (15 m)
         at(&w, "b", 1004.0);
         at(&w, "a", 1001.0);
         let p = perceive(&w, Instant::now());
@@ -414,7 +448,7 @@ mod tests {
     #[test]
     fn situation_text_has_players_places_and_no_raw_control_chars() {
         let p = Perception {
-            nearby: vec![NearbyPlayer { uuid: "u1".into(), name: Some("Al\nice\u{7}".into()), distance_m: 2.4 }],
+            nearby: vec![NearbyPlayer { uuid: "u1".into(), name: Some("Al\nice\u{7}".into()), distance_m: 2.4, is_npc: false }],
             heard: vec![],
             vehicles: vec![],
         };

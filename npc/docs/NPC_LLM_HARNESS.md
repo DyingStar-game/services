@@ -38,11 +38,133 @@ extrait de ce que disent les joueurs : même rétention que les autres
 | `start_engine`, `stop_engine` | contact (`vehicle_ignition`) | PNJ au poste de conducteur, selon l'état du moteur |
 | `drive_to` (+ `text`) | conduit le camion par la route jusqu'à un village d'usines de la liste (jusqu'à 3, le plus proche d'abord ; `usine` = l'usine habituelle du routage), se gare et descend | PNJ au volant **et** la phrase demande d'aller / emmener / conduire |
 
-Un ordre « arrête / stop / ne bouge plus » est aussi un **réflexe** : il coupe le
-trajet et le suivi sans passer par le modèle ni attendre les délais de politesse.
-Assis, le serveur donne au PNJ une position locale au véhicule mais laisse son
-`parent_id` : le véhicule est donc déduit de la table `seats`
-(`WorldView::seated_vehicle`). Au volant, `drive_to` réutilise tout le pilotage de `drive_to_factory` (route, circulation, obstacles, stationnement) ; seul le départ du garage est remplacé par un départ d'où se trouve le camion. Pendant la conduite le PNJ n'écoute que l'ordre d'arrêt (frein + frein à main) ; il ne discute pas. Camion uniquement (plan de scène `truck.tscn`) et villages d'usines uniquement. Les outils d'action ne sont proposés que si la phrase les demande (`llm.gate_actions`, vrai par défaut ; à couper pour un modèle plus gros).
+### Interprétation des phrases (`llm::intent`) : aucun mot en dur
+
+Chaque réplique entendue est d'abord **interprétée par le modèle** (appel court, sortie
+contrainte à une liste fermée : `stop`, `go`, `follow`, `enter`, `exit`, `start_engine`,
+`stop_engine`, `drive`). Le code ne contient aucune liste de mots : « stop », « bouge
+plus », « attends-moi là », « on se calme » ou une phrase en anglais sont comprises par
+le modèle, quelle que soit la langue ou la tournure. Le résultat sert à deux choses :
+
+- **couper net** ce que fait le PNJ (marche, suivi, montée, conduite) : `screen` /
+  `interruptible` interprètent chaque réplique sans attendre le délai de politesse ;
+- **ne proposer** au modèle de décision que les outils d'action que la phrase demande
+  (`llm.gate_actions`), parce qu'un modèle de 4 B agit sinon sur tout ce qu'on lui dit.
+
+Coût : un appel de ~130–200 ms avant la décision (une seule fois par réplique, mémorisé).
+**Si le modèle ne répond pas** (délai, panne, sortie illisible) : un PNJ en mouvement
+**s'arrête dans le doute** ; un PNJ à l'arrêt se contente de converser, sans outil d'action.
+Mesure sur LM Studio, Qwen3 4B (`cargo test llm_live_intents -- --ignored --nocapture`) :
+37/39 phrases comprises (français et anglais, 15 formulations non utilisées pour régler le
+prompt), tous les ordres d'arrêt compris. Les tests unitaires remplacent le modèle par un
+oracle de test (`backend::testing::keyword_oracle`), jamais compilé en production.
+
+### Portée d'écoute
+
+Un PNJ entend et répond aux joueurs jusqu'à `TALK_RANGE_M` (15 m, `llm::perception`) ; au-delà il ne
+perçoit personne. Si le joueur est à plus de 2,6 m, il vient jusqu'à 2 m de lui.
+
+### Deux PNJ LLM ensemble (garde-fou anti-boucle)
+
+Côté serveur un PNJ ressemble à un joueur : ses répliques sont « entendues » par un autre PNJ.
+Mesuré avec deux PNJ LLM côte à côte : 12 répliques en 100 s, saturation du modèle et lieux
+inventés. Garde-fous (propriété répliquée `is_npc`) :
+
+- une phrase de PNJ **n'est jamais interprétée** (un PNJ ne « commande » pas un autre : ni
+  arrêt, ni déplacement) et n'ouvre aucun outil d'action ;
+- un PNJ répond à un **autre PNJ** au plus `NPC_REPLY_BUDGET` (3) fois de suite ; ensuite il se
+  tait. Une **personne** qui parle rend le budget, de même que `NPC_COOLOFF` (2 min) de calme.
+
+### Répondre pendant qu'une autre action tient l'emplacement
+
+Un ordre d'administration (tâche `go_to_position`…) ou un trajet scripté occupe l'unique
+emplacement d'action : avant, le PNJ devenait sourd. `Action::chat_while_busy` / `run_chat`
+permettent à `llm_turn` de répondre **de vive voix, en parallèle**, sans bouger ni interrompre
+l'action en cours (outil `say` seul, un « stop » est entendu mais pas obéi).
+
+### Routine de fond d'un PNJ LLM
+
+Un PNJ LLM garde une routine scriptée : `action_profile` y mêle les actions du rôle (promenade
+`take_a_walk` pour un villageois, planning pour un magasinier…) et `llm_turn`. L'arbitrage par
+couches fait le reste : `llm_turn` (couche `Goal`) l'emporte dès qu'un joueur parle, la routine
+reprend après. Pour ne pas s'éloigner d'un joueur qui parle, une **conversation en cours**
+(`NpcState::in_conversation`, 20 s après chaque réplique entendue ou dite) suspend la promenade,
+et une promenade en cours s'arrête quand on lui parle. Exemple de villageois qui discute :
+
+```yaml
+action_profile: [llm_turn, follow_player, take_a_walk]   # pas de detect_player_and_greet : le LLM salue
+action_config:
+  take_a_walk: { radius_m: 40.0, pause_s: 30, max_distance_m: 150.0 }
+  llm: { tools: [say, stop, follow, …], persona: "…" }
+```
+
+### Venir, suivre, et latence
+
+- **Il ne va vers personne de lui-même.** `follow_player` ne suit que le joueur qu'on a prié de
+  suivre (outil `follow`, compris par le modèle) ; « stop » met fin au mode suivre. Un trajet
+  guidé (`go_to_place`) ne le fait pas suivre ensuite.
+- **Il vient vers qui lui parle** : une réplique entendue à plus de 2,6 m le fait avancer
+  jusqu'à 2 m du joueur (déplacement ponctuel, en écoutant), sauf à l'arrivée d'un joueur
+  silencieux, assis, en route ailleurs, sur un ordre d'arrêt ou quand il se met à suivre.
+- **Latence** : une réplique coûte une interprétation (~0,2–0,3 s) puis une décision
+  (~0,8–1,4 s pour ~1 200 tokens), soit ~1,5 s de bout en bout ; l'événement `llm_turn` porte
+  `since_heard_ms`. Le budget d'un tour est `LLM_TIMEOUT_MS` (6 s par défaut) ; au-delà, le
+  PNJ se tait (`llm_fallback`). **LM Studio traite une requête à la fois** : toute autre
+  utilisation du même serveur (tests, autre client) fait attendre les PNJ et déclenche des
+  silences. Délai minimal entre deux réponses au même joueur : 2 s.
+
+### Aucune phrase toute faite
+
+Quand une étape échoue ou se termine (« tu n'as pas pu t'asseoir », « vous êtes arrivés à F0001 »…),
+le PNJ n'a pas de phrase écrite d'avance : `LlmTurn::report` note le **fait** dans le fil, puis le modèle
+le formule en une phrase avec sa persona et la langue de la conversation (un tour court, outil `say`
+seul). Si le modèle ne répond pas, le PNJ se tait et le fait reste dans le fil pour le tour suivant
+(`llm_report` / `llm_report_failed` dans `npc_events`). Garde-fou : le prompt interdit d'inventer
+raison, excuse ou promesse ; mesuré sur Qwen3 4B (`cargo test llm_live_reports -- --ignored
+--nocapture`), les comptes rendus restent fidèles mais un petit modèle peut encore broder un détail.
+Seuls restent en dur les textes des PNJ **scriptés** (`Hello {nom}`, « Posez la boite… »).
+
+### Planification d'objectifs (prototype, `src/planning`)
+
+Les outils véhicule ne sont plus des commandes de bas niveau que le modèle doit
+enchaîner : ce sont des **buts** (`Aboard`, `EngineOn`, `EngineOff`, `Out`,
+`Arrived`). Chaque compétence (`Approach`, `Board`, `StartEngine`, `StopEngine`,
+`Exit`, `DriveTo`) déclare ses préconditions et ses effets sur des faits typés
+(`VehicleVisible`, `NearVehicle`, `Aboard`, `Driver`, `EngineOn`,
+`AtDestination`) tirés du monde (`facts_of`). Une recherche de plus court chemin
+compose le plan :
+
+| Ordre du joueur | Plan trouvé depuis la rue |
+|---|---|
+| « rentre dans le camion » | `Approach → Board` |
+| « démarre le camion » | `Approach → Board → StartEngine` |
+| « emmène-moi à l'usine » | `Approach → Board → StartEngine → DriveTo` |
+
+Un outil n'est proposé au modèle que si un plan existe (pas de véhicule en vue :
+aucun). `llm_turn::run_steps` exécute le plan et **revérifie le monde avant chaque
+étape** ; une précondition devenue fausse (siège conducteur pris, trop loin…)
+arrête le plan et le PNJ le dit. L'étape `Approach` marche en écoutant, puis le
+reste du plan reprend à l'arrivée. Pour ajouter une chaîne (dépôt de marchandises…),
+on déclare ses compétences et ses faits ; ni le planificateur ni le prompt ne
+changent. Voir `planning::tests` (propriété : tout plan rejoué atteint son but).
+
+### Arbitrage par couches, interruption unique, trace
+
+- **Couches (`actions::Layer`)** : `Goal` > `Routine` > `Ambient`. Une couche plus haute
+  l'emporte toujours, quelle que soit la priorité numérique, qui ne départage plus que
+  les actions d'une même couche. Par défaut une action est `Routine` : aucun
+  comportement existant n'a changé. `llm_turn` est `Goal` (un PNJ qui converse ne file
+  pas à son poste en pleine phrase) ; la promenade, `go_to_point` et `follow_player` sont
+  `Ambient`.
+- **Un seul mécanisme d'arrêt** : `LlmTurn::interruptible` exécute n'importe quelle
+  étape longue (montée, contact, descente, conduite) en écoutant, chaque réplique étant
+  interprétée par le modèle (voir plus haut) ;
+  `run_steps` le vérifie aussi avant chaque étape. Un arrêt entendu coupe le plan, il
+  ne l'enchaîne jamais sur l'étape suivante.
+- **Trace (`npc_events`)** : `llm_plan` (but, étapes, faits de départ) puis un
+  `llm_step` par étape (`done` en debug ; `failed`, `precondition_failed`, `interrupted`
+  en info). `GET /npcs/{id}/events` suffit pour savoir pourquoi un PNJ a fait — ou pas —
+  quelque chose.
 
 ### Orientation
 
@@ -210,6 +332,16 @@ mémoire au modèle.
 - Les textes produits restent courts et dans la langue du joueur si elle est
   connue, sinon français (langue du projet).
 
+### Écrire une persona (règle apprise)
+
+Une persona ne doit contenir **aucune phrase entre guillemets à dire** : un petit modèle la
+recopie mot pour mot, au premier tour venu (Karl disait « Suivez-moi ! » à chaque joueur qui
+passait parce que sa persona citait cette phrase). Décrire le caractère et les situations
+(« il emmène les joueurs au garage en leur disant, avec ses mots, de le suivre »), jamais le
+texte. Pour la même raison, l'aide des outils ne donne aucun exemple de phrase
+(test `no_tool_help_hands_the_model_a_sentence_to_parrot`). À l'arrivée d'un joueur qui n'a
+rien dit, le seul outil offert est `say` : un `no_op` offert, le modèle se tait.
+
 ## 8. Sécurité et robustesse
 
 - **Injection de prompt** : les messages des joueurs sont du contenu non
@@ -265,3 +397,19 @@ Chaque étape est indépendante et réversible par la configuration.
   données peuvent y sortir ?
 - Le client Godot doit-il afficher un indicateur « le PNJ réfléchit » ou
   attendre silencieusement ?
+
+## Mode passager
+
+`enter_vehicle` accepte `seat: "driver" | "passenger"` (défaut : le volant). Les sièges candidats
+viennent du plan de scène du véhicule (camion : `seat_driver` ↔ `front_l_door`, `seat_passenger` ↔
+`front_r_door`), sans les places occupées : si le volant est pris, le PNJ s'assoit à côté, par la
+bonne portière. Le prompt indique qui occupe quelle place (« Places du véhicule : … »). Côté
+planificateur : `Skill::BoardPassenger` / `Goal::Passenger`. Un PNJ doit avoir `enter_vehicle` dans
+ses `tools` pour monter (Karl et Mira ensemble : le premier prend le volant, le second le passage).
+
+### Capacité de base : le véhicule
+
+Monter / conduire est une **capacité générale** de tout PNJ LLM, pas une option à lister : `vehicle: true`
+par défaut ajoute `enter_vehicle`, `exit_vehicle`, `start_engine`, `stop_engine`, `drive_to` à `tools`.
+Ils restent filtrés par la situation (véhicule en vue, plan faisable, demande du joueur ou objectif).
+`vehicle: false` retire la capacité pour un PNJ précis.

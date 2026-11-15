@@ -151,6 +151,10 @@ impl Action for TakeAWalk {
         "take_a_walk"
     }
 
+    fn layer(&self) -> super::Layer {
+        super::Layer::Ambient
+    }
+
     fn priority(&self) -> i32 {
         // Ambient roaming: below greeting (100) and every scheduled behaviour,
         // above plain `go_to_point` (10).
@@ -158,6 +162,10 @@ impl Action for TakeAWalk {
     }
 
     fn can_run(&self, ctx: &ActionContext) -> bool {
+        // On ne s'éloigne pas d'un joueur qui est en train de nous parler.
+        if ctx.state.in_conversation() {
+            return false;
+        }
         match ctx.state.status() {
             // En route: finalise once the server says we've arrived — or
             // re-dispatch once the trip is presumed lost.
@@ -362,6 +370,20 @@ mod tests {
 
     fn walk() -> TakeAWalk {
         TakeAWalk::new(None)
+    }
+
+    #[test]
+    fn it_does_not_wander_off_while_someone_is_talking_to_the_npc() {
+        let (c, _rx) = ctx();
+        stand_at(&c, 1000.0, 0.0, 1000.0, "");
+        let a = walk();
+        assert!(a.can_run(&c), "au repos : il se promène");
+        c.state.talk_for(std::time::Duration::from_secs(20));
+        assert!(!a.can_run(&c), "en pleine conversation : il reste là");
+        // La conversation est finie (délai passé) : la promenade reprend.
+        c.state.set(crate::npc::state::CONVERSATION_UNTIL_KEY, json!(1_u64));
+        assert!(!c.state.in_conversation());
+        assert!(a.can_run(&c));
     }
 
     #[test]

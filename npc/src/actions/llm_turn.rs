@@ -16,21 +16,26 @@ use std::{
 };
 
 use async_trait::async_trait;
-use serde_json::json;
+use serde_json::{Value, json};
 use tracing::{debug, info, warn};
 
 use super::{
     Action, ActionContext, ActionTiming,
     follow_player::{FOLLOW_HALTED_KEY, FOLLOW_TARGET_KEY},
     drive_to_factory::{DriveEnd, brake_truck, drive_truck_to},
-    vehicle_access::{self, ENTER_RANGE_M},
+    vehicle_access::{self, ENTER_RANGE_M, SeatPref},
 };
+use crate::planning::{self, Fact, Facts, Goal, Skill};
+use crate::llm::intent::{self, Asks, Situation};
 use crate::{
     error::Result,
     llm::{
         Intent, LlmConfig, LlmError, LlmRuntime, ToolKind, Turn, ValidationContext, decide,
         memory::{HistoryLine, RECALL_LIMIT, Threads, render_memories},
-        perception::{Heard, Perception, Place, known_places, perceive, render_situation},
+        perception::{
+            CONVERSATION_START_M, CONVERSATION_STAND_M, Heard, Perception, Place, known_places, perceive,
+            player_place, render_situation, vehicle_place,
+        },
     },
     npc::{spec::NpcSpec, state::NpcStatus},
 };
@@ -39,9 +44,18 @@ use crate::{
 const NEWCOMER_COOLDOWN: Duration = Duration::from_secs(600);
 /// Une même phrase n'est pas redite au même joueur avant ce délai.
 const REPEAT_WINDOW: Duration = Duration::from_secs(30);
+/// Une conversation est « en cours » tant que ce délai n'a pas passé depuis la dernière
+/// réplique entendue ou dite : la promenade attend (`NpcState::in_conversation`).
+const CONVERSATION_HOLD: Duration = Duration::from_secs(20);
+/// Un PNJ répond au plus ce nombre de fois de suite à un autre PNJ (sans qu'une personne
+/// n'intervienne) : sans cela, deux PNJ LLM se répondent sans fin, saturent le modèle et
+/// finissent par inventer (mesuré : 12 répliques en 100 s, des lieux imaginaires).
+const NPC_REPLY_BUDGET: u32 = 3;
+/// Après ce calme, le budget de réponses à un PNJ est rendu.
+const NPC_COOLOFF: Duration = Duration::from_secs(120);
 /// Délai minimal entre deux réponses au même joueur : coupe les échanges
 /// sans fin avec un autre PNJ (ses répliques sont vues comme celles d'un joueur).
-const REPLY_GAP: Duration = Duration::from_secs(8);
+const REPLY_GAP: Duration = Duration::from_secs(2);
 /// Plafond d'un tour entier, trajet éventuel compris.
 const TURN_TIMEOUT: Duration = Duration::from_secs(150);
 /// Durée maximale d'un `go_to_place` demandé par le modèle.
@@ -78,27 +92,17 @@ pub struct LlmTurn {
     threads: Threads,
     /// Délai minimal entre deux réponses au même joueur (`REPLY_GAP`).
     reply_gap: Duration,
-    /// Dernier ordre d'arrêt (réflexe) déjà exécuté, par joueur : un seul arrêt
-    /// par réplique.
-    stopped: Mutex<HashMap<String, Instant>>,
+    /// Dernière réplique interprétée par le modèle, par joueur : `(instant de la réplique,
+    /// ce qu'elle demande)`. Chaque réplique n'est interprétée qu'une fois.
+    interpreted: Mutex<HashMap<String, (Instant, Asks)>>,
     /// Dernière phrase dite à chaque joueur, pour ne pas la répéter.
     last_said: Mutex<HashMap<String, (String, Instant)>>,
+    /// Réponses données de suite à chaque PNJ interlocuteur : `(nombre, dernière)`.
+    npc_chat: Mutex<HashMap<String, (u32, Instant)>>,
+    /// Dernier tour de réponse « de fond » (pendant qu'une autre action tient l'emplacement).
+    last_chat: Mutex<Option<Instant>>,
     /// Quand le PNJ s'est arrêté pour la dernière fois (pour le dire au modèle).
     last_halt: Mutex<Option<Instant>>,
-}
-
-/// Ce que la phrase du joueur demande, d'après ses mots (français, un peu
-/// d'anglais). Sert à ne proposer au modèle que les outils d'action pertinents.
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
-struct Asks {
-    go: bool,
-    follow: bool,
-    enter: bool,
-    exit: bool,
-    start_engine: bool,
-    stop_engine: bool,
-    /// Conduire quelque part (aller / emmener / conduire / rouler).
-    drive: bool,
 }
 
 /// Ce qui, dans l'état du PNJ et de la réplique, rend un outil pertinent.
@@ -108,14 +112,69 @@ struct ToolCtx {
     memory: bool,
     /// La réplique demande quelque chose : un joueur silencieux ne fait pas partir le PNJ.
     may_move: bool,
-    /// Le PNJ est assis dans un véhicule.
-    aboard: bool,
-    /// `Some(allumé)` si le PNJ conduit un véhicule (siège conducteur).
-    engine: Option<bool>,
+    /// Faits du moment (véhicule en vue, assis, au volant, moteur…) : un outil véhicule
+    /// n'est proposé que si le planificateur sait atteindre son but.
+    facts: Facts,
     /// Ce que la phrase demande.
     asks: Asks,
     /// `false` : tous les outils pertinents sont proposés, demandés ou non.
     gate: bool,
+}
+
+/// Issue de l'exécution d'un plan.
+enum Pursuit {
+    Done,
+    /// Arrêté sur ordre en cours de route (il reste où il est).
+    Halted,
+    /// Il faut marcher jusqu'à `place` ; `rest` s'exécutera à l'arrivée.
+    Walk { place: Place, rest: Vec<Skill> },
+}
+
+/// Les outils offerts ce tour touchent-ils à un véhicule ? (sinon, inutile d'en décrire les places)
+fn allowed_tools_has_vehicle_use(tools: &[ToolKind]) -> bool {
+    tools.iter().any(|t| {
+        matches!(t, ToolKind::EnterVehicle | ToolKind::ExitVehicle | ToolKind::StartEngine | ToolKind::DriveTo)
+    })
+}
+
+/// « Places du véhicule : conducteur : libre ; passager : occupée par Mira. » Permet au modèle
+/// de choisir sa place (`seat`) et de savoir qui est déjà à bord.
+fn seats_line(world: &crate::world::view::WorldView, vehicle: &str) -> Option<String> {
+    let o = world.objects.get(vehicle)?;
+    let seats = o.property("seats")?.as_object()?;
+    let mut parts: Vec<String> = seats
+        .iter()
+        .map(|(key, who)| {
+            let label = if key.contains("driver") { "conducteur" } else { "passager" };
+            let who = who.as_str().unwrap_or_default();
+            let state = if who.is_empty() {
+                "libre".to_string()
+            } else if who == world.my_uuid {
+                "toi".to_string()
+            } else {
+                let name = world.players.get(who).and_then(|p| p.name.clone());
+                match name {
+                    Some(n) => format!("occupée par {}", crate::llm::validate::sanitize_text(&n)),
+                    None => "occupée".to_string(),
+                }
+            };
+            format!("{label} : {state}")
+        })
+        .collect();
+    parts.sort();
+    (!parts.is_empty()).then(|| format!("Places du véhicule : {}.", parts.join(" ; ")))
+}
+
+/// Les faits du monde pour le planificateur, tirés de l'état répliqué.
+fn facts_of(world: &crate::world::view::WorldView, p: &Perception) -> Facts {
+    let aboard = vehicle_access::aboard(world).is_some();
+    let engine = vehicle_access::engine_on(world);
+    Facts::default()
+        .with(Fact::VehicleVisible, aboard || !p.vehicles.is_empty())
+        .with(Fact::NearVehicle, !aboard && p.vehicles.first().is_some_and(|v| v.distance_m <= ENTER_RANGE_M))
+        .with(Fact::Aboard, aboard)
+        .with(Fact::Driver, engine.is_some())
+        .with(Fact::EngineOn, engine == Some(true))
 }
 
 /// Résultat d'un tour : où aller, ou s'il s'est arrêté net.
@@ -123,8 +182,10 @@ struct ToolCtx {
 struct TurnResult {
     dest: Option<Place>,
     halted: bool,
-    /// Monter dans le véhicule une fois arrivé à `dest`.
-    board_after: bool,
+    /// Étapes du plan à exécuter une fois arrivé à `dest` (monter, démarrer, conduire…).
+    then: Vec<Skill>,
+    /// Destination de conduite portée par ces étapes, s'il y en a une.
+    village: Option<String>,
     interlocutor: String,
 }
 
@@ -139,13 +200,16 @@ impl LlmTurn {
             replied: Mutex::default(),
             threads: Threads::new(THREAD_LINES, THREAD_IDLE),
             reply_gap: REPLY_GAP,
-            stopped: Mutex::default(),
+            interpreted: Mutex::default(),
             last_said: Mutex::default(),
             last_halt: Mutex::default(),
+            last_chat: Mutex::default(),
+            npc_chat: Mutex::default(),
         }
     }
 
     async fn speak(&self, ctx: &ActionContext, to: &str, text: String) -> Result<()> {
+        ctx.state.talk_for(CONVERSATION_HOLD);
         // Le modèle redit volontiers la même phrase (« Suivez-moi ! ») à chaque tour.
         {
             let mut said = self.last_said.lock().unwrap();
@@ -176,8 +240,14 @@ impl LlmTurn {
     fn trigger(&self, p: &Perception, now: Instant) -> Option<Trigger> {
         let handled = self.handled.lock().unwrap();
         let replied = self.replied.lock().unwrap();
+        let npc_chat = self.npc_chat.lock().unwrap();
         let heard = p.heard.iter().find(|h| {
-            handled.get(&h.uuid).is_none_or(|t| h.at > *t)
+            // Un PNJ qui parle à un PNJ : tant que le budget de réponses n'est pas épuisé.
+            (!h.is_npc
+                || npc_chat
+                    .get(&h.uuid)
+                    .is_none_or(|(n, last)| *n < NPC_REPLY_BUDGET || last.elapsed() >= NPC_COOLOFF))
+            && handled.get(&h.uuid).is_none_or(|t| h.at > *t)
                 && replied.get(&h.uuid).is_none_or(|t| now.duration_since(*t) >= self.reply_gap)
         });
         if let Some(h) = heard {
@@ -194,20 +264,115 @@ impl LlmTurn {
             .map(|n| Trigger::Newcomer(n.uuid.clone()))
     }
 
-    /// Un ordre d'arrêt entendu et pas encore exécuté : `(joueur, instant de la
-    /// réplique)`. Réflexe : il ne dépend ni du modèle, ni des délais de politesse.
-    fn pending_stop(&self, p: &Perception) -> Option<(String, Instant)> {
-        let stopped = self.stopped.lock().unwrap();
-        p.heard
-            .iter()
-            .find(|h| is_stop_command(&h.text) && stopped.get(&h.uuid).is_none_or(|t| h.at > *t))
-            .map(|h| (h.uuid.clone(), h.at))
+    /// Répliques entendues que le modèle n'a pas encore interprétées. Aucune n'échappe à
+    /// l'interprétation, même quand le PNJ ne répondrait pas (délai de politesse) : un
+    /// ordre d'arrêt ne doit jamais attendre.
+    fn unseen(&self, p: &Perception) -> Vec<Heard> {
+        let seen = self.interpreted.lock().unwrap();
+        p.heard.iter().filter(|h| seen.get(&h.uuid).is_none_or(|(at, _)| h.at > *at)).cloned().collect()
+    }
+
+    /// Ce que le PNJ doit savoir de lui-même pour qu'on l'interprète bien.
+    fn situation(world: &crate::world::view::WorldView, busy: bool) -> Situation {
+        let facts = facts_of(world, &perceive(world, Instant::now()));
+        Situation {
+            aboard: facts.has(Fact::Aboard),
+            driver: facts.has(Fact::Driver),
+            vehicle_in_sight: facts.has(Fact::VehicleVisible),
+            busy,
+        }
+    }
+
+    /// Fait interpréter une réplique **par le modèle** (aucun mot en dur), une seule
+    /// fois (résultat gardé). `None` : le modèle n'a pas pu répondre (délai, panne,
+    /// sortie illisible) ; l'appelant décide alors (en mouvement, dans le doute on s'arrête).
+    async fn interpret_line(
+        &self,
+        world: &crate::world::view::WorldView,
+        h: &Heard,
+        busy: bool,
+    ) -> Option<Asks> {
+        if let Some((at, asks)) = self.interpreted.lock().unwrap().get(&h.uuid) {
+            if *at == h.at {
+                return Some(*asks);
+            }
+        }
+        // Un PNJ ne donne pas d'ordre à un autre PNJ : on ne fait pas interpréter ses phrases
+        // (économie d'un appel, et pas de « stop » ni de « va au garage » entre PNJ).
+        if h.is_npc {
+            self.interpreted.lock().unwrap().insert(h.uuid.clone(), (h.at, Asks::default()));
+            return Some(Asks::default());
+        }
+        let (cfg, rt) = self.active()?;
+        let started = Instant::now();
+        let result = intent::interpret(rt.backend.as_ref(), &rt.settings, cfg, &h.text, &Self::situation(world, busy)).await;
+        // Réussi ou non, la réplique est « vue » : on ne martèle pas le modèle toutes les 250 ms.
+        let asks = result.as_ref().ok().copied().unwrap_or_default();
+        self.interpreted.lock().unwrap().insert(h.uuid.clone(), (h.at, asks));
+        match result {
+            Ok(a) => {
+                debug!(npc = %self.spec.name.as_deref().unwrap_or("?"), ?a, ms = started.elapsed().as_millis() as u64, "réplique interprétée");
+                self.trace(
+                    "debug",
+                    "llm_intent",
+                    format!("{a:?}"),
+                    json!({ "player": h.uuid, "heard": h.text.chars().take(HEARD_LOG_CHARS).collect::<String>(), "ms": started.elapsed().as_millis() as u64 }),
+                );
+                Some(a)
+            }
+            Err(e) => {
+                warn!(error = %e, "interprétation impossible");
+                self.trace("warn", "llm_intent_failed", e.to_string(), json!({ "player": h.uuid }));
+                None
+            }
+        }
+    }
+
+    /// Interprète les répliques pas encore vues, et s'arrête net si l'une demande de
+    /// s'arrêter. `busy` : le PNJ est en train de bouger/agir — alors, si le modèle ne
+    /// peut pas dire ce qu'on lui demande, **on s'arrête dans le doute** plutôt que de
+    /// continuer à marcher ou rouler sans savoir. `true` s'il s'est arrêté.
+    async fn screen(&self, ctx: &mut ActionContext, busy: bool) -> Result<bool> {
+        let p = perceive(&ctx.world, Instant::now());
+        for h in self.unseen(&p) {
+            ctx.state.talk_for(CONVERSATION_HOLD);
+            let stop = match self.interpret_line(&ctx.world, &h, busy).await {
+                Some(a) => a.stop,
+                None => busy,
+            };
+            if stop {
+                self.halt(ctx).await?;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Si le PNJ se promène, il s'arrête sur place pour parler : on ne converse pas avec
+    /// quelqu'un qui s'éloigne. Sans effet sur les autres activités.
+    async fn settle_for_conversation(&self, ctx: &mut ActionContext) -> Result<()> {
+        ctx.state.talk_for(CONVERSATION_HOLD);
+        if !matches!(ctx.state.status(), NpcStatus::Walking | NpcStatus::WalkPause) {
+            return Ok(());
+        }
+        let frame = ctx.world.my_parent().unwrap_or_default();
+        ctx.send.send("player", "client_action", ack(&frame)).await?;
+        ctx.world.clear_arrived();
+        if let Some(here) = ctx.world.my_position() {
+            ctx.send
+                .send("player", "client_action", json!({ "action": "npc_go_to_position", "uuid": frame, "position": here }))
+                .await?;
+        }
+        ctx.state.set_status(NpcStatus::Idle);
+        Ok(())
     }
 
     /// S'arrête net : l'ordre de marche en cours est remplacé par « reste ici »,
     /// le suivi est suspendu (jusqu'à l'outil `follow`) et le statut repasse à
     /// `Idle`.
     async fn halt(&self, ctx: &mut ActionContext) -> Result<()> {
+        // « Stop » met fin au mode « suivre » : il ne suivra plus que si on le lui redemande.
+        ctx.state.remove(FOLLOW_TARGET_KEY);
         // Assis : on freine le véhicule, on ne « marche » pas.
         if let Some(vehicle) = vehicle_access::aboard(&ctx.world) {
             brake_truck(ctx, &vehicle).await?;
@@ -236,99 +401,314 @@ impl LlmTurn {
         Ok(())
     }
 
-    /// Conduit jusqu'à `village` **en écoutant** : un ordre d'arrêt coupe la conduite
-    /// (frein, frein à main) et le PNJ reste assis. Pendant la conduite, c'est la
-    /// seule chose qu'il entend ; il ne discute pas. `None` = interrompu.
-    async fn drive_listening(&self, ctx: &mut ActionContext, vehicle: &str, village: &str) -> Result<Option<DriveEnd>> {
-        let world = ctx.world.clone();
+    /// Exécute `fut` en écoutant : chaque réplique entendue est interprétée par le modèle
+    /// et `None` est renvoyé dès que l'une demande de s'arrêter (le futur est alors
+    /// abandonné, l'appelant s'arrête proprement avec `halt`). **Seul mécanisme
+    /// d'interruption** des actions longues (montée, contact, descente, conduite).
+    /// Si le modèle ne peut pas interpréter une réplique, on s'arrête dans le doute.
+    async fn interruptible<T>(
+        &self,
+        world: &Arc<crate::world::view::WorldView>,
+        fut: impl std::future::Future<Output = T>,
+    ) -> Option<T> {
         let heard_stop = async {
             loop {
                 tokio::time::sleep(Duration::from_millis(250)).await;
-                if let Some((player, at)) = self.pending_stop(&perceive(&world, Instant::now())) {
-                    self.stopped.lock().unwrap().insert(player, at);
-                    return;
+                for h in self.unseen(&perceive(world, Instant::now())) {
+                    if self.interpret_line(world, &h, true).await.is_none_or(|a| a.stop) {
+                        return;
+                    }
                 }
             }
         };
-        let ended = {
-            let driving = drive_truck_to(ctx, vehicle, village);
-            tokio::pin!(driving);
-            tokio::pin!(heard_stop);
-            tokio::select! {
-                end = &mut driving => Some(end),
-                () = &mut heard_stop => None,
-            }
-        };
-        match ended {
+        tokio::pin!(fut);
+        tokio::pin!(heard_stop);
+        tokio::select! {
+            out = &mut fut => Some(out),
+            () = &mut heard_stop => None,
+        }
+    }
+
+    /// Conduit jusqu'à `village` en écoutant : un ordre d'arrêt coupe la conduite
+    /// (frein, frein à main) et le PNJ reste assis. Pendant la conduite, c'est la seule
+    /// chose qu'il entend ; il ne discute pas. `None` = interrompu.
+    async fn drive_listening(&self, ctx: &mut ActionContext, vehicle: &str, village: &str) -> Result<Option<DriveEnd>> {
+        let world = ctx.world.clone();
+        match self.interruptible(&world, drive_truck_to(ctx, vehicle, village)).await {
             Some(end) => Ok(Some(end?)),
             None => {
-                brake_truck(ctx, vehicle).await?;
-                ctx.state.set(FOLLOW_HALTED_KEY, json!(true));
-                ctx.state.set_status(NpcStatus::Idle);
-                *self.last_halt.lock().unwrap() = Some(Instant::now());
+                self.halt(ctx).await?;
                 info!(npc = %ctx.npc_name, "conduite interrompue : arrêt demandé");
                 Ok(None)
             }
         }
     }
 
+    /// Une trace d'exécution dans `npc_events` (plan, étapes), pour comprendre
+    /// pourquoi un PNJ a fait — ou n'a pas fait — quelque chose.
+    fn trace(&self, level: &'static str, kind: &str, message: String, data: Value) {
+        let (Some((_, rt)), Ok(id)) = (self.active(), uuid::Uuid::parse_str(&self.spec.uuid)) else {
+            return;
+        };
+        rt.events.emit(Some(id), kind, level, message, Some(data));
+    }
+
+    /// Un fait que le PNJ doit dire au joueur (échec, arrivée) : noté dans le fil, puis
+    /// **formulé par le modèle**, avec sa persona et dans la langue de la conversation.
+    /// Le code ne contient aucune phrase toute faite. Si le modèle ne répond pas, le PNJ
+    /// se tait (le fait reste dans le fil : le prochain tour le sait).
+    async fn report(&self, ctx: &ActionContext, interlocutor: &str, fact: impl Into<String>) -> Result<()> {
+        let fact = fact.into();
+        self.threads.push(interlocutor, HistoryLine::Event(fact.clone()), Instant::now());
+        let Some((cfg, rt)) = self.active() else {
+            return Ok(());
+        };
+        let perception = perceive(&ctx.world, Instant::now());
+        if perception.nearby.is_empty() || !cfg.tool_kinds().contains(&ToolKind::Say) {
+            return Ok(());
+        }
+        let mut situation = render_situation(&ctx.npc_name, ctx.state.status(), &perception, &[]);
+        if let Some(p) = perception.player(interlocutor) {
+            let name = p.name.clone().unwrap_or_else(|| "le joueur".into());
+            situation.push_str(&format!("\nTu t'adresses à {}.", crate::llm::validate::sanitize_text(&name)));
+        }
+        situation.push_str(&format!(
+            "\nÀ l'instant : {fact}. Dis-le au joueur en une courte phrase avec tes mots, sans rien \
+             inventer : aucune raison, excuse ni promesse qui ne soit pas dans ce fait."
+        ));
+        let turn = Turn {
+            persona: cfg.persona.clone().unwrap_or_default(),
+            situation,
+            heard: None,
+            history: self.threads.history(interlocutor, Instant::now()),
+            memories: Vec::new(),
+        };
+        let vctx = ValidationContext {
+            allowed_tools: vec![ToolKind::Say],
+            nearby_players: perception.nearby.iter().map(|n| n.uuid.clone()).collect(),
+            default_target: Some(interlocutor.to_string()),
+            player_names: perception
+                .nearby
+                .iter()
+                .filter_map(|n| n.name.clone().map(|name| (n.uuid.clone(), name)))
+                .collect(),
+            max_text_chars: cfg.max_text_chars,
+            ..Default::default()
+        };
+        match decide(rt.backend.as_ref(), &rt.settings, cfg, &turn, &vctx).await {
+            Ok(d) => {
+                rt.stats.record_ok(&d);
+                if let Intent::Say { text, .. } = d.intent {
+                    self.trace("info", "llm_report", text.clone(), json!({ "fact": fact, "latency_ms": d.latency.as_millis() as u64 }));
+                    self.speak(ctx, interlocutor, text).await?;
+                }
+            }
+            Err(e) => {
+                rt.stats.record_err(&e);
+                warn!(npc = %ctx.npc_name, error = %e, %fact, "compte rendu non formulé : le PNJ se tait");
+                self.trace("warn", "llm_report_failed", e.to_string(), json!({ "fact": fact }));
+            }
+        }
+        Ok(())
+    }
+
     /// Monte dans le véhicule le plus proche s'il est à portée. `true` si le PNJ
     /// est assis ; sinon on le note dans le fil pour que le modèle le sache.
-    async fn board_nearest(&self, ctx: &mut ActionContext, interlocutor: &str) -> Result<bool> {
+    async fn board_nearest(&self, ctx: &mut ActionContext, interlocutor: &str, pref: SeatPref) -> Result<bool> {
         let p = perceive(&ctx.world, Instant::now());
         let note = |t: &str| self.threads.push(interlocutor, HistoryLine::Event(t.into()), Instant::now());
         let Some(v) = p.vehicles.first().filter(|v| v.distance_m <= ENTER_RANGE_M) else {
-            note("tu n'as pas pu t'approcher assez du véhicule pour y monter");
-            self.speak(ctx, interlocutor, "Je n'arrive pas à m'approcher du véhicule.".into()).await?;
+            self.report(ctx, interlocutor, "tu n'as pas pu t'approcher assez du véhicule pour y monter").await?;
             return Ok(false);
         };
-        if vehicle_access::enter(ctx, &v.uuid).await? {
+        if let Some(seat) = vehicle_access::enter(ctx, &v.uuid, pref).await? {
             // Assis, il ne marche plus : le suivi attendra qu'il en descende.
             ctx.state.set(FOLLOW_HALTED_KEY, json!(true));
             ctx.state.set_status(NpcStatus::Idle);
-            note("tu es monté dans le véhicule");
+            note(if seat.driver { "tu es monté dans le véhicule, au volant" } else { "tu es monté dans le véhicule, en passager" });
             Ok(true)
         } else {
-            note("tu n'as pas réussi à monter dans le véhicule");
-            self.speak(ctx, interlocutor, "Je n'arrive pas à monter dedans.".into()).await?;
+            self.report(ctx, interlocutor, "tu n'as pas réussi à monter dans le véhicule : tu n'as pas pu t'asseoir").await?;
             Ok(false)
         }
     }
 
-    /// Exécute le réflexe d'arrêt si un ordre vient d'être entendu.
-    async fn stop_if_told(&self, ctx: &mut ActionContext) -> Result<bool> {
-        let now = Instant::now();
-        let Some((player, at)) = self.pending_stop(&perceive(&ctx.world, now)) else {
-            return Ok(false);
-        };
-        self.stopped.lock().unwrap().insert(player, at);
-        self.halt(ctx).await?;
-        Ok(true)
+    /// Exécute les étapes d'un plan, une à une, en revérifiant le monde avant chacune :
+    /// une précondition qui n'est plus vraie (place prise, trop loin…) arrête le plan
+    /// proprement, et le PNJ le dit. Un ordre d'arrêt entendu coupe le plan entre deux
+    /// étapes comme pendant l'une d'elles (`interruptible`). `Walk` : il faut d'abord
+    /// marcher (le plan reprend ensuite avec `rest`), pour continuer d'écouter en marchant.
+    /// Chaque étape laisse une trace (`llm_step`).
+    async fn run_steps(
+        &self,
+        ctx: &mut ActionContext,
+        interlocutor: &str,
+        steps: Vec<Skill>,
+        village: Option<&str>,
+    ) -> Result<Pursuit> {
+        let note = |t: String| self.threads.push(interlocutor, HistoryLine::Event(t), Instant::now());
+        for (i, skill) in steps.iter().enumerate() {
+            // Réflexe d'arrêt : avant chaque étape, jamais de « une étape de plus ».
+            if self.screen(ctx, true).await? {
+                self.trace("info", "llm_step", format!("{} : interrompu avant de commencer", skill.name()), json!({ "skill": skill.name(), "outcome": "interrupted_before" }));
+                return Ok(Pursuit::Halted);
+            }
+            let world = ctx.world.clone();
+            let now = facts_of(&ctx.world, &perceive(&ctx.world, Instant::now()));
+            if *skill != Skill::Approach && !skill.applicable(now) {
+                let why = match skill {
+                    Skill::Board | Skill::BoardPassenger => "tu es trop loin du véhicule pour y monter",
+                    Skill::StartEngine | Skill::StopEngine | Skill::DriveTo => {
+                        "tu n'as pas pu prendre le volant : la place du conducteur n'est pas disponible pour toi"
+                    }
+                    _ => "tu ne peux pas faire ça dans l'état actuel des choses",
+                };
+                self.trace("info", "llm_step", format!("{} : précondition fausse", skill.name()), json!({ "skill": skill.name(), "outcome": "precondition_failed", "reason": why }));
+                self.report(ctx, interlocutor, why).await?;
+                return Ok(Pursuit::Done);
+            }
+            // Résultat d'une étape qui peut échouer : `Ok(true)` réussi, `Ok(false)` échoué
+            // (le PNJ l'a déjà dit), `Err(Interrupted)` un « arrête » entendu en cours de route.
+            let ran: std::result::Result<bool, ()> = match skill {
+                Skill::Approach => {
+                    let map = crate::world_data::WorldData::shared();
+                    // On marche jusqu'à la portière de la place qu'on va prendre.
+                    let pref = if steps[i + 1..].contains(&Skill::BoardPassenger) { SeatPref::Passenger } else { SeatPref::Driver };
+                    let Some(place) = vehicle_place(&ctx.world, map.as_deref(), pref) else {
+                        self.report(ctx, interlocutor, "tu ne vois plus le véhicule").await?;
+                        return Ok(Pursuit::Done);
+                    };
+                    note("tu t'approches du véhicule".into());
+                    self.trace("debug", "llm_step", "approach : en marche".into(), json!({ "skill": "approach", "outcome": "walking", "to": place.id }));
+                    return Ok(Pursuit::Walk { place, rest: steps[i + 1..].to_vec() });
+                }
+                Skill::Board | Skill::BoardPassenger => {
+                    let pref = if *skill == Skill::BoardPassenger { SeatPref::Passenger } else { SeatPref::Driver };
+                    match self.interruptible(&world, self.board_nearest(ctx, interlocutor, pref)).await {
+                        Some(seated) => Ok(seated?),
+                        None => Err(()),
+                    }
+                }
+                Skill::StartEngine | Skill::StopEngine => {
+                    let on = *skill == Skill::StartEngine;
+                    match self.interruptible(&world, vehicle_access::set_engine(ctx, on)).await {
+                        Some(done) => {
+                            let done = done?;
+                            match (on, done) {
+                                (true, true) => note("tu as démarré le moteur".into()),
+                                (false, true) => note("tu as coupé le moteur".into()),
+                                (true, false) => self.report(ctx, interlocutor, "le moteur n'a pas démarré").await?,
+                                (false, false) => self.report(ctx, interlocutor, "tu n'as pas pu couper le moteur").await?,
+                            }
+                            Ok(done)
+                        }
+                        None => Err(()),
+                    }
+                }
+                Skill::Exit => {
+                    let Some(vehicle) = vehicle_access::aboard(&ctx.world) else { continue };
+                    match self.interruptible(&world, vehicle_access::exit(ctx, &vehicle)).await {
+                        Some(out) => {
+                            let out = out?;
+                            if out {
+                                ctx.state.remove(FOLLOW_HALTED_KEY);
+                            }
+                            if out {
+                                note("tu es descendu du véhicule".into());
+                            } else {
+                                self.report(ctx, interlocutor, "tu n'as pas réussi à descendre du véhicule").await?;
+                            }
+                            Ok(out)
+                        }
+                        None => Err(()),
+                    }
+                }
+                Skill::DriveTo => {
+                    let (Some(village), Some(vehicle)) = (village, vehicle_access::aboard(&ctx.world)) else {
+                        self.report(ctx, interlocutor, "tu ne sais pas comment aller à cet endroit").await?;
+                        return Ok(Pursuit::Done);
+                    };
+                    note(format!("tu conduis vers {village}"));
+                    // `drive_listening` écoute déjà l'arrêt et freine lui-même.
+                    match self.drive_listening(ctx, &vehicle, village).await? {
+                        Some(DriveEnd::Arrived) => {
+                            ctx.state.remove(FOLLOW_HALTED_KEY);
+                            self.report(
+                                ctx,
+                                interlocutor,
+                                format!("vous êtes arrivés à {village} : tu y as conduit le camion et tu l'as garé"),
+                            )
+                            .await?;
+                            Ok(true)
+                        }
+                        Some(DriveEnd::Failed(why)) => {
+                            self.report(ctx, interlocutor, format!("tu n'as pas pu conduire jusqu'à {village} : {why}")).await?;
+                            self.trace("info", "llm_step", format!("drive_to : échec ({why})"), json!({ "skill": "drive_to", "outcome": "failed", "reason": why }));
+                            return Ok(Pursuit::Done);
+                        }
+                        None => {
+                            note("tu t'es arrêté en route sur la demande du joueur".into());
+                            self.trace("info", "llm_step", "drive_to : interrompu".into(), json!({ "skill": "drive_to", "outcome": "interrupted" }));
+                            return Ok(Pursuit::Halted);
+                        }
+                    }
+                }
+            };
+            match ran {
+                Ok(true) => self.trace("debug", "llm_step", format!("{} : fait", skill.name()), json!({ "skill": skill.name(), "outcome": "done" })),
+                Ok(false) => {
+                    self.trace("info", "llm_step", format!("{} : échec", skill.name()), json!({ "skill": skill.name(), "outcome": "failed" }));
+                    return Ok(Pursuit::Done);
+                }
+                Err(()) => {
+                    // Arrêt entendu pendant l'étape : on s'arrête net, sans enchaîner.
+                    self.halt(ctx).await?;
+                    note(format!("tu t'es arrêté pendant « {} » sur la demande du joueur", skill.name()));
+                    self.trace("info", "llm_step", format!("{} : interrompu", skill.name()), json!({ "skill": skill.name(), "outcome": "interrupted" }));
+                    return Ok(Pursuit::Halted);
+                }
+            }
+        }
+        Ok(Pursuit::Done)
     }
 
     /// Outils proposés ce tour : liste blanche du PNJ ∩ ce qui a un sens ici
     /// (pas de `say` sans interlocuteur, pas de `go_to_place` sans lieu connu).
-    fn tools_for(cfg: &LlmConfig, p: &Perception, places: &[Place], k: &ToolCtx) -> Vec<ToolKind> {
+    fn tools_for(
+        cfg: &LlmConfig,
+        p: &Perception,
+        places: &[Place],
+        drive_places: &[Place],
+        k: &ToolCtx,
+    ) -> Vec<ToolKind> {
         // Proposé si la phrase le demande (ou si le filtre est coupé pour ce PNJ).
         let asked = |wanted: bool| !k.gate || wanted;
+        // Le planificateur sait-il atteindre ce but, avec au moins une étape à faire ?
+        let reachable = |goal: Goal| planning::plan(k.facts, goal).is_some_and(|steps| !steps.is_empty());
+        let aboard = k.facts.has(Fact::Aboard);
         cfg.tool_kinds()
             .into_iter()
             .filter(|t| match t {
                 ToolKind::Say => !p.nearby.is_empty(),
-                ToolKind::GoToPlace => k.may_move && !k.aboard && !places.is_empty() && asked(k.asks.go),
+                ToolKind::GoToPlace => k.may_move && !aboard && !places.is_empty() && asked(k.asks.go),
                 ToolKind::Wait | ToolKind::NoOp => true,
                 // Sans magasin, une note serait perdue : on ne la propose pas.
                 ToolKind::Remember => k.memory,
                 ToolKind::Stop => true,
-                ToolKind::Follow => !p.nearby.is_empty() && !k.aboard && asked(k.asks.follow),
-                ToolKind::EnterVehicle => !k.aboard && !p.vehicles.is_empty() && asked(k.asks.enter),
+                ToolKind::Follow => !p.nearby.is_empty() && !aboard && asked(k.asks.follow),
+                // Les outils véhicule sont des **buts** : le plan fournit les étapes
+                // manquantes (s'approcher, monter, démarrer…), donc ils sont proposés
+                // de loin comme de près, dès qu'un plan existe.
+                ToolKind::EnterVehicle => reachable(Goal::Aboard) && asked(k.asks.enter),
                 // Descendre seulement si on le demande, même sans filtre : assis, c'est la
                 // seule « action » à portée du modèle et il s'en servirait pour tout.
-                ToolKind::ExitVehicle => k.aboard && k.asks.exit,
-                ToolKind::StartEngine => k.engine == Some(false) && asked(k.asks.start_engine),
-                ToolKind::StopEngine => k.engine == Some(true) && asked(k.asks.stop_engine),
-                // Au volant seulement, avec au moins une destination (calculée sur demande).
-                ToolKind::DriveTo => k.engine.is_some() && !places.is_empty() && asked(k.asks.drive),
+                ToolKind::ExitVehicle => reachable(Goal::Out) && k.asks.exit,
+                ToolKind::StartEngine => reachable(Goal::EngineOn) && asked(k.asks.start_engine),
+                ToolKind::StopEngine => reachable(Goal::EngineOff) && asked(k.asks.stop_engine),
+                // Conduire : au moins une destination (calculée sur demande) et un plan.
+                ToolKind::DriveTo => {
+                    !drive_places.is_empty() && reachable(Goal::Arrived) && asked(k.asks.drive || k.asks.go)
+                }
             })
             .collect()
     }
@@ -340,8 +720,14 @@ impl Action for LlmTurn {
         "llm_turn"
     }
 
-    /// Au-dessus de la salutation scriptée (100), qu'il remplace pour un PNJ qui
-    /// a les deux ; sous les trajets du planning (120).
+    /// Un but explicite (ce que demande un joueur) passe avant la routine du planning :
+    /// un PNJ qui converse ne file pas à son poste au milieu d'une phrase. Il reste sous
+    /// un réflexe d'arrêt, que cette action traite elle-même.
+    fn layer(&self) -> super::Layer {
+        super::Layer::Goal
+    }
+
+    /// Au sein de la couche des buts.
     fn priority(&self) -> i32 {
         101
     }
@@ -360,11 +746,40 @@ impl Action for LlmTurn {
         }
         let now = Instant::now();
         let p = perceive(&ctx.world, now);
-        self.trigger(&p, now).is_some() || self.pending_stop(&p).is_some()
+        self.trigger(&p, now).is_some() || !self.unseen(&p).is_empty()
     }
 
     async fn run(&self, ctx: &mut ActionContext) -> Result<()> {
         self.drive(ctx).await
+    }
+
+    fn chat_while_busy(&self, ctx: &ActionContext) -> bool {
+        let Some((cfg, _)) = self.active() else {
+            return false;
+        };
+        let cooled = self
+            .last_chat
+            .lock()
+            .unwrap()
+            .is_none_or(|t| t.elapsed() >= Duration::from_millis(cfg.cooldown_ms));
+        let now = Instant::now();
+        let p = perceive(&ctx.world, now);
+        cooled && (self.trigger(&p, now).is_some() || !self.unseen(&p).is_empty())
+    }
+
+    /// Répond de vive voix pendant une autre action : interprète (sans jamais s'arrêter :
+    /// l'action en cours n'est pas la nôtre), puis `say` seulement.
+    async fn run_chat(&self, ctx: &mut ActionContext) -> Result<()> {
+        *self.last_chat.lock().unwrap() = Some(Instant::now());
+        for h in self.unseen(&perceive(&ctx.world, Instant::now())) {
+            ctx.state.talk_for(CONVERSATION_HOLD);
+            let _ = self.interpret_line(&ctx.world, &h, true).await;
+        }
+        let now = Instant::now();
+        if let Some(trigger) = self.trigger(&perceive(&ctx.world, now), now) {
+            self.turn(ctx, trigger, false, true).await?;
+        }
+        Ok(())
     }
 }
 
@@ -378,16 +793,24 @@ impl LlmTurn {
         };
         let cooldown = Duration::from_millis(cfg.cooldown_ms);
         // Un « arrête » passe avant tout, y compris avant de réfléchir à la réponse.
-        self.stop_if_told(ctx).await?;
+        // Toute réplique est interprétée d'abord ; un ordre d'arrêt passe avant tout le reste.
+        let moving = matches!(
+            ctx.state.status(),
+            NpcStatus::Following | NpcStatus::Driving | NpcStatus::Walking
+        ) || vehicle_access::engine_on(&ctx.world) == Some(true);
+        self.screen(ctx, moving).await?;
         let now = Instant::now();
         let Some(mut trigger) = self.trigger(&perceive(&ctx.world, now), now) else {
             return Ok(());
         };
         let mut walking: Option<(Place, tokio::time::Instant)> = None;
-        let mut board_after = false;
+        let mut then: (Vec<Skill>, Option<String>) = (Vec::new(), None);
         let mut interlocutor = String::new();
         loop {
-            let result = self.turn(ctx, trigger, walking.is_some()).await?;
+            if matches!(trigger, Trigger::Heard(_)) {
+                self.settle_for_conversation(ctx).await?;
+            }
+            let result = self.turn(ctx, trigger, walking.is_some(), false).await?;
             if result.halted {
                 return Ok(());
             }
@@ -395,7 +818,7 @@ impl LlmTurn {
                 interlocutor = result.interlocutor.clone();
             }
             if let Some(place) = result.dest {
-                board_after = result.board_after;
+                then = (result.then, result.village);
                 order_walk(ctx, &place).await?;
                 walking = Some((place, tokio::time::Instant::now() + WALK_TIMEOUT));
             }
@@ -406,20 +829,17 @@ impl LlmTurn {
             trigger = loop {
                 if ctx.world.npc_arrived() {
                     finish_walk(ctx, place, true).await?;
-                    if board_after {
-                        self.board_nearest(ctx, &interlocutor).await?;
-                    }
+                    self.run_steps(ctx, &interlocutor, then.0.clone(), then.1.as_deref()).await?;
                     return Ok(());
                 }
                 if tokio::time::Instant::now() >= *deadline {
                     warn!(npc = %ctx.npc_name, place = %place.id, "arrivée non signalée, trajet abandonné");
                     finish_walk(ctx, place, false).await?;
-                    if board_after {
-                        self.board_nearest(ctx, &interlocutor).await?;
-                    }
+                    // Pas arrivé : la première étape (monter…) le dira si on est trop loin.
+                    self.run_steps(ctx, &interlocutor, then.0.clone(), then.1.as_deref()).await?;
                     return Ok(());
                 }
-                if self.stop_if_told(ctx).await? {
+                if self.screen(ctx, true).await? {
                     return Ok(());
                 }
                 // Une nouvelle réplique pendant la marche : on y répond (jamais un
@@ -437,7 +857,13 @@ impl LlmTurn {
 
     /// Un tour de décision pour `trigger`. Renvoie la destination à rejoindre si
     /// le modèle en a choisi une (l'appelant l'ordonne et attend l'arrivée).
-    async fn turn(&self, ctx: &mut ActionContext, trigger: Trigger, walking: bool) -> Result<TurnResult> {
+    async fn turn(
+        &self,
+        ctx: &mut ActionContext,
+        trigger: Trigger,
+        walking: bool,
+        chat_only: bool,
+    ) -> Result<TurnResult> {
         let Some((cfg, rt)) = self.active() else {
             return Ok(TurnResult::default());
         };
@@ -451,6 +877,10 @@ impl LlmTurn {
             Trigger::Newcomer(uuid) => uuid.clone(),
         };
         // Texte entendu, tronqué : seule trace des paroles des joueurs dans le journal.
+        let heard_at: Option<Instant> = match &trigger {
+            Trigger::Heard(h) => Some(h.at),
+            Trigger::Newcomer(_) => None,
+        };
         let heard_text: Option<String> = match &trigger {
             Trigger::Heard(h) => Some(h.text.chars().take(HEARD_LOG_CHARS).collect()),
             Trigger::Newcomer(_) => None,
@@ -460,6 +890,15 @@ impl LlmTurn {
                 self.handled.lock().unwrap().insert(h.uuid.clone(), h.at);
                 // Un joueur qui parle est déjà « abordé » : pas de salut en plus.
                 self.approached.lock().unwrap().insert(h.uuid.clone(), now);
+                // Budget de réponses entre PNJ : chaque réponse à un PNJ en consomme une ;
+                // une personne qui parle rend tout (la conversation est alors légitime).
+                let mut chat = self.npc_chat.lock().unwrap();
+                if h.is_npc {
+                    let e = chat.entry(h.uuid.clone()).or_insert((0, now));
+                    *e = (if e.1.elapsed() >= NPC_COOLOFF { 1 } else { e.0 + 1 }, now);
+                } else {
+                    chat.clear();
+                }
                 Some(h.clone())
             }
             Trigger::Newcomer(uuid) => {
@@ -470,41 +909,60 @@ impl LlmTurn {
 
         let map = crate::world_data::WorldData::shared();
         let aboard = vehicle_access::aboard(&ctx.world);
-        let engine = vehicle_access::engine_on(&ctx.world);
+        // Ce que la phrase demande, compris par le modèle (déjà fait par `screen`, gardé).
         let asked = match &trigger {
-            Trigger::Heard(h) => asks(&h.text),
+            Trigger::Heard(h) => self.interpret_line(&ctx.world, h, false).await.unwrap_or_default(),
             Trigger::Newcomer(_) => Asks::default(),
         };
-        // Au volant, les « lieux » sont les destinations où conduire (calculées seulement
-        // si on le demande : chaque route coûte un calcul) ; à pied, ceux où marcher.
-        let places = if engine.is_some() {
-            match (map.as_deref(), aboard.as_deref()) {
-                (Some(wd), Some(v)) if !cfg.gate_actions || asked.drive => {
-                    crate::llm::geography::drive_destinations(&ctx.world, wd, v)
-                }
-                _ => Vec::new(),
-            }
+        let facts = facts_of(&ctx.world, &perception);
+        // À pied : les lieux où marcher. Les destinations où conduire sont calculées
+        // seulement si on le demande (chaque route coûte un calcul), depuis le véhicule
+        // où l'on est assis ou, à défaut, le plus proche en vue.
+        let places = if aboard.is_some() {
+            Vec::new()
         } else {
             known_places(&self.spec, &ctx.state, &ctx.world, map.as_deref())
         };
+        let drive_vehicle = aboard.clone().or_else(|| perception.vehicles.first().map(|v| v.uuid.clone()));
+        let drive_places = match (map.as_deref(), drive_vehicle.as_deref()) {
+            (Some(wd), Some(v)) if !cfg.gate_actions || asked.drive => {
+                crate::llm::geography::drive_destinations(&ctx.world, wd, v)
+            }
+            _ => Vec::new(),
+        };
         let npc_id = uuid::Uuid::parse_str(&self.spec.uuid).ok();
         let store = rt.memory.as_ref().zip(npc_id);
-        let vctx = ValidationContext {
-            allowed_tools: Self::tools_for(
+        let mut allowed_tools = Self::tools_for(
                 cfg,
                 &perception,
                 &places,
+                &drive_places,
                 &ToolCtx {
                     memory: store.is_some(),
                     // Un joueur qui arrive sans rien dire n'a rien demandé : on le
                     // salue, on ne part pas.
-                    may_move: matches!(&trigger, Trigger::Heard(h) if !is_stop_command(&h.text)),
-                    aboard: aboard.is_some(),
-                    engine,
+                    may_move: matches!(&trigger, Trigger::Heard(_)) && !asked.stop,
+                    facts,
                     asks: asked,
                     gate: cfg.gate_actions,
                 },
-            ),
+            );
+        // Un joueur qui arrive sans rien dire : le seul geste sensé est de le saluer. Avec `no_op`
+        // offert, un petit modèle se tait ; avec le reste, il agit sans qu'on lui ait rien demandé.
+        if matches!(trigger, Trigger::Newcomer(_)) {
+            allowed_tools.retain(|t| *t == ToolKind::Say);
+        }
+        // Face à un PNJ : de la conversation seulement (jamais d'arrêt, de trajet, de véhicule).
+        if matches!(&trigger, Trigger::Heard(h) if h.is_npc) {
+            allowed_tools.retain(|t| matches!(t, ToolKind::Say | ToolKind::NoOp | ToolKind::Remember));
+        }
+        // Pendant qu'une autre action (ordre d'admin, trajet scripté) tient l'emplacement :
+        // on répond de vive voix, sans rien entreprendre qui la contrarierait.
+        if chat_only {
+            allowed_tools.retain(|t| matches!(t, ToolKind::Say | ToolKind::Remember));
+        }
+        let vctx = ValidationContext {
+            allowed_tools,
             nearby_players: perception.nearby.iter().map(|n| n.uuid.clone()).collect(),
             default_target: Some(interlocutor.clone()),
             player_names: perception
@@ -513,10 +971,13 @@ impl LlmTurn {
                 .filter_map(|n| n.name.clone().map(|name| (n.uuid.clone(), name)))
                 .collect(),
             places: places.iter().map(|p| p.id.to_string()).collect(),
+            drive_places: drive_places.iter().map(|p| p.id.to_string()).collect(),
             max_text_chars: cfg.max_text_chars,
             wait_range: WAIT_RANGE_S,
         };
-        let mut situation = render_situation(&ctx.npc_name, ctx.state.status(), &perception, &places);
+        // Les lieux où marcher n'alourdissent le prompt que si `go_to_place` est offert.
+        let shown_places: &[Place] = if vctx.allowed_tools.contains(&ToolKind::GoToPlace) { &places } else { &[] };
+        let mut situation = render_situation(&ctx.npc_name, ctx.state.status(), &perception, shown_places);
         if let Some(p) = perception.player(&interlocutor) {
             let name = p.name.clone().unwrap_or_else(|| "le joueur".into());
             situation.push_str(&format!("\nTu t'adresses à {}.", crate::llm::validate::sanitize_text(&name)));
@@ -525,9 +986,18 @@ impl LlmTurn {
             situation.push('\n');
             situation.push_str(&line);
         }
-        if let Some(line) = map.as_deref().and_then(|wd| crate::llm::geography::orientation_line(&ctx.world, wd)) {
-            situation.push('\n');
-            situation.push_str(&line);
+        if !drive_places.is_empty() {
+            situation.push_str("\nDestinations où tu peux conduire le camion (outil drive_to, reprends l'identifiant dans `place_id`) :");
+            for p in &drive_places {
+                situation.push_str(&format!("\n- {} : {}", p.id, crate::llm::validate::sanitize_text(&p.desc)));
+            }
+        }
+        // Où s'asseoir : les places du véhicule en vue (ou dans lequel on est), avec leurs occupants.
+        if let Some(line) = drive_vehicle.as_deref().and_then(|v| seats_line(&ctx.world, v)) {
+            if allowed_tools_has_vehicle_use(&vctx.allowed_tools) {
+                situation.push('\n');
+                situation.push_str(&line);
+            }
         }
         if aboard.is_some() {
             situation.push_str("\nTu es assis dans un véhicule.");
@@ -543,7 +1013,7 @@ impl LlmTurn {
             situation.push_str("\nTu viens de t'arrêter sur place parce qu'on te l'a demandé.");
         }
         if heard.is_none() {
-            situation.push_str("\nUn joueur vient d'arriver près de toi, sans rien dire.");
+            situation.push_str("\nUn joueur vient d'arriver près de toi, sans rien dire : accueille-le brièvement avec tes mots, comme on salue quelqu'un qu'on croise. Il ne t'a rien demandé.");
         }
         // Mémoire courte : le fil *avant* cette réplique, puis on y ajoute celle-ci
         // (même si le modèle échoue, elle fait partie de la conversation).
@@ -553,7 +1023,9 @@ impl LlmTurn {
         }
         // Mémoire longue : seulement si le PNJ peut aussi en écrire (`remember`).
         let memories = match store {
-            Some((s, id)) if vctx.allowed_tools.contains(&ToolKind::Remember) => {
+            // Selon la config du PNJ (il a `remember`), pas selon les outils de ce tour : à
+            // l'arrivée d'un joueur il n'a que `say`, et c'est là qu'il doit se souvenir de lui.
+            Some((s, id)) if cfg.tool_kinds().contains(&ToolKind::Remember) => {
                 match tokio::time::timeout(RECALL_TIMEOUT, s.recall(id, Some(&interlocutor), RECALL_LIMIT)).await {
                     Ok(Ok(m)) => render_memories(&m, time::OffsetDateTime::now_utc()),
                     Ok(Err(e)) => {
@@ -603,6 +1075,8 @@ impl LlmTurn {
             data["tool"] = json!(decision.intent.tool().name());
             data["intent"] = json!(format!("{:?}", decision.intent));
             data["latency_ms"] = json!(decision.latency.as_millis() as u64);
+            // De la réception de la phrase à la décision : ce que le joueur ressent.
+            data["since_heard_ms"] = json!(heard_at.map(|t| t.elapsed().as_millis() as u64));
             data["attempts"] = json!(decision.attempts);
             data["tokens_in"] = json!(decision.prompt_tokens);
             data["tokens_out"] = json!(decision.completion_tokens);
@@ -644,10 +1118,69 @@ impl LlmTurn {
             }
         }
 
-        let starting = matches!(decision.intent, Intent::StartEngine { .. });
+        let follows = matches!(decision.intent, Intent::Follow);
         let mut new_destination = None;
         let mut halted = false;
-        let mut board_after = false;
+        let mut then: (Vec<Skill>, Option<String>) = (Vec::new(), None);
+        // Tous les outils véhicule sont des buts : le plan fournit les étapes.
+        let goal = match &decision.intent {
+            Intent::EnterVehicle { passenger, .. } => {
+                Some((if *passenger { Goal::Passenger } else { Goal::Aboard }, None, false))
+            }
+            Intent::StartEngine { .. } => Some((Goal::EngineOn, None, false)),
+            Intent::StopEngine { .. } => Some((Goal::EngineOff, None, false)),
+            Intent::ExitVehicle { .. } => Some((Goal::Out, None, false)),
+            Intent::DriveTo { place_id, .. } => Some((
+                Goal::Arrived,
+                drive_places.iter().find(|p| p.id == *place_id).map(|p| p.frame.clone()),
+                true,
+            )),
+            _ => None,
+        };
+        if let Some((goal, village, needs_village)) = goal {
+            if let Intent::EnterVehicle { say, .. }
+            | Intent::StartEngine { say }
+            | Intent::StopEngine { say }
+            | Intent::ExitVehicle { say }
+            | Intent::DriveTo { say, .. } = &decision.intent
+            {
+                if let Some(text) = say {
+                    self.speak(ctx, &interlocutor, text.clone()).await?;
+                }
+            }
+            if needs_village && village.is_none() {
+                // Un identifiant validé mais plus calculable : on ne part pas à l'aveugle.
+                self.report(ctx, &interlocutor, "tu ne sais pas comment aller à cet endroit").await?;
+            } else {
+                match planning::plan(facts, goal) {
+                    None => {
+                        self.report(ctx, &interlocutor, "tu ne vois pas comment faire ça depuis l'endroit où tu es").await?;
+                    }
+                    Some(steps) => {
+                        info!(npc = %ctx.npc_name, ?goal, plan = ?steps.iter().map(|s| s.name()).collect::<Vec<_>>(), "plan");
+                        self.trace(
+                            "info",
+                            "llm_plan",
+                            format!("but {goal:?} : {}", steps.iter().map(|s| s.name()).collect::<Vec<_>>().join(" → ")),
+                            json!({
+                                "goal": format!("{goal:?}"),
+                                "steps": steps.iter().map(|s| s.name()).collect::<Vec<_>>(),
+                                "from": format!("{facts:?}"),
+                                "village": village,
+                            }),
+                        );
+                        match self.run_steps(ctx, &interlocutor, steps, village.as_deref()).await? {
+                            Pursuit::Done => {}
+                            Pursuit::Halted => halted = true,
+                            Pursuit::Walk { place, rest } => {
+                                new_destination = Some(place);
+                                then = (rest, village);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         match decision.intent {
             Intent::NoOp | Intent::Remember => {}
             // Pendant un trajet, attendre n'a pas de sens : on continue d'écouter.
@@ -659,88 +1192,12 @@ impl LlmTurn {
                 self.halt(ctx).await?;
                 halted = true;
             }
-            Intent::EnterVehicle { say } => {
-                if let Some(text) = say {
-                    self.speak(ctx, &interlocutor, text).await?;
-                }
-                if perception.vehicles.first().is_some_and(|v| v.distance_m <= ENTER_RANGE_M) {
-                    self.board_nearest(ctx, &interlocutor).await?;
-                } else if let Some(place) = places.iter().find(|p| p.id == "vehicule") {
-                    // Trop loin pour monter : on s'en approche, puis on monte.
-                    self.threads.push(
-                        &interlocutor,
-                        HistoryLine::Event("tu t'approches du véhicule pour y monter".into()),
-                        Instant::now(),
-                    );
-                    new_destination = Some(place.clone());
-                    board_after = true;
-                }
-            }
-            Intent::DriveTo { place_id, say } => {
-                let village = places.iter().find(|p| p.id == place_id).map(|p| p.frame.clone());
-                if let (Some(village), Some(vehicle)) = (village, aboard.clone()) {
-                    if let Some(text) = say {
-                        self.speak(ctx, &interlocutor, text).await?;
-                    }
-                    self.threads.push(
-                        &interlocutor,
-                        HistoryLine::Event(format!("tu conduis vers {village}")),
-                        Instant::now(),
-                    );
-                    let (said, event) = match self.drive_listening(ctx, &vehicle, &village).await? {
-                        Some(DriveEnd::Arrived) => {
-                            // Descendu à l'arrivée : il peut de nouveau marcher / suivre.
-                            ctx.state.remove(FOLLOW_HALTED_KEY);
-                            (
-                                format!("On est arrivés à {village}."),
-                                format!("tu as conduit jusqu'à {village}, garé le camion et tu en es descendu"),
-                            )
-                        }
-                        Some(DriveEnd::Failed(why)) => {
-                            (format!("Je n'y arrive pas : {why}."), format!("tu n'as pas pu conduire jusqu'à {village} ({why})"))
-                        }
-                        None => {
-                            halted = true;
-                            ("".to_string(), "tu t'es arrêté en route sur la demande du joueur".to_string())
-                        }
-                    };
-                    self.threads.push(&interlocutor, HistoryLine::Event(event), Instant::now());
-                    if !said.is_empty() {
-                        self.speak(ctx, &interlocutor, said).await?;
-                    }
-                }
-            }
-            Intent::StartEngine { say } | Intent::StopEngine { say } => {
-                let on = starting;
-                if let Some(text) = say {
-                    self.speak(ctx, &interlocutor, text).await?;
-                }
-                let done = vehicle_access::set_engine(ctx, on).await?;
-                let note = match (on, done) {
-                    (true, true) => "tu as démarré le moteur",
-                    (true, false) => "le moteur n'a pas démarré",
-                    (false, true) => "tu as coupé le moteur",
-                    (false, false) => "tu n'as pas pu couper le moteur",
-                };
-                self.threads.push(&interlocutor, HistoryLine::Event(note.into()), Instant::now());
-                if !done {
-                    let said = if on { "Le moteur ne démarre pas." } else { "Je n'arrive pas à couper le moteur." };
-                    self.speak(ctx, &interlocutor, said.into()).await?;
-                }
-            }
-            Intent::ExitVehicle { say } => {
-                if let Some(text) = say {
-                    self.speak(ctx, &interlocutor, text).await?;
-                }
-                if let Some(vehicle) = &aboard {
-                    let out = vehicle_access::exit(ctx, vehicle).await?;
-                    if out {
-                        ctx.state.remove(FOLLOW_HALTED_KEY);
-                    }
-                    let note = if out { "tu es descendu du véhicule" } else { "tu n'as pas réussi à descendre du véhicule" };
-                    self.threads.push(&interlocutor, HistoryLine::Event(note.into()), Instant::now());
-                }
-            }
+            // Déjà exécutés par le plan ci-dessus.
+            Intent::EnterVehicle { .. }
+            | Intent::ExitVehicle { .. }
+            | Intent::StartEngine { .. }
+            | Intent::StopEngine { .. }
+            | Intent::DriveTo { .. } => {}
             Intent::Follow => {
                 ctx.state.remove(FOLLOW_HALTED_KEY);
                 ctx.state.set(FOLLOW_TARGET_KEY, json!(interlocutor));
@@ -765,83 +1222,29 @@ impl LlmTurn {
                         HistoryLine::Event(format!("tu l'emmènes vers le lieu « {place_id} »")),
                         Instant::now(),
                     );
-                    // Le joueur guidé devient celui que le PNJ suit ensuite : sinon
-                    // `follow_player` le renverrait vers le premier joueur croisé.
-                    ctx.state.set(FOLLOW_TARGET_KEY, json!(interlocutor));
                     new_destination = Some(place.clone());
                 }
             }
         }
-        Ok(TurnResult { dest: new_destination, halted, board_after, interlocutor })
-    }
-}
-
-/// Mots d'une réplique, en minuscules sans accents ni ponctuation.
-fn words(text: &str) -> Vec<String> {
-    text.chars()
-        .map(|c| match c.to_lowercase().next().unwrap_or(c) {
-            'é' | 'è' | 'ê' | 'ë' => 'e',
-            'à' | 'â' | 'ä' => 'a',
-            'î' | 'ï' => 'i',
-            'ô' | 'ö' => 'o',
-            'ù' | 'û' | 'ü' => 'u',
-            c if c.is_alphanumeric() => c,
-            _ => ' ',
-        })
-        .collect::<String>()
-        .split_whitespace()
-        .map(str::to_string)
-        .collect()
-}
-
-/// Mots qui, dits au PNJ, l'arrêtent tout de suite (réflexe, sans le modèle).
-const STOP_WORDS: [&str; 6] = ["arrete", "arretes", "arretez", "stop", "stoppe", "stoppez"];
-const STOP_PHRASES: [&str; 5] = ["ne bouge", "bouge plus", "bouge pas", "reste ici", "reste la"];
-
-/// `text` est-il un ordre d'arrêt ? Volontairement étroit : un faux positif ne
-/// fait que s'arrêter, un faux négatif est rattrapé par l'outil `stop` du modèle.
-fn is_stop_command(text: &str) -> bool {
-    let w = words(text);
-    let joined = format!(" {} ", w.join(" "));
-    w.iter().any(|x| STOP_WORDS.contains(&x.as_str()))
-        || STOP_PHRASES.iter().any(|p| joined.contains(&format!(" {p} ")))
-}
-
-const VEHICLE_NOUNS: [&str; 8] = ["camion", "camions", "vehicule", "vehicules", "voiture", "engin", "vaisseau", "truck"];
-const GO_WORDS: [&str; 22] = [
-    "va", "vas", "aller", "allez", "allons", "emmene", "emmener", "emmenez", "amene", "amener", "montre",
-    "montrer", "montrez", "guide", "guider", "accompagne", "approche", "retourne", "rentre", "rentrer",
-    "cherche", "trouve",
-];
-const FOLLOW_WORDS: [&str; 6] = ["suis", "suivre", "suivez", "viens", "venez", "accompagne"];
-const ENTER_WORDS: [&str; 9] = ["monte", "montes", "monter", "montez", "embarque", "embarquer", "grimpe", "installe", "prends"];
-/// Ceux-ci ne veulent dire « monte » qu'avec un nom de véhicule (« rentre chez toi » est un trajet).
-const ENTER_WITH_NOUN: [&str; 6] = ["rentre", "rentrer", "rentrez", "entre", "entrer", "entrez"];
-const DRIVE_WORDS: [&str; 7] = ["conduis", "conduire", "conduisez", "roule", "rouler", "roulez", "direction"];
-const EXIT_WORDS: [&str; 10] =
-    ["descend", "descends", "descendre", "descendez", "sors", "sortir", "sortez", "quitte", "quittez", "dehors"];
-const START_WORDS: [&str; 7] = ["demarre", "demarrer", "demarrez", "allume", "allumer", "allumez", "contact"];
-const ENGINE_OFF_WORDS: [&str; 6] = ["coupe", "couper", "coupez", "eteins", "eteindre", "eteignez"];
-
-/// Ce que `text` demande. Volontairement par mots entiers : un faux négatif
-/// ne coûte que d'avoir à reformuler (le PNJ répond quand même), un faux positif
-/// remet le modèle devant un outil qu'il utilisera à tort.
-fn asks(text: &str) -> Asks {
-    let w = words(text);
-    let has = |list: &[&str]| w.iter().any(|x| list.contains(&x.as_str()));
-    let joined = format!(" {} ", w.join(" "));
-    let noun = has(&VEHICLE_NOUNS);
-    let in_vehicle = joined.contains(" dans ") && noun;
-    let go = has(&GO_WORDS)
-        || [" ou est ", " ou sont ", " ou se trouve", " ou se trouvent"].iter().any(|p| joined.contains(p));
-    Asks {
-        go,
-        drive: go || has(&DRIVE_WORDS),
-        follow: has(&FOLLOW_WORDS),
-        enter: has(&ENTER_WORDS) || (has(&ENTER_WITH_NOUN) && noun) || in_vehicle || (has(&["prends", "prenez"]) && noun),
-        exit: has(&EXIT_WORDS),
-        start_engine: has(&START_WORDS) || (joined.contains(" moteur ") && w.iter().any(|x| x.starts_with("demar") || x.starts_with("allum"))),
-        stop_engine: has(&ENGINE_OFF_WORDS) && (noun || joined.contains(" moteur ") || joined.contains(" contact ")),
+        // Un joueur lui parle de loin : il vient jusqu'à lui (distance de conversation),
+        // ponctuellement, sans passer en mode « suivre ». Pas à l'arrivée d'un joueur qui n'a
+        // rien dit, ni assis, ni en route vers autre chose, ni sur un ordre d'arrêt.
+        if let Trigger::Heard(h) = &trigger {
+            let far = perception.player(&h.uuid).is_some_and(|p| p.distance_m > CONVERSATION_START_M);
+            // (s'il se met à le suivre, c'est `follow_player` qui s'en charge)
+            if far && !chat_only && !halted && !walking && !follows && aboard.is_none() && !asked.stop && new_destination.is_none() {
+                if let Some(place) = player_place(&ctx.world, &h.uuid, CONVERSATION_STAND_M) {
+                    self.trace(
+                        "debug",
+                        "llm_step",
+                        "approche du joueur qui parle".into(),
+                        json!({ "skill": "approach_speaker", "outcome": "walking", "player": h.uuid }),
+                    );
+                    new_destination = Some(place);
+                }
+            }
+        }
+        Ok(TurnResult { dest: new_destination, halted, then: then.0, village: then.1, interlocutor })
     }
 }
 
@@ -972,7 +1375,7 @@ mod tests {
     }
 
     fn runtime(replies: &[&str], enabled: bool) -> (Arc<LlmRuntime>, Arc<FakeBackend>) {
-        let fake = Arc::new(FakeBackend::replying(replies));
+        let fake = Arc::new(FakeBackend::replying(replies).with_oracle());
         let rt = Arc::new(LlmRuntime::new(
             LlmSettings { enabled, default_model: "m".into(), ..Default::default() },
             fake.clone(),
@@ -1087,7 +1490,7 @@ mod tests {
         let (rt, _) = runtime(&[r#"{"tool":"say","text":"Oui."}"#], true);
         let a = action(Some(json!({})), Some(rt));
         let w = world_with_alice(1002.0);
-        at(&w, BOB, 1003.0);
+        at(&w, BOB, 1002.4); // assez près pour ne pas avoir à s'approcher
         say(&w, BOB, "Hé");
         let (mut c, mut rx) = ctx(w);
         a.run(&mut c).await.unwrap();
@@ -1098,7 +1501,7 @@ mod tests {
         replies: &[&str],
         store: Arc<crate::llm::memory::testing::FakeStore>,
     ) -> (Arc<LlmRuntime>, Arc<FakeBackend>) {
-        let fake = Arc::new(FakeBackend::replying(replies));
+        let fake = Arc::new(FakeBackend::replying(replies).with_oracle());
         let rt = Arc::new(LlmRuntime::new(
             LlmSettings { enabled: true, default_model: "m".into(), ..Default::default() },
             fake.clone(),
@@ -1216,7 +1619,7 @@ mod tests {
     async fn every_decision_is_journaled_and_counted() {
         let fake = Arc::new(FakeBackend::replying(&[
             r#"{"tool":"say","text":"Au fond.","note":"x","reason":"client"}"#,
-        ]));
+        ]).with_oracle());
         let (events, mut rx) = EventSink::capture();
         let rt = Arc::new(LlmRuntime::new(
             LlmSettings { enabled: true, default_model: "m".into(), ..Default::default() },
@@ -1230,7 +1633,12 @@ mod tests {
         let (mut c, _rx) = ctx(w);
         a.run(&mut c).await.unwrap();
 
-        let e = rx.try_recv().expect("un événement llm_turn");
+        let mut e = rx.try_recv().expect("un événement");
+        if e.kind == "llm_intent" {
+            // L'interprétation précède la décision et laisse sa propre trace.
+            assert_eq!(e.level, "debug");
+            e = rx.try_recv().expect("un événement llm_turn");
+        }
         assert_eq!((e.kind.as_str(), e.level), ("llm_turn", "info"));
         let d = e.data.unwrap();
         assert_eq!(d["trigger"], "heard");
@@ -1246,7 +1654,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_fallback_is_journaled_as_a_warning_and_counted_by_cause() {
-        let fake = Arc::new(FakeBackend::new(vec![Err(LlmError::Timeout)]));
+        let fake = Arc::new(FakeBackend::new(vec![Err(LlmError::Timeout)]).with_oracle());
         let (events, mut rx) = EventSink::capture();
         let rt = Arc::new(LlmRuntime::new(
             LlmSettings { enabled: true, default_model: "m".into(), ..Default::default() },
@@ -1273,7 +1681,7 @@ mod tests {
         let (mut c, _rx) = ctx(world_with_alice(1002.0));
         a.run(&mut c).await.unwrap();
         let schema = fake.seen.lock().unwrap()[0].schema.clone();
-        assert_eq!(schema["properties"]["tool"]["enum"], json!(["say", "no_op"]), "pas de go_to_place");
+        assert_eq!(schema["properties"]["tool"]["enum"], json!(["say"]), "à l'arrivée : seulement saluer (ni no_op, ni trajet)");
         // Dès qu'il demande quelque chose, l'outil est de retour.
         let (rt, fake) = runtime(&[r#"{"tool":"say","text":"Voyons."}"#], true);
         let a = action(Some(json!({"tools": ["say", "go_to_place", "no_op"]})), Some(rt));
@@ -1300,7 +1708,7 @@ mod tests {
 
     #[tokio::test]
     async fn backend_failure_falls_back_silently() {
-        let fake = Arc::new(FakeBackend::new(vec![Err(LlmError::Timeout)]));
+        let fake = Arc::new(FakeBackend::new(vec![Err(LlmError::Timeout)]).with_oracle());
         let rt = Arc::new(LlmRuntime::new(
             LlmSettings { enabled: true, default_model: "m".into(), ..Default::default() },
             fake,
@@ -1318,7 +1726,7 @@ mod tests {
         // Aucun joueur proche : `run` ne se déclenche pas, mais l'outil est
         // aussi retiré de la liste fermée du tour.
         let cfg = LlmConfig { tools: vec!["say".into(), "no_op".into(), "go_to_place".into()], ..Default::default() };
-        let tools = LlmTurn::tools_for(&cfg, &Perception::default(), &[], &ToolCtx { may_move: true, gate: false, ..Default::default() });
+        let tools = LlmTurn::tools_for(&cfg, &Perception::default(), &[], &[], &ToolCtx { may_move: true, gate: false, ..Default::default() });
         assert_eq!(tools, vec![ToolKind::NoOp]);
     }
 
@@ -1378,25 +1786,9 @@ mod tests {
         assert_eq!(actions, ["dialog", "npc_arrived_ack", "npc_go_to_position", "npc_arrived_ack"]);
         assert_eq!(sent[0]["data"]["to"], ALICE);
         assert!((sent[2]["data"]["position"]["x"].as_f64().unwrap() - 1028.0).abs() < 1e-9);
-        assert_eq!(c.state.get(FOLLOW_TARGET_KEY), Some(json!(ALICE)), "il suit ensuite celle qu'il a guidée");
+        assert_eq!(c.state.get(FOLLOW_TARGET_KEY), None, "il la guide, il ne se met pas à la suivre : il faut le lui demander");
         let user = fake.seen.lock().unwrap()[0].messages[1].content.clone();
         assert!(user.contains("Véhicules en vue : 1"), "{user}");
-    }
-
-    #[test]
-    fn recognises_stop_orders_and_nothing_else() {
-        for yes in [
-            "Arrête !", "arrete", "ARRÊTE-TOI", "stop", "Stoppe", "arrêtez-vous", "ne bouge plus",
-            "Ne bouge pas", "bouge plus", "reste ici", "Reste là !", "Karl, arrête s'il te plaît",
-        ] {
-            assert!(is_stop_command(yes), "{yes}");
-        }
-        for no in [
-            "Salut Karl", "Où est le garage ?", "emmène-moi au garage", "suis-moi", "bouge-toi",
-            "reste lapin", "j'arrive", "tu peux m'aider ?", "",
-        ] {
-            assert!(!is_stop_command(no), "{no}");
-        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -1406,7 +1798,6 @@ mod tests {
         let w = world_with_alice(1002.0);
         say(&w, ALICE, "Emmène-moi à la maison");
         let (mut c, mut rx) = ctx(w.clone());
-        c.state.set_status(NpcStatus::Walking);
         let w2 = w.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(3)).await;
@@ -1536,22 +1927,6 @@ mod tests {
         let second = fake.seen.lock().unwrap()[1].messages[1].content.clone();
         assert!(second.contains("C'est encore loin ?") && second.contains("Suivez-moi"), "{second}");
         assert_eq!(c.state.status(), NpcStatus::Idle);
-    }
-
-    #[test]
-    fn recognises_stop_orders_without_false_alarms() {
-        for yes in [
-            "Arrête !", "arrete", "ARRÊTE-TOI", "stop", "Stoppe ça", "ne bouge plus", "Ne bouge pas",
-            "reste là", "reste ici", "arrêtez-vous", "Allez, arrête maintenant",
-        ] {
-            assert!(is_stop_command(yes), "{yes:?} doit arrêter");
-        }
-        for no in [
-            "Où est le garage ?", "Salut Karl", "Emmène-moi au garage", "je reste avec toi",
-            "tu peux m'aider ?", "bouge-toi un peu", "c'est un arrêt de bus", "",
-        ] {
-            assert!(!is_stop_command(no), "{no:?} ne doit pas arrêter");
-        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -1755,7 +2130,10 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn gives_up_boarding_if_it_never_got_close_enough() {
-        let (rt, _) = runtime(&[r#"{"tool":"enter_vehicle"}"#], true);
+        let (rt, fake) = runtime(
+            &[r#"{"tool":"enter_vehicle"}"#, r#"{"tool":"say","text":"Je n'arrive pas à l'atteindre."}"#],
+            true,
+        );
         let mut a = action(Some(json!({"tools": ["say", "enter_vehicle"]})), Some(rt));
         a.reply_gap = Duration::ZERO;
         let w = world_with_alice(1002.0);
@@ -1774,6 +2152,8 @@ mod tests {
             .collect();
         assert!(!actions.contains(&"enter_vehicle".to_string()), "pas de montée à 30 m : {actions:?}");
         assert_eq!(c.state.get(FOLLOW_HALTED_KEY), None);
+        let report = fake.seen.lock().unwrap()[1].messages[1].content.clone();
+        assert!(report.contains("trop loin du véhicule"), "{report}");
     }
 
     #[tokio::test(start_paused = true)]
@@ -1816,10 +2196,11 @@ mod tests {
     fn vehicle_tools_are_only_offered_when_they_make_sense() {
         let cfg = LlmConfig {
             tools: ["say", "enter_vehicle", "exit_vehicle", "go_to_place"].map(String::from).to_vec(),
+            vehicle: false, // ici on teste la liste blanche seule
             ..Default::default()
         };
         let near = Perception {
-            nearby: vec![crate::llm::perception::NearbyPlayer { uuid: ALICE.into(), name: None, distance_m: 1.0 }],
+            nearby: vec![crate::llm::perception::NearbyPlayer { uuid: ALICE.into(), name: None, distance_m: 1.0, is_npc: false }],
             ..Default::default()
         };
         let with_truck = Perception {
@@ -1827,8 +2208,19 @@ mod tests {
             ..near.clone()
         };
         let home = vec![Place { id: "maison".into(), desc: String::new(), frame: String::new(), position: Default::default() }];
-        let tools = |p: &Perception, aboard| {
-            LlmTurn::tools_for(&cfg, p, &home, &ToolCtx { may_move: true, aboard, gate: false, asks: Asks { exit: true, ..Default::default() }, ..Default::default() })
+        // Faits : véhicule en vue (et assis, ou non), comme les calculerait `facts_of`.
+        let tools = |p: &Perception, aboard: bool| {
+            let facts = Facts::default()
+                .with(Fact::VehicleVisible, !p.vehicles.is_empty() || aboard)
+                .with(Fact::Aboard, aboard)
+                .with(Fact::Driver, aboard);
+            LlmTurn::tools_for(
+                &cfg,
+                p,
+                &home,
+                &[],
+                &ToolCtx { may_move: true, facts, gate: false, asks: Asks { exit: true, ..Default::default() }, ..Default::default() },
+            )
         };
         assert_eq!(tools(&near, false), [ToolKind::Say, ToolKind::GoToPlace], "pas de véhicule en vue");
         assert_eq!(
@@ -1868,16 +2260,6 @@ mod tests {
         // Même une fois le délai d'arrivée écoulé, une conversation en cours n'est pas une arrivée.
         a.approached.lock().unwrap().clear();
         assert!(!a.can_run(&c));
-    }
-
-    #[test]
-    fn only_asking_to_get_out_offers_exit_vehicle() {
-        for yes in ["Descends du camion", "sors du véhicule", "tu peux sortir ?", "Quitte le camion", "va dehors"] {
-            assert!(asks(yes).exit, "{yes:?}");
-        }
-        for no in ["démarre le camion", "tu m'entends ?", "avance", "reste là", "c'est une sortie de secours", ""] {
-            assert!(!asks(no).exit, "{no:?}");
-        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -1938,27 +2320,6 @@ mod tests {
         assert!(history.contains(&HistoryLine::Event("tu as démarré le moteur".into())), "{history:?}");
     }
 
-    #[test]
-    fn reads_what_the_player_asks_for() {
-        let a = asks;
-        assert!(a("Montre-moi le garage").go && !a("Montre-moi le garage").enter, "montre ≠ monte");
-        assert!(a("Où sont les véhicules ?").go && a("Je cherche un camion").go);
-        assert!(a("Emmène-moi à la maison").go && a("Rentre chez toi").go);
-        assert!(!a("Rentre chez toi").enter, "« rentre » sans nom de véhicule est un trajet");
-        for yes in ["Rentre dans le camion", "monte dans le véhicule", "Entre dans la voiture", "va dans le camion", "prends le camion"] {
-            assert!(a(yes).enter, "{yes:?}");
-        }
-        assert!(a("Démarre le camion").start_engine && a("allume le moteur").start_engine && a("mets le contact").start_engine);
-        assert!(a("Coupe le moteur").stop_engine && a("éteins le camion").stop_engine);
-        assert!(!a("Coupe court").stop_engine, "couper sans moteur ni camion");
-        assert!(a("Suis-moi").follow && a("viens avec moi").follow);
-        assert!(a("Descends du camion").exit);
-        // Ce que les petits modèles prenaient pour des ordres.
-        for chat in ["tu me vois", "tu comprends quand je te parle", "ok alors tu me comprends", "Salut Karl", "merci", ""] {
-            assert_eq!(a(chat), Asks::default(), "{chat:?} ne demande rien");
-        }
-    }
-
     #[tokio::test]
     async fn small_talk_offers_no_action_tool() {
         // Le cas du journal : « tu me vois » faisait répondre `enter_vehicle`.
@@ -1984,7 +2345,7 @@ mod tests {
     async fn the_gate_can_be_turned_off_for_a_stronger_model() {
         let (rt, fake) = runtime(&[r#"{"tool":"say","text":"Oui."}"#], true);
         let mut a = action(
-            Some(json!({"tools": ["say", "go_to_place", "enter_vehicle"], "gate_actions": false})),
+            Some(json!({"tools": ["say", "go_to_place", "enter_vehicle"], "gate_actions": false, "vehicle": false})),
             Some(rt),
         );
         a.reply_gap = Duration::ZERO;
@@ -1998,9 +2359,15 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_failed_boarding_is_told_not_hidden() {
-        let (rt, _) = runtime(&[r#"{"tool":"enter_vehicle","text":"Je monte !"}"#], true);
-        let mut a = action(Some(json!({"tools": ["say", "enter_vehicle"]})), Some(rt));
+    async fn a_failed_boarding_is_phrased_by_the_model_from_the_fact_not_canned() {
+        let (rt, fake) = runtime(
+            &[
+                r#"{"tool":"enter_vehicle","text":"Je monte !"}"#,
+                r#"{"tool":"say","text":"Le camion ne veut pas de moi, désolé."}"#,
+            ],
+            true,
+        );
+        let mut a = action(Some(json!({"tools": ["say", "enter_vehicle"], "persona": "Karl, bourru mais honnête."})), Some(rt));
         a.reply_gap = Duration::ZERO;
         let w = world_with_alice(1002.0);
         truck_at(&w, 1002.0); // à portée, mais le serveur n'assoit personne
@@ -2012,13 +2379,51 @@ mod tests {
             .filter(|m| m["data"]["action"] == "dialog")
             .map(|m| m["data"]["text"].as_str().unwrap().to_string())
             .collect();
-        assert_eq!(said, ["Je monte !", "Je n'arrive pas à monter dedans."]);
+        assert_eq!(said, ["Je monte !", "Le camion ne veut pas de moi, désolé."], "la 2e phrase vient du modèle");
+        // Le compte rendu part du **fait**, avec la persona, et n'offre que de parler.
+        let report = fake.seen.lock().unwrap()[1].clone();
+        assert!(report.messages[1].content.contains("tu n'as pas réussi à monter dans le véhicule"), "{}", report.messages[1].content);
+        assert!(report.messages[0].content.contains("bourru mais honnête"));
+        assert_eq!(report.schema["properties"]["tool"]["enum"], json!(["say"]));
         assert_eq!(c.state.get(FOLLOW_HALTED_KEY), None, "pas assis : il peut toujours marcher");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn when_the_model_cannot_phrase_a_failure_the_npc_stays_silent_but_remembers_it() {
+        let fake = FakeBackend::new(vec![
+            Ok(r#"{"tool":"enter_vehicle","text":"Je monte !"}"#.to_string()),
+            Err(LlmError::Timeout), // le compte rendu échoue
+        ])
+        .with_oracle();
+        let (rt, _) = runtime_with(fake);
+        let mut a = action(Some(json!({"tools": ["say", "enter_vehicle"]})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1002.0);
+        truck_at(&w, 1002.0);
+        say(&w, ALICE, "Rentre dans le camion");
+        let (mut c, mut rx) = ctx(w);
+        a.run(&mut c).await.unwrap();
+        let said: Vec<String> = sent_actions(&mut rx)
+            .iter()
+            .filter(|m| m["data"]["action"] == "dialog")
+            .map(|m| m["data"]["text"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(said, ["Je monte !"], "aucune phrase de remplacement écrite en dur");
+        let history = a.threads.history(ALICE, Instant::now());
+        assert!(
+            history.iter().any(|h| matches!(h, HistoryLine::Event(e) if e.contains("pas réussi à monter"))),
+            "le fait reste dans le fil : {history:?}"
+        );
     }
 
     /// Un monde réaliste : planète, village minier de la vraie carte, camion à côté, et
     /// Karl au volant (position locale au camion, parent obsolète) avec `dev` à côté.
     fn driver_world(engine: bool) -> Arc<WorldView> {
+        driver_world_with(engine, true)
+    }
+
+    /// `seated: false` : Karl et le joueur sont debout dans la rue, à côté du camion.
+    fn driver_world_with(engine: bool, seated: bool) -> Arc<WorldView> {
         use crate::world_data::{WorldData, geo, poi::VillageKind};
         let wd = WorldData::shared().expect("carte du dépôt");
         let v = wd.villages.of_kind(VillageKind::Mining).next().unwrap();
@@ -2048,10 +2453,17 @@ mod tests {
             "truck",
             json!({"position": {"x": p.x, "y": p.y, "z": p.z}, "parent_id": "pl", "engine": engine,
                    "scenename": "res://scenes/_universe/vehicles/ground/trucks/truck.tscn",
-                   "seats": {"seat_driver": "me", "seat_passenger": ALICE}}),
+                   "seats": if seated { json!({"seat_driver": "me", "seat_passenger": ALICE}) }
+                            else { json!({"seat_driver": "", "seat_passenger": ""}) }}),
         );
-        obj("player", "me", json!({"position": {"x": -1.5, "y": 1.0, "z": -1.1}, "parent_id": "pl"}));
-        obj("player", ALICE, json!({"position": {"x": 1.5, "y": 1.0, "z": -1.1}, "parent_id": "truck"}));
+        if seated {
+            obj("player", "me", json!({"position": {"x": -1.5, "y": 1.0, "z": -1.1}, "parent_id": "pl"}));
+            obj("player", ALICE, json!({"position": {"x": 1.5, "y": 1.0, "z": -1.1}, "parent_id": "truck"}));
+        } else {
+            let (me, alice) = (at(18.0), at(19.0));
+            obj("player", "me", json!({"position": {"x": me.x, "y": me.y, "z": me.z}, "parent_id": "pl"}));
+            obj("player", ALICE, json!({"position": {"x": alice.x, "y": alice.y, "z": alice.z}, "parent_id": "pl"}));
+        }
         w
     }
 
@@ -2097,6 +2509,765 @@ mod tests {
         assert_eq!(input["data"]["target_uuid"], "truck");
         assert_eq!((input["data"]["throttle"].as_f64(), input["data"]["brake"].as_bool()), (Some(0.0), Some(true)));
         assert_eq!(c.state.get(FOLLOW_HALTED_KEY), Some(json!(true)));
+    }
+
+    fn engine_on_frame(w: &WorldView) {
+        w.apply(&GorcFrame {
+            kind: GorcKind::UpdateProperty,
+            channel: 6,
+            object_id: "truck".into(),
+            object_type: "vehicle".into(),
+            player_id: None,
+            timestamp: None,
+            sub_event: None,
+            data: json!({ "engine": true }),
+        });
+    }
+
+    fn seat_frame(w: &WorldView, seats: Value) {
+        w.apply(&GorcFrame {
+            kind: GorcKind::UpdateProperty,
+            channel: 6,
+            object_id: "truck".into(),
+            object_type: "vehicle".into(),
+            player_id: None,
+            timestamp: None,
+            sub_event: None,
+            data: json!({ "seats": seats }),
+        });
+    }
+
+    fn names(rx: &mut tokio::sync::mpsc::Receiver<Value>) -> Vec<String> {
+        sent_actions(rx).iter().map(|m| m["data"]["action"].as_str().unwrap().to_string()).collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_order_runs_the_whole_chain_from_the_street() {
+        // « Démarre le camion » alors qu'il n'est même pas dedans : avant, `start_engine`
+        // n'était pas offert (il fallait enchaîner enter_vehicle puis start_engine).
+        let (rt, fake) = runtime(&[r#"{"tool":"start_engine","text":"Je m'en occupe."}"#], true);
+        let mut a = action(Some(json!({"tools": ["say", "start_engine", "enter_vehicle"]})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1002.0);
+        truck_at(&w, 1002.0); // à la portière
+        say(&w, ALICE, "Démarre le camion");
+        let (mut c, mut rx) = ctx(w.clone());
+        let w2 = w.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            seat_taken_by_me(&w2);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            engine_on_frame(&w2);
+        });
+        a.run(&mut c).await.unwrap();
+
+        let tools = fake.seen.lock().unwrap()[0].schema["properties"]["tool"]["enum"].clone();
+        assert!(tools.as_array().unwrap().contains(&json!("start_engine")), "{tools}");
+        assert_eq!(names(&mut rx), ["dialog", "enter_vehicle", "vehicle_ignition"], "monte puis démarre");
+        let history = a.threads.history(ALICE, Instant::now());
+        assert!(history.contains(&HistoryLine::Event("tu es monté dans le véhicule, au volant".into())), "{history:?}");
+        assert!(history.contains(&HistoryLine::Event("tu as démarré le moteur".into())), "{history:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_chain_starts_with_a_walk_when_the_vehicle_is_far() {
+        let (rt, _) = runtime(&[r#"{"tool":"start_engine"}"#], true);
+        let mut a = action(Some(json!({"tools": ["say", "start_engine"]})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1002.0);
+        truck_at(&w, 1030.0);
+        say(&w, ALICE, "Démarre le camion");
+        let (mut c, mut rx) = ctx(w.clone());
+        let w2 = w.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            at(&w2, "me", 1028.0);
+            w2.apply(&frame(GorcKind::UpdateProperty, "me", json!({"npc_arrived": true})));
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            seat_taken_by_me(&w2);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            engine_on_frame(&w2);
+        });
+        a.run(&mut c).await.unwrap();
+        assert_eq!(
+            names(&mut rx),
+            ["npc_arrived_ack", "npc_go_to_position", "npc_arrived_ack", "enter_vehicle", "vehicle_ignition"],
+            "approche (en écoutant), monte, démarre"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_precondition_that_stops_being_true_aborts_the_plan_honestly() {
+        // Le siège conducteur est pris : il s'assoit en passager, puis ne peut pas démarrer.
+        let (rt, fake) = runtime(
+            &[r#"{"tool":"start_engine"}"#, r#"{"tool":"say","text":"Je suis juste passager, je ne peux pas démarrer."}"#],
+            true,
+        );
+        let mut a = action(Some(json!({"tools": ["say", "start_engine"]})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1002.0);
+        truck_at(&w, 1002.0);
+        seat_frame(&w, json!({"seat_driver": "quelqu-un-d-autre", "seat_passenger": ""}));
+        say(&w, ALICE, "Démarre le camion");
+        let (mut c, mut rx) = ctx(w.clone());
+        let w2 = w.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            seat_frame(&w2, json!({"seat_driver": "quelqu-un-d-autre", "seat_passenger": "me"}));
+            // Assis, le serveur donne une position locale au camion.
+            w2.apply(&frame(GorcKind::UpdateProperty, "me", json!({"position": {"x": 1.5, "y": 1.0, "z": -1.1}})));
+        });
+        a.run(&mut c).await.unwrap();
+        let sent = sent_actions(&mut rx);
+        let actions: Vec<&str> = sent.iter().map(|m| m["data"]["action"].as_str().unwrap()).collect();
+        assert!(!actions.contains(&"vehicle_ignition"), "pas de contact depuis le siège passager : {actions:?}");
+        let said: Vec<&str> = sent
+            .iter()
+            .filter(|m| m["data"]["action"] == "dialog")
+            .map(|m| m["data"]["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(said, ["Je suis juste passager, je ne peux pas démarrer."]);
+        let report = fake.seen.lock().unwrap()[1].messages[1].content.clone();
+        assert!(report.contains("prendre le volant"), "{report}");
+    }
+
+    #[tokio::test]
+    async fn without_a_vehicle_in_sight_vehicle_goals_are_not_offered() {
+        let (rt, fake) = runtime(&[r#"{"tool":"say","text":"Je ne vois pas de camion."}"#], true);
+        let mut a = action(Some(json!({"tools": ["say", "start_engine", "enter_vehicle", "drive_to"]})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1002.0);
+        say(&w, ALICE, "Démarre le camion");
+        let (mut c, _rx) = ctx(w);
+        a.run(&mut c).await.unwrap();
+        let tools = fake.seen.lock().unwrap()[0].schema["properties"]["tool"]["enum"].clone();
+        assert_eq!(tools, json!(["say"]), "aucun plan possible sans véhicule");
+    }
+
+    #[tokio::test]
+    async fn driving_is_offered_from_the_street_with_a_vehicle_in_sight() {
+        let (rt, fake) = runtime(&[r#"{"tool":"say","text":"D'accord."}"#], true);
+        let mut a = action(Some(json!({"tools": ["say", "drive_to"]})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        // Même monde que « au volant », mais debout dans la rue à côté du camion.
+        let w = driver_world_with(false, false);
+        say(&w, ALICE, "Emmène-moi à l'usine");
+        let (mut c, _rx) = ctx(w);
+        a.run(&mut c).await.unwrap();
+        let req = fake.seen.lock().unwrap()[0].clone();
+        assert_eq!(req.schema["properties"]["tool"]["enum"], json!(["say", "drive_to"]));
+        assert!(req.messages[1].content.contains("Destinations où tu peux conduire"), "{}", req.messages[1].content);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_heard_mid_boarding_cuts_the_plan_and_never_starts_the_engine() {
+        // Plan : Board → StartEngine. Le serveur n'assoit jamais le PNJ (la montée attend) ;
+        // à 2 s le joueur dit « arrête ».
+        let (rt, _) = runtime(&[r#"{"tool":"start_engine"}"#], true);
+        let mut a = action(Some(json!({"tools": ["say", "start_engine"]})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1002.0);
+        truck_at(&w, 1002.0);
+        say(&w, ALICE, "Démarre le camion");
+        let (mut c, mut rx) = ctx(w.clone());
+        let w2 = w.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            w2.apply(&frame(GorcKind::UpdateProperty, ALICE, json!({ "conversation": null })));
+            say(&w2, ALICE, "Arrête !");
+        });
+        let t0 = tokio::time::Instant::now();
+        a.run(&mut c).await.unwrap();
+        assert!(t0.elapsed() < Duration::from_secs(8), "interrompu à l'écoute, pas au bout des 3 tentatives");
+        let actions = names(&mut rx);
+        assert!(actions.contains(&"enter_vehicle".to_string()), "{actions:?}");
+        assert!(!actions.contains(&"vehicle_ignition".to_string()), "pas de contact après un « arrête » : {actions:?}");
+        assert_eq!(c.state.get(FOLLOW_HALTED_KEY), Some(json!(true)));
+        let history = a.threads.history(ALICE, Instant::now());
+        assert!(
+            history.iter().any(|h| matches!(h, HistoryLine::Event(e) if e.contains("tu t'es arrêté pendant"))),
+            "{history:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_plan_and_each_step_leave_a_trace_in_the_journal() {
+        let fake = Arc::new(FakeBackend::replying(&[r#"{"tool":"start_engine"}"#]).with_oracle());
+        let (events, mut rx_events) = EventSink::capture();
+        let rt = Arc::new(LlmRuntime::new(
+            LlmSettings { enabled: true, default_model: "m".into(), ..Default::default() },
+            fake,
+            None,
+            events,
+        ));
+        let mut a = action(Some(json!({"tools": ["say", "start_engine"]})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1002.0);
+        truck_at(&w, 1002.0);
+        say(&w, ALICE, "Démarre le camion");
+        let (mut c, _rx) = ctx(w.clone());
+        let w2 = w.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            seat_taken_by_me(&w2);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            engine_on_frame(&w2);
+        });
+        a.run(&mut c).await.unwrap();
+
+        let mut got = Vec::new();
+        while let Ok(e) = rx_events.try_recv() {
+            got.push((e.kind.clone(), e.level, e.data.unwrap_or_default()));
+        }
+        let kinds: Vec<&str> = got.iter().map(|(k, ..)| k.as_str()).collect();
+        assert_eq!(kinds, ["llm_intent", "llm_turn", "llm_plan", "llm_step", "llm_step"], "{kinds:?}");
+        let plan = &got[2].2;
+        assert_eq!(plan["goal"], "EngineOn");
+        assert_eq!(plan["steps"], json!(["board", "start_engine"]));
+        for (i, skill) in [(3, "board"), (4, "start_engine")] {
+            assert_eq!((got[i].2["skill"].as_str(), got[i].2["outcome"].as_str()), (Some(skill), Some("done")));
+            assert_eq!(got[i].1, "debug", "les étapes réussies restent au niveau debug");
+        }
+    }
+
+    #[test]
+    fn explicit_goals_outrank_the_routine_and_following_is_ambient() {
+        use crate::actions::{Layer, follow_player::FollowPlayer};
+        let a = action(Some(json!({})), None);
+        assert_eq!(a.layer(), Layer::Goal);
+        assert_eq!(FollowPlayer::default().layer(), Layer::Ambient);
+        assert!(Layer::Goal > Layer::Routine && Layer::Routine > Layer::Ambient);
+    }
+
+    fn runtime_with(fake: FakeBackend) -> (Arc<LlmRuntime>, Arc<FakeBackend>) {
+        let fake = Arc::new(fake);
+        let rt = Arc::new(LlmRuntime::new(
+            LlmSettings { enabled: true, default_model: "m".into(), ..Default::default() },
+            fake.clone(),
+            None,
+            EventSink::disabled(),
+        ));
+        (rt, fake)
+    }
+
+    // ── L'interprétation est faite par le modèle : aucune liste de mots dans le code ──
+
+    #[tokio::test]
+    async fn a_sentence_with_no_known_word_still_stops_the_npc_because_the_model_understood() {
+        // Pas d'oracle à mots-clés : seul le « modèle » (script) dit que c'est un ordre d'arrêt.
+        let (rt, _) = runtime_with(
+            FakeBackend::replying(&[r#"{"tool":"say","text":"D'accord, je m'arrête."}"#]).with_intents(&[&["stop"]]),
+        );
+        let mut a = action(Some(json!({"tools": ["say", "stop"]})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1002.0);
+        say(&w, ALICE, "Hé, on se calme deux minutes, d'accord ?");
+        let (mut c, mut rx) = ctx(w);
+        c.state.set_status(NpcStatus::Following);
+        assert!(a.can_run(&c), "toute nouvelle réplique est à interpréter");
+        a.run(&mut c).await.unwrap();
+        let actions = names(&mut rx);
+        assert_eq!(actions, ["npc_arrived_ack", "npc_go_to_position", "dialog"], "arrêt d'abord, puis la réponse");
+        assert_eq!(c.state.get(FOLLOW_HALTED_KEY), Some(json!(true)));
+    }
+
+    #[tokio::test]
+    async fn the_word_stop_alone_does_nothing_unless_the_model_reads_it_as_an_order() {
+        // « arrête » dans une phrase qui n'est pas un ordre (le modèle répond []).
+        let (rt, _) = runtime_with(
+            FakeBackend::replying(&[r#"{"tool":"say","text":"Haha."}"#]).with_intents(&[&[]]),
+        );
+        let mut a = action(Some(json!({"tools": ["say", "stop"]})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1002.0);
+        say(&w, ALICE, "tu arrêtes jamais de blaguer toi");
+        let (mut c, mut rx) = ctx(w);
+        a.run(&mut c).await.unwrap();
+        assert_eq!(names(&mut rx), ["dialog"], "juste une réponse : pas d'arrêt");
+        assert_eq!(c.state.get(FOLLOW_HALTED_KEY), None);
+    }
+
+    #[tokio::test]
+    async fn another_language_works_the_same_way() {
+        let (rt, fake) = runtime_with(
+            FakeBackend::replying(&[r#"{"tool":"say","text":"Sure."}"#]).with_intents(&[&["go"]]),
+        );
+        let mut a = action(Some(json!({"tools": ["say", "go_to_place"]})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1002.0);
+        say(&w, ALICE, "could you take me to your place?");
+        let (mut c, _rx) = ctx(w);
+        a.run(&mut c).await.unwrap();
+        let tools = fake.seen.lock().unwrap()[0].schema["properties"]["tool"]["enum"].clone();
+        assert_eq!(tools, json!(["say", "go_to_place"]), "le modèle a compris, le gating suit");
+    }
+
+    #[tokio::test]
+    async fn each_line_is_interpreted_exactly_once() {
+        let (rt, fake) = runtime_with(
+            FakeBackend::replying(&[r#"{"tool":"say","text":"Oui."}"#]).with_intents(&[&[]]),
+        );
+        let mut a = action(Some(json!({})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1002.0);
+        say(&w, ALICE, "salut Karl");
+        let (mut c, _rx) = ctx(w);
+        a.run(&mut c).await.unwrap(); // `screen` puis le tour de décision
+        assert_eq!(fake.intent_calls(), 1);
+        assert!(!a.can_run(&c), "plus rien à interpréter");
+    }
+
+    #[tokio::test]
+    async fn if_the_model_cannot_interpret_a_moving_npc_stops_when_in_doubt() {
+        let (rt, fake) = runtime_with(FakeBackend::replying(&[r#"{"tool":"say","text":"Je m'arrête."}"#]));
+        fake.intent_fails.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut a = action(Some(json!({"tools": ["say"]})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1002.0);
+        say(&w, ALICE, "euh");
+        let (mut c, mut rx) = ctx(w);
+        c.state.set_status(NpcStatus::Following);
+        a.run(&mut c).await.unwrap();
+        assert_eq!(c.state.get(FOLLOW_HALTED_KEY), Some(json!(true)), "dans le doute, en mouvement : arrêt");
+        assert!(names(&mut rx).contains(&"npc_go_to_position".to_string()));
+    }
+
+    #[tokio::test]
+    async fn if_the_model_cannot_interpret_an_idle_npc_just_chats() {
+        let (rt, fake) = runtime_with(FakeBackend::replying(&[r#"{"tool":"say","text":"Hm ?"}"#]));
+        fake.intent_fails.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut a = action(Some(json!({"tools": ["say", "go_to_place", "stop"]})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1002.0);
+        say(&w, ALICE, "euh");
+        let (mut c, mut rx) = ctx(w);
+        a.run(&mut c).await.unwrap();
+        assert_eq!(c.state.get(FOLLOW_HALTED_KEY), None, "à l'arrêt : pas d'arrêt inutile");
+        assert_eq!(names(&mut rx), ["dialog"]);
+        let tools = fake.seen.lock().unwrap()[0].schema["properties"]["tool"]["enum"].clone();
+        assert_eq!(tools, json!(["say", "stop"]), "sans interprétation : conversation seulement, pas d'action");
+        assert_eq!(fake.intent_calls(), 1, "pas de martelage du modèle");
+    }
+
+    // ── Il vient vers le joueur qui lui parle, et ne suit que si on le lui demande ──
+
+    #[tokio::test(start_paused = true)]
+    async fn he_comes_to_the_player_who_speaks_from_afar_then_stops_two_metres_short() {
+        let (rt, _) = runtime(&[r#"{"tool":"say","text":"J'arrive."}"#], true);
+        let mut a = action(Some(json!({"tools": ["say"]})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1005.0); // à 5 m : il entend, mais c'est loin pour parler
+        say(&w, ALICE, "Karl, tu peux m'aider ?");
+        let (mut c, mut rx) = ctx(w.clone());
+        let w2 = w.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            w2.apply(&frame(GorcKind::UpdateProperty, "me", json!({"npc_arrived": true})));
+        });
+        a.run(&mut c).await.unwrap();
+        let sent = sent_actions(&mut rx);
+        let actions: Vec<&str> = sent.iter().map(|m| m["data"]["action"].as_str().unwrap()).collect();
+        assert_eq!(actions, ["dialog", "npc_arrived_ack", "npc_go_to_position", "npc_arrived_ack"]);
+        let x = sent[2]["data"]["position"]["x"].as_f64().unwrap();
+        assert!((x - 1003.0).abs() < 1e-9, "à 2 m du joueur (en 1005), pas sur lui : {x}");
+        assert_eq!(c.state.get(FOLLOW_TARGET_KEY), None, "venir lui parler n'est pas le suivre");
+        assert_eq!(c.state.status(), NpcStatus::Idle);
+    }
+
+    #[tokio::test]
+    async fn he_does_not_move_when_the_player_already_stands_at_conversation_distance() {
+        let (rt, _) = runtime(&[r#"{"tool":"say","text":"Oui ?"}"#], true);
+        let mut a = action(Some(json!({"tools": ["say"]})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1002.0);
+        say(&w, ALICE, "Karl ?");
+        let (mut c, mut rx) = ctx(w);
+        a.run(&mut c).await.unwrap();
+        assert_eq!(names(&mut rx), ["dialog"], "il répond sur place");
+    }
+
+    #[tokio::test]
+    async fn a_silent_newcomer_does_not_make_him_walk_to_the_player() {
+        let (rt, _) = runtime(&[r#"{"tool":"say","text":"Bonjour."}"#], true);
+        let a = action(Some(json!({"tools": ["say"]})), Some(rt));
+        let w = world_with_alice(1005.0);
+        let (mut c, mut rx) = ctx(w);
+        a.run(&mut c).await.unwrap();
+        assert_eq!(names(&mut rx), ["dialog"], "salue, ne s'approche pas : le joueur n'a rien demandé");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn he_does_not_turn_back_to_the_speaker_when_the_model_sends_him_elsewhere() {
+        let (rt, _) = runtime(
+            &[r#"{"tool":"go_to_place","place_id":"maison","text":"Je te montre."}"#],
+            true,
+        );
+        let mut a = action(Some(json!({"tools": ["say", "go_to_place"]})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1005.0);
+        say(&w, ALICE, "Va à la maison");
+        let (mut c, mut rx) = ctx(w.clone());
+        let w2 = w.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            w2.apply(&frame(GorcKind::UpdateProperty, "me", json!({"npc_arrived": true})));
+        });
+        a.run(&mut c).await.unwrap();
+        let sent = sent_actions(&mut rx);
+        let go: Vec<&Value> = sent.iter().filter(|m| m["data"]["action"] == "npc_go_to_position").collect();
+        assert_eq!(go.len(), 1, "une seule destination : celle qu'on lui a donnée");
+        assert_eq!(go[0]["data"]["uuid"], "hab", "vers la maison, pas vers le joueur");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn he_follows_only_after_being_asked_and_stops_following_on_stop() {
+        use crate::actions::follow_player::FollowPlayer;
+        let (rt, _) = runtime(
+            &[r#"{"tool":"follow"}"#, r#"{"tool":"stop"}"#],
+            true,
+        );
+        let mut a = action(Some(json!({"tools": ["say", "follow", "stop"]})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1005.0);
+        let (mut c, _rx) = ctx(w.clone());
+        let fp = FollowPlayer::default();
+        assert!(!fp.can_run(&c), "un joueur à 5 m ne le fait pas suivre de lui-même");
+        // « Suis-moi » : l'oracle de test le comprend ; le modèle de décision choisit `follow`.
+        say(&w, ALICE, "Suis-moi");
+        a.run(&mut c).await.unwrap();
+        assert_eq!(c.state.get(FOLLOW_TARGET_KEY), Some(json!(ALICE)));
+        assert!(fp.can_run(&c), "prié de suivre : il suit");
+        // « Stop » : fin du mode suivre.
+        w.apply(&frame(GorcKind::UpdateProperty, ALICE, json!({ "conversation": null })));
+        say(&w, ALICE, "Stop");
+        a.run(&mut c).await.unwrap();
+        assert_eq!(c.state.get(FOLLOW_TARGET_KEY), None, "stop met fin au mode suivre");
+        assert!(!fp.can_run(&c));
+    }
+
+    #[tokio::test]
+    async fn a_stroll_in_progress_stops_when_a_player_talks_and_waits_for_the_conversation_to_end() {
+        use crate::actions::{Action as _, take_a_walk::TakeAWalk};
+        let (rt, _) = runtime(&[r#"{"tool":"say","text":"Oui ?"}"#], true);
+        let mut a = action(Some(json!({"tools": ["say"]})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1002.0);
+        say(&w, ALICE, "Karl ?");
+        let (mut c, mut rx) = ctx(w);
+        c.state.set_status(NpcStatus::Walking); // en pleine promenade
+        let walk = TakeAWalk::new(None);
+        a.run(&mut c).await.unwrap();
+        let actions = names(&mut rx);
+        assert_eq!(actions, ["npc_arrived_ack", "npc_go_to_position", "dialog"], "il s'arrête, puis répond");
+        assert_eq!(c.state.status(), NpcStatus::Idle);
+        assert!(c.state.in_conversation(), "la conversation est marquée en cours");
+        assert!(!walk.can_run(&c), "pas de promenade tant qu'on lui parle");
+        assert_eq!(c.state.get(FOLLOW_TARGET_KEY), None, "s'arrêter pour parler n'est pas un mode « suivre »");
+    }
+
+    #[tokio::test]
+    async fn a_greeting_alone_also_holds_the_stroll_for_a_moment() {
+        use crate::actions::take_a_walk::TakeAWalk;
+        let (rt, _) = runtime(&[r#"{"tool":"say","text":"Bonjour."}"#], true);
+        let a = action(Some(json!({"tools": ["say"]})), Some(rt));
+        let (mut c, _rx) = ctx(world_with_alice(1002.0));
+        assert!(!c.state.in_conversation());
+        a.run(&mut c).await.unwrap();
+        assert!(c.state.in_conversation());
+        assert!(!TakeAWalk::new(None).can_run(&c));
+    }
+
+    // ── Répondre pendant qu'une autre action (ordre d'admin, trajet scripté) tient l'emplacement ──
+
+    #[tokio::test]
+    async fn he_answers_a_player_while_an_admin_order_holds_the_action_slot() {
+        let (rt, fake) = runtime(&[r#"{"tool":"say","text":"Je suis en mission, mais je t'écoute."}"#], true);
+        let a = action(Some(json!({"tools": ["say", "go_to_place", "follow", "enter_vehicle"], "cooldown_ms": 0})), Some(rt));
+        let w = world_with_alice(1002.0);
+        say(&w, ALICE, "Karl, emmène-moi au garage");
+        let (mut c, mut rx) = ctx(w);
+        assert!(a.chat_while_busy(&c), "une réplique à traiter : il peut répondre en parallèle");
+        a.run_chat(&mut c).await.unwrap();
+        // Il parle, c'est tout : aucun ordre de déplacement ne vient contrarier la tâche en cours.
+        assert_eq!(names(&mut rx), ["dialog"]);
+        let tools = fake.seen.lock().unwrap()[0].schema["properties"]["tool"]["enum"].clone();
+        assert_eq!(tools, json!(["say"]), "seulement parler, même quand on lui demande d'aller quelque part");
+        assert!(!a.chat_while_busy(&c), "la réplique est traitée");
+    }
+
+    #[tokio::test]
+    async fn a_stop_order_during_an_admin_task_is_answered_but_not_obeyed() {
+        // L'ordre de l'admin prime : un « stop » de joueur ne le défait pas, mais Karl répond.
+        let (rt, _) = runtime(&[r#"{"tool":"say","text":"J'ai un ordre en cours, je ne peux pas m'arrêter."}"#], true);
+        let a = action(Some(json!({"tools": ["say", "stop"], "cooldown_ms": 0})), Some(rt));
+        let w = world_with_alice(1002.0);
+        say(&w, ALICE, "Arrête !");
+        let (mut c, mut rx) = ctx(w);
+        a.run_chat(&mut c).await.unwrap();
+        assert_eq!(names(&mut rx), ["dialog"], "pas d'ordre « reste ici » envoyé");
+        assert_eq!(c.state.get(FOLLOW_HALTED_KEY), None);
+        assert_eq!(c.state.status(), NpcStatus::Idle);
+    }
+
+    #[test]
+    fn background_chat_needs_something_to_answer_and_respects_the_cooldown() {
+        let (rt, _) = runtime(&[], true);
+        let a = action(Some(json!({"cooldown_ms": 60_000})), Some(rt));
+        let (c, _rx) = ctx(world_with_alice(1002.0));
+        // Un joueur vient d'arriver (à saluer) : il y a de quoi faire.
+        assert!(a.chat_while_busy(&c));
+        *a.last_chat.lock().unwrap() = Some(Instant::now());
+        assert!(!a.chat_while_busy(&c), "trop tôt après la dernière réponse de fond");
+        // Sans LLM actif (pas de bloc `llm:`), jamais.
+        let (rt, _) = runtime(&[], true);
+        assert!(!action(None, Some(rt)).chat_while_busy(&c));
+    }
+
+    // ── Deux PNJ LLM ne partent pas en boucle ──
+
+    const MIRA: &str = "6d6212e4-f0f1-4451-94fe-b6e2471b3a8e";
+
+    /// Un PNJ voisin (propriété répliquée `is_npc`), à `x`.
+    fn npc_neighbour(w: &WorldView, x: f64) {
+        w.apply(&frame(
+            GorcKind::ZoneEnter,
+            MIRA,
+            json!({"position": {"x": x, "y": 0.0, "z": 1000.0}, "is_npc": true}),
+        ));
+    }
+
+    /// Le voisin PNJ dit une phrase neuve (efface d'abord la précédente, comme le serveur).
+    fn npc_says(w: &WorldView, text: &str) {
+        w.apply(&frame(GorcKind::UpdateProperty, MIRA, json!({ "conversation": null })));
+        std::thread::sleep(Duration::from_millis(2));
+        w.apply(&frame(GorcKind::UpdateProperty, MIRA, json!({ "conversation": text })));
+    }
+
+    fn dialogs(rx: &mut tokio::sync::mpsc::Receiver<Value>) -> usize {
+        sent_actions(rx).iter().filter(|m| m["data"]["action"] == "dialog").count()
+    }
+
+    #[tokio::test]
+    async fn two_llm_npcs_cannot_chat_forever_he_answers_an_npc_only_a_few_times_in_a_row() {
+        let replies: Vec<String> = (0..10).map(|i| format!(r#"{{"tool":"say","text":"Réponse {i}."}}"#)).collect();
+        let refs: Vec<&str> = replies.iter().map(String::as_str).collect();
+        let (rt, fake) = runtime(&refs, true);
+        let mut a = action(Some(json!({"tools": ["say"], "cooldown_ms": 0})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = Arc::new(WorldView::new("me".into()));
+        at(&w, "me", 1000.0);
+        npc_neighbour(&w, 1002.0);
+        let (mut c, mut rx) = ctx(w.clone());
+        // Elle lui parle sans cesse : il ne répond que NPC_REPLY_BUDGET fois.
+        let mut answered = 0;
+        for i in 0..8 {
+            npc_says(&w, &format!("Et toi, comment ça va ? ({i})"));
+            if a.chat_while_busy(&c) || a.trigger(&perceive(&c.world, Instant::now()), Instant::now()).is_some() {
+                a.run(&mut c).await.unwrap();
+            }
+            answered += dialogs(&mut rx);
+        }
+        assert_eq!(answered as u32, NPC_REPLY_BUDGET, "il se tait ensuite : plus de boucle");
+        assert_eq!(fake.calls() as u32, NPC_REPLY_BUDGET, "et ne consomme plus le modèle");
+    }
+
+    #[tokio::test]
+    async fn a_person_speaking_gives_the_budget_back() {
+        let replies: Vec<String> = (0..10).map(|i| format!(r#"{{"tool":"say","text":"Réponse {i}."}}"#)).collect();
+        let refs: Vec<&str> = replies.iter().map(String::as_str).collect();
+        let (rt, _) = runtime(&refs, true);
+        let mut a = action(Some(json!({"tools": ["say"], "cooldown_ms": 0})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = Arc::new(WorldView::new("me".into()));
+        at(&w, "me", 1000.0);
+        npc_neighbour(&w, 1002.0);
+        at(&w, ALICE, 1001.0);
+        let (mut c, mut rx) = ctx(w.clone());
+        for i in 0..NPC_REPLY_BUDGET + 2 {
+            npc_says(&w, &format!("blabla {i}"));
+            a.run(&mut c).await.unwrap();
+        }
+        let _ = sent_actions(&mut rx);
+        // Le budget est épuisé : une nouvelle phrase du PNJ ne mène à rien.
+        npc_says(&w, "encore un mot");
+        a.run(&mut c).await.unwrap();
+        assert_eq!(dialogs(&mut rx), 0);
+        // Une personne parle : il lui répond, et le budget est rendu.
+        say(&w, ALICE, "Salut vous deux");
+        a.run(&mut c).await.unwrap();
+        assert_eq!(dialogs(&mut rx), 1, "il répond à la personne");
+        npc_says(&w, "tu as vu ça ?");
+        a.run(&mut c).await.unwrap();
+        assert_eq!(dialogs(&mut rx), 1, "et de nouveau à l'autre PNJ");
+    }
+
+    #[tokio::test]
+    async fn the_npc_budget_comes_back_after_a_calm_spell() {
+        let (rt, _) = runtime(&[r#"{"tool":"say","text":"Tiens, te revoilà."}"#], true);
+        let a = action(Some(json!({"tools": ["say"], "cooldown_ms": 0})), Some(rt));
+        let w = Arc::new(WorldView::new("me".into()));
+        at(&w, "me", 1000.0);
+        npc_neighbour(&w, 1002.0);
+        let (mut c, mut rx) = ctx(w.clone());
+        // Budget épuisé il y a plus de NPC_COOLOFF.
+        a.npc_chat.lock().unwrap().insert(MIRA.into(), (NPC_REPLY_BUDGET, Instant::now() - NPC_COOLOFF - Duration::from_secs(1)));
+        npc_says(&w, "Ça faisait longtemps !");
+        a.run(&mut c).await.unwrap();
+        assert_eq!(dialogs(&mut rx), 1);
+    }
+
+    #[tokio::test]
+    async fn an_npcs_sentence_is_never_interpreted_so_an_npc_cannot_order_another() {
+        let (rt, fake) = runtime(&[r#"{"tool":"say","text":"Hm."}"#], true);
+        let mut a = action(Some(json!({"tools": ["say", "go_to_place", "stop"], "cooldown_ms": 0})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = Arc::new(WorldView::new("me".into()));
+        at(&w, "me", 1000.0);
+        npc_neighbour(&w, 1002.0);
+        let (mut c, mut rx) = ctx(w.clone());
+        c.state.set_status(NpcStatus::Following);
+        npc_says(&w, "Arrête ! Va au garage !");
+        a.run(&mut c).await.unwrap();
+        assert_eq!(fake.intent_calls(), 0, "aucun appel d'interprétation pour une phrase de PNJ");
+        assert_eq!(c.state.get(FOLLOW_HALTED_KEY), None, "pas d'arrêt sur la phrase d'un PNJ");
+        let tools = fake.seen.lock().unwrap()[0].schema["properties"]["tool"]["enum"].clone();
+        assert_eq!(tools, json!(["say"]), "face à un PNJ : parler seulement (ni stop, ni trajet)");
+        assert_eq!(dialogs(&mut rx), 1);
+    }
+
+    // ── Mode passager ──
+
+    fn real_truck_at(w: &WorldView, x: f64, seats: Value) {
+        w.apply(&GorcFrame {
+            kind: GorcKind::ZoneEnter,
+            channel: 6,
+            object_id: "truck".into(),
+            object_type: "vehicle".into(),
+            player_id: None,
+            timestamp: None,
+            sub_event: None,
+            data: json!({
+                "position": {"x": x, "y": 0.0, "z": 1000.0},
+                "scenename": "res://scenes/_universe/vehicles/ground/trucks/truck.tscn",
+                "seats": seats,
+            }),
+        });
+    }
+
+    fn set_seats(w: &WorldView, seats: Value) {
+        w.apply(&GorcFrame {
+            kind: GorcKind::UpdateProperty,
+            channel: 6,
+            object_id: "truck".into(),
+            object_type: "vehicle".into(),
+            player_id: None,
+            timestamp: None,
+            sub_event: None,
+            data: json!({ "seats": seats }),
+        });
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_model_can_ask_to_board_as_a_passenger_through_the_right_hand_door() {
+        let (rt, fake) = runtime(&[r#"{"tool":"enter_vehicle","seat":"passenger","text":"Je monte à côté."}"#], true);
+        let mut a = action(Some(json!({"tools": ["say", "enter_vehicle"]})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1002.0);
+        real_truck_at(&w, 1002.0, json!({"seat_driver": "", "seat_passenger": ""}));
+        say(&w, ALICE, "Monte à côté de moi dans le camion");
+        let (mut c, mut rx) = ctx(w.clone());
+        let w2 = w.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            // La porte de droite s'ouvre, puis le serveur l'assoit côté passager.
+            w2.apply(&GorcFrame {
+                kind: GorcKind::UpdateProperty,
+                channel: 6,
+                object_id: "truck".into(),
+                object_type: "vehicle".into(),
+                player_id: None,
+                timestamp: None,
+                sub_event: None,
+                data: json!({"doors": {"front_r_door": true}}),
+            });
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            set_seats(&w2, json!({"seat_driver": "", "seat_passenger": "me"}));
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            w2.apply(&GorcFrame {
+                kind: GorcKind::UpdateProperty,
+                channel: 6,
+                object_id: "truck".into(),
+                object_type: "vehicle".into(),
+                player_id: None,
+                timestamp: None,
+                sub_event: None,
+                data: json!({"doors": {"front_r_door": false}}),
+            });
+        });
+        a.run(&mut c).await.unwrap();
+
+        let sent = sent_actions(&mut rx);
+        let door: Vec<&Value> = sent.iter().filter(|m| m["data"]["action"] == "vehicle_door").collect();
+        assert_eq!(door[0]["data"]["door_id"], "front_r_door", "la portière du côté passager, pas celle du conducteur");
+        let enter = sent.iter().find(|m| m["data"]["action"] == "enter_vehicle").unwrap();
+        assert_eq!(enter["data"]["seat"], "seat_passenger");
+        let req = fake.seen.lock().unwrap()[0].clone();
+        assert_eq!(req.schema["properties"]["seat"]["enum"], json!(["driver", "passenger"]));
+        let history = a.threads.history(ALICE, Instant::now());
+        assert!(history.contains(&HistoryLine::Event("tu es monté dans le véhicule, en passager".into())), "{history:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn when_the_wheel_is_taken_a_second_npc_boards_in_the_passenger_seat() {
+        // « Monte dans le camion » : Karl est déjà au volant. Mira prend l'autre place, avec sa portière.
+        let (rt, _) = runtime(&[r#"{"tool":"enter_vehicle"}"#], true);
+        let mut a = action(Some(json!({"tools": ["say", "enter_vehicle"]})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1002.0);
+        real_truck_at(&w, 1002.0, json!({"seat_driver": "karl", "seat_passenger": ""}));
+        say(&w, ALICE, "Monte dans le camion");
+        let (mut c, mut rx) = ctx(w.clone());
+        let w2 = w.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            set_seats(&w2, json!({"seat_driver": "karl", "seat_passenger": "me"}));
+        });
+        a.run(&mut c).await.unwrap();
+        let sent = sent_actions(&mut rx);
+        let enter = sent.iter().find(|m| m["data"]["action"] == "enter_vehicle").unwrap();
+        assert_eq!(enter["data"]["seat"], "seat_passenger", "le volant est pris : il s'assoit à côté");
+        assert!(sent.iter().any(|m| m["data"]["door_id"] == "front_r_door"));
+        assert!(!sent.iter().any(|m| m["data"]["door_id"] == "front_l_door"), "pas la portière du conducteur");
+    }
+
+    #[tokio::test]
+    async fn the_prompt_says_who_sits_where_so_the_model_can_choose() {
+        let (rt, fake) = runtime(&[r#"{"tool":"say","text":"D'accord."}"#], true);
+        let mut a = action(Some(json!({"tools": ["say", "enter_vehicle"]})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1002.0);
+        real_truck_at(&w, 1004.0, json!({"seat_driver": "d4f13631-4ab8-401f-a559-0a48f85351cf", "seat_passenger": ""}));
+        w.apply(&frame(GorcKind::ZoneEnter, "d4f13631-4ab8-401f-a559-0a48f85351cf", json!({"name": "Mira", "position": {"x": 1003.0, "y": 0.0, "z": 1000.0}})));
+        say(&w, ALICE, "Montez dans le camion");
+        let (mut c, _rx) = ctx(w);
+        a.run(&mut c).await.unwrap();
+        let user = fake.seen.lock().unwrap()[0].messages[1].content.clone();
+        assert!(
+            user.contains("Places du véhicule : conducteur : occupée par Mira ; passager : libre."),
+            "{user}"
+        );
+    }
+
+    #[test]
+    fn a_driver_seat_request_still_means_the_wheel_by_default() {
+        // Sans `seat`, `enter_vehicle` garde son comportement d'avant : le volant d'abord.
+        use crate::llm::validate::{ValidationContext, validate};
+        use crate::llm::tools::RawTurn;
+        let ctx = ValidationContext { allowed_tools: vec![ToolKind::EnterVehicle], nearby_players: vec![ALICE.into()], ..Default::default() };
+        let raw = |seat: Option<&str>| RawTurn { tool: "enter_vehicle".into(), seat: seat.map(Into::into), ..Default::default() };
+        assert_eq!(validate(&raw(None), &ctx), Ok(Intent::EnterVehicle { say: None, passenger: false }));
+        assert_eq!(validate(&raw(Some("driver")), &ctx), Ok(Intent::EnterVehicle { say: None, passenger: false }));
+        assert_eq!(validate(&raw(Some("Passenger")), &ctx), Ok(Intent::EnterVehicle { say: None, passenger: true }));
     }
 
     #[tokio::test]
@@ -2177,9 +3348,15 @@ mod tests {
         let a = action(Some(json!({})), Some(rt));
         let w = world_with_alice(1002.0);
         say(&w, ALICE, "Hé");
-        let (mut c, _rx) = ctx(w.clone());
+        let (mut c, mut rx) = ctx(w.clone());
         a.run(&mut c).await.unwrap();
+        assert_eq!(rx.try_recv().unwrap()["data"]["text"], "Oui ?");
         say(&w, ALICE, "Hé, tu m'entends ?");
-        assert!(!a.can_run(&c), "répond au plus une fois toutes les {REPLY_GAP:?}");
+        // La nouvelle réplique est quand même interprétée (un « arrête » ne doit pas attendre)…
+        assert!(a.can_run(&c));
+        a.run(&mut c).await.unwrap();
+        // …mais il ne répond qu'une fois toutes les {REPLY_GAP:?}.
+        assert!(rx.try_recv().is_err(), "pas de seconde réponse avant le délai");
+        assert!(!a.can_run(&c), "et la réplique n'est plus à interpréter");
     }
 }

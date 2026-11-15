@@ -15,6 +15,7 @@
 pub mod backend;
 pub mod geography;
 pub mod harness;
+pub mod intent;
 pub mod memory;
 pub mod perception;
 pub mod stats;
@@ -142,7 +143,7 @@ impl Default for LlmSettings {
             base_url: "http://localhost:11434/v1".to_string(),
             api_key: None,
             default_model: String::new(),
-            timeout: Duration::from_millis(3_000),
+            timeout: Duration::from_millis(6_000),
         }
     }
 }
@@ -195,6 +196,12 @@ pub struct LlmConfig {
     #[serde(default = "default_tools")]
     pub tools: Vec<String>,
 
+    /// Capacité de base de tout PNJ : monter dans un véhicule (conducteur ou
+    /// passager), le démarrer, le conduire, en descendre. Ajoutée à `tools`
+    /// sans avoir à la lister ; `false` pour un PNJ qui ne doit jamais s'en servir.
+    #[serde(default = "default_vehicle")]
+    pub vehicle: bool,
+
     /// Longueur maximale (caractères) d'une réplique ; au-delà : rejet.
     #[serde(default = "default_max_text_chars")]
     pub max_text_chars: usize,
@@ -232,6 +239,9 @@ fn default_cooldown_ms() -> u64 {
 fn default_tools() -> Vec<String> {
     vec!["say".to_string(), "no_op".to_string()]
 }
+fn default_vehicle() -> bool {
+    true
+}
 fn default_reasoning_effort() -> Option<String> {
     Some("none".to_string())
 }
@@ -248,6 +258,7 @@ impl Default for LlmConfig {
             temperature: default_temperature(),
             cooldown_ms: default_cooldown_ms(),
             tools: default_tools(),
+            vehicle: true,
             max_text_chars: default_max_text_chars(),
             reasoning_effort: default_reasoning_effort(),
             gate_actions: true,
@@ -291,6 +302,13 @@ impl LlmConfig {
                 out.push(k);
             }
         }
+        if self.vehicle {
+            for k in ToolKind::VEHICLE {
+                if !out.contains(&k) {
+                    out.push(k);
+                }
+            }
+        }
         out
     }
 
@@ -312,8 +330,19 @@ mod tests {
         let c: LlmConfig = serde_yaml::from_str("{}").unwrap();
         assert_eq!(c, LlmConfig::default());
         assert!(c.enabled);
-        assert_eq!(c.tool_kinds(), vec![ToolKind::Say, ToolKind::NoOp]);
+        // Capacité de base : tout PNJ sait monter, démarrer, conduire, descendre.
+        let mut expected = vec![ToolKind::Say, ToolKind::NoOp];
+        expected.extend(ToolKind::VEHICLE);
+        assert_eq!(c.tool_kinds(), expected);
         c.validate().unwrap();
+    }
+
+    #[test]
+    fn vehicle_capability_can_be_withdrawn_for_one_npc() {
+        let c: LlmConfig = serde_yaml::from_str("vehicle: false").unwrap();
+        assert_eq!(c.tool_kinds(), vec![ToolKind::Say, ToolKind::NoOp]);
+        let d: LlmConfig = serde_yaml::from_str("{tools: [say, drive_to]}").unwrap();
+        assert_eq!(d.tool_kinds().iter().filter(|k| **k == ToolKind::DriveTo).count(), 1, "pas de doublon");
     }
 
     #[test]
@@ -332,10 +361,9 @@ persona: "Magasinier bourru mais honnête."
         )
         .unwrap();
         c.validate().unwrap();
-        assert_eq!(
-            c.tool_kinds(),
-            vec![ToolKind::Say, ToolKind::GoToPlace, ToolKind::Wait, ToolKind::NoOp]
-        );
+        let mut expected = vec![ToolKind::Say, ToolKind::GoToPlace, ToolKind::Wait, ToolKind::NoOp];
+        expected.extend(ToolKind::VEHICLE);
+        assert_eq!(c.tool_kinds(), expected);
         assert_eq!(c.cooldown_ms, 8000);
     }
 

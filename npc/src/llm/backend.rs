@@ -182,28 +182,160 @@ pub(crate) mod testing {
     use super::*;
 
     /// Faux backend : rejoue des réponses (ou des erreurs) dans l'ordre et
-    /// garde les requêtes reçues.
+    /// garde les requêtes reçues. Les requêtes d'**interprétation** (schéma `intents`)
+    /// sont traitées à part : script d'intentions, ou oracle, ou panne simulée ; elles
+    /// ne consomment pas le script des décisions et ne sont pas dans `seen`.
     pub struct FakeBackend {
         script: Mutex<VecDeque<Result<String, LlmError>>>,
         pub seen: Mutex<Vec<ModelRequest>>,
         pub delay: Duration,
+        intent_script: Mutex<VecDeque<Vec<&'static str>>>,
+        oracle: Option<fn(&str) -> Vec<&'static str>>,
+        pub intent_fails: std::sync::atomic::AtomicBool,
+        pub intent_seen: Mutex<Vec<ModelRequest>>,
     }
 
     impl FakeBackend {
         pub fn new(script: Vec<Result<String, LlmError>>) -> Self {
-            Self { script: Mutex::new(script.into()), seen: Mutex::default(), delay: Duration::ZERO }
+            Self {
+                script: Mutex::new(script.into()),
+                seen: Mutex::default(),
+                delay: Duration::ZERO,
+                intent_script: Mutex::default(),
+                oracle: None,
+                intent_fails: Default::default(),
+                intent_seen: Mutex::default(),
+            }
         }
         pub fn replying(texts: &[&str]) -> Self {
             Self::new(texts.iter().map(|t| Ok(t.to_string())).collect())
         }
+        /// Interprétation par l'oracle à mots-clés (tests de `llm_turn`).
+        pub fn with_oracle(mut self) -> Self {
+            self.oracle = Some(keyword_oracle);
+            self
+        }
+        /// Réponses d'interprétation scriptées (prioritaires sur l'oracle).
+        pub fn with_intents(self, replies: &[&[&'static str]]) -> Self {
+            *self.intent_script.lock().unwrap() = replies.iter().map(|r| r.to_vec()).collect();
+            self
+        }
+        /// Nombre de décisions demandées (hors interprétations).
         pub fn calls(&self) -> usize {
             self.seen.lock().unwrap().len()
         }
+        pub fn intent_calls(&self) -> usize {
+            self.intent_seen.lock().unwrap().len()
+        }
+    }
+
+    /// Mots d'une réplique, en minuscules sans accents ni ponctuation.
+    fn words(text: &str) -> Vec<String> {
+    text.chars()
+        .map(|c| match c.to_lowercase().next().unwrap_or(c) {
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'à' | 'â' | 'ä' => 'a',
+            'î' | 'ï' => 'i',
+            'ô' | 'ö' => 'o',
+            'ù' | 'û' | 'ü' => 'u',
+            c if c.is_alphanumeric() => c,
+            _ => ' ',
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .map(str::to_string)
+        .collect()
+    }
+
+    const STOP_WORDS: [&str; 6] = ["arrete", "arretes", "arretez", "stop", "stoppe", "stoppez"];
+    const STOP_PHRASES: [&str; 5] = ["ne bouge", "bouge plus", "bouge pas", "reste ici", "reste la"];
+
+    const VEHICLE_NOUNS: [&str; 8] = ["camion", "camions", "vehicule", "vehicules", "voiture", "engin", "vaisseau", "truck"];
+    const GO_WORDS: [&str; 22] = [
+    "va", "vas", "aller", "allez", "allons", "emmene", "emmener", "emmenez", "amene", "amener", "montre",
+    "montrer", "montrez", "guide", "guider", "accompagne", "approche", "retourne", "rentre", "rentrer",
+    "cherche", "trouve",
+    ];
+    const FOLLOW_WORDS: [&str; 6] = ["suis", "suivre", "suivez", "viens", "venez", "accompagne"];
+    const ENTER_WORDS: [&str; 9] = ["monte", "montes", "monter", "montez", "embarque", "embarquer", "grimpe", "installe", "prends"];
+    /// Ceux-ci ne veulent dire « monte » qu'avec un nom de véhicule (« rentre chez toi » est un trajet).
+    const ENTER_WITH_NOUN: [&str; 6] = ["rentre", "rentrer", "rentrez", "entre", "entrer", "entrez"];
+    const DRIVE_WORDS: [&str; 7] = ["conduis", "conduire", "conduisez", "roule", "rouler", "roulez", "direction"];
+    const EXIT_WORDS: [&str; 10] =
+    ["descend", "descends", "descendre", "descendez", "sors", "sortir", "sortez", "quitte", "quittez", "dehors"];
+    const START_WORDS: [&str; 7] = ["demarre", "demarrer", "demarrez", "allume", "allumer", "allumez", "contact"];
+    const ENGINE_OFF_WORDS: [&str; 6] = ["coupe", "couper", "coupez", "eteins", "eteindre", "eteignez"];
+
+
+    /// **Oracle de test** : simule l'interprète LLM avec des mots-clés, pour que les tests
+    /// de `llm_turn` n'aient pas à scripter une réponse d'interprétation pour chaque
+    /// phrase. Jamais utilisé en production : le code de production n'a aucune liste de
+    /// mots, c'est le modèle qui comprend (voir `llm::intent`).
+    pub fn keyword_oracle(text: &str) -> Vec<&'static str> {
+        let w = words(text);
+        let has = |list: &[&str]| w.iter().any(|x| list.contains(&x.as_str()));
+        let joined = format!(" {} ", w.join(" "));
+        let noun = has(&VEHICLE_NOUNS);
+        let in_vehicle = joined.contains(" dans ") && noun;
+        let go = has(&GO_WORDS)
+            || [" ou est ", " ou sont ", " ou se trouve", " ou se trouvent"].iter().any(|p| joined.contains(p));
+        let stop = w.iter().any(|x| STOP_WORDS.contains(&x.as_str()))
+            || STOP_PHRASES.iter().any(|p| joined.contains(&format!(" {p} ")));
+        let flags = [
+            ("stop", stop),
+            ("go", go),
+            ("drive", go || has(&DRIVE_WORDS)),
+            ("follow", has(&FOLLOW_WORDS)),
+            (
+                "enter",
+                has(&ENTER_WORDS) || (has(&ENTER_WITH_NOUN) && noun) || in_vehicle || (has(&["prends", "prenez"]) && noun),
+            ),
+            ("exit", has(&EXIT_WORDS)),
+            (
+                "start_engine",
+                has(&START_WORDS)
+                    || (joined.contains(" moteur ") && w.iter().any(|x| x.starts_with("demar") || x.starts_with("allum"))),
+            ),
+            ("stop_engine", has(&ENGINE_OFF_WORDS) && (noun || joined.contains(" moteur ") || joined.contains(" contact "))),
+        ];
+        flags.into_iter().filter(|(_, on)| *on).map(|(n, _)| n).collect()
+    }
+
+    /// Le texte du joueur dans une requête d'interprétation (entre les marques).
+    fn player_text(req: &ModelRequest) -> String {
+        let user = req.messages.last().map(|m| m.content.as_str()).unwrap_or_default();
+        let start = user.rfind("<<JOUEUR>>\n").map(|i| i + "<<JOUEUR>>\n".len()).unwrap_or(0);
+        let end = user.rfind("\n<<FIN>>").unwrap_or(user.len());
+        user[start..end.max(start)].to_string()
     }
 
     #[async_trait]
     impl ModelBackend for FakeBackend {
         async fn complete(&self, req: &ModelRequest) -> Result<ModelOutput, LlmError> {
+            let is_intent = req.schema["properties"].get("intents").is_some();
+            let reply = |intents: Vec<&'static str>| {
+                Ok(ModelOutput {
+                    content: serde_json::json!({ "intents": intents }).to_string(),
+                    prompt_tokens: Some(50),
+                    completion_tokens: Some(8),
+                    latency: Duration::ZERO,
+                })
+            };
+            if is_intent {
+                let scripted = self.intent_script.lock().unwrap().pop_front();
+                if self.intent_fails.load(std::sync::atomic::Ordering::Relaxed) {
+                    self.intent_seen.lock().unwrap().push(req.clone());
+                    return Err(LlmError::Timeout);
+                }
+                if let Some(intents) = scripted {
+                    self.intent_seen.lock().unwrap().push(req.clone());
+                    return reply(intents);
+                }
+                if let Some(oracle) = self.oracle {
+                    self.intent_seen.lock().unwrap().push(req.clone());
+                    return reply(oracle(&player_text(req)));
+                }
+            }
             self.seen.lock().unwrap().push(req.clone());
             if !self.delay.is_zero() {
                 tokio::time::sleep(self.delay).await;

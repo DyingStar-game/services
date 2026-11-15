@@ -329,6 +329,9 @@ fn apply_player_data(ps: &mut PlayerState, frame: &GorcFrame) {
             ps.name = Some(name.to_string());
         }
     }
+    if let Some(is_npc) = frame.data.get("is_npc").and_then(|v| v.as_bool()) {
+        ps.is_npc = is_npc;
+    }
     if let Some(parent) = frame.data.get("parent_id").and_then(|v| v.as_str()) {
         ps.parent_id = if parent.is_empty() {
             None

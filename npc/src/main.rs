@@ -13,6 +13,7 @@ pub mod keycloak;
 pub mod llm;
 pub mod logs;
 pub mod npc;
+pub mod planning;
 pub mod resources_dynamic;
 pub mod roles;
 pub mod scene_layouts;
