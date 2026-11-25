@@ -3,6 +3,7 @@
 //! protocol has a single definition.
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use super::{
     act::Act,
@@ -13,7 +14,7 @@ use super::{
 };
 
 /// Bumped on any incompatible change; the gateway refuses other majors.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// Largest frame either side accepts.
 pub const MAX_FRAME: usize = 64 * 1024;
@@ -25,8 +26,9 @@ pub const MAX_TEXT: usize = 2000;
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMessage {
-    /// First message: the NPC's gateway key says who this is.
-    Hello { version: String, protocol: u32, capabilities: Vec<String>, key: String },
+    /// First message: a gateway token's key, and which of its NPCs this channel
+    /// plays. Without one, the answer is the token's `Roster` and the end.
+    Hello { version: String, protocol: u32, capabilities: Vec<String>, key: String, npc: Option<Uuid> },
     State {
         action: Option<String>,
         muted: bool,
@@ -47,6 +49,8 @@ pub enum ClientMessage {
 pub enum ServerMessage {
     /// Final: coming back will not help.
     Refused { reason: String },
+    /// The NPCs this token may play now, and how many at most.
+    Roster { npcs: Vec<RosterNpc>, max_npcs: u32 },
     /// In game as this player. Sent again whenever the session restarts: what
     /// was seen before is void.
     /// `vehicles`: vehicle skills are granted.
@@ -68,6 +72,12 @@ pub enum ServerMessage {
         page: Option<String>,
         moderator: String,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RosterNpc {
+    pub id: Uuid,
+    pub name: String,
 }
 
 impl Lossy for ClientMessage {
@@ -132,12 +142,12 @@ mod tests {
 
     #[test]
     fn hello_round_trips_and_is_gated_on_protocol() {
-        let h = ClientMessage::Hello { version: "0.1".into(), protocol: PROTOCOL_VERSION, capabilities: vec!["llm".into()], key: "k".into() };
+        let h = ClientMessage::Hello { version: "0.1".into(), protocol: PROTOCOL_VERSION, capabilities: vec!["llm".into()], key: "k".into(), npc: None };
         let v = serde_json::to_value(&h).unwrap();
         assert_eq!(v["type"], "hello");
         assert!(serde_json::from_value::<ClientMessage>(v).unwrap() == h);
         assert!(check_hello(&h).is_ok());
-        let old = ClientMessage::Hello { version: "0".into(), protocol: 0, capabilities: vec![], key: String::new() };
+        let old = ClientMessage::Hello { version: "0".into(), protocol: 0, capabilities: vec![], key: String::new(), npc: None };
         assert!(check_hello(&old).is_err());
         assert!(check_hello(&ClientMessage::Report { event: "x".into(), detail: None }).is_err());
     }

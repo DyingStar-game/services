@@ -24,6 +24,10 @@ const RESERVED_TOOLS: [&str; 3] = ["pay", "wallet", "social_status"];
 #[serde(deny_unknown_fields)]
 pub struct Definition {
     pub format_version: u32,
+    /// The NPC this definition is for, by id or by its name in the game. Absent:
+    /// every NPC of the token that has no definition of its own.
+    #[serde(default)]
+    pub npc: Option<String>,
     pub name: String,
     pub action_profile: Vec<String>,
     #[serde(default)]

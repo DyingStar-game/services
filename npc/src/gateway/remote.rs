@@ -1,7 +1,7 @@
 //! Connections of the clients that play remote NPCs, and their registry.
 //!
-//! A client proves which NPC it plays with that NPC's gateway key, and that is
-//! all it is trusted with: messages are bounded and rate limited, the game
+//! A client proves which NPCs it plays with a gateway token, one channel per
+//! NPC, and that is all it is trusted with: messages are bounded and rate limited, the game
 //! session is the gateway's own ([`super::body`]).
 
 use std::{
@@ -32,7 +32,7 @@ use uuid::Uuid;
 
 use super::{
     body::{Body, Live, Request},
-    control::{AckResult, ClientMessage, MAX_FRAME, QueryKind, ServerMessage, bound_text, check_hello},
+    control::{AckResult, ClientMessage, MAX_FRAME, QueryKind, RosterNpc, ServerMessage, bound_text, check_hello},
     link::{self, Link},
     now_s,
     order::Order,
@@ -259,16 +259,29 @@ pub async fn listen_webtransport(st: AppState, endpoint: Arc<wtransport::Endpoin
     }
 }
 
+enum Welcome {
+    Roster(ServerMessage),
+    Play { id: Uuid, view: RemoteView, login: String, spec: NpcSpec, vehicles: bool },
+}
+
 /// Who a client is, and what its NPC runs on; or why it is turned away (and
 /// whether that is final).
-async fn welcome(st: &AppState, hello: ClientMessage) -> std::result::Result<(Uuid, RemoteView, String, NpcSpec, bool), String> {
+async fn welcome(st: &AppState, hello: ClientMessage) -> std::result::Result<Welcome, String> {
     let bad = |r: &str| Err(r.to_string());
     if check_hello(&hello).is_err() {
         return bad("incompatible protocol: update the client");
     }
-    let ClientMessage::Hello { version, capabilities, key, .. } = hello else { return bad("hello expected") };
+    let ClientMessage::Hello { version, capabilities, key, npc, .. } = hello else { return bad("hello expected") };
     let pool = st.mgr.pool();
-    let Ok(Some((id, vehicles))) = db::gateway_keys::lookup(pool, &key).await else { return bad("unknown key") };
+    let Ok(Some(token)) = db::gateway_tokens::by_key(pool, &key).await else { return bad("unknown key") };
+    let Some(id) = npc else {
+        let Ok(npcs) = db::gateway_tokens::roster(pool, token.id).await else { return bad("unavailable") };
+        let npcs = npcs.into_iter().map(|(id, name)| RosterNpc { id, name }).collect();
+        return Ok(Welcome::Roster(ServerMessage::Roster { npcs, max_npcs: token.max_npcs as u32 }));
+    };
+    if !matches!(db::gateway_tokens::plays(pool, &key, id).await, Ok(true)) {
+        return bad("this token does not play this NPC");
+    }
     let Ok(row) = db::npcs::require(pool, id).await else { return bad("unknown NPC") };
     let Ok(spec) = row.to_spec() else { return bad("invalid NPC") };
     let view = RemoteView {
@@ -278,18 +291,18 @@ async fn welcome(st: &AppState, hello: ClientMessage) -> std::result::Result<(Uu
         last_seen: now_s(),
         ..Default::default()
     };
-    Ok((id, view, row.login, spec, vehicles))
+    Ok(Welcome::Play { id, view, login: row.login, spec, vehicles: token.vehicles })
 }
 
 /// May this NPC be in game now? Checked once registered, so a decision taken
 /// meanwhile either shows here or finds the connection.
-async fn allowed(st: &AppState, id: Uuid, key_still: bool) -> Result<std::result::Result<Option<super::mute::Mute>, &'static str>> {
+async fn allowed(st: &AppState, id: Uuid, still_plays: bool) -> Result<std::result::Result<Option<super::mute::Mute>, &'static str>> {
     let pool = st.mgr.pool();
     let m = db::moderation::get(pool, id).await?;
     if m.banned || m.quarantined {
         return Ok(Err("barred by moderation"));
     }
-    if !key_still || !db::npcs::require(pool, id).await?.enabled || !db::settings::get(pool).await?.npcs_enabled {
+    if !still_plays || !db::npcs::require(pool, id).await?.enabled || !db::settings::get(pool).await?.npcs_enabled {
         return Ok(Err("this NPC is disabled"));
     }
     Ok(Ok(m.mute()))
@@ -302,7 +315,11 @@ async fn serve(st: AppState, mut l: Link<ClientMessage, ServerMessage>) {
         _ => String::new(),
     };
     let (id, view, login, spec, vehicles) = match welcome(&st, hello).await {
-        Ok(w) => w,
+        Ok(Welcome::Roster(r)) => {
+            let _ = l.tx.send(r).await;
+            return;
+        }
+        Ok(Welcome::Play { id, view, login, spec, vehicles }) => (id, view, login, spec, vehicles),
         Err(reason) => {
             warn!(%reason, "gateway client refused");
             let _ = l.tx.send(ServerMessage::Refused { reason }).await;
@@ -310,7 +327,7 @@ async fn serve(st: AppState, mut l: Link<ClientMessage, ServerMessage>) {
         }
     };
     let remote = st.remotes.register(id, l.tx.clone(), view);
-    let still = matches!(db::gateway_keys::npc_of(st.mgr.pool(), &key).await, Ok(Some(i)) if i == id);
+    let still = matches!(db::gateway_tokens::plays(st.mgr.pool(), &key, id).await, Ok(true));
     let why = match allowed(&st, id, still).await {
         Err(e) => {
             warn!(npc_id = %id, error = %e, "gateway check failed");
@@ -362,8 +379,8 @@ async fn watch(st: &AppState, id: Uuid, key: &str) -> &'static str {
     loop {
         time::sleep(RECHECK).await;
         // A database hiccup is no verdict.
-        let Ok(owner) = db::gateway_keys::npc_of(st.mgr.pool(), key).await else { continue };
-        if let Ok(Err(why)) = allowed(st, id, owner == Some(id)).await {
+        let Ok(still) = db::gateway_tokens::plays(st.mgr.pool(), key, id).await else { continue };
+        if let Ok(Err(why)) = allowed(st, id, still).await {
             return why;
         }
     }

@@ -1,10 +1,10 @@
 use axum::{
     Router, middleware,
-    routing::{delete, get, post, put},
+    routing::{delete, get, patch, post, put},
 };
 use tower_http::trace::TraceLayer;
 
-use super::{llm, misc, moderation, npcs, schedule};
+use super::{gateway_tokens, llm, misc, moderation, npcs, schedule};
 use crate::{auth, state::AppState};
 
 pub fn build_router(st: AppState) -> Router {
@@ -30,7 +30,11 @@ pub fn build_router(st: AppState) -> Router {
         .route("/npcs/{id}/kick", post(moderation::kick))
         .route("/npcs/{id}/quarantine", post(moderation::quarantine).delete(moderation::unquarantine))
         .route("/npcs/{id}/ban", post(moderation::ban).delete(moderation::unban))
-        .route("/npcs/{id}/gateway-key", post(moderation::issue_key).delete(moderation::revoke_key))
+        .route("/gateway-tokens", get(gateway_tokens::list).post(gateway_tokens::create))
+        .route("/gateway-tokens/{id}", patch(gateway_tokens::patch).delete(gateway_tokens::delete))
+        .route("/gateway-tokens/{id}/rotate", post(gateway_tokens::rotate))
+        .route("/gateway-tokens/{id}/npcs", post(gateway_tokens::attach))
+        .route("/gateway-tokens/{id}/npcs/{npc}", delete(gateway_tokens::detach))
         .route("/npcs/{id}/remote/forget", post(moderation::forget))
         .route("/npcs/{id}/remote/memories", get(moderation::remote_memories))
         .route("/remote-npcs", get(moderation::remotes))

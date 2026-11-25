@@ -345,7 +345,7 @@ impl NpcManager {
             let settings = db::settings::get(self.pool()).await?;
             let rows = db::npcs::all(self.pool()).await?;
             // Played through the gateway by their owners' clients.
-            let remote = db::gateway_keys::remote_npcs(self.pool()).await?;
+            let remote = db::gateway_tokens::remote_npcs(self.pool()).await?;
             let quarantined = db::moderation::quarantined(self.pool()).await?;
             let desired: Vec<&NpcRow> = if settings.npcs_enabled {
                 rows.iter()

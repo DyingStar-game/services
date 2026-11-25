@@ -1,6 +1,6 @@
-//! `npc-client run|check <definition.yaml>`.
+//! `npc-client run|check <definition.yaml>…`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use npc::{
@@ -9,7 +9,7 @@ use npc::{
 };
 use tracing_subscriber::EnvFilter;
 
-const USAGE: &str = "usage: npc-client run|check <definition.yaml>";
+const USAGE: &str = "usage: npc-client run|check <definition.yaml>…";
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -18,13 +18,18 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "npc=info".into()))
         .init();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [cmd, path] = &args[..] else { bail!(USAGE) };
+    let Some((cmd, paths)) = args.split_first().filter(|(_, p)| !p.is_empty()) else { bail!(USAGE) };
 
-    let path = PathBuf::from(path);
-    let yaml = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-    let def = Definition::parse(&yaml)?;
+    let mut defs = Vec::new();
+    for path in paths {
+        let yaml = std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
+        defs.push(Definition::parse(&yaml).with_context(|| path.clone())?);
+    }
+    if defs.iter().filter(|d| d.npc.is_none()).count() > 1 {
+        bail!("several definitions without `npc`: only one can be for all NPCs");
+    }
     match cmd.as_str() {
-        "check" => println!("{}: valid", path.display()),
+        "check" => paths.iter().for_each(|p| println!("{p}: valid")),
         "run" => {
             let var = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty());
             let gateway_urls: Vec<String> = var("NPC_GATEWAY_URL")
@@ -37,13 +42,12 @@ async fn main() -> anyhow::Result<()> {
             }
             let key = var("NPC_GATEWAY_KEY").context("NPC_GATEWAY_KEY is not set")?;
             let wt_insecure = var("NPC_GATEWAY_INSECURE").is_some_and(|v| v == "true" || v == "1");
-            let memory_path = std::env::var("NPC_MEMORY_PATH")
+            let memory_dir = var("NPC_MEMORY_DIR")
                 .map(PathBuf::from)
-                .unwrap_or_else(|_| path.with_extension("memory.json"));
-            let llm = LlmSettings::from_env();
-            let cfg = ClientConfig { llm, gateway_urls, wt_insecure, key, memory_path };
+                .unwrap_or_else(|| Path::new(&paths[0]).with_file_name("memory"));
+            let cfg = ClientConfig { llm: LlmSettings::from_env(), gateway_urls, wt_insecure, key, memory_dir };
             tokio::select! {
-                r = client::run(cfg, def) => r?,
+                r = client::run(cfg, defs) => r?,
                 _ = tokio::signal::ctrl_c() => {}
             }
         }

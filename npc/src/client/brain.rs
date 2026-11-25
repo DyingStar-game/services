@@ -46,6 +46,7 @@ const SETTLE: Duration = Duration::from_secs(5);
 const SILENT: Duration = Duration::from_secs(45);
 
 pub struct Brain {
+    pub npc: Uuid,
     pub def: Definition,
     pub memory: Arc<LocalMemory>,
     pub llm: Option<Arc<LlmRuntime>>,
@@ -125,11 +126,13 @@ async fn cancel_dropped(
 
 impl Brain {
     pub async fn run(&self, mut link: Link<ServerMessage, ClientMessage>, key: &str) -> End {
+        let npc = self.npc;
         let hello = ClientMessage::Hello {
             version: env!("CARGO_PKG_VERSION").into(),
             protocol: PROTOCOL_VERSION,
             capabilities: ["act", "skill", "memory"].map(String::from).to_vec(),
             key: key.into(),
+            npc: Some(npc),
         };
         if link.tx.send(hello).await.is_err() {
             return End::Lost;
@@ -164,6 +167,7 @@ impl Brain {
                     match msg {
                         None => return End::Lost,
                         Some(ServerMessage::Refused { reason }) => return End::Refused(reason),
+                        Some(ServerMessage::Roster { .. }) => return End::Lost,
                         Some(ServerMessage::Welcome { player_id, vehicles }) => {
                             info!(%player_id, vehicles, "in game");
                             sent.clear();

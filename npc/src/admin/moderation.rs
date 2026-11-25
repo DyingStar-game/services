@@ -63,14 +63,6 @@ pub struct ForgetBody {
     pub reason: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct KeyBody {
-    /// Grant the vehicle skills.
-    #[serde(default)]
-    pub vehicles: bool,
-}
-
 #[derive(Debug, Deserialize)]
 pub struct MemoryQuery {
     pub filter: Option<String>,
@@ -389,34 +381,4 @@ pub async fn forget(
 
 fn remote(st: &AppState, id: Uuid) -> Result<Arc<crate::gateway::remote::Remote>> {
     st.remotes.get(id).ok_or_else(|| NpcError::NotFound(format!("remote NPC {id}")))
-}
-
-/// Hand an NPC over to a remote client: its key, shown this once.
-pub async fn issue_key(
-    State(st): State<AppState>,
-    Extension(caller): Extension<Caller>,
-    Path(id): Path<Uuid>,
-    Json(b): Json<KeyBody>,
-) -> Result<Json<Value>> {
-    caller.require_admin()?;
-    db::npcs::require(st.mgr.pool(), id).await?;
-    let key = db::gateway_keys::issue(st.mgr.pool(), id, &caller.label(), b.vehicles).await?;
-    // A client on the previous key is out.
-    st.remotes.close(id);
-    let _ = lifted(&st, &caller, id, "gateway_key_issued").await?;
-    Ok(Json(json!({ "key": key })))
-}
-
-/// Take an NPC back: the service runs it again.
-pub async fn revoke_key(
-    State(st): State<AppState>,
-    Extension(caller): Extension<Caller>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<Value>> {
-    caller.require_admin()?;
-    if !db::gateway_keys::revoke(st.mgr.pool(), id).await? {
-        return Err(NpcError::NotFound(format!("gateway key of NPC {id}")));
-    }
-    st.remotes.close(id);
-    lifted(&st, &caller, id, "gateway_key_revoked").await
 }

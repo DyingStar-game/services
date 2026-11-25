@@ -1,7 +1,11 @@
 //! Local memory of the NPC (`NPC_CLIENT.md` §4.5): a JSON file on its owner's
 //! machine, read by the game's moderation through the control channel only.
 
-use std::{path::PathBuf, sync::Mutex};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -96,9 +100,8 @@ impl LocalMemory {
     }
 }
 
-#[async_trait]
-impl MemoryStore for LocalMemory {
-    async fn recall(&self, _npc: Uuid, subject: Option<&str>, limit: usize) -> std::result::Result<Vec<Memory>, LlmError> {
+impl LocalMemory {
+    fn recall(&self, subject: Option<&str>, limit: usize) -> std::result::Result<Vec<Memory>, LlmError> {
         let mut hits: Vec<Note> = self
             .notes
             .lock()
@@ -115,9 +118,8 @@ impl MemoryStore for LocalMemory {
             .collect())
     }
 
-    async fn remember(
+    fn remember(
         &self,
-        _npc: Uuid,
         subject: Option<(&str, Option<&str>)>,
         note: &MemoryNote,
     ) -> std::result::Result<(), LlmError> {
@@ -137,7 +139,50 @@ impl MemoryStore for LocalMemory {
                 notes.remove(i);
             }
         })
-        .map_err(|e| LlmError::Store(e.to_string()))
+        .map_err(store_err)
+    }
+}
+
+/// The memories of the NPCs one client plays, a file each.
+pub struct MemoryDir {
+    dir: PathBuf,
+    open: Mutex<HashMap<Uuid, Arc<LocalMemory>>>,
+}
+
+impl MemoryDir {
+    pub fn new(dir: PathBuf) -> Result<Self> {
+        std::fs::create_dir_all(&dir)?;
+        Ok(Self { dir, open: Mutex::default() })
+    }
+
+    pub fn of(&self, npc: Uuid) -> Result<Arc<LocalMemory>> {
+        let mut open = self.open.lock().unwrap();
+        if let Some(m) = open.get(&npc) {
+            return Ok(Arc::clone(m));
+        }
+        let m = Arc::new(LocalMemory::open(self.dir.join(format!("{npc}.memory.json")))?);
+        open.insert(npc, Arc::clone(&m));
+        Ok(m)
+    }
+}
+
+fn store_err(e: crate::error::NpcError) -> LlmError {
+    LlmError::Store(e.to_string())
+}
+
+#[async_trait]
+impl MemoryStore for MemoryDir {
+    async fn recall(&self, npc: Uuid, subject: Option<&str>, limit: usize) -> std::result::Result<Vec<Memory>, LlmError> {
+        self.of(npc).map_err(store_err)?.recall(subject, limit)
+    }
+
+    async fn remember(
+        &self,
+        npc: Uuid,
+        subject: Option<(&str, Option<&str>)>,
+        note: &MemoryNote,
+    ) -> std::result::Result<(), LlmError> {
+        self.of(npc).map_err(store_err)?.remember(subject, note)
     }
 }
 
@@ -146,23 +191,25 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn notes_survive_a_restart_and_can_be_forgotten() {
-        let path = std::env::temp_dir().join(format!("npc-mem-{}.json", Uuid::new_v4()));
-        let m = LocalMemory::open(path.clone()).unwrap();
-        let npc = Uuid::new_v4();
+    async fn each_npc_has_its_own_notes_which_survive_a_restart_and_can_be_forgotten() {
+        let dir = std::env::temp_dir().join(format!("npc-mem-{}", Uuid::new_v4()));
+        let m = MemoryDir::new(dir.clone()).unwrap();
+        let (npc, other) = (Uuid::new_v4(), Uuid::new_v4());
         for (who, text) in [("alice", "aime le thé"), ("bob", "doit 5 crédits")] {
             m.remember(npc, Some((who, None)), &MemoryNote { text: text.into(), importance: 2 }).await.unwrap();
         }
-        let m = LocalMemory::open(path.clone()).unwrap();
+        let m = MemoryDir::new(dir.clone()).unwrap();
         assert_eq!(m.recall(npc, Some("alice"), 5).await.unwrap().len(), 1, "bob's note is not alice's");
-        assert_eq!(m.list(Some("bob"), None).0.len(), 1);
-        let id = m.list(None, None).0[0].id.to_string();
-        assert!(m.get(&id).is_some());
-        assert_eq!(m.forget(Some(&id)).unwrap(), 1);
-        assert_eq!(m.forget(None).unwrap(), 1);
-        assert!(LocalMemory::open(path.clone()).unwrap().list(None, None).0.is_empty());
-        std::fs::write(&path, "{broken").unwrap();
-        assert!(LocalMemory::open(path.clone()).is_err());
-        let _ = std::fs::remove_file(path);
+        assert!(m.recall(other, Some("alice"), 5).await.unwrap().is_empty(), "nor another NPC's");
+        let mine = m.of(npc).unwrap();
+        assert_eq!(mine.list(Some("bob"), None).0.len(), 1);
+        let id = mine.list(None, None).0[0].id.to_string();
+        assert!(mine.get(&id).is_some());
+        assert_eq!(mine.forget(Some(&id)).unwrap(), 1);
+        assert_eq!(mine.forget(None).unwrap(), 1);
+        let file = dir.join(format!("{npc}.memory.json"));
+        assert!(LocalMemory::open(file.clone()).unwrap().list(None, None).0.is_empty());
+        std::fs::write(&file, "{broken").unwrap();
+        assert!(LocalMemory::open(file).is_err());
     }
 }

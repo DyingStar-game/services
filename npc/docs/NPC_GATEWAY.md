@@ -1,26 +1,30 @@
 # NPC Gateway — portail de modération des PNJ (conception)
 
 Statut : **phases 1 à 4 implémentées** (`src/gateway/`, `src/admin/moderation.rs`,
-migrations `0003` et `0004`), au 2026-11-25.
+migrations `0003` à `0006`), au 2026-11-25.
 
 > **Décision du 2026-11-25, qui remplace ce qui la contredit ci-dessous
 > (notamment §1, §3, §4, §8).** Les actions d'un PNJ distant **passent par la
 > gateway** :
-> - la gateway tient la session Horizon et le jeton du PNJ ; le client n'a qu'une
->   **clé de gateway** par PNJ (`POST /npcs/{id}/gateway-key`, admin, affichée une
->   fois, révocable), inutilisable ailleurs ;
+> - la gateway tient la session Horizon et le jeton du PNJ ; le client n'a qu'un
+>   **jeton de gateway** (`/api/admin/gateway-tokens`, admin, clé affichée une fois,
+>   renouvelable, révocable), inutilisable ailleurs ;
+> - un jeton joue **plusieurs PNJ, jusqu'à `maxNpcs`** (1 à 500). Les PNJ y sont
+>   rattachés nommément, un PNJ à un seul jeton ; la limite est vérifiée en
+>   transaction, et ne descend pas sous ce qui est déjà rattaché. Un canal par PNJ ;
 > - le client envoie des **actes typés** (`say`, `go_to`, `face`, `ack_arrived`),
 >   bornés, limités en débit et vérifiés contre ce que le PNJ perçoit ; aucun
 >   message de jeu brut n'est possible ;
 > - les **véhicules** sont des compétences que la gateway exécute (`enter`, `exit`,
->   `engine`, `drive`, `brake`), une à la fois, annulables, accordées avec la clé
->   (`{"vehicles": true}`) ; une conduite coupée (annulation, modération, client
+>   `engine`, `drive`, `brake`), une à la fois, annulables, accordées par le jeton
+>   (`vehicles`) ; une conduite coupée (annulation, modération, client
 >   perdu) freine le véhicule ;
 > - il reçoit une **perception filtrée** (personnes à moins de 60 m et leurs
 >   repères ; véhicules à moins de 200 m s'ils sont accordés), en différences à 5 Hz ;
 > - silence, déplacement et expulsion sont appliqués par la gateway : un client
 >   modifié ne peut pas les ignorer ;
-> - un PNJ qui a une clé n'est plus exécuté par le service ; la révoquer l'y rend ;
+> - un PNJ rattaché n'est plus exécuté par le service ; le détacher (ou supprimer le
+>   jeton) l'y rend ;
 > - transports : WebSocket, ou **WebTransport (HTTP/3)** si `GATEWAY_WT_BIND` est
 >   défini ; les positions y vont en datagrammes, répétées de façon fiable toutes
 >   les 2 s. Certificat : `GATEWAY_WT_CERT` / `GATEWAY_WT_KEY`.
@@ -34,7 +38,7 @@ migrations `0003` et `0004`), au 2026-11-25.
 > contournement ici.
 >
 > Reste : appliquer le chart (dépôt `kubernetes`), propriétaire
-> d'un PNJ (Keycloak) au lieu d'une clé remise par un admin, phases 0 et 5,
+> d'un PNJ (Keycloak) au lieu d'un jeton remis par un admin, phases 0 et 5,
 > publication de l'image client, mesure WebTransport / WebSocket avec
 > pertes réseau, répartition de la gateway sur plusieurs instances.
 

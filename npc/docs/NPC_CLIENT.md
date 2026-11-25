@@ -6,7 +6,10 @@ implémentés** au 2026-11-25 (`src/client/`, binaire `npc-client`, exemple
 choix des actions ; il **n'a ni jeton de jeu ni session Horizon** : perception et
 actes passent par la gateway (`NPC_GATEWAY.md`, décision du 2026-11-25, qui remplace
 §1.1, §4.4 et §9 sur ce point). Même crate que le service : `npc-core`, SDK, Studio
-et distribution restent à faire. Véhicules : compétences demandées à la gateway, si la clé les accorde. Le harnais valide
+et distribution restent à faire. Véhicules : compétences demandées à la gateway, si le jeton les accorde.
+**Un client porte plusieurs PNJ** : il demande à la gateway la liste de ceux de son
+jeton (toutes les 60 s) et joue chacun avec sa définition (`npc: <id ou nom>`) ou la
+définition commune (sans `npc`) ; une mémoire par PNJ dans `NPC_MEMORY_DIR`. Le harnais valide
 la sortie du modèle, puis le client se pose les mêmes questions que la gateway
 (`gateway/gate.rs`) avant d'envoyer : un refus prévisible ne coûte pas d'appel. (Conception rédigée le 2026-11-22, branche
 `feat/npc-llm-harness`). Complète `NPC_GATEWAY.md` (portail de modération),
