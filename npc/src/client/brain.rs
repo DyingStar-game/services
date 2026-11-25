@@ -21,6 +21,8 @@ use crate::{
     gateway::{
         act::Act,
         body::remember_home,
+        exec,
+        gate::{Gate, Perceived, Situation},
         control::{AckResult, ClientMessage, PROTOCOL_VERSION, QueryKind, ServerMessage},
         link::Link,
         now_s,
@@ -31,7 +33,7 @@ use crate::{
     },
     horizon::client::HorizonSender,
     llm::LlmRuntime,
-    npc::state::NpcState,
+    npc::{spec::NpcSpec, state::NpcState},
     world::view::WorldView,
 };
 
@@ -62,6 +64,8 @@ struct Running {
 /// One game session as the brain lives it; dropping it stops what is in flight.
 struct Life {
     id: Option<Uuid>,
+    spec: NpcSpec,
+    vehicles: bool,
     world: Arc<WorldView>,
     state: Arc<NpcState>,
     registry: Arc<ActionRegistry>,
@@ -98,6 +102,10 @@ impl Rtt {
         self.0.clear();
         m
     }
+}
+
+fn situation(m: &Moderation, held: bool, busy: bool, l: &Life) -> Situation {
+    Situation { silenced: m.is_silenced(), held, busy, vehicles: l.vehicles }
 }
 
 /// Cancel the skills whose caller gave up (told to stop, held…).
@@ -146,6 +154,8 @@ impl Brain {
         let mut state_tick = time::interval(STATE_EVERY);
         let mut stats_tick = time::interval(STATS_EVERY);
         let mut bytes = 0;
+        let mut gate = Gate::default();
+        let (mut blocked, mut refused_count) = (0u32, 0u32);
         loop {
             tokio::select! {
                 _ = time::sleep_until(heard + SILENT) => return End::Lost,
@@ -197,6 +207,7 @@ impl Brain {
                                 rtt.0.push(t.elapsed().as_millis());
                             }
                             if let Some(why) = refused {
+                                refused_count += 1;
                                 warn!(%why, "act refused by the gateway");
                             }
                         }
@@ -218,6 +229,14 @@ impl Brain {
                         warn!(message = %m, "not something a client may do; dropped");
                         continue;
                     };
+                    let l = life.as_ref().expect("in game");
+                    let now = situation(&moderation, held, !skills.is_empty(), l);
+                    let bounds = Perceived { world: &l.world, bounds: exec::Live::new(&l.spec, &l.state, &l.world) };
+                    if let Err(why) = gate.act(&act, &l.world, &bounds, &now) {
+                        info!(?act, why, "not sent");
+                        blocked += 1;
+                        continue;
+                    }
                     debug!(?act, "act");
                     act_id += 1;
                     sent.insert(act_id, Instant::now());
@@ -232,6 +251,14 @@ impl Brain {
                     // A skill given up must be over for this one to be taken.
                     if !cancel_dropped(&mut skills, &link.tx).await {
                         return End::Lost;
+                    }
+                    let l = life.as_ref().expect("in game");
+                    let now = situation(&moderation, held, !skills.is_empty(), l);
+                    if let Err(why) = gate.skill(&call.skill, &l.world, &now) {
+                        // The caller is told it failed by dropping the call.
+                        info!(skill = ?call.skill, why, "not sent");
+                        blocked += 1;
+                        continue;
                     }
                     info!(skill = ?call.skill, "skill asked");
                     act_id += 1;
@@ -262,6 +289,8 @@ impl Brain {
                     info!(
                         bytes_per_s = (total - bytes) / STATS_EVERY.as_secs(),
                         datagrams = link.stats.datagrams_in.load(Ordering::Relaxed),
+                        refused = refused_count,
+                        not_sent = blocked,
                         act_rtt_ms = ?rtt.median_ms(),
                         "gateway link"
                     );
@@ -275,9 +304,11 @@ impl Brain {
         let spec = self.def.to_spec(player_id, vehicles)?;
         Ok(Life {
             id: player_id.parse().ok(),
+            vehicles,
             world: Arc::new(WorldView::new(player_id.into())),
             state: Arc::new(NpcState::new()),
             registry: Arc::new(ActionRegistry::from_spec(&spec, self.llm.as_ref())),
+            spec,
             mirror: Mirror::default(),
             since: Instant::now(),
             slot: None,

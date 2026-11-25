@@ -1,8 +1,6 @@
 //! What a client may make its NPC do. Typed and closed: the gateway builds the
 //! game message itself, a client never sends one.
 
-use std::time::Instant;
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -87,34 +85,8 @@ impl Act {
     }
 }
 
-/// Token bucket.
-pub struct Bucket {
-    per_s: f64,
-    burst: f64,
-    left: f64,
-    at: Instant,
-}
-
-impl Bucket {
-    pub fn new(per_s: f64, burst: f64) -> Self {
-        Self { per_s, burst, left: burst, at: Instant::now() }
-    }
-
-    pub fn take(&mut self, now: Instant) -> bool {
-        self.left = (self.left + now.duration_since(self.at).as_secs_f64() * self.per_s).min(self.burst);
-        self.at = now;
-        let ok = self.left >= 1.0;
-        if ok {
-            self.left -= 1.0;
-        }
-        ok
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
     use crate::world::state::PlayerState;
 
@@ -156,13 +128,5 @@ mod tests {
         assert!(say("alice", &"x".repeat(MAX_SAY + 1)).is_err());
         let go = |x| Act::GoTo { frame: "f".into(), position: Vec3 { x, y: 0.0, z: 0.0 } }.check(&w, &Anywhere);
         assert!(go(1.0).is_ok() && go(500.0).is_err() && go(f64::NAN).is_err());
-    }
-
-    #[test]
-    fn the_bucket_refills() {
-        let mut b = Bucket::new(1.0, 2.0);
-        let t = Instant::now();
-        assert!(b.take(t) && b.take(t) && !b.take(t));
-        assert!(b.take(t + Duration::from_secs(1)));
     }
 }

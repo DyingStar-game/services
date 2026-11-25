@@ -15,9 +15,10 @@ use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use super::{
-    act::{Act, Bucket},
+    act::Act,
     control::ServerMessage,
     exec,
+    gate::{Gate, Situation},
     skill::{self, Running, Skill},
     slot::{Moderation, MoveOutcome},
     view::Tracker,
@@ -120,6 +121,10 @@ impl Body {
         drop(self.live.moderation.take_command());
     }
 
+    fn now(&self, held: bool, busy: bool) -> Situation {
+        Situation { silenced: self.live.moderation.is_silenced(), held, busy, vehicles: self.vehicles }
+    }
+
     fn refuse(&self, act_id: u64, why: &str) {
         let m = ServerMessage::ActResult { act_id, refused: Some(why.into()), outcome: None };
         let _ = self.out.try_send(m);
@@ -180,6 +185,13 @@ impl Body {
                     if skill.as_ref().is_some_and(|r| r.act_id == act_id) {
                         skill = None;
                         *self.live.action.write().unwrap() = None;
+                        // What the skill changed comes first: the client's next step
+                        // is judged on it (seated, then start the engine).
+                        if let (Some(d), _) = tracker.step(&world, Instant::now()) {
+                            if !self.tell(ServerMessage::View(d)).await {
+                                return Err("client too slow");
+                            }
+                        }
                         if !self.tell(ServerMessage::ActResult { act_id, refused: None, outcome }).await {
                             return Err("client too slow");
                         }
@@ -195,7 +207,7 @@ impl Body {
                         }
                     }
                     Some(Request::Skill(act_id, s)) => {
-                        match gate.admit_skill(&s, self, &world, over.is_some(), skill.is_some()) {
+                        match gate.skill(&s, &world, &self.now(over.is_some(), skill.is_some())) {
                             Err(why) => self.refuse(act_id, why),
                             Ok(()) => {
                                 // Braking interrupts whatever is under way.
@@ -210,7 +222,12 @@ impl Body {
                         }
                     }
                     Some(Request::Act(act_id, act)) => {
-                        if let Err(why) = gate.admit(&act, self, &state, &world, over.is_some(), skill.is_some()) {
+                        if let Err(why) = gate.act(
+                            &act,
+                            &world,
+                            &exec::Live::new(&self.spec, &state, &world),
+                            &self.now(over.is_some(), skill.is_some()),
+                        ) {
                             debug!(npc = %self.login, ?act, why, "act refused");
                             self.refuse(act_id, why);
                             continue;
@@ -285,60 +302,6 @@ struct Override(JoinHandle<()>);
 impl Drop for Override {
     fn drop(&mut self) {
         self.0.abort();
-    }
-}
-
-struct Gate {
-    say: Bucket,
-    other: Bucket,
-}
-
-impl Default for Gate {
-    fn default() -> Self {
-        Self { say: Bucket::new(1.0, 3.0), other: Bucket::new(5.0, 10.0) }
-    }
-}
-
-impl Gate {
-    fn admit_skill(&mut self, s: &Skill, b: &Body, world: &WorldView, held: bool, busy: bool) -> Result<(), &'static str> {
-        if !self.other.take(Instant::now()) {
-            return Err("too many acts");
-        }
-        if !b.vehicles {
-            return Err("vehicles not granted");
-        }
-        if held {
-            return Err("held by moderation");
-        }
-        if busy && *s != Skill::Brake {
-            return Err("busy");
-        }
-        s.check(world)
-    }
-
-    fn admit(
-        &mut self,
-        act: &Act,
-        b: &Body,
-        state: &NpcState,
-        world: &WorldView,
-        held: bool,
-        busy: bool,
-    ) -> Result<(), &'static str> {
-        let bucket = if act.is_speech() { &mut self.say } else { &mut self.other };
-        if !bucket.take(Instant::now()) {
-            return Err("too many acts");
-        }
-        if act.is_speech() && b.live.moderation.is_silenced() {
-            return Err("silenced");
-        }
-        if !act.is_speech() && held {
-            return Err("held by moderation");
-        }
-        if !act.is_speech() && busy {
-            return Err("busy");
-        }
-        act.check(world, &exec::Live::new(&b.spec, state, world))
     }
 }
 
