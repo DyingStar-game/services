@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     error::{NpcError, Result},
-    llm::LlmConfig,
+    llm::{LlmConfig, ToolKind},
     npc::spec::{NpcSpec, PlaceWhereWork, TakeAWalkConfig, TimingOverride},
 };
 
@@ -16,8 +16,7 @@ const MAX_NAME: usize = 64;
 const MAX_PERSONA: usize = 4000;
 
 /// What a client may run (§4.1); the rest stays with the service.
-pub const ACTIONS: [&str; 6] =
-    ["llm_turn", "detect_player_and_greet", "go_home", "follow_player", "take_a_walk", "drive_to_factory"];
+pub const ACTIONS: [&str; 5] = ["llm_turn", "detect_player_and_greet", "go_home", "follow_player", "take_a_walk"];
 /// Economy tools are never offered to a player's NPC.
 const RESERVED_TOOLS: [&str; 3] = ["pay", "wallet", "social_status"];
 
@@ -33,6 +32,9 @@ pub struct Definition {
     pub take_a_walk: Option<TakeAWalkConfig>,
     #[serde(default)]
     pub action_timing: HashMap<String, TimingOverride>,
+    /// Drive the autonomous behaviours with the goal planner, on this machine.
+    #[serde(default)]
+    pub goap: bool,
     #[serde(default)]
     pub llm: Option<LlmConfig>,
 }
@@ -83,6 +85,9 @@ impl Definition {
             if let Some(t) = l.tools.iter().find(|t| RESERVED_TOOLS.contains(&t.as_str())) {
                 return bad(format!("tool '{t}' is reserved to the service"));
             }
+            if let Some(t) = ToolKind::VEHICLE.map(ToolKind::name).iter().find(|v| l.tools.iter().any(|t| t == *v)) {
+                return bad(format!("tool '{t}': vehicles are not available through the gateway yet"));
+            }
             if l.pay_max > 0 {
                 return bad("pay_max is reserved to the service".into());
             }
@@ -94,6 +99,11 @@ impl Definition {
     }
 
     pub fn to_spec(&self, uuid: &str) -> Result<NpcSpec> {
+        let mut llm = self.llm.clone();
+        if let Some(l) = &mut llm {
+            // On by default in the service; the gateway has no vehicle act.
+            l.vehicle = false;
+        }
         Ok(serde_json::from_value(serde_json::json!({
             "uuid": uuid,
             "name": self.name.trim(),
@@ -101,7 +111,8 @@ impl Definition {
             "home": self.home,
             "take_a_walk": self.take_a_walk,
             "action_timing": self.action_timing,
-            "llm": self.llm,
+            "goap": self.goap,
+            "llm": llm,
         }))?)
     }
 }
@@ -134,6 +145,7 @@ mod tests {
         for (from, to) in [
             ("[say]", "[say, pay]"),
             ("[say]", "[wallet]"),
+            ("[say]", "[drive_to]"),
             ("{tools: [say]}", "{tools: [say], pay_max: 5}"),
             ("take_a_walk]", "depot_store_item]"),
             ("format_version: 1", "format_version: 2"),

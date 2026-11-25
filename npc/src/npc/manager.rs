@@ -344,9 +344,13 @@ impl NpcManager {
             let revision = self.revision.load(Ordering::SeqCst);
             let settings = db::settings::get(self.pool()).await?;
             let rows = db::npcs::all(self.pool()).await?;
+            // Played through the gateway by their owners' clients.
+            let remote = db::gateway_keys::remote_npcs(self.pool()).await?;
             let quarantined = db::moderation::quarantined(self.pool()).await?;
             let desired: Vec<&NpcRow> = if settings.npcs_enabled {
-                rows.iter().filter(|r| r.enabled && !quarantined.contains(&r.id)).collect()
+                rows.iter()
+                    .filter(|r| r.enabled && !quarantined.contains(&r.id) && !remote.contains(&r.id))
+                    .collect()
             } else {
                 Vec::new()
             };
@@ -477,6 +481,13 @@ impl NpcManager {
     pub async fn moderation_of(&self, id: Uuid) -> Option<(Arc<Moderation>, bool)> {
         let npcs = self.npcs.lock().await;
         npcs.get(&id).map(|h| (Arc::clone(&h.moderation), h.connected.load(Ordering::Relaxed)))
+    }
+
+    /// Stop running an NPC that a client is about to play. `false` while it is
+    /// being run again.
+    pub async fn release(&self, id: Uuid) -> bool {
+        self.despawn(id, "played by a remote client").await;
+        !self.npcs.lock().await.contains_key(&id)
     }
 
     /// Cut an NPC's session; the reconciler starts it afresh if still wanted.

@@ -1,13 +1,18 @@
-//! Control-channel wire messages (`NPC_GATEWAY.md` §8), JSON over WebSocket.
+//! Wire messages between the gateway and a client (`NPC_GATEWAY.md` §8), JSON.
 //! The same types serve the gateway (server) and `npc-client`, so the
 //! protocol has a single definition.
 
 use serde::{Deserialize, Serialize};
 
-use super::order::Order;
+use super::{
+    act::Act,
+    link::Lossy,
+    order::Order,
+    view::{Delta, Motion},
+};
 
 /// Bumped on any incompatible change; the gateway refuses other majors.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Largest frame either side accepts.
 pub const MAX_FRAME: usize = 64 * 1024;
@@ -15,16 +20,19 @@ pub const MAX_FRAME: usize = 64 * 1024;
 /// Longest free text accepted in `report` / `state` (bounded, §8).
 pub const MAX_TEXT: usize = 2000;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// No `Debug`: `Hello` carries the key.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMessage {
-    Hello { version: String, protocol: u32, capabilities: Vec<String> },
+    /// First message: the NPC's gateway key says who this is.
+    Hello { version: String, protocol: u32, capabilities: Vec<String>, key: String },
     State {
         action: Option<String>,
         muted: bool,
         last_say: Option<String>,
         model_latency_ms: Option<u64>,
     },
+    Act { act_id: u64, act: Act },
     Ack { order_id: String, result: AckResult },
     Report { event: String, detail: Option<String> },
     QueryResult { query_id: String, data: serde_json::Value, next_page: Option<String> },
@@ -33,6 +41,19 @@ pub enum ClientMessage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMessage {
+    /// Final: coming back will not help.
+    Refused { reason: String },
+    /// In game as this player. Sent again whenever the session restarts: what
+    /// was seen before is void.
+    Welcome { player_id: String },
+    /// The game session is gone; the gateway is bringing it back.
+    OutOfGame,
+    /// `held`: a moderator drives the NPC, acts are refused. Repeated as a
+    /// heartbeat.
+    Status { silenced: bool, held: bool },
+    View(Delta),
+    Motion(Motion),
+    ActResult { act_id: u64, refused: Option<String> },
     Order(Order),
     Query {
         query_id: String,
@@ -41,6 +62,18 @@ pub enum ServerMessage {
         page: Option<String>,
         moderator: String,
     },
+}
+
+impl Lossy for ClientMessage {
+    fn lossy(&self) -> bool {
+        false
+    }
+}
+
+impl Lossy for ServerMessage {
+    fn lossy(&self) -> bool {
+        matches!(self, Self::Motion(_))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -93,12 +126,12 @@ mod tests {
 
     #[test]
     fn hello_round_trips_and_is_gated_on_protocol() {
-        let h = ClientMessage::Hello { version: "0.1".into(), protocol: 1, capabilities: vec!["llm".into()] };
+        let h = ClientMessage::Hello { version: "0.1".into(), protocol: PROTOCOL_VERSION, capabilities: vec!["llm".into()], key: "k".into() };
         let v = serde_json::to_value(&h).unwrap();
         assert_eq!(v["type"], "hello");
-        assert_eq!(serde_json::from_value::<ClientMessage>(v).unwrap(), h);
+        assert!(serde_json::from_value::<ClientMessage>(v).unwrap() == h);
         assert!(check_hello(&h).is_ok());
-        let old = ClientMessage::Hello { version: "0".into(), protocol: 0, capabilities: vec![] };
+        let old = ClientMessage::Hello { version: "0".into(), protocol: 0, capabilities: vec![], key: String::new() };
         assert!(check_hello(&old).is_err());
         assert!(check_hello(&ClientMessage::Report { event: "x".into(), detail: None }).is_err());
     }

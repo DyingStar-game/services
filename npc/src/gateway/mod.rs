@@ -4,19 +4,28 @@
 //! - [`order`]   — moderator orders and their validation (§5, §6.2, §8).
 //! - [`slot`]    — what one NPC runtime shares with the gateway.
 //! - [`exec`]    — moving an NPC on order, above every other behaviour (§7).
-//! - [`control`] — wire messages of the control channel (§8).
-//! - [`remote`]  — server side of that channel, registry of remote NPCs.
+//! - [`control`] — wire messages between the gateway and `npc-client`.
+//! - [`act`]     — what a client may make its NPC do.
+//! - [`view`]    — what its NPC perceives.
+//! - [`link`]    — the transports: WebSocket, WebTransport.
+//! - [`body`]    — the game session of a remote NPC, held here.
+//! - [`remote`]  — client connections and their registry.
 //! - [`audit`]   — nominative audit events `mod_*` (§10).
 //!
-//! `slot`, `exec`, `order`, `mute` and `control` are shared with `npc-client`.
+//! A client never holds a game token nor talks to Horizon: the service does,
+//! so silence, orders and expulsion cannot be ignored by a modified client.
 
+pub mod act;
 pub mod audit;
+pub mod body;
 pub mod control;
 pub mod exec;
+pub mod link;
 pub mod mute;
 pub mod order;
 pub mod remote;
 pub mod slot;
+pub mod view;
 
 /// Roles allowed to intervene (Keycloak roles already used by `/api/admin`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

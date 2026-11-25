@@ -100,6 +100,13 @@ pub struct Config {
     /// Test hook: speed up planetary time (`1.0` = real time).
     pub clock_time_scale: f64,
 
+    /// UDP address of the gateway's WebTransport listener; unset = WebSocket only.
+    pub gateway_wt_bind: Option<std::net::SocketAddr>,
+    /// PEM certificate and key of that listener; a self-signed one is made up
+    /// outside production.
+    pub gateway_wt_cert: Option<String>,
+    pub gateway_wt_key: Option<String>,
+
     /// Backend LLM local (Ollama / LM Studio) des PNJ ; coupé par défaut.
     pub llm: crate::llm::LlmSettings,
 }
@@ -298,6 +305,9 @@ impl Config {
             schedules_path,
             clock_override_unix,
             clock_time_scale,
+            gateway_wt_bind: non_empty("GATEWAY_WT_BIND").and_then(|v| v.parse().ok()),
+            gateway_wt_cert: non_empty("GATEWAY_WT_CERT"),
+            gateway_wt_key: non_empty("GATEWAY_WT_KEY"),
             llm: crate::llm::LlmSettings::from_env(),
         }
     }

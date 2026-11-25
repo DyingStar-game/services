@@ -2,7 +2,10 @@
 //! on a player's client (`docs/NPC_GATEWAY.md`). Every intervention is audited
 //! under its author's name.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 
 use axum::{
     Extension, Json,
@@ -23,7 +26,7 @@ use crate::{
         mute::{MODERATOR_MAX_MUTE_S, Mute, MuteState},
         now_s,
         order::{MAX_HOLD_S, Order, OrderKind},
-        slot::MoveOutcome,
+        slot::{Moderation, MoveOutcome},
     },
     state::AppState,
 };
@@ -64,6 +67,15 @@ pub struct ForgetBody {
 pub struct MemoryQuery {
     pub filter: Option<String>,
     pub page: Option<String>,
+}
+
+/// What moderates a running NPC, wherever its brain is, and whether it is in game.
+async fn slot_of(st: &AppState, id: Uuid) -> Option<(Arc<Moderation>, bool)> {
+    if let Some(local) = st.mgr.moderation_of(id).await {
+        return Some(local);
+    }
+    let r = st.remotes.get(id)?;
+    Some((Arc::clone(&r.live.moderation), r.live.in_game.load(Ordering::Relaxed)))
 }
 
 /// Is `id` an NPC known here, or one connected from outside?
@@ -201,10 +213,8 @@ pub async fn unquiet(
 async fn apply_mute(st: &AppState, caller: &Caller, id: Uuid, order: &Order, mute: Option<Mute>) -> Result<Json<Value>> {
     // Stored first: it survives a restart and reaches an NPC that is offline.
     db::moderation::set_mute(st.mgr.pool(), id, mute.as_ref()).await?;
-    if let Some((slot, _)) = st.mgr.moderation_of(id).await {
+    if let Some((slot, _)) = slot_of(st, id).await {
         slot.set_mute(mute);
-    } else if let Some(out) = relay(st, caller, id, order).await? {
-        return Ok(answer(order, out));
     }
     record(st, caller, id, order, Outcome::Done, None).await?;
     Ok(answer(order, Outcome::Done))
@@ -234,15 +244,9 @@ pub async fn stop(
 async fn movement(st: AppState, caller: Caller, id: Uuid, kind: OrderKind, reason: Option<String>) -> Result<Json<Value>> {
     require(&st, id).await?;
     let order = make(&caller, kind, reason)?;
-    let Some((slot, connected)) = st.mgr.moderation_of(id).await else {
-        return match relay(&st, &caller, id, &order).await? {
-            Some(out) => Ok(answer(&order, out)),
-            None => Err(NpcError::Conflict("this NPC is not in game".into())),
-        };
-    };
-    if !connected {
+    let Some((slot, true)) = slot_of(&st, id).await else {
         return Err(NpcError::Conflict("this NPC is not in game".into()));
-    }
+    };
     let mut rx = slot.command(order.kind.clone());
     let settle = |r: std::result::Result<MoveOutcome, _>| match r {
         Ok(MoveOutcome::Done) => (Outcome::Done, None),
@@ -281,15 +285,12 @@ pub async fn kick(
     expel(&st, &caller, id, &order).await
 }
 
-/// Cut a running NPC. A remote one is asked to leave and loses its channel;
-/// its game session is Horizon's to close.
+/// Cut a running NPC. A remote one loses its channel, hence its game session.
 async fn expel(st: &AppState, caller: &Caller, id: Uuid, order: &Order) -> Result<Json<Value>> {
     if st.mgr.moderation_of(id).await.is_some() {
         st.mgr.kick(id).await;
-    } else if let Some(out) = relay(st, caller, id, order).await? {
-        st.remotes.close(id);
-        return Ok(answer(order, out));
     }
+    st.remotes.close(id);
     record(st, caller, id, order, Outcome::Done, None).await?;
     Ok(answer(order, Outcome::Done))
 }
@@ -315,12 +316,7 @@ pub async fn ban(
     require(&st, id).await?;
     let order = make(&caller, OrderKind::BanWorker, b.reason)?;
     db::moderation::set_banned(st.mgr.pool(), id, true).await?;
-    let Some(out) = relay(&st, &caller, id, &order).await? else {
-        record(&st, &caller, id, &order, Outcome::Done, None).await?;
-        return Ok(answer(&order, Outcome::Done));
-    };
-    st.remotes.close(id);
-    Ok(answer(&order, out))
+    expel(&st, &caller, id, &order).await
 }
 
 pub async fn unquarantine(
@@ -385,4 +381,33 @@ pub async fn forget(
 
 fn remote(st: &AppState, id: Uuid) -> Result<Arc<crate::gateway::remote::Remote>> {
     st.remotes.get(id).ok_or_else(|| NpcError::NotFound(format!("remote NPC {id}")))
+}
+
+/// Hand an NPC over to a remote client: its key, shown this once.
+pub async fn issue_key(
+    State(st): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
+    caller.require_admin()?;
+    db::npcs::require(st.mgr.pool(), id).await?;
+    let key = db::gateway_keys::issue(st.mgr.pool(), id, &caller.label()).await?;
+    // A client on the previous key is out.
+    st.remotes.close(id);
+    let _ = lifted(&st, &caller, id, "gateway_key_issued").await?;
+    Ok(Json(json!({ "key": key })))
+}
+
+/// Take an NPC back: the service runs it again.
+pub async fn revoke_key(
+    State(st): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
+    caller.require_admin()?;
+    if !db::gateway_keys::revoke(st.mgr.pool(), id).await? {
+        return Err(NpcError::NotFound(format!("gateway key of NPC {id}")));
+    }
+    st.remotes.close(id);
+    lifted(&st, &caller, id, "gateway_key_revoked").await
 }

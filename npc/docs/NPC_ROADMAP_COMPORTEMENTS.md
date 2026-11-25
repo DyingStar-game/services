@@ -89,6 +89,28 @@ Coût actuel d'un nouveau comportement : une action de 300 à 1 800 lignes
 - Garde-fou anti-boucle LLM entre PNJ déjà en place (`NPC_REPLY_BUDGET`) :
   à conserver.
 
+### Lot F — Au-delà du GOAP, côté client (plus tard)
+- **But** : s'approcher d'un monde « à la GTA ». Le GOAP seul n'y suffira pas : il
+  compose bien une suite d'étapes vers **un** but, mais ne dit ni quel but choisir,
+  ni comment réagir dans l'instant, ni comment coordonner une foule ; son coût croît
+  avec le nombre de faits et de compétences. Il n'y a pas de standard AAA unique :
+  on y combine plusieurs techniques. Le détail de celles de GTA n'est pas public ;
+  on vise le résultat, pas une copie.
+- **Cible, par couches** :
+  1. **Utility AI** : choisir le but (besoins du Lot C, personnalité, moment) ;
+  2. **HTN ou GOAP** : décomposer ce but ; l'HTN pour les routines écrites par un
+     créateur (Studio, niveau 2), le GOAP pour l'imprévu ;
+  3. **Arbres de comportement** : exécuter et réagir (fuir, s'arrêter, répondre) ;
+  4. **Smart objects** : un banc, un bar, un véhicule annoncent ce qu'on peut y
+     faire, plutôt que de le coder dans chaque PNJ ;
+  5. **Metteur en scène** côté serveur : densité, variété, scènes de groupe, niveau
+     de détail de l'IA selon la distance aux joueurs.
+- **Où** : 1 à 3 dans `npc-client` (le même code servant les PNJ hébergés) ;
+  4 annoncé par le jeu et transmis dans la perception ; 5 côté service.
+- **Le LLM** reste au dialogue et aux décisions rares, pas dans ces boucles.
+- **Dépend de** : Lots A, C et D. Commencer par un prototype Utility AI devant le
+  GOAP actuel, mesuré sur les mêmes scènes.
+
 ## 3. Principes à garder
 
 - Le LLM reste réservé au **dialogue et aux décisions de haut niveau** (liste

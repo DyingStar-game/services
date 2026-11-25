@@ -30,6 +30,7 @@ pub fn build_router(st: AppState) -> Router {
         .route("/npcs/{id}/kick", post(moderation::kick))
         .route("/npcs/{id}/quarantine", post(moderation::quarantine).delete(moderation::unquarantine))
         .route("/npcs/{id}/ban", post(moderation::ban).delete(moderation::unban))
+        .route("/npcs/{id}/gateway-key", post(moderation::issue_key).delete(moderation::revoke_key))
         .route("/npcs/{id}/remote/forget", post(moderation::forget))
         .route("/npcs/{id}/remote/memories", get(moderation::remote_memories))
         .route("/remote-npcs", get(moderation::remotes))
@@ -56,7 +57,7 @@ pub fn build_router(st: AppState) -> Router {
 
     Router::new()
         .route("/healthz", get(misc::healthz))
-        // Control channel of the remote NPCs: their own game token, no staff role.
+        // Clients of remote NPCs: their gateway key, no staff role.
         .route("/gateway/control", get(crate::gateway::remote::control))
         .nest("/api/admin", admin)
         .layer(TraceLayer::new_for_http())

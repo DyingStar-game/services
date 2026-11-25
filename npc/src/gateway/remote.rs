@@ -1,8 +1,8 @@
-//! Server side of the control channel (`NPC_GATEWAY.md` §8): remote NPCs
-//! connect with their game token (`sub` = NPC id) and receive orders.
+//! Connections of the clients that play remote NPCs, and their registry.
 //!
-//! Nothing a client says is trusted beyond "this is NPC `sub`": messages are
-//! bounded, rate limited, and the sanctions are kept here.
+//! A client proves which NPC it plays with that NPC's gateway key, and that is
+//! all it is trusted with: messages are bounded and rate limited, the game
+//! session is the gateway's own ([`super::body`]).
 
 use std::{
     collections::VecDeque,
@@ -16,32 +16,32 @@ use std::{
 use axum::{
     extract::{
         State,
-        ws::{Message, WebSocket, WebSocketUpgrade},
+        ws::{Message, WebSocketUpgrade},
     },
-    http::HeaderMap,
     response::Response,
 };
 use dashmap::DashMap;
-use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::{
-    sync::{Notify, mpsc, oneshot},
+    sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot},
     time::{self, Instant},
 };
 use tracing::{info, warn};
 use uuid::Uuid;
 
 use super::{
-    control::{
-        AckResult, ClientMessage, MAX_FRAME, QueryKind, ServerMessage, bound_text, check_hello,
-    },
+    act::Act,
+    body::{Body, Live},
+    control::{AckResult, ClientMessage, MAX_FRAME, QueryKind, ServerMessage, bound_text, check_hello},
+    link::{self, Link},
     now_s,
-    order::{Order, OrderKind},
+    order::Order,
 };
 use crate::{
     db,
     error::{NpcError, Result},
+    npc::spec::NpcSpec,
     state::AppState,
 };
 
@@ -50,11 +50,10 @@ const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 const SILENCE_TIMEOUT: Duration = Duration::from_secs(45);
 /// First acknowledgement of an order, answer to a query.
 pub const ACK_TIMEOUT: Duration = Duration::from_secs(5);
-const PING_EVERY: Duration = Duration::from_secs(15);
-const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+const RECHECK: Duration = Duration::from_secs(5);
 const MAX_CONNECTIONS: usize = 500;
 const RATE_WINDOW: Duration = Duration::from_secs(10);
-const RATE_MAX: u32 = 60;
+const RATE_MAX: u32 = 200;
 const KEPT_REPORTS: usize = 50;
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -71,19 +70,33 @@ pub struct RemoteView {
 pub struct Remote {
     conn: u64,
     tx: mpsc::Sender<ServerMessage>,
+    pub live: Arc<Live>,
     close: Notify,
     acks: DashMap<String, mpsc::Sender<AckResult>>,
     queries: DashMap<String, oneshot::Sender<Value>>,
     view: Mutex<RemoteView>,
 }
 
-#[derive(Default)]
 pub struct RemoteRegistry {
     next: AtomicU64,
+    permits: Arc<Semaphore>,
     conns: DashMap<Uuid, Arc<Remote>>,
 }
 
+impl Default for RemoteRegistry {
+    fn default() -> Self {
+        Self { next: AtomicU64::new(0), permits: Arc::new(Semaphore::new(MAX_CONNECTIONS)), conns: DashMap::new() }
+    }
+}
+
 impl RemoteRegistry {
+    /// Room for one more connection, known or not yet.
+    fn admit(&self) -> Result<OwnedSemaphorePermit> {
+        Arc::clone(&self.permits)
+            .try_acquire_owned()
+            .map_err(|_| NpcError::upstream("gateway", 503, "too many connections"))
+    }
+
     pub fn get(&self, id: Uuid) -> Option<Arc<Remote>> {
         self.conns.get(&id).map(|r| Arc::clone(&r))
     }
@@ -103,6 +116,7 @@ impl RemoteRegistry {
         let r = Arc::new(Remote {
             conn: self.next.fetch_add(1, Ordering::Relaxed),
             tx,
+            live: Arc::default(),
             close: Notify::new(),
             acks: DashMap::new(),
             queries: DashMap::new(),
@@ -165,7 +179,7 @@ impl Remote {
         let mut view = self.view.lock().unwrap();
         view.last_seen = now_s();
         match msg {
-            ClientMessage::Hello { .. } => {}
+            ClientMessage::Hello { .. } | ClientMessage::Act { .. } => {}
             ClientMessage::State { action, muted, last_say, model_latency_ms } => {
                 view.state = Some(json!({
                     "action": action.as_deref().map(bound_text),
@@ -202,145 +216,192 @@ impl Remote {
 }
 
 /// `GET /gateway/control` (WebSocket upgrade).
-pub async fn control(
-    State(st): State<AppState>,
-    headers: HeaderMap,
-    ws: WebSocketUpgrade,
-) -> Result<Response> {
-    let (caller, exp) = st.auth.authenticate(&headers).await?;
-    let m = db::moderation::get(st.mgr.pool(), caller.id).await?;
-    if m.banned || m.quarantined {
-        return Err(NpcError::Forbidden("this account is barred from the gateway".into()));
-    }
-    // An NPC run by this service is moderated here, not by a client claiming it.
-    if st.mgr.moderation_of(caller.id).await.is_some() {
-        return Err(NpcError::Conflict("this NPC runs in the npc service".into()));
-    }
-    if st.remotes.conns.len() >= MAX_CONNECTIONS {
-        return Err(NpcError::upstream("gateway", 503, "too many control channels"));
-    }
-    Ok(ws
-        .max_message_size(MAX_FRAME)
-        .max_frame_size(MAX_FRAME)
-        .on_upgrade(move |sock| serve(st, caller.id, exp, sock)))
+pub async fn control(State(st): State<AppState>, ws: WebSocketUpgrade) -> Result<Response> {
+    let permit = st.remotes.admit()?;
+    Ok(ws.max_message_size(MAX_FRAME).max_frame_size(MAX_FRAME).on_upgrade(move |sock| async move {
+        let link = link::websocket(
+            sock,
+            |m| match m {
+                Message::Text(t) => Some(t.to_string()),
+                _ => None,
+            },
+            |t| Message::Text(t.into()),
+        );
+        serve(st, link).await;
+        drop(permit);
+    }))
 }
 
-async fn serve(st: AppState, id: Uuid, exp: Option<u64>, sock: WebSocket) {
-    let (mut sink, mut stream) = sock.split();
-    let hello = match time::timeout(HELLO_TIMEOUT, stream.next()).await {
-        Ok(Some(Ok(Message::Text(t)))) => serde_json::from_str::<ClientMessage>(&t).ok(),
-        _ => None,
-    };
-    let view = match hello {
-        Some(h) if check_hello(&h).is_ok() => match h {
-            ClientMessage::Hello { version, capabilities, .. } => RemoteView {
-                version: bound_text(&version),
-                capabilities: capabilities.iter().take(32).map(|c| bound_text(c)).collect(),
-                connected_at: now_s(),
-                last_seen: now_s(),
-                ..Default::default()
-            },
-            _ => return,
-        },
-        _ => {
-            warn!(npc_id = %id, "control channel refused: no compatible hello");
-            let _ = sink.send(Message::Close(None)).await;
-            return;
-        }
-    };
-    let (tx, mut rx) = mpsc::channel::<ServerMessage>(32);
-    let remote = st.remotes.register(id, tx, view);
-    info!(npc_id = %id, "remote NPC registered");
-
-    // Sanctions are read once registered, so one taken meanwhile is not missed:
-    // it either shows here or finds this channel.
-    let stored = match db::moderation::get(st.mgr.pool(), id).await {
-        Ok(m) if !m.banned && !m.quarantined => m.mute(),
-        _ => {
-            st.remotes.unregister(id, remote.conn);
-            return;
-        }
-    };
-    // Every channel opens with the silence in force, or its absence: until
-    // then the client does not know whether it may speak.
-    let mute = super::mute::MuteState::restored(stored);
-    let (kind, by, reason) = match mute.active(now_s()) {
-        Some(m) => (
-            OrderKind::Quiet { duration_s: m.until_s.map(|u| u.saturating_sub(now_s())) },
-            m.by.clone(),
-            m.reason.clone(),
-        ),
-        None => (OrderKind::Unquiet, "gateway".to_string(), None),
-    };
-    let order_id = Uuid::new_v4().to_string();
-    let _ = remote.tx.try_send(ServerMessage::Order(Order { order_id, kind, moderator: by, reason, expires_at: None }));
-
-    // A token outlives its channel: the client comes back with a fresh one.
-    let expiry = time::sleep(Duration::from_secs(
-        exp.map(|e| e.saturating_sub(now_s())).unwrap_or(86_400).min(86_400),
-    ));
-    tokio::pin!(expiry);
-    let mut ping = time::interval(PING_EVERY);
-    let mut last = Instant::now();
-    let mut window = (Instant::now(), 0u32);
-    let why = loop {
-        tokio::select! {
-            _ = &mut expiry => break "token expired",
-            _ = remote.close.notified() => break "closed by the gateway",
-            _ = time::sleep_until(last + SILENCE_TIMEOUT) => break "silent",
-            _ = ping.tick() => {
-                match time::timeout(WRITE_TIMEOUT, sink.send(Message::Ping(Default::default()))).await {
-                    Ok(Ok(())) => {}
-                    _ => break "write failed",
+/// Serve the same channel over WebTransport (HTTP/3).
+pub async fn listen_webtransport(st: AppState, endpoint: wtransport::Endpoint<wtransport::endpoint::endpoint_side::Server>) {
+    loop {
+        let incoming = endpoint.accept().await;
+        let Ok(permit) = st.remotes.admit() else { continue };
+        let st = st.clone();
+        tokio::spawn(async move {
+            let opened = time::timeout(HELLO_TIMEOUT, async {
+                let req = incoming.await.ok()?;
+                if req.path() != "/gateway/control" {
+                    req.not_found().await;
+                    return None;
                 }
+                let conn = req.accept().await.ok()?;
+                let (send, recv) = conn.accept_bi().await.ok()?;
+                Some(link::webtransport(conn, send, recv))
+            });
+            if let Ok(Some(l)) = opened.await {
+                serve(st, l).await;
             }
-            out = rx.recv() => {
-                let Some(out) = out else { break "closed" };
-                let Ok(text) = serde_json::to_string(&out) else { continue };
-                match time::timeout(WRITE_TIMEOUT, sink.send(Message::Text(text.into()))).await {
-                    Ok(Ok(())) => {}
-                    _ => break "write failed",
-                }
-            }
-            msg = stream.next() => {
-                let Some(Ok(msg)) = msg else { break "disconnected" };
-                if window.0.elapsed() > RATE_WINDOW {
-                    window = (Instant::now(), 0);
-                }
-                window.1 += 1;
-                if window.1 > RATE_MAX {
-                    break "too many messages";
-                }
-                match msg {
-                    Message::Text(t) => match serde_json::from_str::<ClientMessage>(&t) {
-                        Ok(m) => {
-                            last = Instant::now();
-                            remote.handle(id, m);
-                        }
-                        Err(_) => break "unreadable message",
-                    },
-                    Message::Close(_) => break "closed by the client",
-                    _ => {}
-                }
-            }
-        }
-    };
-    // Flush what was queued before a requested close (a kick order).
-    while let Ok(out) = rx.try_recv() {
-        if let Ok(t) = serde_json::to_string(&out) {
-            let _ = time::timeout(WRITE_TIMEOUT, sink.send(Message::Text(t.into()))).await;
-        }
+            drop(permit);
+        });
     }
-    let _ = time::timeout(WRITE_TIMEOUT, sink.send(Message::Close(None))).await;
+}
+
+/// Who a client is, and what its NPC runs on; or why it is turned away (and
+/// whether that is final).
+async fn welcome(st: &AppState, hello: ClientMessage) -> std::result::Result<(Uuid, RemoteView, String, NpcSpec), String> {
+    let bad = |r: &str| Err(r.to_string());
+    if check_hello(&hello).is_err() {
+        return bad("incompatible protocol: update the client");
+    }
+    let ClientMessage::Hello { version, capabilities, key, .. } = hello else { return bad("hello expected") };
+    let pool = st.mgr.pool();
+    let Ok(Some(id)) = db::gateway_keys::npc_of(pool, &key).await else { return bad("unknown key") };
+    let Ok(row) = db::npcs::require(pool, id).await else { return bad("unknown NPC") };
+    let Ok(spec) = row.to_spec() else { return bad("invalid NPC") };
+    let view = RemoteView {
+        version: bound_text(&version),
+        capabilities: capabilities.iter().take(32).map(|c| bound_text(c)).collect(),
+        connected_at: now_s(),
+        last_seen: now_s(),
+        ..Default::default()
+    };
+    Ok((id, view, row.login, spec))
+}
+
+/// May this NPC be in game now? Checked once registered, so a decision taken
+/// meanwhile either shows here or finds the connection.
+async fn allowed(st: &AppState, id: Uuid, key_still: bool) -> Result<std::result::Result<Option<super::mute::Mute>, &'static str>> {
+    let pool = st.mgr.pool();
+    let m = db::moderation::get(pool, id).await?;
+    if m.banned || m.quarantined {
+        return Ok(Err("barred by moderation"));
+    }
+    if !key_still || !db::npcs::require(pool, id).await?.enabled || !db::settings::get(pool).await?.npcs_enabled {
+        return Ok(Err("this NPC is disabled"));
+    }
+    Ok(Ok(m.mute()))
+}
+
+async fn serve(st: AppState, mut l: Link<ClientMessage, ServerMessage>) {
+    let Ok(Some(hello)) = time::timeout(HELLO_TIMEOUT, l.rx.recv()).await else { return };
+    let key = match &hello {
+        ClientMessage::Hello { key, .. } => key.clone(),
+        _ => String::new(),
+    };
+    let (id, view, login, spec) = match welcome(&st, hello).await {
+        Ok(w) => w,
+        Err(reason) => {
+            warn!(%reason, "gateway client refused");
+            let _ = l.tx.send(ServerMessage::Refused { reason }).await;
+            return;
+        }
+    };
+    let remote = st.remotes.register(id, l.tx.clone(), view);
+    let still = matches!(db::gateway_keys::npc_of(st.mgr.pool(), &key).await, Ok(Some(i)) if i == id);
+    let why = match allowed(&st, id, still).await {
+        Err(e) => {
+            warn!(npc_id = %id, error = %e, "gateway check failed");
+            "unavailable"
+        }
+        Ok(Err(reason)) => {
+            let _ = l.tx.send(ServerMessage::Refused { reason: reason.into() }).await;
+            reason
+        }
+        // The service may still be running it (the key is new).
+        Ok(Ok(_)) if !st.mgr.release(id).await => "still run by the service",
+        Ok(Ok(mute)) => {
+            remote.live.moderation.set_mute(mute);
+            info!(npc_id = %id, "remote NPC registered");
+            let body = Body {
+                svc: Arc::clone(&st.mgr.svc),
+                id,
+                login,
+                spec,
+                live: Arc::clone(&remote.live),
+                out: l.tx.clone(),
+            };
+            let (acts, mut acts_rx) = mpsc::channel(16);
+            // Ending either way drops the game session with the body.
+            tokio::select! {
+                why = body.run(&mut acts_rx) => why,
+                why = receive(&remote, id, &mut l.rx, acts) => why,
+                reason = watch(&st, id, &key) => {
+                    let _ = l.tx.try_send(ServerMessage::Refused { reason: reason.into() });
+                    reason
+                }
+                _ = remote.close.notified() => {
+                    let _ = l.tx.try_send(ServerMessage::Refused { reason: "removed by the gateway".into() });
+                    "closed by the gateway"
+                }
+            }
+        }
+    };
+    remote.live.in_game.store(false, Ordering::Relaxed);
     st.remotes.unregister(id, remote.conn);
     remote.acks.clear();
     remote.queries.clear();
-    warn!(npc_id = %id, why, "control channel ended");
+    warn!(npc_id = %id, why, "gateway client gone");
+}
+
+/// Ends when the NPC may no longer play: disabled, deleted, key revoked…
+async fn watch(st: &AppState, id: Uuid, key: &str) -> &'static str {
+    loop {
+        time::sleep(RECHECK).await;
+        // A database hiccup is no verdict.
+        let Ok(owner) = db::gateway_keys::npc_of(st.mgr.pool(), key).await else { continue };
+        if let Ok(Err(why)) = allowed(st, id, owner == Some(id)).await {
+            return why;
+        }
+    }
+}
+
+async fn receive(
+    remote: &Remote,
+    id: Uuid,
+    rx: &mut mpsc::Receiver<ClientMessage>,
+    acts: mpsc::Sender<(u64, Act)>,
+) -> &'static str {
+    let mut window = (Instant::now(), 0u32);
+    loop {
+        let msg = match time::timeout(SILENCE_TIMEOUT, rx.recv()).await {
+            Err(_) => return "silent",
+            Ok(None) => return "disconnected",
+            Ok(Some(m)) => m,
+        };
+        if window.0.elapsed() > RATE_WINDOW {
+            window = (Instant::now(), 0);
+        }
+        window.1 += 1;
+        if window.1 > RATE_MAX {
+            return "too many messages";
+        }
+        match msg {
+            ClientMessage::Act { act_id, act } => {
+                if let Err(mpsc::error::TrySendError::Full(_)) = acts.try_send((act_id, act)) {
+                    let refused = Some("too many acts".into());
+                    let _ = remote.tx.try_send(ServerMessage::ActResult { act_id, refused });
+                }
+            }
+            m => remote.handle(id, m),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gateway::order::OrderKind;
 
     fn order() -> Order {
         Order { order_id: "o1".into(), kind: OrderKind::Stop, moderator: "m".into(), reason: None, expires_at: None }

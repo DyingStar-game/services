@@ -27,7 +27,7 @@ url = "2"
 # DyingStar's payloads, and the HTTP/3-over-QUIC client.
 horizon_protocol = { git = "https://github.com/DyingStar-game/Horizon", rev = "fe9b5d61e30351f874e86cbc40461fd0c7daf8c9" }
 ds_protocol = { git = "https://github.com/DyingStar-game/horizonserver", rev = "15792e05dcccf63417774060e885030284c9666f" }
-wtransport = { version = "0.6.1", features = ["dangerous-configuration"] }
+wtransport = { version = "0.6.1", features = ["dangerous-configuration", "self-signed"] }
 
 # HTTP client (resourcesDynamic REST: fetch per-planet rotation period). rustls
 # to match tokio-tungstenite and avoid an OpenSSL system dependency.
@@ -80,6 +80,8 @@ time = { version = "0.3", features = ["serde", "serde-well-known", "formatting",
 # NPC passwords at rest: AES-256-GCM, key from NPC_PASSWORD_KEY (base64)
 aes-gcm = "0.10"
 base64 = "0.22"
+# Gateway keys at rest
+sha2 = "0.10"
 
 # Hot-swappable shift schedules (edited from the admin panel)
 arc-swap = "1"

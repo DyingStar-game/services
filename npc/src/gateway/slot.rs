@@ -34,8 +34,8 @@ pub struct Command {
 pub struct Moderation {
     mute: RwLock<MuteState>,
     command: Mutex<Option<Command>>,
-    /// `npc-client` only: the control channel has been down past the grace delay.
-    channel_lost: AtomicBool,
+    /// `npc-client` only: the gateway says this NPC may not speak.
+    told_silent: AtomicBool,
 }
 
 impl Moderation {
@@ -45,15 +45,11 @@ impl Moderation {
 
     /// May this NPC not speak right now?
     pub fn is_silenced(&self) -> bool {
-        self.channel_lost.load(Ordering::Relaxed) || self.mute.read().unwrap().is_muted(now_s())
+        self.told_silent.load(Ordering::Relaxed) || self.mute.read().unwrap().is_muted(now_s())
     }
 
-    pub fn channel_lost(&self) -> bool {
-        self.channel_lost.load(Ordering::Relaxed)
-    }
-
-    pub fn set_channel_lost(&self, lost: bool) {
-        self.channel_lost.store(lost, Ordering::Relaxed);
+    pub fn set_told_silent(&self, lost: bool) {
+        self.told_silent.store(lost, Ordering::Relaxed);
     }
 
     pub fn quiet(
@@ -104,12 +100,12 @@ mod tests {
     }
 
     #[test]
-    fn losing_the_control_channel_silences_without_touching_the_mute() {
+    fn being_told_silent_leaves_the_mute_alone() {
         let m = Moderation::default();
         assert!(!m.is_silenced());
-        m.set_channel_lost(true);
+        m.set_told_silent(true);
         assert!(m.is_silenced() && m.active_mute().is_none());
-        m.set_channel_lost(false);
+        m.set_told_silent(false);
         assert!(!m.is_silenced());
     }
 }

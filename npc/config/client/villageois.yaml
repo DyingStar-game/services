@@ -3,7 +3,7 @@ format_version: 1
 name: Zoé Vernier
 action_profile: [llm_turn, follow_player, take_a_walk]
 take_a_walk: { radius_m: 15, pause_s: 20, max_distance_m: 40 }
+goap: true
 llm:
   tools: [say, no_op, go_to_place, stop]
-  vehicle: false
   persona: "Villageoise curieuse et chaleureuse, parle peu."

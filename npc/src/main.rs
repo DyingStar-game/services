@@ -174,6 +174,11 @@ async fn main() -> anyhow::Result<()> {
     manager.start();
 
     let st = AppState { mgr: Arc::clone(&manager), auth: Arc::new(Auth::new(&config, http)), remotes: Default::default() };
+    if let Some(bind) = config.gateway_wt_bind {
+        let endpoint = webtransport_endpoint(&config, bind).await?;
+        info!(%bind, "gateway listening on WebTransport");
+        tokio::spawn(npc::gateway::remote::listen_webtransport(st.clone(), endpoint));
+    }
     let app = admin::router::build_router(st);
     let listener = TcpListener::bind(&config.admin_bind)
         .await
@@ -187,6 +192,22 @@ async fn main() -> anyhow::Result<()> {
     // pod only once this one is gone).
     manager.shutdown().await;
     Ok(())
+}
+
+async fn webtransport_endpoint(
+    config: &Config,
+    bind: std::net::SocketAddr,
+) -> anyhow::Result<wtransport::Endpoint<wtransport::endpoint::endpoint_side::Server>> {
+    let identity = match (&config.gateway_wt_cert, &config.gateway_wt_key) {
+        (Some(c), Some(k)) => wtransport::Identity::load_pemfiles(c, k).await.context("gateway certificate")?,
+        _ if config.is_production() => anyhow::bail!("GATEWAY_WT_BIND needs GATEWAY_WT_CERT and GATEWAY_WT_KEY in production"),
+        _ => {
+            warn!("gateway WebTransport on a self-signed certificate (development)");
+            wtransport::Identity::self_signed(["localhost"]).context("self-signed certificate")?
+        }
+    };
+    let cfg = wtransport::ServerConfig::builder().with_bind_address(bind).with_identity(identity).build();
+    Ok(wtransport::Endpoint::server(cfg)?)
 }
 
 async fn shutdown_signal() {

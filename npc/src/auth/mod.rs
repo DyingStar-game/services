@@ -64,7 +64,6 @@ impl Caller {
 #[derive(Debug, Deserialize)]
 struct Claims {
     sub: Option<String>,
-    exp: u64,
     preferred_username: Option<String>,
     #[serde(default)]
     realm_access: RoleSet,
@@ -94,12 +93,6 @@ impl Auth {
     }
 
     async fn caller(&self, headers: &HeaderMap) -> Result<Caller> {
-        self.authenticate(headers).await.map(|(c, _)| c)
-    }
-
-    /// The caller and when its token expires (Unix seconds; `None` under the
-    /// dev bypass), whatever its roles.
-    pub async fn authenticate(&self, headers: &HeaderMap) -> Result<(Caller, Option<u64>)> {
         if self.bypass {
             if let Some(id) = header(headers, "x-player-id") {
                 let id = Uuid::parse_str(id)
@@ -107,7 +100,7 @@ impl Auth {
                 let roles = header(headers, "x-player-roles")
                     .map(|r| r.split(',').map(|s| s.trim().to_string()).collect())
                     .unwrap_or_default();
-                return Ok((Caller { id, username: Some("dev-bypass".into()), roles }, None));
+                return Ok(Caller { id, username: Some("dev-bypass".into()), roles });
             }
         }
         let token = bearer(headers)?;
@@ -128,12 +121,11 @@ impl Auth {
             .as_deref()
             .and_then(|s| Uuid::parse_str(s).ok())
             .ok_or_else(|| NpcError::Unauthorized("sub must be a UUID".into()))?;
-        let caller = Caller {
+        Ok(Caller {
             id,
             username: claims.preferred_username,
             roles: claims.realm_access.roles.into_iter().collect(),
-        };
-        Ok((caller, Some(claims.exp)))
+        })
     }
 }
 
