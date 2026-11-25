@@ -25,6 +25,7 @@ use crate::{
     clock::PlanetClock,
     db,
     depot::DepotRole,
+    gateway::{exec, slot::{Moderation, MoveOutcome}},
     horizon::{
         client::{HorizonClient, HorizonReceiver, HorizonSender},
         messages::StandardizedFrame,
@@ -58,6 +59,8 @@ pub struct RuntimeCtx {
     pub tasks: Arc<TaskSignal>,
     pub connected: Arc<std::sync::atomic::AtomicBool>,
     pub runtime_tx: mpsc::UnboundedSender<RuntimeEvent>,
+    /// Silence and movement orders from the gateway; outlives the session.
+    pub moderation: Arc<Moderation>,
 }
 
 /// Whether `pattern` puts the NPC off-shift at the current planetary time.
@@ -223,6 +226,7 @@ pub async fn run(mut ctx: RuntimeCtx, mut stop_rx: oneshot::Receiver<()>) {
             }
         };
         backoff = ctx.svc.config.reconnect_backoff_initial_ms;
+        let sender = sender.moderated(Arc::clone(&ctx.moderation));
 
         let world = Arc::new(WorldView::new(my_uuid.clone()));
         // Publish the fresh view to the admin API. Depot behaviour is driven
@@ -267,6 +271,8 @@ pub async fn run(mut ctx: RuntimeCtx, mut stop_rx: oneshot::Receiver<()>) {
         .await;
 
         ctx.connected.store(false, Ordering::Relaxed);
+        // An order left unread is answered "failed" by dropping it.
+        drop(ctx.moderation.take_command());
         *ctx.world_slot.write().unwrap() = None;
         *ctx.current.write().unwrap() = None;
 
@@ -306,6 +312,8 @@ struct Running {
     /// Set when it is a manual task (its id), so it can be cancelled and so
     /// the off-shift cut-off waits for it.
     task_id: Option<i64>,
+    /// A moderation order (`Override`): only another order replaces it.
+    moderation: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -434,6 +442,53 @@ async fn session_loop(
                     }
                 }
 
+                // A moderator's movement order outranks everything: it takes the
+                // slot from whatever holds it. Refusals leave the NPC alone.
+                if let Some(cmd) = ctx.moderation.take_command() {
+                    match exec::resolve(&cmd.kind, &plan.cfg.spec, &state, &world) {
+                        Err(why) => {
+                            let _ = cmd.done.send(MoveOutcome::Refused(why));
+                        }
+                        Ok(target) => {
+                            // A spoken answer in flight must not act meanwhile.
+                            if let Some(h) = chat_running.take() {
+                                h.abort();
+                            }
+                            if let Some(r) = running.take() {
+                                r.handle.abort();
+                                let _ = r.handle.await;
+                                if let Some(t) = r.task_id {
+                                    let _ = db::tasks::finish(&ctx.svc.pool, t, "cancelled", Some("moderation order")).await;
+                                }
+                            }
+                            *ctx.current.write().unwrap() = Some(CurrentAction {
+                                name: format!("moderation:{}", cmd.kind.name()),
+                                source: "moderation",
+                                task_id: None,
+                                started_at: OffsetDateTime::now_utc(),
+                            });
+                            let c = ActionContext {
+                                npc_name: ctx.login.clone(),
+                                world: Arc::clone(&world),
+                                state: Arc::clone(&state),
+                                send: sender.clone(),
+                                rng: StdRng::from_entropy(),
+                                allowed_actions: None,
+                                depot_role: DepotRole::Uncoordinated,
+                                npc_id: Some(ctx.id),
+                            };
+                            let h = tokio::spawn(
+                                async move {
+                                    let out = exec::run(&c, &cmd.kind, target).await;
+                                    let _ = cmd.done.send(out);
+                                }
+                                .in_current_span(),
+                            );
+                            running = Some(Running { handle: h, task_id: None, moderation: true });
+                        }
+                    }
+                }
+
                 // Off-shift and settled at home: no reason to hold a Horizon
                 // session open. `go_home` is schedule-gated to the off-window,
                 // so by the time the NPC is `AtHome` its trip home is complete
@@ -441,7 +496,7 @@ async fn session_loop(
                 // waits out the off-shift window and reconnects at the next
                 // shift. A manual task keeps the session up until it ends.
                 let schedule = ctx.svc.schedule.load();
-                let manual_running = running.as_ref().is_some_and(|r| r.task_id.is_some());
+                let manual_running = running.as_ref().is_some_and(|r| r.task_id.is_some() || r.moderation);
                 if state.status() == NpcStatus::AtHome
                     && !manual_running
                     && !ctx.tasks.pending.load(Ordering::SeqCst)
@@ -571,7 +626,7 @@ async fn session_loop(
                                 }
                                 .in_current_span(),
                             );
-                            running = Some(Running { handle: h, task_id: Some(task_id) });
+                            running = Some(Running { handle: h, task_id: Some(task_id), moderation: false });
                             continue;
                         }
                         Ok(None) => ctx.tasks.pending.store(false, Ordering::SeqCst),
@@ -634,7 +689,7 @@ async fn session_loop(
                     }
                     .in_current_span(),
                 );
-                running = Some(Running { handle: h, task_id: None });
+                running = Some(Running { handle: h, task_id: None, moderation: false });
             }
         }
     };

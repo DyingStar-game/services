@@ -1,6 +1,13 @@
 # NPC Gateway — portail de modération des PNJ (conception)
 
-Statut : **conception, rien d'implémenté**. Révision 4 du 2026-11-22
+Statut : **phases 1 à 4 implémentées** (`src/gateway/`, `src/admin/moderation.rs`,
+migration `0003`), au 2026-11-25. Restent : mute et expulsion côté serveur de jeu
+pour les PNJ distants (§3), interdiction de propriétaire, phases 0 et 5.
+Choix faits sur §16 : le silence survit au redémarrage (en base) ; un PNJ à bord
+d'un véhicule refuse un déplacement, `stop` le freine ; 1 h au plus pour un
+modérateur ; module interne au service ; audit dans `moderation_audit`, non purgé.
+`Override` n'est pas une valeur de `Layer` : le runtime donne l'emplacement d'action
+à l'ordre et avorte l'action en cours. Révision 4 du 2026-11-22
 (branche `feat/npc-llm-harness`). Complète `NPC_LLM_HARNESS.md`,
 `NPC_ROADMAP_COMPORTEMENTS.md` et `NPC_CLIENT.md`.
 

@@ -844,7 +844,8 @@ impl Action for LlmTurn {
     }
 
     fn can_run(&self, ctx: &ActionContext) -> bool {
-        if self.active().is_none() {
+        // Muet par modération : inutile d'interroger le modèle.
+        if self.active().is_none() || ctx.send.is_silenced() {
             return false;
         }
         let now = Instant::now();
@@ -860,6 +861,9 @@ impl Action for LlmTurn {
         let Some((cfg, _)) = self.active() else {
             return false;
         };
+        if ctx.send.is_silenced() {
+            return false;
+        }
         let cooled = self
             .last_chat
             .lock()

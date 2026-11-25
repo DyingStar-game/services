@@ -27,6 +27,7 @@ use crate::{
     crypto::PasswordBox,
     db::{self, npcs::NpcRow},
     depot::DepotWorkforce,
+    gateway::slot::Moderation,
     error::{NpcError, Result},
     events::EventSink,
     horizon::messages::Vec3,
@@ -123,7 +124,7 @@ impl TaskSignal {
 #[serde(rename_all = "camelCase")]
 pub struct CurrentAction {
     pub name: String,
-    /// `schedule` or `manual`.
+    /// `schedule`, `manual` or `moderation`.
     pub source: &'static str,
     pub task_id: Option<i64>,
     #[serde(with = "time::serde::rfc3339")]
@@ -150,6 +151,7 @@ pub struct NpcHandle {
     pub current: CurrentSlot,
     pub tasks: Arc<TaskSignal>,
     pub connected: Arc<AtomicBool>,
+    pub moderation: Arc<Moderation>,
     pub started_at: OffsetDateTime,
 }
 
@@ -342,8 +344,9 @@ impl NpcManager {
             let revision = self.revision.load(Ordering::SeqCst);
             let settings = db::settings::get(self.pool()).await?;
             let rows = db::npcs::all(self.pool()).await?;
+            let quarantined = db::moderation::quarantined(self.pool()).await?;
             let desired: Vec<&NpcRow> = if settings.npcs_enabled {
-                rows.iter().filter(|r| r.enabled).collect()
+                rows.iter().filter(|r| r.enabled && !quarantined.contains(&r.id)).collect()
             } else {
                 Vec::new()
             };
@@ -400,6 +403,10 @@ impl NpcManager {
         if npcs.contains_key(&row.id) {
             return Err(NpcError::AlreadyExists(row.login.clone()));
         }
+        // Read under the lock: a silence stored meanwhile either is seen here or
+        // finds this NPC in the map.
+        let stored = db::moderation::get(self.pool(), row.id).await?;
+        let moderation = Arc::new(Moderation::with_mute(stored.mute()));
         // Register in the depot workforce before spawning so the fallback
         // election sees this NPC as soon as its runtime starts ticking.
         self.svc.workforce.insert_spec(&cfg.spec);
@@ -425,6 +432,7 @@ impl NpcManager {
             tasks: Arc::clone(&tasks),
             connected: Arc::clone(&connected),
             runtime_tx: self.runtime_tx.clone(),
+            moderation: Arc::clone(&moderation),
         };
         // Every log line of this NPC (and of the actions it spawns) is filed
         // in its ring buffer through this span (see `logs`).
@@ -444,6 +452,7 @@ impl NpcManager {
                 current,
                 tasks,
                 connected,
+                moderation,
                 started_at: OffsetDateTime::now_utc(),
             },
         );
@@ -462,6 +471,18 @@ impl NpcManager {
         self.svc.tokens.forget(id).await;
         info!(login = %handle.login, reason, "despawned NPC");
         self.events().info(id, "despawned", format!("runtime stopped ({reason})"), None);
+    }
+
+    /// The moderation slot of a running NPC, and whether it is in game.
+    pub async fn moderation_of(&self, id: Uuid) -> Option<(Arc<Moderation>, bool)> {
+        let npcs = self.npcs.lock().await;
+        npcs.get(&id).map(|h| (Arc::clone(&h.moderation), h.connected.load(Ordering::Relaxed)))
+    }
+
+    /// Cut an NPC's session; the reconciler starts it afresh if still wanted.
+    pub async fn kick(&self, id: Uuid) {
+        self.despawn(id, "moderation").await;
+        self.poke();
     }
 
     /// Delete an NPC for good: runtime, Keycloak user, row, logs.

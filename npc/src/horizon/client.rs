@@ -7,7 +7,7 @@
 //! while let Some(frame) = receiver.recv().await { ... }
 //! ```
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -25,6 +25,7 @@ use tracing::{debug, info, warn};
 use crate::{
     config::{Config, HorizonTransport},
     error::{NpcError, Result},
+    gateway::slot::Moderation,
     horizon::{
         gorc,
         messages::{OutboundEnvelope, RawFrame, StandardizedFrame},
@@ -38,11 +39,30 @@ type WsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 #[derive(Clone)]
 pub struct HorizonSender {
     tx: mpsc::Sender<Value>,
+    /// Moderation of the NPC speaking through this sender (`None`: unmoderated).
+    moderation: Option<Arc<Moderation>>,
 }
 
 impl HorizonSender {
-    /// Send an arbitrary outbound envelope `{namespace, event, data}`.
+    /// Subject everything sent from here on to an NPC's moderation.
+    pub fn moderated(mut self, moderation: Arc<Moderation>) -> Self {
+        self.moderation = Some(moderation);
+        self
+    }
+
+    /// May this NPC not speak right now?
+    pub fn is_silenced(&self) -> bool {
+        self.moderation.as_ref().is_some_and(|m| m.is_silenced())
+    }
+
+    /// Send an arbitrary outbound envelope `{namespace, event, data}`. Every
+    /// spoken line goes through here, whichever action says it, so this is
+    /// where a silenced NPC's `dialog` is dropped (`NPC_GATEWAY.md` §6.1).
     pub async fn send(&self, namespace: &str, event: &str, data: Value) -> Result<()> {
+        if data.get("action").and_then(Value::as_str) == Some("dialog") && self.is_silenced() {
+            debug!("speech dropped: NPC silenced by moderation");
+            return Ok(());
+        }
         let env = OutboundEnvelope { namespace, event, data };
         let v = serde_json::to_value(&env)?;
         self.tx
@@ -54,12 +74,12 @@ impl HorizonSender {
     /// Test-only constructor.
     #[doc(hidden)]
     pub fn __test_new(tx: mpsc::Sender<Value>) -> Self {
-        Self { tx }
+        Self { tx, moderation: None }
     }
 
     /// A sender over a transport's writer task (see [`super::webtransport`]).
     pub(crate) fn from_channel(tx: mpsc::Sender<Value>) -> Self {
-        Self { tx }
+        Self { tx, moderation: None }
     }
 }
 
@@ -216,5 +236,26 @@ async fn handshake_and_split(
         debug!("Horizon reader task ended");
     });
 
-    Ok((HorizonSender { tx: out_tx }, in_rx, my_uuid))
+    Ok((HorizonSender::from_channel(out_tx), in_rx, my_uuid))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gateway::Role;
+
+    #[tokio::test]
+    async fn a_silenced_npc_says_nothing_but_still_acts() {
+        let (tx, mut rx) = mpsc::channel(8);
+        let m = Arc::new(Moderation::default());
+        let s = HorizonSender::__test_new(tx).moderated(Arc::clone(&m));
+        m.quiet(Role::Moderator, "mod", None, Some(60)).unwrap();
+        s.send("player", "client_action", json!({"action": "dialog", "text": "x"})).await.unwrap();
+        s.send("player", "client_action", json!({"action": "npc_go_to_position"})).await.unwrap();
+        assert_eq!(rx.try_recv().unwrap()["data"]["action"], "npc_go_to_position");
+        assert!(rx.try_recv().is_err());
+        m.set_mute(None);
+        s.send("player", "client_action", json!({"action": "dialog", "text": "x"})).await.unwrap();
+        assert_eq!(rx.try_recv().unwrap()["data"]["action"], "dialog");
+    }
 }

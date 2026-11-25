@@ -7,4 +7,5 @@ use crate::{auth::Auth, npc::manager::NpcManager};
 pub struct AppState {
     pub mgr: Arc<NpcManager>,
     pub auth: Arc<Auth>,
+    pub remotes: Arc<crate::gateway::remote::RemoteRegistry>,
 }

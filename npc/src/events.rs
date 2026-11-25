@@ -58,6 +58,17 @@ impl EventSink {
         Self { tx: Some(tx) }
     }
 
+    /// A sink that writes to the log, for a process without a database.
+    pub fn log() -> Self {
+        let (tx, mut rx) = mpsc::channel::<NewEvent>(256);
+        tokio::spawn(async move {
+            while let Some(e) = rx.recv().await {
+                tracing::info!(kind = %e.kind, level = e.level, data = ?e.data, "{}", e.message);
+            }
+        });
+        Self { tx: Some(tx) }
+    }
+
     /// A sink that drops everything (tests).
     pub fn disabled() -> Self {
         Self { tx: None }

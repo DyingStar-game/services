@@ -1,6 +1,11 @@
 # NPC Client & Studio — client dédié en Rust et création de comportements (conception)
 
-Statut : **conception, rien d'implémenté** (rédigé le 2026-11-22, branche
+Statut : **client sans interface, format de définition v1 (YAML), mémoire locale et
+canal de contrôle implémentés** au 2026-11-25 (`src/client/`, binaire `npc-client`,
+exemple `config/client/villageois.yaml`). Le client vit dans le même crate que le
+service : l'extraction de `npc-core`, le SDK, le Studio et la distribution restent à
+faire. Le compte du PNJ **doit avoir le rôle realm `npc`**, sinon Horizon le traite en
+joueur et Godot ne le déplace pas. (Conception rédigée le 2026-11-22, branche
 `feat/npc-llm-harness`). Complète `NPC_GATEWAY.md` (portail de modération),
 `NPC_LLM_HARNESS.md` (harnais actuel) et `NPC_ROADMAP_COMPORTEMENTS.md`.
 

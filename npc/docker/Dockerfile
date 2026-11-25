@@ -10,14 +10,14 @@ WORKDIR /app
 
 # Cache dependencies separately from source code.
 COPY Cargo.toml Cargo.lock* ./
-RUN mkdir -p src && echo 'fn main() {}' > src/main.rs
+RUN mkdir -p src/bin && echo 'fn main() {}' | tee src/main.rs > src/bin/npc-client.rs && touch src/lib.rs
 RUN cargo build --release && rm -rf src
 
 # Copy real source and rebuild. The migrations are embedded at compile time
 # (`sqlx::migrate!`).
 COPY migrations ./migrations
 COPY src ./src
-RUN touch src/main.rs && cargo build --release
+RUN touch src/lib.rs src/main.rs src/bin/npc-client.rs && cargo build --release
 
 # ─── Stage 2: minimal runtime ──────────────────────────────────────────────
 FROM gcr.io/distroless/cc-debian13 AS runtime

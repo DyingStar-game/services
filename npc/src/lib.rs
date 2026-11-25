@@ -1,0 +1,31 @@
+//! Service PNJ (`npc`) et client dédié (`npc-client`) : un seul noyau, deux binaires.
+
+pub mod actions;
+pub mod admin;
+pub mod auth;
+pub mod client;
+pub mod clock;
+pub mod config;
+pub mod crypto;
+pub mod db;
+pub mod depot;
+pub mod error;
+pub mod events;
+pub mod gateway;
+pub mod horizon;
+pub mod keycloak;
+pub mod llm;
+pub mod logs;
+pub mod npc;
+pub mod planning;
+pub mod resources_dynamic;
+pub mod roles;
+pub mod scene_layouts;
+pub mod schedule;
+pub mod schedule_import;
+pub mod slot_layouts;
+pub mod state;
+pub mod player_api;
+pub mod usim;
+pub mod world;
+pub mod world_data;

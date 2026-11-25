@@ -1,0 +1,148 @@
+//! An NPC definition (`NPC_CLIENT.md` §5): data, never code, no secrets.
+
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    error::{NpcError, Result},
+    llm::LlmConfig,
+    npc::spec::{NpcSpec, PlaceWhereWork, TakeAWalkConfig, TimingOverride},
+};
+
+pub const FORMAT_VERSION: u32 = 1;
+pub const MAX_BYTES: usize = 64 * 1024;
+const MAX_NAME: usize = 64;
+const MAX_PERSONA: usize = 4000;
+
+/// What a client may run (§4.1); the rest stays with the service.
+pub const ACTIONS: [&str; 6] =
+    ["llm_turn", "detect_player_and_greet", "go_home", "follow_player", "take_a_walk", "drive_to_factory"];
+/// Economy tools are never offered to a player's NPC.
+const RESERVED_TOOLS: [&str; 3] = ["pay", "wallet", "social_status"];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Definition {
+    pub format_version: u32,
+    pub name: String,
+    pub action_profile: Vec<String>,
+    #[serde(default)]
+    pub home: Option<PlaceWhereWork>,
+    #[serde(default)]
+    pub take_a_walk: Option<TakeAWalkConfig>,
+    #[serde(default)]
+    pub action_timing: HashMap<String, TimingOverride>,
+    #[serde(default)]
+    pub llm: Option<LlmConfig>,
+}
+
+impl Definition {
+    pub fn parse(yaml: &str) -> Result<Self> {
+        if yaml.len() > MAX_BYTES {
+            return Err(NpcError::BadRequest(format!("definition larger than {MAX_BYTES} bytes")));
+        }
+        // The version first: a newer format fails on it, not on an unknown field.
+        #[derive(Deserialize)]
+        struct Version {
+            format_version: u32,
+        }
+        let v: Version = serde_yaml::from_str(yaml)?;
+        if v.format_version != FORMAT_VERSION {
+            return Err(NpcError::BadRequest(format!(
+                "format_version {} is not supported (this client reads {FORMAT_VERSION})",
+                v.format_version
+            )));
+        }
+        let d: Self = serde_yaml::from_str(yaml)?;
+        d.validate()?;
+        Ok(d)
+    }
+
+    fn validate(&self) -> Result<()> {
+        let bad = |m: String| Err(NpcError::BadRequest(m));
+        let name = self.name.trim();
+        if name.is_empty() || name.chars().count() > MAX_NAME {
+            return bad(format!("name must be 1..={MAX_NAME} characters"));
+        }
+        for a in &self.action_profile {
+            if !ACTIONS.contains(&a.as_str()) {
+                return bad(format!("action '{a}' is not available in the client (one of: {})", ACTIONS.join(", ")));
+            }
+        }
+        for a in self.action_timing.keys() {
+            if !self.action_profile.contains(a) {
+                return bad(format!("action_timing names '{a}', absent from action_profile"));
+            }
+        }
+        if self.action_profile.iter().any(|a| a == "llm_turn") && self.llm.is_none() {
+            return bad("llm_turn needs an `llm` block".into());
+        }
+        if let Some(l) = &self.llm {
+            l.validate().map_err(|e| NpcError::BadRequest(e.to_string()))?;
+            if let Some(t) = l.tools.iter().find(|t| RESERVED_TOOLS.contains(&t.as_str())) {
+                return bad(format!("tool '{t}' is reserved to the service"));
+            }
+            if l.pay_max > 0 {
+                return bad("pay_max is reserved to the service".into());
+            }
+            if l.persona.as_ref().is_some_and(|p| p.chars().count() > MAX_PERSONA) {
+                return bad(format!("persona longer than {MAX_PERSONA} characters"));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn to_spec(&self, uuid: &str) -> Result<NpcSpec> {
+        Ok(serde_json::from_value(serde_json::json!({
+            "uuid": uuid,
+            "name": self.name.trim(),
+            "action_profile": self.action_profile,
+            "home": self.home,
+            "take_a_walk": self.take_a_walk,
+            "action_timing": self.action_timing,
+            "llm": self.llm,
+        }))?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OK: &str = "format_version: 1\nname: Zoé\naction_profile: [llm_turn, take_a_walk]\nllm: {tools: [say]}\n";
+
+    #[test]
+    fn a_valid_definition_becomes_a_spec() {
+        let s = Definition::parse(OK).unwrap().to_spec("u").unwrap();
+        assert_eq!(s.name.as_deref(), Some("Zoé"));
+        assert_eq!(s.llm.unwrap().tools, ["say"]);
+    }
+
+    #[test]
+    fn every_listed_action_exists() {
+        let spec: NpcSpec = serde_json::from_value(serde_json::json!({ "uuid": "" })).unwrap();
+        let known: Vec<&str> =
+            crate::actions::ActionRegistry::catalogue(&spec, None).iter().map(|a| a.name()).collect();
+        for a in ACTIONS {
+            assert!(known.contains(&a), "{a}");
+        }
+    }
+
+    #[test]
+    fn refuses_what_a_client_may_not_do() {
+        for (from, to) in [
+            ("[say]", "[say, pay]"),
+            ("[say]", "[wallet]"),
+            ("{tools: [say]}", "{tools: [say], pay_max: 5}"),
+            ("take_a_walk]", "depot_store_item]"),
+            ("format_version: 1", "format_version: 2"),
+            ("name: Zoé", "name: ''"),
+            ("name: Zoé", "name: Zoé\nscript: rm"),
+        ] {
+            assert!(Definition::parse(&OK.replace(from, to)).is_err(), "{to}");
+        }
+        assert!(Definition::parse("format_version: 1\nname: Z\naction_profile: [llm_turn]").is_err());
+        assert!(Definition::parse(&format!("{OK}#{}", "x".repeat(MAX_BYTES))).is_err());
+    }
+}

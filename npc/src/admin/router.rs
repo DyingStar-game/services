@@ -4,7 +4,7 @@ use axum::{
 };
 use tower_http::trace::TraceLayer;
 
-use super::{llm, misc, npcs, schedule};
+use super::{llm, misc, moderation, npcs, schedule};
 use crate::{auth, state::AppState};
 
 pub fn build_router(st: AppState) -> Router {
@@ -23,6 +23,16 @@ pub fn build_router(st: AppState) -> Router {
         .route("/npcs/{id}/tasks/{task_id}", delete(npcs::cancel_task))
         .route("/npcs/{id}/memories", get(llm::list_memories).delete(llm::clear_memories))
         .route("/npcs/{id}/memories/{memory_id}", delete(llm::delete_memory))
+        .route("/npcs/{id}/moderation", get(moderation::status))
+        .route("/npcs/{id}/quiet", post(moderation::quiet).delete(moderation::unquiet))
+        .route("/npcs/{id}/move", post(moderation::move_npc))
+        .route("/npcs/{id}/stop", post(moderation::stop))
+        .route("/npcs/{id}/kick", post(moderation::kick))
+        .route("/npcs/{id}/quarantine", post(moderation::quarantine).delete(moderation::unquarantine))
+        .route("/npcs/{id}/ban", post(moderation::ban).delete(moderation::unban))
+        .route("/npcs/{id}/remote/forget", post(moderation::forget))
+        .route("/npcs/{id}/remote/memories", get(moderation::remote_memories))
+        .route("/remote-npcs", get(moderation::remotes))
         .route("/llm", get(llm::status).put(llm::set_switch))
         .route("/events", get(npcs::all_events))
         .route("/task-kinds", get(npcs::task_kinds))
@@ -46,6 +56,8 @@ pub fn build_router(st: AppState) -> Router {
 
     Router::new()
         .route("/healthz", get(misc::healthz))
+        // Control channel of the remote NPCs: their own game token, no staff role.
+        .route("/gateway/control", get(crate::gateway::remote::control))
         .nest("/api/admin", admin)
         .layer(TraceLayer::new_for_http())
         .with_state(st)

@@ -1,31 +1,3 @@
-pub mod actions;
-pub mod admin;
-pub mod auth;
-pub mod clock;
-pub mod config;
-pub mod crypto;
-pub mod db;
-pub mod depot;
-pub mod error;
-pub mod events;
-pub mod horizon;
-pub mod keycloak;
-pub mod llm;
-pub mod logs;
-pub mod npc;
-pub mod planning;
-pub mod resources_dynamic;
-pub mod roles;
-pub mod scene_layouts;
-pub mod schedule;
-pub mod schedule_import;
-pub mod slot_layouts;
-pub mod state;
-pub mod player_api;
-pub mod usim;
-pub mod world;
-pub mod world_data;
-
 use std::{sync::Arc, time::Duration};
 
 use anyhow::Context;
@@ -33,25 +5,25 @@ use tokio::net::TcpListener;
 use tracing::{info, warn};
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
-use crate::{
-    auth::Auth,
+use npc::{
+    admin, auth::Auth,
     clock::ClockParams,
     config::Config,
     crypto::PasswordBox,
-    depot::DepotWorkforce,
-    events::EventSink,
+    db, depot::DepotWorkforce,
+    events::{self, EventSink},
     keycloak::{KcAdmin, ServiceToken, TokenManager},
-    logs::{LogHub, NpcLogLayer},
+    llm, logs::{LogHub, NpcLogLayer},
     npc::{
         manager::{NpcManager, Services},
         names::NameGenerator,
     },
-    resources_dynamic::PlanetCatalogHandle,
-    roles::RoleTemplates,
+    player_api, resources_dynamic::PlanetCatalogHandle,
+    roles::RoleTemplates, scene_layouts,
     schedule::{Schedule, ScheduleStore},
     schedule_import::{ImportMode, import_schedules},
     state::AppState,
-    usim::Usim,
+    usim::Usim, world_data,
 };
 
 #[tokio::main]
@@ -201,7 +173,7 @@ async fn main() -> anyhow::Result<()> {
     let manager = NpcManager::new(svc, kc, usim, roles, names, passwords, logs);
     manager.start();
 
-    let st = AppState { mgr: Arc::clone(&manager), auth: Arc::new(Auth::new(&config, http)) };
+    let st = AppState { mgr: Arc::clone(&manager), auth: Arc::new(Auth::new(&config, http)), remotes: Default::default() };
     let app = admin::router::build_router(st);
     let listener = TcpListener::bind(&config.admin_bind)
         .await
