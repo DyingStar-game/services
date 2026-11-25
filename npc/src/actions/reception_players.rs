@@ -161,6 +161,7 @@ mod tests {
             rng: StdRng::seed_from_u64(0),
             allowed_actions: None,
             depot_role: crate::depot::DepotRole::Uncoordinated,
+            npc_id: None,
         };
         (ctx, rx)
     }

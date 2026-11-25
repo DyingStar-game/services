@@ -1,0 +1,439 @@
+# NPC Client & Studio — client dédié en Rust et création de comportements (conception)
+
+Statut : **conception, rien d'implémenté** (rédigé le 2026-11-22, branche
+`feat/npc-llm-harness`). Complète `NPC_GATEWAY.md` (portail de modération),
+`NPC_LLM_HARNESS.md` (harnais actuel) et `NPC_ROADMAP_COMPORTEMENTS.md`.
+
+Périmètre : ce que contient le client, comment l'extraire du service actuel,
+le format de définition d'un PNJ, l'interface graphique (« Studio »),
+l'authentification, la distribution, le phasage. Pas de code.
+
+---
+
+## 1. Objectifs
+
+1. **Un binaire Rust** qui fait tourner un PNJ comme un joueur : session
+   Horizon, perception, cerveau (LLM du propriétaire), actions de base. Il
+   décharge le serveur de l'inférence **et** du corps du PNJ.
+2. **Un Studio graphique** qui permet de **créer et tester des comportements
+   sans écrire de code**, de façon accessible à un joueur non technique.
+3. **Un format de définition unique** : la même définition de PNJ sert au
+   client (mode B), au service hébergé (mode A) et au Studio. On crée une fois,
+   on choisit où ça tourne.
+4. **Aucune confiance accordée au client** : pour le serveur, c'est un client
+   de jeu comme un autre (`NPC_GATEWAY.md` §3). Le client apporte le confort,
+   jamais la sécurité.
+
+### Non-objectifs
+
+- Pas de code arbitraire exécuté dans le service `npc`.
+- Pas d'outils d'économie (`pay`, `wallet`, `social_status`) dans le client
+  distribué (voir §9).
+- Pas de routine de travail serveur (dépôts, planning d'équipe) : elle reste
+  dans le service.
+
+---
+
+## 2. Le code actuel se découpe bien
+
+J'ai mesuré où le code touche la base et les services serveur
+(`sqlx`, `crate::db`, `Services`, `keycloak`, `schedule`, `clock`, `config`) :
+
+| Module | Couplage serveur | Remarque |
+|---|---|---|
+| `horizon/`, `world/`, `planning/`, `world_data/` | **aucun** | réutilisables tels quels |
+| `llm/` | `crate::events` (→ base) et `crate::player_api` (→ jetons) | la mémoire est **déjà** un trait (`MemoryStore`) |
+| `actions/` | `manual.rs` (base) ; 11 fichiers importent `crate::depot` (type `DepotRole`) ; `llm_turn.rs` utilise `player_api` | une seule dépendance réelle, le type `DepotRole` |
+| `npc/` | `runtime.rs`, `manager.rs`, `assign.rs` : base, manager, services | c'est là que vit le couplage |
+| `npc/spec.rs`, `npc/state.rs` | aucun | à déplacer dans le noyau |
+
+Conséquence : **extraire un noyau est un travail de refactorisation modéré, pas
+une réécriture**. Les points de couture à ouvrir :
+
+| Couture | Aujourd'hui | Cible |
+|---|---|---|
+| Journal d'événements | `EventSink` concret (écrit `npc_events`) | trait ; serveur = base, client = journal local + `report` vers la gateway |
+| Mémoire | trait `MemoryStore` (impl `PgMemoryStore`) | client : **stockage local** (SQLite ou JSON), exposé par le SDK (§4.5) ; le serveur n'en héberge pas |
+| API joueur | `PlayerApi` concret (Social, Économie) | derrière une *feature* Cargo, désactivée dans le client |
+| Rôle de dépôt | `DepotRole` dans `depot.rs` (avec `DepotWorkforce`) | déplacer le type seul dans le noyau ; le reste reste serveur |
+| Configuration | `Config::from_env` | le client a sa propre configuration (fichier + variables) |
+| Services de session | `Services` (pool, clock, schedule, tokens…) | un petit trait « environnement de session », deux implémentations |
+
+---
+
+## 3. Découpage proposé
+
+```
+npc/ (espace de travail Cargo)
+ ├─ crates/npc-core      noyau partagé, sans base de données
+ │    spec, state, world, horizon, planning, world_data,
+ │    llm (backend, harnais, perception, intent, mémoire en trait),
+ │    actions « joueur » (voir §4), définition de PNJ (§5)
+ ├─ crates/npc-server    le service actuel : admin, db, manager, keycloak,
+ │                       schedule, depot, actions de travail, gateway
+ ├─ crates/npc-sdk       façade publique et stable au-dessus de npc-core :
+ │                       mémoire, définition, canal de contrôle (§4.5)
+ ├─ crates/npc-client    binaire sans interface : npc-client run <définition>
+ └─ crates/npc-studio    interface graphique (§6), s'appuie sur npc-sdk
+```
+
+Points d'attention :
+- **Migration de l'arborescence** : le `Dockerfile`, le `Makefile`, la CI et le
+  chart Helm de `npc` supposent un seul crate. Étape à planifier à part
+  (variante moins risquée : garder le crate `npc` en place, ajouter `npc-core`
+  progressivement, déplacer ensuite).
+- **Dépendances Git épinglées** (`horizon_protocol`, `ds_protocol`) : le
+  client doit parler **exactement** la même révision de protocole que le
+  serveur de jeu. Prévoir une négociation de version au démarrage et un refus
+  net d'un client trop ancien.
+- **Taille et dépendances** : `sqlx`, `axum`, `aes-gcm`, `jsonwebtoken`,
+  `fake` restent côté serveur ; le noyau n'en dépend pas.
+
+---
+
+## 4. Ce que fait le client
+
+### 4.1 Actions embarquées (palier P0–P2 de `NPC_GATEWAY.md` §8)
+
+| Famille | Actions | Remarque |
+|---|---|---|
+| Conversation | `llm_turn` (dialogue, intentions, mémoire) | cœur du client |
+| Déplacement | `go_to_place`, `go_to_point`, `follow_player`, `take_a_walk` | dépendent de `world_data` |
+| Véhicules | `vehicle_access`, conduite (`driving/`, `drive_to_factory`) | P2, accordés explicitement |
+| Salutation | `detect_player_and_greet` | souvent remplacée par le LLM |
+
+Restent côté serveur : `going_to_work`, `depot_*`, `reception_players`,
+`go_sell_object`, planning d'équipe, `check_vehicle_components`.
+
+### 4.2 Données de monde
+
+`world_data` charge des fichiers (villages, graphe routier, exports de scènes
+Godot, `config/world/<planète>/poi.json`). Le client doit disposer de ces
+données **à la bonne version** :
+
+- publier un **paquet de données** versionné (empreinte + numéro) servi par le
+  projet ;
+- le client le télécharge, vérifie l'empreinte, refuse un paquet inconnu ;
+- le serveur de jeu annonce la version attendue.
+
+### 4.3 Cerveau
+
+- Backends d'inférence : le backend compatible OpenAI actuel (Ollama,
+  LM Studio, API tierces), via le trait `ModelBackend` ; d'autres backends
+  se branchent sans toucher au reste.
+- **Clés d'API** : stockées localement (trousseau du système si possible),
+  **jamais envoyées au serveur**, jamais dans une définition exportée.
+- Budget : plafond de tokens, débit et concurrence **configurables côté
+  client** (le propriétaire paie son propre calcul).
+- Repli : modèle muet ou lent ⇒ le PNJ se tait ou reprend sa routine locale,
+  comme `llm_fallback` aujourd'hui.
+
+### 4.4 Canal de contrôle (modération)
+
+Le client ouvre le canal de `NPC_GATEWAY.md` §8 avec **le même JWT que pour
+Horizon**, annonce `hello`, publie `state`, exécute les `order` de la
+modération (**faire taire**, **déplacer**) et acquitte chacun. La modération ne
+peut pas agir à la place du PNJ (hors périmètre, `NPC_GATEWAY.md` §12). Il
+répond aussi aux **requêtes de mémoire** (§4.5).
+
+**Règle de conformité.** Le client dédié existe pour rendre ces interventions
+possibles : un compte de PNJ de joueur qui **n'a pas de canal de contrôle
+actif** (heartbeat) n'a pas le droit de rester en jeu. Passé un court délai de
+grâce, le serveur le fait taire puis l'expulse (`NPC_GATEWAY.md` §3). Le
+protocole étant public via le SDK, un client tiers **conforme** reste possible ;
+le client dédié en est l'implémentation de référence.
+
+### 4.5 Mémoire locale et SDK
+
+**Principe : le calcul et les données restent chez le propriétaire.** La
+mémoire d'un PNJ du client (notes `remember`, fil de conversation) est stockée
+**localement**, derrière le trait `MemoryStore` existant. Le serveur n'en
+héberge pas, ce qui est cohérent avec l'objectif de le soulager. (Un PNJ en
+mode A, qui tourne dans le service, garde sa mémoire côté serveur : *la
+mémoire vit là où vit le cerveau.*)
+
+Le **SDK** (`npc-sdk`) donne un accès programmatique à cette mémoire et aux
+autres données du PNJ :
+
+| Capacité | Utilisateur | Détail |
+|---|---|---|
+| Lister, chercher, lire, éditer, supprimer des notes | propriétaire (Studio, scripts) | local, sans réseau |
+| Exporter / importer la mémoire | propriétaire | changer de machine, sauvegarde manuelle |
+| **Répondre aux requêtes de la gateway** | modération | `memory.list`, `memory.get` ; ordre `forget` (`NPC_GATEWAY.md` §8) |
+| Lire et valider la définition du PNJ | Studio, CLI | voir §5 |
+| Ouvrir le canal de contrôle | client | voir §4.4 |
+
+Règles pour les requêtes de modération :
+
+- réservées aux rôles de modération, **paginées et bornées en taille** ;
+- chaque lecture ou suppression est **tracée** côté gateway (`mod_memory_read`,
+  `mod_forget`) ;
+- le propriétaire voit dans le Studio qu'une lecture a eu lieu et par quel rôle.
+
+Limites à assumer :
+
+- **la mémoire n'est pas vérifiable côté serveur.** Un client modifié peut
+  refuser de répondre ou répondre faux. Les moyens de modération qui ne
+  dépendent pas du client restent : le silence et l'expulsion côté serveur, et
+  les **conversations observées côté serveur** (si le chat est journalisé,
+  point à vérifier) ;
+- **données personnelles** : les notes d'un PNJ peuvent mentionner des joueurs.
+  Le propriétaire devient détenteur de ces données : bornes de taille et de
+  durée de conservation par défaut, suppression à la demande d'un joueur (via
+  `forget`), information claire dans les conditions d'usage ;
+- **perte de la machine** : sans sauvegarde, la mémoire disparaît (§14).
+
+### 4.6 Modes d'exécution
+
+| Mode | Usage |
+|---|---|
+| `npc-client run def.yaml` | sans interface, pour un serveur ou un conteneur |
+| `npc-client check def.yaml` | validation seule (utile en CI) |
+| Intégré au Studio | lancement et observation d'un PNJ depuis l'interface |
+
+---
+
+## 5. Format de définition d'un PNJ
+
+C'est le pivot du système. **Une définition = des données, pas du code.**
+
+### 5.1 Contenu
+
+| Bloc | Contenu | Existe déjà dans le code |
+|---|---|---|
+| **Identité** | nom, langue, apparence | `NpcSpec.name`, noms générés |
+| **Persona** | personnalité, ton, savoirs, interdits | `LlmConfig` (persona) |
+| **Contexte** | faits sur le monde ou le rôle, texte libre borné | à ajouter |
+| **Outils** | liste cochée par palier | `llm.tools` |
+| **Routine** | activités selon l'heure planétaire | motifs `schedule` |
+| **Comportements** | profil d'actions, ordre, paramètres (rayon de promenade, pauses…) | `action_profile`, `action_config`, `action_timing` |
+| **Règles** *(niveau 2, §7)* | déclencheur → action | à concevoir |
+| **Modèle** | backend, modèle, température, budget | `LlmConfig` |
+
+### 5.2 Une seule source de vérité
+
+- Le format se **valide avec les structures Rust existantes**
+  (`NpcSpec`, `LlmConfig::validate`) : le client, le serveur et le Studio
+  partagent exactement les mêmes règles.
+- Générer un **schéma JSON** depuis ces structures (par exemple avec le crate
+  `schemars`) : le Studio **construit ses formulaires automatiquement** et
+  valide en direct ; ajouter un champ côté Rust le fait apparaître dans
+  l'interface sans second développement.
+- **Versionné** (`format_version`), avec migrations. Un fichier plus récent
+  que le client est refusé avec un message clair.
+- Contient **zéro secret** (clés d'API, jetons).
+
+### 5.3 Qui exécute une définition
+
+| | Où | Contrôle |
+|---|---|---|
+| **Mode A** | service `npc`, soumise par le joueur, validée et revue | le serveur valide tout (outils autorisés, longueurs, contenu) |
+| **Mode B** | `npc-client` chez le propriétaire | contrôles de jeu habituels + modération par la gateway |
+
+Comme un fichier de définition est une donnée fournie par un joueur, il est
+**non fiable** pour le serveur : borné en taille, filtré, passé dans les
+mêmes validateurs (`validate.rs`, `LlmConfig::validate`).
+
+---
+
+## 6. Studio : l'interface graphique
+
+### 6.1 Technologie
+
+| Option | Pour | Contre |
+|---|---|---|
+| **egui / eframe** *(recommandée pour le MVP)* | 100 % Rust, un seul langage, rapide à développer, natif **et** compilable en WebAssembly (éditeur intégrable à un site plus tard) ; crates d'éditeur de graphes disponibles (à évaluer : `egui-snarl`, `egui_node_graph`) | rendu moins « polish » qu'un web, accessibilité limitée |
+| **Tauri** (cœur Rust + interface web) | interface riche, bibliothèques de graphes matures, design libre | deux piles (Rust + JS/TS), plus de maintenance |
+| iced / Slint | autres options Rust | écosystème plus petit pour les éditeurs de graphes |
+
+Recommandation : **egui pour le MVP**, avec le noyau (`npc-core`) strictement
+séparé de l'interface, de façon à pouvoir changer de pile d'interface sans
+toucher au moteur. La décision finale dépend de l'ambition « grand public »
+(§14).
+
+### 6.2 Écrans
+
+```
+┌ Studio ───────────────────────────────────────────────────────────────┐
+│ ① Identité & persona   ② Outils   ③ Routine   ④ Comportements        │
+│ ⑤ Règles               ⑥ Banc d'essai   ⑦ En direct   ⑧ Publier      │
+└───────────────────────────────────────────────────────────────────────┘
+```
+
+| Écran | Rôle | Principe |
+|---|---|---|
+| **① Persona** | nom, ton, savoirs, interdits, contexte | formulaire guidé, compteur de longueur, **aperçu du prompt** réellement envoyé |
+| **② Outils** | cocher ce que le PNJ peut faire (parler, marcher, suivre, véhicules) | regroupés par palier P0/P1/P2 ; les outils réservés n'apparaissent pas |
+| **③ Routine** | frise de 24 h planétaires : travail, repas, repos, libre | glisser-déposer ; réutilise les motifs de planning existants |
+| **④ Comportements** | profil d'actions et leurs réglages | formulaires générés depuis le schéma ; ordre et couche (Goal/Routine/Ambient) visibles |
+| **⑤ Règles** *(niveau 2)* | « quand… alors… » | constructeur visuel (§7) |
+| **⑥ Banc d'essai** | tester **sans lancer le jeu** | conversation avec un monde simulé (scènes enregistrées), voir l'intention, le plan et la validation de chaque réplique |
+| **⑦ En direct** | piloter le vrai PNJ | vue de ce que le PNJ perçoit, journal de décisions (`llm_turn`, `llm_plan`, `llm_step`), bouton d'arrêt |
+| **⑧ Publier** | exporter, soumettre (mode A), lancer (mode B) | validation finale, rapport des problèmes |
+
+### 6.3 Principes d'ergonomie
+
+- **Gabarits** de départ (villageois bavard, guide, chauffeur, gardien…) :
+  l'utilisateur modifie un exemple qui marche plutôt que de partir de zéro.
+- **Validation continue** avec messages en langage humain (« ce lieu n'existe
+  pas sur la carte », « cet outil demande le palier P2 »).
+- **Rien d'irréversible** : annuler/rétablir, versions de la définition.
+- **Transparence sur le coût** : estimation des tokens et du temps par tour
+  avec le modèle choisi.
+- **Sécurité par défaut** : outils minimum cochés, rien de risqué sans geste
+  explicite.
+
+### 6.4 Banc d'essai : l'atout principal
+
+Itérer sur une persona en jeu est lent. Le banc d'essai rejoue des **scènes
+enregistrées** (instantanés de `WorldView` : joueurs, lieux, véhicules) contre
+le cerveau choisi et affiche pour chaque réplique : l'interprétation
+(`intent`), les outils proposés, la décision, la validation, la latence et les
+tokens. Il s'appuie sur les mêmes briques que les tests `llm_live_*` actuels.
+
+---
+
+## 7. Niveaux de création de comportements
+
+Un point d'honnêteté : **aujourd'hui, un « comportement » est une action écrite
+en Rust**. Le Studio peut donc *paramétrer* l'existant mais pas *inventer* de
+nouvelle logique tant que celle-ci n'est pas exprimée comme donnée.
+
+| Niveau | Ce que fait le créateur | Prérequis | Disponibilité |
+|---|---|---|---|
+| **1 — Paramétrer** | persona, outils, routine, réglages des actions existantes | format de définition (§5) | MVP |
+| **2 — Composer** | règles « déclencheur → but », buts planifiés, enchaînements | **compétences et faits du planificateur déclarés en données** (Lot A de `NPC_ROADMAP_COMPORTEMENTS.md`) | après le Lot A |
+| **3 — Programmer** | extensions sandboxées (par ex. WebAssembly) | interface d'extension stable, bornes de calcul | éventuel, hors feuille de route actuelle |
+
+La clé du niveau 2 : généraliser `planning/` pour que `Fact`, `Skill` et
+`Goal` soient décrits en **YAML** plutôt qu'en Rust. Le Studio affiche alors
+les compétences disponibles comme des blocs ; un créateur compose, le
+planificateur trouve le plan, le validateur le borne. C'est la même évolution
+que celle demandée par la feuille de route pour réduire le coût d'ajout d'un
+comportement.
+
+Exemples de règles de niveau 2, formulées pour un joueur :
+- « Quand un joueur dit bonjour, le saluer, puis le suivre s'il le demande. »
+- « À la tombée de la nuit, rentrer à la maison. »
+- « Si un véhicule est en vue et qu'on me demande de partir, y monter. »
+
+---
+
+## 8. Arbitrage et modération dans le client
+
+Le client réutilise l'arbitrage par couches du service, avec la couche
+supplémentaire de `NPC_GATEWAY.md` §7 :
+
+```
+Override (modération)  >  Goal (but explicite / LLM)  >  Routine  >  Ambient
+```
+
+- un ordre de **déplacement** est une action `Override` à durée bornée ; après
+  l'arrivée (ou `stop`) le PNJ reprend son comportement normal ;
+- un ordre de **silence** n'est pas une action : c'est un drapeau d'état qui
+  filtre toute parole au point d'envoi du chat. Le PNJ continue de percevoir,
+  de se déplacer et de journaliser, mais ne dit plus rien ;
+- le Studio affiche qu'un PNJ est **muet** ou **déplacé par la modération**, et
+  par qui.
+
+---
+
+## 9. Authentification et compte du PNJ
+
+Le client est un joueur : il lui faut un **compte de PNJ** et un token. La
+gateway n'émet aucune identité (`NPC_GATEWAY.md` §1). **Cette question est
+ouverte et structurante.** Pistes :
+
+| Option | Principe | Avantages | Inconvénients |
+|---|---|---|---|
+| **A — Échange de jeton Keycloak** | le propriétaire se connecte (flux « device code » dans le Studio), puis Keycloak échange son jeton contre celui du compte de son PNJ | aucun secret de PNJ chez le client ; révocation centralisée | configuration Keycloak avancée (permissions d'échange), à valider |
+| **B — Point d'accès du service `npc`** | le propriétaire présente son JWT à un point d'accès du service qui renvoie un **jeton court du PNJ** (via `TokenManager` existant) | réutilise le code actuel (mot de passe chiffré côté serveur) | réintroduit un émetteur d'identité dans le service `npc` (hors gateway) |
+| **C — Secret par PNJ** | un secret affiché une fois, utilisé par le client | simple | secret longue durée chez un tiers, moins facile à révoquer |
+
+Orientation : **B pour démarrer** (le code existe, le mot de passe ne quitte
+jamais le serveur), **A en cible** si Keycloak le permet proprement. Dans les
+deux cas : jetons **courts**, renouvelés tant que le PNJ n'est ni suspendu ni
+en quarantaine ; **rôles restreints** pour la classe « PNJ de joueur » (pas
+d'accès Économie, pas de transfert).
+
+---
+
+## 10. Sécurité, vie privée, distribution
+
+| Sujet | Mesure |
+|---|---|
+| Client modifié | aucune confiance accordée : mêmes règles serveur que pour un joueur (`NPC_GATEWAY.md` §3) |
+| Définition malveillante (mode A) | bornes de taille, validation `validate.rs` / `LlmConfig::validate`, revue et filtrage du contenu |
+| Clés d'API du propriétaire | locales, trousseau système, exclues des définitions exportées |
+| Conversations transmises à un modèle externe | information explicite du joueur, opt-out de ceux qui ne veulent pas être entendus par un PNJ de joueur |
+| Mémoire du PNJ | **locale** au propriétaire en mode B, lisible par la modération uniquement via le SDK et la gateway (requêtes tracées, §4.5) |
+| Binaires | signés, publiés avec empreintes ; mise à jour automatique ; refus d'un client incompatible avec le protocole du serveur |
+| Données de monde | paquet versionné et vérifié (§4.2) |
+| Journal local | rétention bornée, contenu de conversation chiffré ou purgeable |
+
+---
+
+## 11. Phasage
+
+| Phase | Contenu | Livrable testable |
+|---|---|---|
+| **0 — Coutures** | ouvrir les traits (événements, environnement de session), *feature* `economy`, déplacer `DepotRole` | le service compile et passe ses tests, sans changement de comportement |
+| **1 — Noyau** | `npc-core` extrait ; le serveur en dépend | idem ; build du noyau sans `sqlx` |
+| **2 — Client sans interface** | `npc-client run` : session Horizon, `llm_turn`, `go_to_place`, `follow_player`, backend local, authentification de développement | un client pilote un PNJ de test contre un Horizon de dev |
+| **3 — Format de définition** | schéma JSON généré, validation, gabarits, migrations de version | `npc-client check` ; une définition tourne en mode A et B |
+| **4 — Studio MVP** | persona, outils, routine, comportements, banc d'essai, export | un non-développeur crée et teste un PNJ |
+| **5 — En direct et modération** | canal de contrôle, silence, ordres de déplacement, requêtes de mémoire, vue en direct, trace de décisions | un modérateur fait taire et déplace un PNJ du client (`NPC_GATEWAY.md` phase 4) |
+| **6 — Distribution** | binaires signés, mise à jour, paquet de données, **SDK documenté** (protocole de contrôle public), documentation | un tiers installe et lance son PNJ |
+| **7 — Niveau 2** | constructeur de règles, planificateur déclaratif | un créateur compose un comportement sans Rust (dépend du Lot A) |
+
+Les phases 0 et 1 sont des **refactorisations internes** utiles même sans
+client : elles allègent le service et rendent le noyau testable sans base.
+
+---
+
+## 12. Tests
+
+- **Noyau** : toute la suite actuelle (`world`, `planning`, `llm`, `actions`)
+  doit passer inchangée à la phase 1.
+- **Client sans interface** : Horizon simulé (rejeu de frames enregistrées),
+  backend de modèle factice (l'oracle de `backend::testing`).
+- **Définition** : propriété « toute définition valide pour le client est
+  valide pour le serveur et inversement » ; fuzzing des fichiers de
+  définition ; refus des versions inconnues.
+- **Studio** : tests de schéma → formulaire ; scènes de référence du banc
+  d'essai comme tests de régression de persona.
+- **Compatibilité** : un client de version N−1 face au serveur de version N.
+- **Sécurité** : un client modifié reste soumis aux contrôles de jeu ; une
+  définition hostile ne contourne pas la validation.
+
+---
+
+## 13. Dépendances avec les autres documents
+
+| Document | Lien |
+|---|---|
+| `NPC_GATEWAY.md` | canal de contrôle, silence, déplacement, couche `Override`, sanctions ; phase 4 de la gateway = phase 5 d'ici |
+| `NPC_ROADMAP_COMPORTEMENTS.md` | Lot A (GOAP généralisé) ouvre le niveau 2 du Studio ; Lot B (contrat de déplacement avec Godot, navmesh côté Godot) rend les déplacements du client robustes |
+| `NPC_LLM_HARNESS.md` | décrit le cerveau et les outils embarqués |
+
+---
+
+## 14. Questions ouvertes
+
+1. **Authentification du client** (§9) : option A, B ou C ?
+2. **Pile d'interface** : egui (MVP rapide) ou Tauri (interface riche) ? Dépend
+   de l'ambition « grand public ».
+3. **Migration de l'arborescence** : espace de travail complet, ou extraction
+   progressive de `npc-core` sans déplacer le crate `npc` ?
+4. **Paquet de données de monde** : qui le produit et le publie, avec quelle
+   cadence ?
+5. **Sauvegarde de la mémoire locale** (la mémoire est locale par décision,
+   §4.5) : export/import manuel seulement, ou sauvegarde chiffrée optionnelle ?
+   Et quelle durée de conservation par défaut des notes sur les joueurs ?
+6. **Niveau 3** (extensions sandboxées) : le veut-on un jour, ou le niveau 2
+   déclaratif suffit-il ?
+7. **Plateformes** : Windows, Linux, macOS dès le départ ? Interface web via
+   WebAssembly ?
+8. **Licence et ouverture du code** du client et du format de définition.
+9. **Support et mises à jour** : qui maintient la compatibilité de protocole
+   avec Horizon quand sa révision change ?

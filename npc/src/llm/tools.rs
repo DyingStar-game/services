@@ -25,10 +25,16 @@ pub enum ToolKind {
     StartEngine,
     StopEngine,
     DriveTo,
+    /// Dire ce que Social sait du PNJ (corporation, groupe, réputation).
+    SocialStatus,
+    /// Dire le solde du PNJ.
+    Wallet,
+    /// Donner de l'argent à un joueur proche (plafonné, voir `LlmConfig::pay_max`).
+    Pay,
 }
 
 impl ToolKind {
-    pub const ALL: [ToolKind; 12] = [
+    pub const ALL: [ToolKind; 15] = [
         Self::Say,
         Self::GoToPlace,
         Self::Wait,
@@ -41,6 +47,9 @@ impl ToolKind {
         Self::StartEngine,
         Self::StopEngine,
         Self::DriveTo,
+        Self::SocialStatus,
+        Self::Wallet,
+        Self::Pay,
     ];
 
     /// Outils véhicule : capacité de base de tout PNJ (voir `LlmConfig::vehicle`).
@@ -61,6 +70,9 @@ impl ToolKind {
             Self::StartEngine => "start_engine",
             Self::StopEngine => "stop_engine",
             Self::DriveTo => "drive_to",
+            Self::SocialStatus => "social_status",
+            Self::Wallet => "wallet",
+            Self::Pay => "pay",
         }
     }
 
@@ -82,6 +94,9 @@ impl ToolKind {
             Self::ExitVehicle => "exit_vehicle : descendre du véhicule où tu es assis (`text` pour dire une phrase)",
             Self::Stop => "stop : t'arrêter sur place et cesser de marcher ou de suivre, quand on te dit d'arrêter, de rester là ou de ne plus bouger",
             Self::Follow => "follow : te mettre à suivre le joueur qui te parle, quand il te demande de le suivre ou de venir avec lui",
+            Self::SocialStatus => "social_status : consulter tes appartenances (corporation, groupe, réputation) quand on te demande qui tu es, où tu travailles ou ce qu'on pense de toi ; tu en parles ensuite",
+            Self::Wallet => "wallet : consulter ton solde quand on te demande combien tu as ; tu en parles ensuite",
+            Self::Pay => "pay : donner de l'argent au joueur qui te parle, seulement s'il te le demande et si tu es d'accord (champ `amount`, entier > 0)",
             Self::Remember => "remember : retenir une information utile pour plus tard, sans rien dire (champ `note`)",
         }
     }
@@ -111,6 +126,9 @@ pub struct RawTurn {
     /// `enter_vehicle` : `driver` (défaut) ou `passenger`.
     #[serde(default)]
     pub seat: Option<String>,
+    /// `pay` : montant à donner.
+    #[serde(default, deserialize_with = "lenient_number")]
+    pub amount: Option<f64>,
 }
 
 fn lenient_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
@@ -145,6 +163,12 @@ pub enum Intent {
     StopEngine { say: Option<String> },
     /// Conduire jusqu'à la destination `place_id` (village d'usines).
     DriveTo { place_id: String, say: Option<String> },
+    /// Consulter Social puis le dire.
+    SocialStatus,
+    /// Consulter son solde puis le dire.
+    Wallet,
+    /// Donner `amount` au joueur `to` (déjà validé : proche, montant plafonné).
+    Pay { to: String, amount: u64, say: Option<String> },
 }
 
 impl Intent {
@@ -162,6 +186,9 @@ impl Intent {
             Self::StartEngine { .. } => ToolKind::StartEngine,
             Self::StopEngine { .. } => ToolKind::StopEngine,
             Self::DriveTo { .. } => ToolKind::DriveTo,
+            Self::SocialStatus => ToolKind::SocialStatus,
+            Self::Wallet => ToolKind::Wallet,
+            Self::Pay { .. } => ToolKind::Pay,
         }
     }
 }
@@ -235,6 +262,9 @@ pub fn response_schema(ctx: &ValidationContext) -> Value {
     });
     if ctx.allowed_tools.contains(&ToolKind::EnterVehicle) {
         schema["properties"]["seat"] = json!({ "type": "string", "enum": ["driver", "passenger"] });
+    }
+    if ctx.allowed_tools.contains(&ToolKind::Pay) {
+        schema["properties"]["amount"] = json!({ "type": "integer", "minimum": 1, "maximum": ctx.max_pay.max(1) });
     }
     if ctx.allowed_tools.contains(&ToolKind::Remember) {
         schema["properties"]["note"] = json!({ "type": "string", "maxLength": super::memory::MAX_NOTE_CHARS });

@@ -60,6 +60,8 @@ pub struct OpenAiBackend {
     client: Client,
     url: String,
     api_key: Option<String>,
+    /// File d'attente : au plus `LLM_MAX_CONCURRENCY` requêtes en vol vers le serveur de modèle.
+    gate: tokio::sync::Semaphore,
 }
 
 impl OpenAiBackend {
@@ -75,6 +77,7 @@ impl OpenAiBackend {
             client,
             url: format!("{}/chat/completions", settings.base_url.trim_end_matches('/')),
             api_key: settings.api_key.clone(),
+            gate: tokio::sync::Semaphore::new(settings.max_concurrency.max(1)),
         })
     }
 
@@ -127,6 +130,8 @@ struct Usage {
 #[async_trait]
 impl ModelBackend for OpenAiBackend {
     async fn complete(&self, req: &ModelRequest) -> Result<ModelOutput, LlmError> {
+        // Le permis se rend aussi quand l'appelant abandonne (délai) : la file ne se bloque pas.
+        let _slot = self.gate.acquire().await.map_err(|_| LlmError::Disabled)?;
         let started = Instant::now();
         let mut http = self.client.post(&self.url).json(&Self::body(req));
         if let Some(key) = &self.api_key {
@@ -472,6 +477,50 @@ mod tests {
         match err {
             Err(LlmError::Http(msg)) => assert!(!msg.contains("127.0.0.1"), "{msg}"),
             other => panic!("attendu Http, obtenu {other:?}"),
+        }
+    }
+
+    /// Serveur lent qui note combien de requêtes sont en vol en même temps.
+    async fn slow_server(peak: Arc<std::sync::atomic::AtomicUsize>) -> String {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let live = Arc::new(AtomicUsize::new(0));
+        let app = Router::new().route(
+            "/v1/chat/completions",
+            post(move |Json(_): Json<Value>| {
+                let (live, peak) = (live.clone(), peak.clone());
+                async move {
+                    let now = live.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(now, Ordering::SeqCst);
+                    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+                    live.fetch_sub(1, Ordering::SeqCst);
+                    Json(json!({"choices": [{"message": {"content": "{}"}}]}))
+                }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        base
+    }
+
+    #[tokio::test]
+    async fn calls_are_queued_instead_of_overlapping_the_model_server() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        for (limit, expected_peak) in [(1usize, 1usize), (2, 2)] {
+            let peak = Arc::new(AtomicUsize::new(0));
+            let base = slow_server(peak.clone()).await;
+            let s = LlmSettings { max_concurrency: limit, ..settings(base) };
+            let backend = Arc::new(OpenAiBackend::new(&s).unwrap());
+            let calls: Vec<_> = (0..4)
+                .map(|_| {
+                    let b = backend.clone();
+                    tokio::spawn(async move { b.complete(&request()).await })
+                })
+                .collect();
+            for c in calls {
+                c.await.unwrap().unwrap();
+            }
+            assert_eq!(peak.load(Ordering::SeqCst), expected_peak, "limite {limit}");
         }
     }
 }

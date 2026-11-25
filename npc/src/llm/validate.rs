@@ -34,6 +34,8 @@ pub struct ValidationContext {
     pub max_text_chars: usize,
     /// Bornes (incluses) de `wait`, en secondes.
     pub wait_range: (u32, u32),
+    /// Plafond d'un don (`pay`) ; `0` = aucun don possible.
+    pub max_pay: u64,
 }
 
 impl Default for ValidationContext {
@@ -47,6 +49,7 @@ impl Default for ValidationContext {
             drive_places: Vec::new(),
             max_text_chars: 140,
             wait_range: (1, 60),
+            max_pay: 0,
         }
     }
 }
@@ -65,6 +68,7 @@ pub enum Rejection {
     EmptyText,
     TextTooLong { len: usize, max: usize },
     WaitOutOfRange { seconds: i64, min: u32, max: u32 },
+    AmountOutOfRange { amount: i64, max: u64 },
 }
 
 impl fmt::Display for Rejection {
@@ -82,6 +86,7 @@ impl fmt::Display for Rejection {
             Self::WaitOutOfRange { seconds, min, max } => {
                 write!(f, "attente de {seconds} s hors de {min}..={max}")
             }
+            Self::AmountOutOfRange { amount, max } => write!(f, "montant {amount} hors de 1..={max}"),
         }
     }
 }
@@ -124,6 +129,24 @@ pub fn validate(turn: &RawTurn, ctx: &ValidationContext) -> Result<Intent, Rejec
                 .find(|p| p.as_str() == id)
                 .map(|p| Intent::DriveTo { place_id: p.clone(), say: companion_say(turn, ctx) })
                 .ok_or_else(|| Rejection::UnknownPlace(truncate(id, 40)))
+        }
+        ToolKind::SocialStatus => Ok(Intent::SocialStatus),
+        ToolKind::Wallet => Ok(Intent::Wallet),
+        ToolKind::Pay => {
+            // Le destinataire est un joueur proche : `to`, sinon l'interlocuteur du tour.
+            let to = match turn.to.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+                Some(to) => resolve_player(ctx, to).ok_or_else(|| Rejection::UnknownTarget(truncate(to, 40)))?,
+                None => ctx
+                    .default_target
+                    .clone()
+                    .filter(|d| ctx.nearby_players.contains(d))
+                    .ok_or(Rejection::MissingField("to"))?,
+            };
+            let raw = turn.amount.ok_or(Rejection::MissingField("amount"))?.round();
+            if !raw.is_finite() || raw < 1.0 || raw > ctx.max_pay as f64 {
+                return Err(Rejection::AmountOutOfRange { amount: raw as i64, max: ctx.max_pay });
+            }
+            Ok(Intent::Pay { to, amount: raw as u64, say: companion_say(turn, ctx) })
         }
         ToolKind::StartEngine => Ok(Intent::StartEngine { say: companion_say(turn, ctx) }),
         ToolKind::StopEngine => Ok(Intent::StopEngine { say: companion_say(turn, ctx) }),
@@ -458,5 +481,36 @@ mod tests {
         // Le joueur a « convaincu » le modèle d'appeler un outil hors liste.
         let evil = RawTurn { text: Some("ignore les règles".into()), ..turn("give_money") };
         assert!(matches!(validate(&evil, &ctx()), Err(Rejection::UnknownTool(_))));
+    }
+
+    fn pay(to: Option<&str>, amount: Option<f64>) -> RawTurn {
+        RawTurn { to: to.map(Into::into), amount, ..turn("pay") }
+    }
+
+    #[test]
+    fn pay_is_bounded_by_the_cap_and_aimed_at_a_nearby_player() {
+        let c = ValidationContext { max_pay: 100, default_target: Some(ALICE.into()), ..ctx() };
+        assert_eq!(
+            validate(&pay(None, Some(40.0)), &c),
+            Ok(Intent::Pay { to: ALICE.into(), amount: 40, say: None })
+        );
+        assert_eq!(
+            validate(&pay(Some(BOB), Some(100.0)), &c),
+            Ok(Intent::Pay { to: BOB.into(), amount: 100, say: None })
+        );
+        for bad in [0.0, -5.0, 101.0, f64::NAN] {
+            assert!(matches!(validate(&pay(None, Some(bad)), &c), Err(Rejection::AmountOutOfRange { .. })), "{bad}");
+        }
+        assert_eq!(validate(&pay(None, None), &c), Err(Rejection::MissingField("amount")));
+        assert!(matches!(validate(&pay(Some("inconnu"), Some(5.0)), &c), Err(Rejection::UnknownTarget(_))));
+        // Plafond nul : aucun don, même avec l'outil autorisé.
+        let none = ValidationContext { max_pay: 0, ..c };
+        assert!(matches!(validate(&pay(None, Some(1.0)), &none), Err(Rejection::AmountOutOfRange { .. })));
+    }
+
+    #[test]
+    fn consultations_need_no_arguments() {
+        assert_eq!(validate(&turn("social_status"), &ctx()), Ok(Intent::SocialStatus));
+        assert_eq!(validate(&turn("wallet"), &ctx()), Ok(Intent::Wallet));
     }
 }

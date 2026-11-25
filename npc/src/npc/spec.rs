@@ -174,6 +174,12 @@ pub struct NpcSpec {
     #[serde(default)]
     pub drive_to_factory: Option<DriveToFactoryConfig>,
 
+    /// Pilote les comportements autonomes (`take_a_walk`, `going_to_work`) par le
+    /// planificateur d'objectifs : chacun n'est éligible que s'il est sur le chemin de son
+    /// but (voir `actions::planned`). `false` = comportement historique, inchangé.
+    #[serde(default)]
+    pub goap: bool,
+
     /// Harnais LLM (dialogue et décisions via un modèle local). `None` = PNJ
     /// entièrement scripté, comme avant : aucun appel réseau, aucun changement.
     #[serde(default)]

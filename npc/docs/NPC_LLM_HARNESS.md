@@ -37,6 +37,9 @@ extrait de ce que disent les joueurs : même rétention que les autres
 | `exit_vehicle` | descend | PNJ assis **et** le joueur parle de descendre / sortir |
 | `start_engine`, `stop_engine` | contact (`vehicle_ignition`) | PNJ au poste de conducteur, selon l'état du moteur |
 | `drive_to` (+ `text`) | conduit le camion par la route jusqu'à un village d'usines de la liste (jusqu'à 3, le plus proche d'abord ; `usine` = l'usine habituelle du routage), se gare et descend | PNJ au volant **et** la phrase demande d'aller / emmener / conduire |
+| `social_status` | lit `GET /api/me` + `/api/me/reputation` de Social avec **le token du PNJ**, le modèle dit corporation, groupe, réputation | `SOCIAL_URL` configurée **et** la phrase demande qui il est / pour qui il travaille |
+| `wallet` | lit `GET /api/me/wallet` d'Économie (compte créé au premier appel, comme un joueur), le modèle dit le solde | `ECONOMIE_URL` configurée **et** la phrase demande combien il a |
+| `pay` (+ `amount`, `text`) | `POST /api/transfers` vers **le joueur qui lui parle**, avec la taxe habituelle à sa charge | `llm.pay_max` > 0, la phrase demande qu'il donne de l'argent, pas de don dans la dernière minute ; montant validé dans `1..=pay_max` |
 
 ### Interprétation des phrases (`llm::intent`) : aucun mot en dur
 
@@ -413,3 +416,21 @@ Monter / conduire est une **capacité générale** de tout PNJ LLM, pas une opti
 par défaut ajoute `enter_vehicle`, `exit_vehicle`, `start_engine`, `stop_engine`, `drive_to` à `tools`.
 Ils restent filtrés par la situation (véhicule en vue, plan faisable, demande du joueur ou objectif).
 `vehicle: false` retire la capacité pour un PNJ précis.
+
+
+## Outils Social / Économie (API joueur)
+
+Un PNJ est un utilisateur Keycloak : ces outils appellent les routes **joueur** de Social et
+d'Économie avec son propre token (`player_api.rs`), jamais les routes `/api/internal`. Mêmes règles,
+taxes et sanctions que pour un joueur ; aucun passe-droit.
+
+- À lister dans `llm.tools` (`social_status`, `wallet`, `pay`) : rien n'est proposé sinon.
+- Proposés **seulement si la phrase les demande** (intentions `status`, `wallet`, `pay` de
+  l'interprète), même avec `gate_actions: false`.
+- `pay` : `llm.pay_max` (0 par défaut = jamais), destinataire = interlocuteur du tour (le modèle ne le
+  choisit pas), un don par minute et par PNJ au plus. Le résultat (fait) est formulé par le modèle.
+- Une panne du service est dite telle quelle (« tu n'y arrives pas »), sans détail technique.
+- Variables : `SOCIAL_URL`, `ECONOMIE_URL` (sans `/api`). Vides : les outils ne sont jamais proposés.
+- Prérequis vérifiés sur le cluster dev : `iss` accepté, pas d'`aud` exigée (`OIDC_AUDIENCE` vide),
+  aucun rôle `player` exigé ; le profil Social et le compte `credits` se créent au premier appel.
+- Les missions ne passent pas par ces outils : retrait sur place, voir le plan dédié.

@@ -21,6 +21,7 @@ pub mod schedule;
 pub mod schedule_import;
 pub mod slot_layouts;
 pub mod state;
+pub mod player_api;
 pub mod usim;
 pub mod world;
 pub mod world_data;
@@ -173,10 +174,18 @@ async fn main() -> anyhow::Result<()> {
         events.clone(),
     ));
 
+    let player_api = player_api::PlayerApi::new(
+        http.clone(),
+        &config.social_url,
+        &config.economie_url,
+        Arc::clone(&tokens),
+    )
+    .map(Arc::new);
     let llm = llm::LlmRuntime::from_settings(
         &config.llm,
         Some(Arc::new(db::memories::PgMemoryStore::new(pool.clone()))),
         events.clone(),
+        player_api,
     );
     let svc = Arc::new(Services {
         config: Arc::clone(&config),

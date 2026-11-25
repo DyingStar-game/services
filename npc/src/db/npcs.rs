@@ -10,11 +10,12 @@ use crate::{
 };
 
 /// Per-action config blocks of [`NpcSpec`] stored in `npcs.action_config`.
-pub const ACTION_CONFIG_KEYS: [&str; 5] = [
+pub const ACTION_CONFIG_KEYS: [&str; 6] = [
     "depot_store_reception_to_temp_area",
     "depot_store_item",
     "take_a_walk",
     "drive_to_factory",
+    "goap",
     "llm",
 ];
 

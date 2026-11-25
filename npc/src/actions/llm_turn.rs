@@ -61,6 +61,8 @@ const TURN_TIMEOUT: Duration = Duration::from_secs(150);
 /// Durée maximale d'un `go_to_place` demandé par le modèle.
 const WALK_TIMEOUT: Duration = Duration::from_secs(120);
 const WAIT_RANGE_S: (u32, u32) = (1, 30);
+/// Intervalle minimal entre deux dons d'argent d'un même PNJ.
+const PAY_GAP: Duration = Duration::from_secs(60);
 /// Lignes gardées par fil de conversation, et oubli après cette inactivité.
 const THREAD_LINES: usize = 12;
 const THREAD_IDLE: Duration = Duration::from_secs(600);
@@ -103,6 +105,8 @@ pub struct LlmTurn {
     last_chat: Mutex<Option<Instant>>,
     /// Quand le PNJ s'est arrêté pour la dernière fois (pour le dire au modèle).
     last_halt: Mutex<Option<Instant>>,
+    /// Dernier don d'argent : au plus un par minute, quoi que dise le modèle.
+    last_pay: Mutex<Option<Instant>>,
 }
 
 /// Ce qui, dans l'état du PNJ et de la réplique, rend un outil pertinent.
@@ -119,6 +123,11 @@ struct ToolCtx {
     asks: Asks,
     /// `false` : tous les outils pertinents sont proposés, demandés ou non.
     gate: bool,
+    /// Les API Social / Économie sont joignables (URL configurées, runtime LLM).
+    social: bool,
+    economie: bool,
+    /// Un don est possible : plafond `pay_max` > 0 et pas de don dans la dernière minute.
+    may_pay: bool,
 }
 
 /// Issue de l'exécution d'un plan.
@@ -203,6 +212,7 @@ impl LlmTurn {
             interpreted: Mutex::default(),
             last_said: Mutex::default(),
             last_halt: Mutex::default(),
+            last_pay: Mutex::default(),
             last_chat: Mutex::default(),
             npc_chat: Mutex::default(),
         }
@@ -227,6 +237,7 @@ impl LlmTurn {
                 json!({ "action": "dialog", "to": to, "text": text, "uuid": ctx.world.my_uuid }),
             )
             .await?;
+        info!(npc = %ctx.npc_name, %to, %text, "dialog envoyé à Horizon");
         self.replied.lock().unwrap().insert(to.to_string(), Instant::now());
         self.threads.push(to, HistoryLine::Npc(text), Instant::now());
         Ok(())
@@ -336,13 +347,22 @@ impl LlmTurn {
         let p = perceive(&ctx.world, Instant::now());
         for h in self.unseen(&p) {
             ctx.state.talk_for(CONVERSATION_HOLD);
-            let stop = match self.interpret_line(&ctx.world, &h, busy).await {
+            let asks = self.interpret_line(&ctx.world, &h, busy).await;
+            let stop = match asks {
                 Some(a) => a.stop,
                 None => busy,
             };
             if stop {
                 self.halt(ctx).await?;
                 return Ok(true);
+            }
+            // Réflexe, comme l'arrêt : une demande de suivi est exécutée dès qu'elle est comprise.
+            // Attendre que le modèle de décision choisisse `follow` la perdait : un petit modèle
+            // répond « je peux te suivre » sans bouger, et la phrase expirait pendant la marche.
+            if asks.is_some_and(|a| a.follow) && !h.is_npc && vehicle_access::aboard(&ctx.world).is_none() {
+                ctx.state.remove(FOLLOW_HALTED_KEY);
+                ctx.state.set(FOLLOW_TARGET_KEY, json!(h.uuid));
+                self.threads.push(&h.uuid, HistoryLine::Event("tu te mets à le suivre".into()), Instant::now());
             }
         }
         Ok(false)
@@ -512,6 +532,77 @@ impl LlmTurn {
         Ok(())
     }
 
+    /// Outils Social / Économie : appelle les API **joueur** avec le token du PNJ, puis fait
+    /// dire le résultat par le modèle (`report`). Le PNJ ne choisit jamais le destinataire d'un
+    /// don : c'est le joueur qui lui parle, comme pour `say`. Une panne du service est dite
+    /// honnêtement (« tu n'y arrives pas »), sans détail technique ni invention.
+    async fn consult(
+        &self,
+        ctx: &ActionContext,
+        rt: &Arc<LlmRuntime>,
+        interlocutor: &str,
+        perception: &Perception,
+        intent: &Intent,
+    ) -> Result<()> {
+        use crate::player_api::{describe_social, describe_transfer, describe_wallet};
+        let (Some(api), Some(id)) = (rt.api.as_ref(), ctx.npc_id) else {
+            return Ok(());
+        };
+        let login = ctx.npc_name.as_str();
+        let unavailable = "tu n'arrives pas à consulter cette information pour l'instant";
+        let fact = match intent {
+            Intent::SocialStatus => match api.social_status(id, login).await {
+                Ok(s) => describe_social(&s),
+                Err(e) => {
+                    warn!(npc = %ctx.npc_name, error = %e, "social indisponible");
+                    self.trace("warn", "llm_api_failed", e.to_string(), json!({ "tool": "social_status" }));
+                    unavailable.into()
+                }
+            },
+            Intent::Wallet => match api.wallet(id, login).await {
+                Ok(w) => describe_wallet(&w),
+                Err(e) => {
+                    warn!(npc = %ctx.npc_name, error = %e, "économie indisponible");
+                    self.trace("warn", "llm_api_failed", e.to_string(), json!({ "tool": "wallet" }));
+                    unavailable.into()
+                }
+            },
+            Intent::Pay { amount, say, .. } => {
+                let Ok(to) = uuid::Uuid::parse_str(interlocutor) else {
+                    return Ok(());
+                };
+                let name = perception
+                    .player(interlocutor)
+                    .and_then(|p| p.name.clone())
+                    .map(|n| crate::llm::validate::sanitize_text(&n))
+                    .unwrap_or_else(|| "le joueur".into());
+                if let Some(text) = say {
+                    self.speak(ctx, interlocutor, text.clone()).await?;
+                }
+                // Marqué avant l'appel : un échec ne rejoue pas le don à chaque tick.
+                *self.last_pay.lock().unwrap() = Some(Instant::now());
+                match api.transfer(id, login, to, *amount, "don d'un PNJ").await {
+                    Ok(outcome) => {
+                        self.trace(
+                            "info",
+                            "llm_pay",
+                            format!("{outcome:?}"),
+                            json!({ "to": interlocutor, "amount": amount }),
+                        );
+                        describe_transfer(&outcome, &name, *amount)
+                    }
+                    Err(e) => {
+                        warn!(npc = %ctx.npc_name, error = %e, "virement impossible");
+                        self.trace("warn", "llm_api_failed", e.to_string(), json!({ "tool": "pay", "amount": amount }));
+                        format!("tu n'as pas pu donner d'argent à {name} : le service est indisponible")
+                    }
+                }
+            }
+            _ => return Ok(()),
+        };
+        self.report(ctx, interlocutor, fact).await
+    }
+
     /// Monte dans le véhicule le plus proche s'il est à portée. `true` si le PNJ
     /// est assis ; sinon on le note dans le fil pour que le modèle le sache.
     async fn board_nearest(&self, ctx: &mut ActionContext, interlocutor: &str, pref: SeatPref) -> Result<bool> {
@@ -653,6 +744,12 @@ impl LlmTurn {
                         }
                     }
                 }
+                // Compétences des comportements autonomes (`actions::planned`) : aucun but
+                // du dialogue n'y mène, donc un plan LLM ne les contient jamais.
+                Skill::WalkToPoint | Skill::Linger | Skill::WalkToWork => {
+                    self.report(ctx, interlocutor, "tu ne peux pas faire ça sur demande").await?;
+                    return Ok(Pursuit::Done);
+                }
             };
             match ran {
                 Ok(true) => self.trace("debug", "llm_step", format!("{} : fait", skill.name()), json!({ "skill": skill.name(), "outcome": "done" })),
@@ -709,6 +806,12 @@ impl LlmTurn {
                 ToolKind::DriveTo => {
                     !drive_places.is_empty() && reachable(Goal::Arrived) && asked(k.asks.drive || k.asks.go)
                 }
+                // Consultations : seulement si la phrase les demande (même sans filtre : sans
+                // question, elles feraient parler de compte en banque à tout bout de champ).
+                ToolKind::SocialStatus => k.social && k.asks.status,
+                ToolKind::Wallet => k.economie && k.asks.wallet,
+                // Donner de l'argent : toujours sur demande explicite, jamais « de lui-même ».
+                ToolKind::Pay => k.economie && k.may_pay && !p.nearby.is_empty() && k.asks.pay,
             })
             .collect()
     }
@@ -945,6 +1048,10 @@ impl LlmTurn {
                     facts,
                     asks: asked,
                     gate: cfg.gate_actions,
+                    social: rt.api.as_ref().is_some_and(|a| a.has_social()) && ctx.npc_id.is_some(),
+                    economie: rt.api.as_ref().is_some_and(|a| a.has_economie()) && ctx.npc_id.is_some(),
+                    may_pay: cfg.pay_max > 0
+                        && self.last_pay.lock().unwrap().is_none_or(|t| t.elapsed() >= PAY_GAP),
                 },
             );
         // Un joueur qui arrive sans rien dire : le seul geste sensé est de le saluer. Avec `no_op`
@@ -974,6 +1081,7 @@ impl LlmTurn {
             drive_places: drive_places.iter().map(|p| p.id.to_string()).collect(),
             max_text_chars: cfg.max_text_chars,
             wait_range: WAIT_RANGE_S,
+            max_pay: cfg.pay_max,
         };
         // Les lieux où marcher n'alourdissent le prompt que si `go_to_place` est offert.
         let shown_places: &[Place] = if vctx.allowed_tools.contains(&ToolKind::GoToPlace) { &places } else { &[] };
@@ -1183,6 +1291,9 @@ impl LlmTurn {
         }
         match decision.intent {
             Intent::NoOp | Intent::Remember => {}
+            Intent::SocialStatus | Intent::Wallet | Intent::Pay { .. } => {
+                self.consult(ctx, rt, &interlocutor, &perception, &decision.intent).await?;
+            }
             // Pendant un trajet, attendre n'a pas de sens : on continue d'écouter.
             Intent::Wait { seconds } if !walking => {
                 tokio::time::sleep(Duration::from_secs(seconds.into())).await;
@@ -1360,6 +1471,7 @@ mod tests {
             rng: StdRng::seed_from_u64(0),
             allowed_actions: None,
             depot_role: crate::depot::DepotRole::Uncoordinated,
+            npc_id: None,
         };
         (c, rx)
     }
@@ -3358,5 +3470,60 @@ mod tests {
         // …mais il ne répond qu'une fois toutes les {REPLY_GAP:?}.
         assert!(rx.try_recv().is_err(), "pas de seconde réponse avant le délai");
         assert!(!a.can_run(&c), "et la réplique n'est plus à interpréter");
+    }
+
+    #[test]
+    fn social_and_money_tools_need_the_question_and_the_service() {
+        let cfg = LlmConfig {
+            tools: ["say", "social_status", "wallet", "pay"].map(String::from).to_vec(),
+            vehicle: false,
+            pay_max: 50,
+            ..LlmConfig::default()
+        };
+        let near = Perception { nearby: vec![crate::llm::perception::NearbyPlayer { uuid: "p1".into(), name: None, distance_m: 2.0, is_npc: false }], ..Perception::default() };
+        let offer = |k: ToolCtx| LlmTurn::tools_for(&cfg, &near, &[], &[], &k);
+        let has = |v: &[ToolKind], t| v.contains(&t);
+        let on = ToolCtx { social: true, economie: true, may_pay: true, gate: false, ..Default::default() };
+
+        // Sans question : rien, même sans filtre (gate: false).
+        let v = offer(ToolCtx { asks: Asks::default(), ..on_clone(&on) });
+        assert!(!has(&v, ToolKind::SocialStatus) && !has(&v, ToolKind::Wallet) && !has(&v, ToolKind::Pay));
+        // Avec la question : l'outil correspondant seulement.
+        let v = offer(ToolCtx { asks: Asks { wallet: true, ..Default::default() }, ..on_clone(&on) });
+        assert!(has(&v, ToolKind::Wallet) && !has(&v, ToolKind::Pay) && !has(&v, ToolKind::SocialStatus));
+        let v = offer(ToolCtx { asks: Asks { status: true, ..Default::default() }, ..on_clone(&on) });
+        assert!(has(&v, ToolKind::SocialStatus));
+        // Service injoignable : jamais proposé. Don bloqué (pause d'une minute) : pas de `pay`.
+        let v = offer(ToolCtx { asks: Asks { wallet: true, pay: true, ..Default::default() }, social: false, economie: false, ..on_clone(&on) });
+        assert!(!has(&v, ToolKind::Wallet) && !has(&v, ToolKind::Pay));
+        let v = offer(ToolCtx { asks: Asks { pay: true, ..Default::default() }, may_pay: false, ..on_clone(&on) });
+        assert!(!has(&v, ToolKind::Pay));
+        let v = offer(ToolCtx { asks: Asks { pay: true, ..Default::default() }, ..on_clone(&on) });
+        assert!(has(&v, ToolKind::Pay));
+    }
+
+    fn on_clone(k: &ToolCtx) -> ToolCtx {
+        ToolCtx { social: k.social, economie: k.economie, may_pay: k.may_pay, gate: k.gate, ..Default::default() }
+    }
+
+    #[tokio::test]
+    async fn a_follow_request_is_obeyed_as_soon_as_it_is_understood() {
+        // Le modèle de décision ne choisit PAS `follow` (il répond seulement) : le NPC suit quand même.
+        let fake = Arc::new(FakeBackend::replying(&[r#"{"tool":"say","text":"Je te suis."}"#]).with_intents(&[&["follow"]]));
+        let rt = Arc::new(LlmRuntime::new(
+            LlmSettings { enabled: true, default_model: "m".into(), ..Default::default() },
+            fake,
+            None,
+            EventSink::disabled(),
+        ));
+        let mut a = action(Some(json!({"tools": ["say", "follow"]})), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1002.0);
+        say(&w, ALICE, "suis moi");
+        let (mut c, _rx) = ctx(w);
+        c.state.set(FOLLOW_HALTED_KEY, json!(true));
+        a.screen(&mut c, false).await.unwrap();
+        assert_eq!(c.state.get(FOLLOW_HALTED_KEY), None, "le suivi est rétabli");
+        assert_eq!(c.state.get(FOLLOW_TARGET_KEY), Some(json!(ALICE)), "il suit celle qui le demande");
     }
 }

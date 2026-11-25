@@ -218,6 +218,7 @@ mod tests {
             depot_store_item: None,
             take_a_walk: None,
             drive_to_factory: None,
+            goap: false,
             llm: None,
         }
     }

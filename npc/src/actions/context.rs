@@ -24,4 +24,7 @@ pub struct ActionContext {
     /// the depot's `reception_owner` claim or the deterministic fallback. Read by
     /// the two depot actions to split the work between magasiniers.
     pub depot_role: DepotRole,
+    /// Keycloak id of this NPC (its account on the player APIs: social, economie).
+    /// `None` outside a live runtime (tests).
+    pub npc_id: Option<uuid::Uuid>,
 }

@@ -38,6 +38,21 @@ impl ActionRegistry {
         spec: &NpcSpec,
         llm: Option<&Arc<crate::llm::LlmRuntime>>,
     ) -> Vec<Arc<dyn Action>> {
+        // Drapeau `goap` : promenade et trajet au travail passent sous le contrôle du
+        // planificateur (`planned`) ; sans lui, les actions sont enregistrées telles quelles.
+        let goap = spec.goap;
+        let going_to_work: Arc<dyn Action> =
+            Arc::new(super::going_to_work::GoingToWork::new(spec.place_where_work.clone()));
+        let take_a_walk: Arc<dyn Action> =
+            Arc::new(super::take_a_walk::TakeAWalk::new(spec.take_a_walk.clone()));
+        let (going_to_work, take_a_walk): (Arc<dyn Action>, Arc<dyn Action>) = if goap {
+            (
+                Arc::new(super::planned::Planned::work(going_to_work, spec.place_where_work.is_some())),
+                Arc::new(super::planned::Planned::stroll(take_a_walk)),
+            )
+        } else {
+            (going_to_work, take_a_walk)
+        };
         vec![
             Arc::new(super::detect_player_and_greet::DetectPlayerAndGreet::default()),
             // Dialogue par modèle local ; inerte sans bloc `llm:` ni LLM_ENABLED.
@@ -46,9 +61,7 @@ impl ActionRegistry {
             Arc::new(super::reception_players::ReceptionPlayers::new(
                 spec.place_where_work.as_ref().map(|p| p.uuid.clone()),
             )),
-            Arc::new(super::going_to_work::GoingToWork::new(
-                spec.place_where_work.clone(),
-            )),
+            going_to_work,
             Arc::new(
                 super::depot_store_reception_to_temp_area::DepotStoreReceptionToTempArea::new(
                     spec.place_where_work.as_ref().map(|p| p.uuid.clone()),
@@ -98,7 +111,7 @@ impl ActionRegistry {
             // Suit le joueur qu'on l'a prié de suivre (jamais de lui-même).
             Arc::new(super::follow_player::FollowPlayer::default()),
             // Ambient strolling: hop to a random point nearby, pause, repeat.
-            Arc::new(super::take_a_walk::TakeAWalk::new(spec.take_a_walk.clone())),
+            take_a_walk,
             // Mining village → garage kiosk → truck → by road → Factory village.
             Arc::new(super::drive_to_factory::DriveToFactory::new(
                 spec.drive_to_factory.clone(),
@@ -393,6 +406,7 @@ mod tests {
             rng: StdRng::seed_from_u64(0),
             allowed_actions: None,
             depot_role: crate::depot::DepotRole::Uncoordinated,
+            npc_id: None,
         }
     }
 

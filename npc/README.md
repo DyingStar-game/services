@@ -75,6 +75,8 @@ Environment (see `.env.example`):
 | `LLM_BASE_URL` | `http://localhost:11434/v1` | OpenAI-compatible API, `/v1` included (Ollama `:11434`, LM Studio `:1234`) |
 | `LLM_MODEL` | _(empty)_ | Default model; overridden by `llm.model` per NPC |
 | `LLM_API_KEY` | _(unset)_ | Bearer token, only for a remote backend |
+| `SOCIAL_URL` / `ECONOMIE_URL` | _(empty)_ | Player APIs (no `/api`) the LLM NPCs call with their own token for `social_status`, `wallet`, `pay` |
+| `LLM_MAX_CONCURRENCY` | `1` | Simultaneous requests to the model server; extra calls queue (a local model is ~25x slower when two overlap) |
 | `LLM_TIMEOUT_MS` | `6000` | Total budget of one decision (retry included) |
 | `NPC_LOG_BUFFER_LINES` | `500` | Log lines kept in memory per NPC |
 | `ROLES_PATH` | `config/roles.yaml` | Role templates |

@@ -62,6 +62,12 @@ pub struct Config {
     /// warehouse for its storekeepers. Empty = not used.
     pub universesimulator_url: String,
 
+    /// Base URLs (without `/api`) of the player APIs the LLM NPCs call with their own
+    /// token: social (`/api/me`) and economie (`/api/me/wallet`, `/api/transfers`).
+    /// Empty = the matching tools are never offered.
+    pub social_url: String,
+    pub economie_url: String,
+
     /// Days of NPC events kept in the database.
     pub events_retention_days: u32,
     /// Log lines kept in memory per NPC for the admin panel.
@@ -201,6 +207,9 @@ impl Config {
             .trim_end_matches('/')
             .to_string();
 
+        let social_url = env::var("SOCIAL_URL").unwrap_or_default().trim_end_matches('/').to_string();
+        let economie_url = env::var("ECONOMIE_URL").unwrap_or_default().trim_end_matches('/').to_string();
+
         let events_retention_days = env::var("NPC_EVENTS_RETENTION_DAYS")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -275,6 +284,8 @@ impl Config {
             auth_dev_bypass,
             app_env,
             universesimulator_url,
+            social_url,
+            economie_url,
             events_retention_days,
             log_buffer_lines,
             roles_path,
@@ -325,6 +336,8 @@ impl std::fmt::Debug for Config {
             .field("oidc_issuer", &self.oidc_issuer)
             .field("auth_dev_bypass", &self.auth_dev_bypass)
             .field("universesimulator_url", &self.universesimulator_url)
+            .field("social_url", &self.social_url)
+            .field("economie_url", &self.economie_url)
             .field("resources_dynamic_http", &self.resources_dynamic_http)
             .field("planet_internal_name", &self.planet_internal_name)
             .field("schedules_path", &self.schedules_path)

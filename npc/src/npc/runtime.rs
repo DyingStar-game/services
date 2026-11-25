@@ -469,6 +469,7 @@ async fn session_loop(
                             rng: StdRng::from_entropy(),
                             allowed_actions: allowed,
                             depot_role: DepotRole::Uncoordinated,
+                            npc_id: Some(ctx.id),
                         };
                         if let Some(action) = registry.chat_candidate(&chat_ctx(allowed.clone())) {
                             let mut c = chat_ctx(allowed);
@@ -538,6 +539,7 @@ async fn session_loop(
                     rng: StdRng::from_entropy(),
                     allowed_actions: allowed,
                     depot_role,
+                    npc_id: Some(ctx.id),
                 };
 
                 // Manual tasks first: they pre-empt the schedule.

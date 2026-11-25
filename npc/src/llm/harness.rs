@@ -479,6 +479,48 @@ mod live {
         );
     }
 
+    /// Écrit la vraie requête d'un tour réaliste (messages + schéma) dans `LLM_DUMP_REQUEST`,
+    /// pour la rejouer à la main contre le serveur (benchmark, comparaison avec un chat).
+    #[test]
+    #[ignore = "écrit un fichier : LLM_DUMP_REQUEST=/chemin/req.json"]
+    fn llm_dump_request() {
+        let Ok(path) = std::env::var("LLM_DUMP_REQUEST") else { return };
+        let ctx = ValidationContext {
+            allowed_tools: vec![
+                ToolKind::Say, ToolKind::GoToPlace, ToolKind::Wait, ToolKind::NoOp, ToolKind::Remember,
+                ToolKind::Stop, ToolKind::Follow, ToolKind::SocialStatus, ToolKind::Wallet, ToolKind::Pay,
+            ],
+            nearby_players: vec![ALICE.into()],
+            default_target: Some(ALICE.into()),
+            places: ["vehicule", "garage", "depot", "mine", "maison"].map(String::from).to_vec(),
+            max_pay: 50,
+            ..Default::default()
+        };
+        let turn = Turn {
+            persona: "Hans, habitant du coin, serviable, phrases courtes.".into(),
+            situation: format!(
+                "Tu es Hans Gutkowski. Tu te trouves dans village minier M0001 (sur la carte).\n\
+                 Joueurs proches : dev-f7i9rlmb ({ALICE}) à 3 m.\n\
+                 Lieux : vehicule : le véhicule le plus proche, à 42 m ; garage : à 373 m à l'est ; \
+                 depot : le dépôt de marchandises, à 227 m au nord-est ; mine : à 1 km ; maison : ton domicile.\n\
+                 Tu t'adresses à dev-f7i9rlmb."
+            ),
+            heard: Some(("dev-f7i9rlmb".into(), "t'as combien de crédits ?".into())),
+            history: vec![
+                HistoryLine::Npc("Salut, tout va bien ici.".into()),
+                HistoryLine::Player("salut".into()),
+                HistoryLine::Npc("Oui, je t'entends. Qu'est-ce que tu veux ?".into()),
+            ],
+            memories: vec![],
+        };
+        let req = serde_json::json!({
+            "messages": build_messages(&turn, &ctx).iter()
+                .map(|m| serde_json::json!({"role": m.role, "content": m.content})).collect::<Vec<_>>(),
+            "schema": crate::llm::tools::response_schema(&ctx),
+        });
+        std::fs::write(path, serde_json::to_string_pretty(&req).unwrap()).unwrap();
+    }
+
     /// Ce que le modèle dit à partir d'un fait (échec, arrivée), sans phrase toute faite.
     ///
     /// ```text

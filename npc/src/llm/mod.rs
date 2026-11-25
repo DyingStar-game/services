@@ -42,6 +42,9 @@ pub struct LlmRuntime {
     /// Journal des décisions (`npc_events`).
     pub events: crate::events::EventSink,
     pub stats: stats::LlmStats,
+    /// API joueur de Social/Économie, appelées avec le token du PNJ ; `None` = les outils
+    /// `social_status`, `wallet` et `pay` ne sont jamais proposés.
+    pub api: Option<std::sync::Arc<crate::player_api::PlayerApi>>,
     /// Coupe-circuit à chaud (`PUT /api/admin/llm`) : vrai = tous les PNJ
     /// retombent sur leur comportement scripté, sans redéploiement.
     paused: std::sync::atomic::AtomicBool,
@@ -60,6 +63,7 @@ impl LlmRuntime {
             memory,
             events,
             stats: stats::LlmStats::default(),
+            api: None,
             paused: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -70,22 +74,25 @@ impl LlmRuntime {
         settings: &LlmSettings,
         memory: Option<std::sync::Arc<dyn MemoryStore>>,
         events: crate::events::EventSink,
+        api: Option<std::sync::Arc<crate::player_api::PlayerApi>>,
     ) -> Option<std::sync::Arc<Self>> {
         if !settings.enabled {
             return None;
         }
         match OpenAiBackend::new(settings) {
-            Ok(b) => Some(std::sync::Arc::new(Self::new(
-                settings.clone(),
-                std::sync::Arc::new(b),
-                memory,
-                events,
-            ))),
+            Ok(b) => Some(std::sync::Arc::new(
+                Self::new(settings.clone(), std::sync::Arc::new(b), memory, events).with_api(api),
+            )),
             Err(e) => {
                 tracing::warn!(error = %e, "LLM_ENABLED mais backend inutilisable : PNJ scriptés");
                 None
             }
         }
+    }
+
+    pub fn with_api(mut self, api: Option<std::sync::Arc<crate::player_api::PlayerApi>>) -> Self {
+        self.api = api;
+        self
     }
 
     pub fn is_paused(&self) -> bool {
@@ -134,6 +141,10 @@ pub struct LlmSettings {
     pub default_model: String,
     /// Budget total d'un tour (tentative et éventuel nouvel essai compris).
     pub timeout: Duration,
+    /// Appels simultanés au serveur de modèle (`LLM_MAX_CONCURRENCY`, 1 par défaut). Un modèle
+    /// local ralentit de plus d'un ordre de grandeur dès que deux requêtes se chevauchent
+    /// (0,2 s seule, 5,5 s à deux) : le service met les appels en file plutôt que de les superposer.
+    pub max_concurrency: usize,
 }
 
 impl Default for LlmSettings {
@@ -144,6 +155,7 @@ impl Default for LlmSettings {
             api_key: None,
             default_model: String::new(),
             timeout: Duration::from_millis(6_000),
+            max_concurrency: 1,
         }
     }
 }
@@ -163,6 +175,10 @@ impl LlmSettings {
                 .and_then(|v| v.parse().ok())
                 .map(Duration::from_millis)
                 .unwrap_or(d.timeout),
+            max_concurrency: non_empty("LLM_MAX_CONCURRENCY")
+                .and_then(|v| v.parse().ok())
+                .filter(|n| *n >= 1)
+                .unwrap_or(d.max_concurrency),
         }
     }
 }
@@ -222,6 +238,11 @@ pub struct LlmConfig {
     /// Fiche de personnage complétant celle du rôle (3–5 traits, ton, savoirs).
     #[serde(default)]
     pub persona: Option<String>,
+
+    /// Plafond d'un don d'argent (outil `pay`), en unités du jeu. `0` (défaut) : le PNJ
+    /// ne donne jamais d'argent, même si `pay` figure dans `tools`.
+    #[serde(default)]
+    pub pay_max: u64,
 }
 
 fn default_true() -> bool {
@@ -263,6 +284,7 @@ impl Default for LlmConfig {
             reasoning_effort: default_reasoning_effort(),
             gate_actions: true,
             persona: None,
+            pay_max: 0,
         }
     }
 }

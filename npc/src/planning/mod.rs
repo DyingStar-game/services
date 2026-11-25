@@ -29,17 +29,45 @@ pub enum Fact {
     EngineOn,
     /// A conduit jusqu'à la destination demandée.
     AtDestination,
+    /// La position du PNJ est connue (condition pour tirer un point autour de lui).
+    PositionKnown,
+    /// Arrivé au point de promenade, pas encore reparti.
+    AtWalkPoint,
+    /// A fait sa pause après une promenade (la promenade est « accomplie »).
+    Rested,
+    /// Le PNJ a un lieu de travail.
+    WorkplaceKnown,
+    /// Est à son poste.
+    AtWork,
+    /// En route vers son poste : le trajet est engagé, la promenade s'efface devant lui.
+    HeadingToWork,
 }
 
 impl Fact {
-    const fn bit(self) -> u8 {
-        1 << self as u8
+    /// Tous les faits, pour énumérer l'espace d'états (tests de propriété).
+    pub const ALL: [Fact; 12] = [
+        Self::VehicleVisible,
+        Self::NearVehicle,
+        Self::Aboard,
+        Self::Driver,
+        Self::EngineOn,
+        Self::AtDestination,
+        Self::PositionKnown,
+        Self::AtWalkPoint,
+        Self::Rested,
+        Self::WorkplaceKnown,
+        Self::AtWork,
+        Self::HeadingToWork,
+    ];
+
+    const fn bit(self) -> u16 {
+        1 << self as u16
     }
 }
 
 /// Ensemble de faits vrais (un masque de bits : l'espace d'états est minuscule).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct Facts(u8);
+pub struct Facts(u16);
 
 impl Facts {
     pub fn of(facts: &[Fact]) -> Self {
@@ -78,6 +106,12 @@ pub enum Skill {
     Exit,
     /// Conduire jusqu'à la destination, se garer, descendre.
     DriveTo,
+    /// Marcher jusqu'à un point tiré autour de soi (à pied, donc pas en véhicule).
+    WalkToPoint,
+    /// Rester un moment au point atteint.
+    Linger,
+    /// Marcher jusqu'au lieu de travail (à pied : on descend d'abord d'un véhicule).
+    WalkToWork,
 }
 
 /// Préconditions, effets et coût d'une compétence.
@@ -91,7 +125,7 @@ pub struct SkillDef {
 }
 
 impl Skill {
-    pub const ALL: [Skill; 7] = [
+    pub const ALL: [Skill; 10] = [
         Self::Approach,
         Self::Board,
         Self::BoardPassenger,
@@ -99,6 +133,9 @@ impl Skill {
         Self::StopEngine,
         Self::Exit,
         Self::DriveTo,
+        Self::WalkToPoint,
+        Self::Linger,
+        Self::WalkToWork,
     ];
 
     pub fn name(self) -> &'static str {
@@ -110,6 +147,9 @@ impl Skill {
             Self::StopEngine => "stop_engine",
             Self::Exit => "exit",
             Self::DriveTo => "drive_to",
+            Self::WalkToPoint => "walk_to_point",
+            Self::Linger => "linger",
+            Self::WalkToWork => "walk_to_work",
         }
     }
 
@@ -168,6 +208,31 @@ impl Skill {
                 removes: &[Aboard, Driver, EngineOn, NearVehicle],
                 cost: 10,
             },
+            // Promenade : une marche puis une pause. Le cycle se referme tout seul, car
+            // repartir efface `Rested`.
+            Self::WalkToPoint => SkillDef {
+                requires: &[PositionKnown],
+                // Le travail passe avant la promenade : en route vers le poste ou à son
+                // poste, on ne s'en éloigne pas (sinon les deux actions se volent la main).
+                forbids: &[Aboard, AtWalkPoint, HeadingToWork, AtWork],
+                adds: &[AtWalkPoint],
+                removes: &[Rested, AtWork],
+                cost: 5,
+            },
+            Self::Linger => SkillDef {
+                requires: &[AtWalkPoint],
+                forbids: &[Rested],
+                adds: &[Rested],
+                removes: &[AtWalkPoint],
+                cost: 1,
+            },
+            Self::WalkToWork => SkillDef {
+                requires: &[WorkplaceKnown],
+                forbids: &[Aboard, AtWork],
+                adds: &[AtWork],
+                removes: &[AtWalkPoint, Rested, HeadingToWork],
+                cost: 5,
+            },
         }
     }
 
@@ -197,6 +262,10 @@ pub enum Goal {
     Out,
     /// Avoir conduit jusqu'à la destination choisie.
     Arrived,
+    /// Avoir fait une promenade complète (marche + pause).
+    Strolled,
+    /// Être à son poste de travail.
+    Working,
 }
 
 impl Goal {
@@ -208,6 +277,8 @@ impl Goal {
             Self::EngineOff => !s.has(Fact::EngineOn),
             Self::Out => !s.has(Fact::Aboard),
             Self::Arrived => s.has(Fact::AtDestination),
+            Self::Strolled => s.has(Fact::Rested),
+            Self::Working => s.has(Fact::AtWork),
         }
     }
 }
@@ -255,6 +326,17 @@ mod tests {
     use super::Fact::*;
     use super::Skill::*;
     use super::*;
+
+    const ALL_GOALS: [Goal; 8] = [
+        Goal::Aboard,
+        Goal::Passenger,
+        Goal::EngineOn,
+        Goal::EngineOff,
+        Goal::Out,
+        Goal::Arrived,
+        Goal::Strolled,
+        Goal::Working,
+    ];
 
     fn p(facts: &[Fact], goal: Goal) -> Option<Vec<Skill>> {
         plan(Facts::of(facts), goal)
@@ -329,9 +411,9 @@ mod tests {
     fn every_plan_really_reaches_its_goal_when_replayed() {
         // Propriété : pour tout état de départ et tout but, les étapes sont applicables
         // dans l'ordre et le dernier état satisfait le but.
-        for bits in 0..64u8 {
+        for bits in 0..(1u16 << Fact::ALL.len()) {
             let start = Facts(bits);
-            for goal in [Goal::Aboard, Goal::Passenger, Goal::EngineOn, Goal::EngineOff, Goal::Out, Goal::Arrived] {
+            for goal in ALL_GOALS {
                 let Some(steps) = plan(start, goal) else { continue };
                 let mut s = start;
                 for skill in &steps {
@@ -339,6 +421,69 @@ mod tests {
                     s = skill.apply(s);
                 }
                 assert!(goal.satisfied(s), "{steps:?} n'atteint pas {goal:?} depuis {start:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn fact_all_lists_every_fact_once_and_in_bit_order() {
+        for (i, f) in Fact::ALL.iter().enumerate() {
+            assert_eq!(f.bit(), 1 << i, "{f:?} n'est pas à sa place dans Fact::ALL");
+        }
+        assert!(Fact::ALL.len() <= 16, "Facts est un u16");
+    }
+
+    #[test]
+    fn a_stroll_is_a_walk_then_a_pause_and_the_cycle_closes() {
+        assert_eq!(p(&[PositionKnown], Goal::Strolled), Some(vec![WalkToPoint, Linger]));
+        // Arrivé au point : il ne reste que la pause.
+        assert_eq!(p(&[PositionKnown, AtWalkPoint], Goal::Strolled), Some(vec![Linger]));
+        // Promenade finie : le but est atteint ; repartir en refait une.
+        assert_eq!(p(&[PositionKnown, Rested], Goal::Strolled), Some(vec![]));
+        assert!(!Goal::Strolled.satisfied(WalkToPoint.apply(Facts::of(&[PositionKnown, Rested]))));
+        // Sans position connue, pas de point à tirer.
+        assert_eq!(p(&[], Goal::Strolled), None);
+    }
+
+    #[test]
+    fn nobody_strolls_from_a_vehicle_seat_without_getting_out_first() {
+        let plan = p(&[PositionKnown, Aboard, Driver], Goal::Strolled).unwrap();
+        assert_eq!(plan.first(), Some(&Exit));
+        assert_eq!(plan, vec![Exit, WalkToPoint, Linger]);
+    }
+
+    #[test]
+    fn going_to_work_needs_a_workplace_and_steps_out_of_a_vehicle_first() {
+        assert_eq!(p(&[WorkplaceKnown], Goal::Working), Some(vec![WalkToWork]));
+        assert_eq!(p(&[], Goal::Working), None, "pas de lieu de travail");
+        assert_eq!(p(&[WorkplaceKnown, AtWork], Goal::Working), Some(vec![]));
+        assert_eq!(
+            p(&[WorkplaceKnown, Aboard, Driver, EngineOn], Goal::Working),
+            Some(vec![Exit, WalkToWork])
+        );
+    }
+
+    #[test]
+    fn a_stroll_gives_way_to_work_on_the_way_and_at_the_post() {
+        // Sans cela, promenade et trajet au travail se disputaient l'emplacement à chaque tick.
+        assert_eq!(p(&[PositionKnown, HeadingToWork], Goal::Strolled), None);
+        assert_eq!(p(&[PositionKnown, AtWork], Goal::Strolled), None);
+        // Le travail, lui, ne cède pas à une promenade en cours.
+        assert_eq!(p(&[WorkplaceKnown, AtWalkPoint], Goal::Working), Some(vec![WalkToWork]));
+        assert_eq!(p(&[WorkplaceKnown, HeadingToWork], Goal::Working), Some(vec![WalkToWork]));
+    }
+
+    #[test]
+    fn a_new_chain_leaves_the_vehicle_plans_untouched() {
+        // Les compétences de marche ne s'invitent jamais dans un plan de conduite.
+        for goal in [Goal::Aboard, Goal::Passenger, Goal::EngineOn, Goal::EngineOff, Goal::Out, Goal::Arrived] {
+            for bits in 0..(1u16 << Fact::ALL.len()) {
+                if let Some(steps) = plan(Facts(bits), goal) {
+                    assert!(
+                        !steps.iter().any(|s| matches!(s, WalkToPoint | Linger | WalkToWork)),
+                        "{goal:?} depuis {bits:b} : {steps:?}"
+                    );
+                }
             }
         }
     }
