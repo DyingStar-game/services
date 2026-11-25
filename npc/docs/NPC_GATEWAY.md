@@ -25,9 +25,17 @@ migrations `0003` et `0004`), au 2026-11-25.
 >   défini ; les positions y vont en datagrammes, répétées de façon fiable toutes
 >   les 2 s. Certificat : `GATEWAY_WT_CERT` / `GATEWAY_WT_KEY`.
 >
-> Reste : trajet routier complet à valider en jeu, kiosque de véhicules, propriétaire
+> - déploiement : seul le chemin exact `/gateway/control` est exposé (l'API admin
+>   partage le port HTTP, jamais de NodePort dessus) ; WebTransport a son propre
+>   Service UDP ; le certificat renouvelé est relu toutes les 10 min.
+>
+> En attente du correctif navmesh / collisions de bâtiments côté Godot : trajet routier
+> complet (camion coincé en sortie de M0001) et marche jusqu'au kiosque. Pas de
+> contournement ici.
+>
+> Reste : appliquer le chart (dépôt `kubernetes`), propriétaire
 > d'un PNJ (Keycloak) au lieu d'une clé remise par un admin, phases 0 et 5,
-> exposition UDP et certificat dans le chart, mesure WebTransport / WebSocket avec
+> publication de l'image client, mesure WebTransport / WebSocket avec
 > pertes réseau, répartition de la gateway sur plusieurs instances.
 
 Choix faits sur §16 : le silence survit au redémarrage (en base) ; un PNJ à bord

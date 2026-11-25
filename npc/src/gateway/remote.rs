@@ -235,7 +235,7 @@ pub async fn control(State(st): State<AppState>, ws: WebSocketUpgrade) -> Result
 }
 
 /// Serve the same channel over WebTransport (HTTP/3).
-pub async fn listen_webtransport(st: AppState, endpoint: wtransport::Endpoint<wtransport::endpoint::endpoint_side::Server>) {
+pub async fn listen_webtransport(st: AppState, endpoint: Arc<wtransport::Endpoint<wtransport::endpoint::endpoint_side::Server>>) {
     loop {
         let incoming = endpoint.accept().await;
         let Ok(permit) = st.remotes.admit() else { continue };

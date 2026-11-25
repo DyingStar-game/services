@@ -19,18 +19,27 @@ COPY migrations ./migrations
 COPY src ./src
 RUN touch src/lib.rs src/main.rs src/bin/npc-client.rs && cargo build --release
 
-# ─── Stage 2: minimal runtime ──────────────────────────────────────────────
-FROM gcr.io/distroless/cc-debian13 AS runtime
+# ─── Stage 2: minimal runtime, shared ───────────────────────────────────────
+FROM gcr.io/distroless/cc-debian13 AS base
 # Distroless (glibc, libssl, libgcc, CA certificates; no shell, no package manager), on the
 # same Debian release as the rust:*-slim builder (trixie) so the binary finds the libraries it
 # was linked against. Same UID 1001 as before (the weather and monitoring charts pin it).
 
 WORKDIR /app
-COPY --from=builder --chown=1001:1001 /app/target/release/npc ./npc
 COPY --chown=1001:1001 config ./config
 
 USER 1001:1001
 
-EXPOSE 9400
+# ─── `--target client`: a remote NPC's brain ────────────────────────────────
+FROM base AS client
+COPY --from=builder --chown=1001:1001 /app/target/release/npc-client ./npc-client
+ENTRYPOINT ["./npc-client"]
+CMD ["run", "config/client/villageois.yaml"]
+
+# ─── Default: the service ───────────────────────────────────────────────────
+FROM base AS runtime
+COPY --from=builder --chown=1001:1001 /app/target/release/npc ./npc
+
+EXPOSE 9400 9443/udp
 
 ENTRYPOINT ["./npc"]

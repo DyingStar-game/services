@@ -26,6 +26,8 @@ use npc::{
     usim::Usim, world_data,
 };
 
+const CERTIFICATE_CHECK: Duration = Duration::from_secs(600);
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let _ = dotenvy::dotenv();
@@ -177,6 +179,13 @@ async fn main() -> anyhow::Result<()> {
     if let Some(bind) = config.gateway_wt_bind {
         let endpoint = webtransport_endpoint(&config, bind).await?;
         info!(%bind, "gateway listening on WebTransport");
+        let endpoint = Arc::new(endpoint);
+        tokio::spawn(reload_certificate(
+            Arc::clone(&config),
+            bind,
+            Arc::clone(&endpoint),
+            CERTIFICATE_CHECK,
+        ));
         tokio::spawn(npc::gateway::remote::listen_webtransport(st.clone(), endpoint));
     }
     let app = admin::router::build_router(st);
@@ -206,8 +215,42 @@ async fn webtransport_endpoint(
             wtransport::Identity::self_signed(["localhost"]).context("self-signed certificate")?
         }
     };
-    let cfg = wtransport::ServerConfig::builder().with_bind_address(bind).with_identity(identity).build();
-    Ok(wtransport::Endpoint::server(cfg)?)
+    Ok(wtransport::Endpoint::server(webtransport_config(bind, identity))?)
+}
+
+fn webtransport_config(bind: std::net::SocketAddr, identity: wtransport::Identity) -> wtransport::ServerConfig {
+    wtransport::ServerConfig::builder().with_bind_address(bind).with_identity(identity).build()
+}
+
+/// cert-manager renews the mounted certificate under a running service: new
+/// connections get the new one, those open keep theirs.
+async fn reload_certificate(
+    config: Arc<Config>,
+    bind: std::net::SocketAddr,
+    endpoint: Arc<wtransport::Endpoint<wtransport::endpoint::endpoint_side::Server>>,
+    every: Duration,
+) {
+    let (Some(cert), Some(key)) = (&config.gateway_wt_cert, &config.gateway_wt_key) else { return };
+    let mut loaded = tokio::fs::read(cert).await.ok();
+    loop {
+        tokio::time::sleep(every).await;
+        let now = tokio::fs::read(cert).await.ok();
+        if now.is_none() || now == loaded {
+            continue;
+        }
+        let reloaded = match wtransport::Identity::load_pemfiles(cert, key).await {
+            Ok(id) => endpoint.reload_config(webtransport_config(bind, id), false).map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        match reloaded {
+            Ok(()) => {
+                loaded = now;
+                info!("gateway certificate reloaded");
+            }
+            // Tried again at the next check.
+            Err(e) => warn!(error = %e, "cannot reload the gateway certificate"),
+        }
+    }
 }
 
 async fn shutdown_signal() {
@@ -227,4 +270,60 @@ async fn shutdown_signal() {
         _ = term => {}
     }
     info!("shutting down");
+}
+
+#[cfg(test)]
+mod tests {
+    use wtransport::{ClientConfig, Endpoint, Identity};
+
+    use super::*;
+
+    async fn store(id: &Identity, cert: &str, key: &str) {
+        id.private_key().store_secret_pemfile(key).await.unwrap();
+        id.certificate_chain().store_pemfile(cert).await.unwrap();
+    }
+
+    async fn presents(id: &Identity, port: u16) -> bool {
+        let hash = id.certificate_chain().as_slice()[0].hash();
+        let cfg = ClientConfig::builder().with_bind_default().with_server_certificate_hashes([hash]).build();
+        let client = Endpoint::client(cfg).unwrap();
+        client.connect(format!("https://127.0.0.1:{port}")).await.is_ok()
+    }
+
+    #[tokio::test]
+    async fn a_renewed_certificate_is_served_without_a_restart() {
+        let dir = std::env::temp_dir().join(format!("npc-cert-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = |n: &str| dir.join(n).to_str().unwrap().to_string();
+        let (cert, key) = (path("tls.crt"), path("tls.key"));
+        let old = Identity::self_signed(["127.0.0.1"]).unwrap();
+        let new = Identity::self_signed(["127.0.0.1"]).unwrap();
+        store(&old, &cert, &key).await;
+
+        let mut config = Config::from_env();
+        (config.gateway_wt_cert, config.gateway_wt_key) = (Some(cert.clone()), Some(key.clone()));
+        let config = Arc::new(config);
+        let bind = "127.0.0.1:0".parse().unwrap();
+        let endpoint = Arc::new(webtransport_endpoint(&config, bind).await.unwrap());
+        let port = endpoint.local_addr().unwrap().port();
+        let e = Arc::clone(&endpoint);
+        tokio::spawn(async move {
+            loop {
+                let incoming = e.accept().await;
+                tokio::spawn(async move {
+                    if let Ok(r) = incoming.await {
+                        if let Ok(c) = r.accept().await {
+                            c.closed().await;
+                        }
+                    }
+                });
+            }
+        });
+        assert!(presents(&old, port).await && !presents(&new, port).await);
+        tokio::spawn(reload_certificate(config, bind, endpoint, Duration::from_millis(50)));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        store(&new, &cert, &key).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(presents(&new, port).await && !presents(&old, port).await);
+    }
 }

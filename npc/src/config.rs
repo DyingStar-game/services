@@ -305,7 +305,8 @@ impl Config {
             schedules_path,
             clock_override_unix,
             clock_time_scale,
-            gateway_wt_bind: non_empty("GATEWAY_WT_BIND").and_then(|v| v.parse().ok()),
+            gateway_wt_bind: non_empty("GATEWAY_WT_BIND")
+                .map(|v| v.parse().expect("GATEWAY_WT_BIND must be ip:port")),
             gateway_wt_cert: non_empty("GATEWAY_WT_CERT"),
             gateway_wt_key: non_empty("GATEWAY_WT_KEY"),
             llm: crate::llm::LlmSettings::from_env(),
