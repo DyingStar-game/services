@@ -6,6 +6,7 @@
 //! - [`exec`]    — moving an NPC on order, above every other behaviour (§7).
 //! - [`control`] — wire messages between the gateway and `npc-client`.
 //! - [`act`]     — what a client may make its NPC do.
+//! - [`skill`]   — vehicle skills, carried out by the gateway.
 //! - [`view`]    — what its NPC perceives.
 //! - [`link`]    — the transports: WebSocket, WebTransport.
 //! - [`body`]    — the game session of a remote NPC, held here.
@@ -24,6 +25,7 @@ pub mod link;
 pub mod mute;
 pub mod order;
 pub mod remote;
+pub mod skill;
 pub mod slot;
 pub mod view;
 

@@ -12,8 +12,12 @@ migrations `0003` et `0004`), au 2026-11-25.
 > - le client envoie des **actes typés** (`say`, `go_to`, `face`, `ack_arrived`),
 >   bornés, limités en débit et vérifiés contre ce que le PNJ perçoit ; aucun
 >   message de jeu brut n'est possible ;
+> - les **véhicules** sont des compétences que la gateway exécute (`enter`, `exit`,
+>   `engine`, `drive`, `brake`), une à la fois, annulables, accordées avec la clé
+>   (`{"vehicles": true}`) ; une conduite coupée (annulation, modération, client
+>   perdu) freine le véhicule ;
 > - il reçoit une **perception filtrée** (personnes à moins de 60 m et leurs
->   repères), en différences à 5 Hz ;
+>   repères ; véhicules à moins de 200 m s'ils sont accordés), en différences à 5 Hz ;
 > - silence, déplacement et expulsion sont appliqués par la gateway : un client
 >   modifié ne peut pas les ignorer ;
 > - un PNJ qui a une clé n'est plus exécuté par le service ; la révoquer l'y rend ;
@@ -21,7 +25,7 @@ migrations `0003` et `0004`), au 2026-11-25.
 >   défini ; les positions y vont en datagrammes, répétées de façon fiable toutes
 >   les 2 s. Certificat : `GATEWAY_WT_CERT` / `GATEWAY_WT_KEY`.
 >
-> Reste : véhicules et conduite (compétence exécutée par la gateway), propriétaire
+> Reste : trajet routier complet à valider en jeu, kiosque de véhicules, propriétaire
 > d'un PNJ (Keycloak) au lieu d'une clé remise par un admin, phases 0 et 5,
 > exposition UDP et certificat dans le chart, mesure WebTransport / WebSocket avec
 > pertes réseau, répartition de la gateway sur plusieurs instances.

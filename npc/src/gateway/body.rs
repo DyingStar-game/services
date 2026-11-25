@@ -18,6 +18,7 @@ use super::{
     act::{Act, Bucket},
     control::ServerMessage,
     exec,
+    skill::{self, Running, Skill},
     slot::{Moderation, MoveOutcome},
     view::Tracker,
 };
@@ -51,8 +52,17 @@ pub struct Body {
     pub id: Uuid,
     pub login: String,
     pub spec: NpcSpec,
+    /// Vehicle skills are granted.
+    pub vehicles: bool,
     pub live: Arc<Live>,
     pub out: mpsc::Sender<ServerMessage>,
+}
+
+/// What a client asks of its NPC.
+pub enum Request {
+    Act(u64, Act),
+    Skill(u64, Skill),
+    Cancel(u64),
 }
 
 /// Why a body stopped for good.
@@ -60,7 +70,7 @@ pub type Ended = &'static str;
 
 impl Body {
     /// Keep the NPC in game until its client is gone.
-    pub async fn run(&self, acts: &mut mpsc::Receiver<(u64, Act)>) -> Ended {
+    pub async fn run(&self, acts: &mut mpsc::Receiver<Request>) -> Ended {
         let cfg = &self.svc.config;
         let mut backoff = cfg.reconnect_backoff_initial_ms;
         loop {
@@ -89,10 +99,8 @@ impl Body {
                     _ = &mut pause => break,
                     a = acts.recv() => match a {
                         None => return "client gone",
-                        Some((act_id, _)) => {
-                            let refused = Some("out of game".into());
-                            let _ = self.out.try_send(ServerMessage::ActResult { act_id, refused });
-                        }
+                        Some(Request::Act(id, _) | Request::Skill(id, _)) => self.refuse(id, "out of game"),
+                        Some(Request::Cancel(_)) => {}
                     },
                 }
             }
@@ -112,6 +120,11 @@ impl Body {
         drop(self.live.moderation.take_command());
     }
 
+    fn refuse(&self, act_id: u64, why: &str) {
+        let m = ServerMessage::ActResult { act_id, refused: Some(why.into()), outcome: None };
+        let _ = self.out.try_send(m);
+    }
+
     async fn tell(&self, m: ServerMessage) -> bool {
         matches!(time::timeout(SEND_TIMEOUT, self.out.send(m)).await, Ok(Ok(())))
     }
@@ -122,18 +135,32 @@ impl Body {
         sender: HorizonSender,
         mut receiver: HorizonReceiver,
         me: &str,
-        acts: &mut mpsc::Receiver<(u64, Act)>,
+        acts: &mut mpsc::Receiver<Request>,
     ) -> Result<(), Ended> {
         let world = Arc::new(WorldView::new(me.to_string()));
         let state = Arc::new(NpcState::new());
-        let mut tracker = Tracker::default();
+        let mut tracker = Tracker::new(self.vehicles);
+        let (skill_tx, mut skill_rx) = mpsc::channel::<skill::Ended>(8);
+        let mut skill: Option<Running> = None;
+        // A braking under way; the next thing done with the vehicle waits for it.
+        let mut braking: Option<JoinHandle<()>> = None;
+        let make_ctx = || ActionContext {
+            npc_name: self.login.clone(),
+            world: Arc::clone(&world),
+            state: Arc::clone(&state),
+            send: sender.clone(),
+            rng: StdRng::from_entropy(),
+            allowed_actions: None,
+            depot_role: DepotRole::Uncoordinated,
+            npc_id: Some(self.id),
+        };
         let mut gate = Gate::default();
         let mut over: Option<Override> = None;
         let mut status = None;
         let mut beat = Instant::now();
         let mut tick = time::interval(VIEW_EVERY);
         tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
-        if !self.tell(ServerMessage::Welcome { player_id: me.into() }).await {
+        if !self.tell(ServerMessage::Welcome { player_id: me.into(), vehicles: self.vehicles }).await {
             return Err("client too slow");
         }
         loop {
@@ -149,12 +176,45 @@ impl Body {
                     Some(_) => {}
                     None => return Ok(()),
                 },
-                act = acts.recv() => {
-                    let Some((act_id, act)) = act else { return Err("client gone") };
-                    let refused = gate.admit(&act, self, &state, &world, over.is_some()).err();
-                    if let Some(why) = refused {
-                        debug!(npc = %self.login, ?act, why, "act refused");
-                    } else {
+                Some((act_id, outcome)) = skill_rx.recv() => {
+                    if skill.as_ref().is_some_and(|r| r.act_id == act_id) {
+                        skill = None;
+                        *self.live.action.write().unwrap() = None;
+                        if !self.tell(ServerMessage::ActResult { act_id, refused: None, outcome }).await {
+                            return Err("client too slow");
+                        }
+                    }
+                }
+                req = acts.recv() => match req {
+                    None => return Err("client gone"),
+                    Some(Request::Cancel(id)) => {
+                        if skill.as_ref().is_some_and(|r| r.act_id == id) {
+                            info!(npc = %self.login, skill = skill.as_ref().map(|r| r.name), "skill cancelled");
+                            braking = skill.take().and_then(|mut r| r.cut()).or(braking);
+                            *self.live.action.write().unwrap() = None;
+                        }
+                    }
+                    Some(Request::Skill(act_id, s)) => {
+                        match gate.admit_skill(&s, self, &world, over.is_some(), skill.is_some()) {
+                            Err(why) => self.refuse(act_id, why),
+                            Ok(()) => {
+                                // Braking interrupts whatever is under way.
+                                if let Some(mut old) = skill.take() {
+                                    braking = old.cut().or(braking);
+                                    self.refuse(old.act_id, "interrupted");
+                                }
+                                info!(npc = %self.login, skill = ?s, "skill");
+                                *self.live.action.write().unwrap() = Some(s.name().into());
+                                skill = Some(Running::start(act_id, s, make_ctx(), make_ctx(), braking.take(), skill_tx.clone()));
+                            }
+                        }
+                    }
+                    Some(Request::Act(act_id, act)) => {
+                        if let Err(why) = gate.admit(&act, self, &state, &world, over.is_some(), skill.is_some()) {
+                            debug!(npc = %self.login, ?act, why, "act refused");
+                            self.refuse(act_id, why);
+                            continue;
+                        }
                         // As the service's own actions do: a past arrival is spent.
                         if matches!(act, Act::AckArrived { .. } | Act::GoTo { .. }) {
                             world.clear_arrived();
@@ -162,9 +222,9 @@ impl Body {
                         if sender.send("player", "client_action", act.to_message(me)).await.is_err() {
                             return Ok(());
                         }
+                        let _ = self.out.try_send(ServerMessage::ActResult { act_id, refused: None, outcome: None });
                     }
-                    let _ = self.out.try_send(ServerMessage::ActResult { act_id, refused: refused.map(Into::into) });
-                }
+                },
                 _ = tick.tick() => {
                     remember_home(&world, &state);
                     if over.as_ref().is_some_and(|o| o.0.is_finished()) {
@@ -178,18 +238,17 @@ impl Body {
                             }
                             Ok(target) => {
                                 drop(over.take());
+                                if let Some(mut old) = skill.take() {
+                                    braking = old.cut().or(braking);
+                                    self.refuse(old.act_id, "held by moderation");
+                                }
                                 *self.live.action.write().unwrap() = Some(format!("moderation:{}", cmd.kind.name()));
-                                let ctx = ActionContext {
-                                    npc_name: self.login.clone(),
-                                    world: Arc::clone(&world),
-                                    state: Arc::clone(&state),
-                                    send: sender.clone(),
-                                    rng: StdRng::from_entropy(),
-                                    allowed_actions: None,
-                                    depot_role: DepotRole::Uncoordinated,
-                                    npc_id: Some(self.id),
-                                };
+                                let ctx = make_ctx();
+                                let after = braking.take();
                                 over = Some(Override(tokio::spawn(async move {
+                                    if let Some(b) = after {
+                                        let _ = b.await;
+                                    }
                                     let out = exec::run(&ctx, &cmd.kind, target).await;
                                     let _ = cmd.done.send(out);
                                 })));
@@ -241,7 +300,31 @@ impl Default for Gate {
 }
 
 impl Gate {
-    fn admit(&mut self, act: &Act, b: &Body, state: &NpcState, world: &WorldView, held: bool) -> Result<(), &'static str> {
+    fn admit_skill(&mut self, s: &Skill, b: &Body, world: &WorldView, held: bool, busy: bool) -> Result<(), &'static str> {
+        if !self.other.take(Instant::now()) {
+            return Err("too many acts");
+        }
+        if !b.vehicles {
+            return Err("vehicles not granted");
+        }
+        if held {
+            return Err("held by moderation");
+        }
+        if busy && *s != Skill::Brake {
+            return Err("busy");
+        }
+        s.check(world)
+    }
+
+    fn admit(
+        &mut self,
+        act: &Act,
+        b: &Body,
+        state: &NpcState,
+        world: &WorldView,
+        held: bool,
+        busy: bool,
+    ) -> Result<(), &'static str> {
         let bucket = if act.is_speech() { &mut self.say } else { &mut self.other };
         if !bucket.take(Instant::now()) {
             return Err("too many acts");
@@ -251,6 +334,9 @@ impl Gate {
         }
         if !act.is_speech() && held {
             return Err("held by moderation");
+        }
+        if !act.is_speech() && busy {
+            return Err("busy");
         }
         act.check(world, &exec::Live::new(&b.spec, state, world))
     }

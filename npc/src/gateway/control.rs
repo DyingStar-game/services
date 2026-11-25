@@ -8,11 +8,12 @@ use super::{
     act::Act,
     link::Lossy,
     order::Order,
+    skill::Skill,
     view::{Delta, Motion},
 };
 
 /// Bumped on any incompatible change; the gateway refuses other majors.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Largest frame either side accepts.
 pub const MAX_FRAME: usize = 64 * 1024;
@@ -33,6 +34,9 @@ pub enum ClientMessage {
         model_latency_ms: Option<u64>,
     },
     Act { act_id: u64, act: Act },
+    /// Answered by `ActResult` once over.
+    Skill { act_id: u64, skill: Skill },
+    Cancel { act_id: u64 },
     Ack { order_id: String, result: AckResult },
     Report { event: String, detail: Option<String> },
     QueryResult { query_id: String, data: serde_json::Value, next_page: Option<String> },
@@ -45,7 +49,8 @@ pub enum ServerMessage {
     Refused { reason: String },
     /// In game as this player. Sent again whenever the session restarts: what
     /// was seen before is void.
-    Welcome { player_id: String },
+    /// `vehicles`: vehicle skills are granted.
+    Welcome { player_id: String, vehicles: bool },
     /// The game session is gone; the gateway is bringing it back.
     OutOfGame,
     /// `held`: a moderator drives the NPC, acts are refused. Repeated as a
@@ -53,7 +58,8 @@ pub enum ServerMessage {
     Status { silenced: bool, held: bool },
     View(Delta),
     Motion(Motion),
-    ActResult { act_id: u64, refused: Option<String> },
+    /// `outcome`: what a skill came to; absent when it failed.
+    ActResult { act_id: u64, refused: Option<String>, outcome: Option<serde_json::Value> },
     Order(Order),
     Query {
         query_id: String,

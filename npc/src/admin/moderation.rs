@@ -63,6 +63,14 @@ pub struct ForgetBody {
     pub reason: Option<String>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct KeyBody {
+    /// Grant the vehicle skills.
+    #[serde(default)]
+    pub vehicles: bool,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct MemoryQuery {
     pub filter: Option<String>,
@@ -388,10 +396,11 @@ pub async fn issue_key(
     State(st): State<AppState>,
     Extension(caller): Extension<Caller>,
     Path(id): Path<Uuid>,
+    Json(b): Json<KeyBody>,
 ) -> Result<Json<Value>> {
     caller.require_admin()?;
     db::npcs::require(st.mgr.pool(), id).await?;
-    let key = db::gateway_keys::issue(st.mgr.pool(), id, &caller.label()).await?;
+    let key = db::gateway_keys::issue(st.mgr.pool(), id, &caller.label(), b.vehicles).await?;
     // A client on the previous key is out.
     st.remotes.close(id);
     let _ = lifted(&st, &caller, id, "gateway_key_issued").await?;

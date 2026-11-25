@@ -85,9 +85,6 @@ impl Definition {
             if let Some(t) = l.tools.iter().find(|t| RESERVED_TOOLS.contains(&t.as_str())) {
                 return bad(format!("tool '{t}' is reserved to the service"));
             }
-            if let Some(t) = ToolKind::VEHICLE.map(ToolKind::name).iter().find(|v| l.tools.iter().any(|t| t == *v)) {
-                return bad(format!("tool '{t}': vehicles are not available through the gateway yet"));
-            }
             if l.pay_max > 0 {
                 return bad("pay_max is reserved to the service".into());
             }
@@ -98,11 +95,15 @@ impl Definition {
         Ok(())
     }
 
-    pub fn to_spec(&self, uuid: &str) -> Result<NpcSpec> {
+    /// `vehicles`: what the gateway grants, whatever the definition asks.
+    pub fn to_spec(&self, uuid: &str, vehicles: bool) -> Result<NpcSpec> {
         let mut llm = self.llm.clone();
-        if let Some(l) = &mut llm {
-            // On by default in the service; the gateway has no vehicle act.
+        if let Some(l) = llm.as_mut().filter(|_| !vehicles) {
             l.vehicle = false;
+            l.tools.retain(|t| !ToolKind::VEHICLE.iter().any(|v| v.name() == t));
+            if l.tools.is_empty() {
+                l.tools.push(ToolKind::NoOp.name().into());
+            }
         }
         Ok(serde_json::from_value(serde_json::json!({
             "uuid": uuid,
@@ -125,9 +126,13 @@ mod tests {
 
     #[test]
     fn a_valid_definition_becomes_a_spec() {
-        let s = Definition::parse(OK).unwrap().to_spec("u").unwrap();
+        let s = Definition::parse(OK).unwrap().to_spec("u", false).unwrap();
         assert_eq!(s.name.as_deref(), Some("Zoé"));
-        assert_eq!(s.llm.unwrap().tools, ["say"]);
+        let llm = s.llm.unwrap();
+        assert!(llm.tools == ["say"] && !llm.vehicle, "not granted");
+        let d = Definition::parse(&OK.replace("[say]", "[drive_to]")).unwrap();
+        assert_eq!(d.to_spec("u", false).unwrap().llm.unwrap().tools, ["no_op"]);
+        assert!(d.to_spec("u", true).unwrap().llm.unwrap().vehicle);
     }
 
     #[test]
@@ -145,7 +150,6 @@ mod tests {
         for (from, to) in [
             ("[say]", "[say, pay]"),
             ("[say]", "[wallet]"),
-            ("[say]", "[drive_to]"),
             ("{tools: [say]}", "{tools: [say], pay_max: 5}"),
             ("take_a_walk]", "depot_store_item]"),
             ("format_version: 1", "format_version: 2"),

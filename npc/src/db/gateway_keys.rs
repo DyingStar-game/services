@@ -17,17 +17,18 @@ fn hash(key: &str) -> Vec<u8> {
 }
 
 /// Issue an NPC's key, replacing any previous one. It cannot be read back.
-pub async fn issue(pool: &PgPool, npc: Uuid, by: &str) -> Result<String> {
+pub async fn issue(pool: &PgPool, npc: Uuid, by: &str, vehicles: bool) -> Result<String> {
     let mut raw = [0u8; 32];
     OsRng.fill_bytes(&mut raw);
     let key = format!("{PREFIX}{}", URL_SAFE_NO_PAD.encode(raw));
     sqlx::query(
-        "INSERT INTO gateway_keys (npc_id, key_hash, created_by) VALUES ($1, $2, $3)
-         ON CONFLICT (npc_id) DO UPDATE SET key_hash = $2, created_by = $3, created_at = now()",
+        "INSERT INTO gateway_keys (npc_id, key_hash, created_by, vehicles) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (npc_id) DO UPDATE SET key_hash = $2, created_by = $3, vehicles = $4, created_at = now()",
     )
     .bind(npc)
     .bind(hash(&key))
     .bind(by)
+    .bind(vehicles)
     .execute(pool)
     .await?;
     Ok(key)
@@ -40,10 +41,15 @@ pub async fn revoke(pool: &PgPool, npc: Uuid) -> Result<bool> {
 }
 
 pub async fn npc_of(pool: &PgPool, key: &str) -> Result<Option<Uuid>> {
+    Ok(lookup(pool, key).await?.map(|(id, _)| id))
+}
+
+/// The NPC a key opens, and whether it is granted vehicles.
+pub async fn lookup(pool: &PgPool, key: &str) -> Result<Option<(Uuid, bool)>> {
     if !key.starts_with(PREFIX) {
         return Ok(None);
     }
-    Ok(sqlx::query_scalar("SELECT npc_id FROM gateway_keys WHERE key_hash = $1")
+    Ok(sqlx::query_as("SELECT npc_id, vehicles FROM gateway_keys WHERE key_hash = $1")
         .bind(hash(key))
         .fetch_optional(pool)
         .await?)
@@ -71,10 +77,11 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        let k1 = issue(&pool, id, "adm").await.unwrap();
+        let k1 = issue(&pool, id, "adm", true).await.unwrap();
         assert_eq!(npc_of(&pool, &k1).await.unwrap(), Some(id));
-        let k2 = issue(&pool, id, "adm").await.unwrap();
+        let k2 = issue(&pool, id, "adm", false).await.unwrap();
         assert_eq!(npc_of(&pool, &k1).await.unwrap(), None, "replaced");
+        assert_eq!(lookup(&pool, &k2).await.unwrap(), Some((id, false)), "and its grant");
         assert_eq!(npc_of(&pool, "npcgw_x").await.unwrap(), None);
         assert!(remote_npcs(&pool).await.unwrap().contains(&id));
         assert!(revoke(&pool, id).await.unwrap() && !revoke(&pool, id).await.unwrap());

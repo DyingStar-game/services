@@ -25,7 +25,7 @@ use tracing::{debug, info, warn};
 use crate::{
     config::{Config, HorizonTransport},
     error::{NpcError, Result},
-    gateway::slot::Moderation,
+    gateway::{skill::Desk, slot::Moderation},
     horizon::{
         gorc,
         messages::{OutboundEnvelope, RawFrame, StandardizedFrame},
@@ -41,6 +41,8 @@ pub struct HorizonSender {
     tx: mpsc::Sender<Value>,
     /// Moderation of the NPC speaking through this sender (`None`: unmoderated).
     moderation: Option<Arc<Moderation>>,
+    /// `npc-client`: vehicle skills are the gateway's to carry out.
+    desk: Option<Arc<Desk>>,
 }
 
 impl HorizonSender {
@@ -48,6 +50,15 @@ impl HorizonSender {
     pub fn moderated(mut self, moderation: Arc<Moderation>) -> Self {
         self.moderation = Some(moderation);
         self
+    }
+
+    pub fn with_desk(mut self, desk: Arc<Desk>) -> Self {
+        self.desk = Some(desk);
+        self
+    }
+
+    pub fn desk(&self) -> Option<&Desk> {
+        self.desk.as_deref()
     }
 
     /// May this NPC not speak right now?
@@ -74,12 +85,12 @@ impl HorizonSender {
     /// Test-only constructor.
     #[doc(hidden)]
     pub fn __test_new(tx: mpsc::Sender<Value>) -> Self {
-        Self { tx, moderation: None }
+        Self { tx, moderation: None, desk: None }
     }
 
     /// A sender over a transport's writer task (see [`super::webtransport`]).
     pub(crate) fn from_channel(tx: mpsc::Sender<Value>) -> Self {
-        Self { tx, moderation: None }
+        Self { tx, moderation: None, desk: None }
     }
 }
 

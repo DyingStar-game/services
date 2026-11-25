@@ -56,8 +56,9 @@ const NPC_COOLOFF: Duration = Duration::from_secs(120);
 /// Délai minimal entre deux réponses au même joueur : coupe les échanges
 /// sans fin avec un autre PNJ (ses répliques sont vues comme celles d'un joueur).
 const REPLY_GAP: Duration = Duration::from_secs(2);
-/// Plafond d'un tour entier, trajet éventuel compris.
-const TURN_TIMEOUT: Duration = Duration::from_secs(150);
+/// Plafond d'un tour entier, conduite éventuelle comprise (le plus long : marche et modèle
+/// ont leurs propres délais). Plus court, il couperait un trajet en pleine route.
+const TURN_TIMEOUT: Duration = Duration::from_secs(50 * 60);
 /// Durée maximale d'un `go_to_place` demandé par le modèle.
 const WALK_TIMEOUT: Duration = Duration::from_secs(120);
 const WAIT_RANGE_S: (u32, u32) = (1, 30);
@@ -273,6 +274,23 @@ impl LlmTurn {
                     && self.threads.history(&n.uuid, now).is_empty()
             })
             .map(|n| Trigger::Newcomer(n.uuid.clone()))
+    }
+
+    /// À quoi réagir une fois les répliques de `heard` interprétées. L'interprétation prend
+    /// parfois plusieurs secondes et le jeu efface une réplique affichée : ce qui a été
+    /// entendu avant compte toujours, même s'il n'est plus à l'écran.
+    fn trigger_after(&self, world: &crate::world::view::WorldView, heard: &Perception) -> Option<Trigger> {
+        let now = Instant::now();
+        let current = self.trigger(&perceive(world, now), now);
+        if let Some(Trigger::Heard(_)) = current {
+            return current;
+        }
+        let mut before = heard.clone();
+        before.heard.retain(|h| now.saturating_duration_since(h.at) <= crate::llm::perception::HEARD_MAX_AGE);
+        match self.trigger(&before, now) {
+            t @ Some(Trigger::Heard(_)) => t,
+            _ => current,
+        }
     }
 
     /// Répliques entendues que le modèle n'a pas encore interprétées. Aucune n'échappe à
@@ -878,12 +896,12 @@ impl Action for LlmTurn {
     /// l'action en cours n'est pas la nôtre), puis `say` seulement.
     async fn run_chat(&self, ctx: &mut ActionContext) -> Result<()> {
         *self.last_chat.lock().unwrap() = Some(Instant::now());
-        for h in self.unseen(&perceive(&ctx.world, Instant::now())) {
+        let heard = perceive(&ctx.world, Instant::now());
+        for h in self.unseen(&heard) {
             ctx.state.talk_for(CONVERSATION_HOLD);
             let _ = self.interpret_line(&ctx.world, &h, true).await;
         }
-        let now = Instant::now();
-        if let Some(trigger) = self.trigger(&perceive(&ctx.world, now), now) {
+        if let Some(trigger) = self.trigger_after(&ctx.world, &heard) {
             self.turn(ctx, trigger, false, true).await?;
         }
         Ok(())
@@ -905,9 +923,9 @@ impl LlmTurn {
             ctx.state.status(),
             NpcStatus::Following | NpcStatus::Driving | NpcStatus::Walking
         ) || vehicle_access::engine_on(&ctx.world) == Some(true);
+        let mut heard = perceive(&ctx.world, Instant::now());
         self.screen(ctx, moving).await?;
-        let now = Instant::now();
-        let Some(mut trigger) = self.trigger(&perceive(&ctx.world, now), now) else {
+        let Some(mut trigger) = self.trigger_after(&ctx.world, &heard) else {
             return Ok(());
         };
         let mut walking: Option<(Place, tokio::time::Instant)> = None;
@@ -946,14 +964,17 @@ impl LlmTurn {
                     self.run_steps(ctx, &interlocutor, then.0.clone(), then.1.as_deref()).await?;
                     return Ok(());
                 }
+                let p = perceive(&ctx.world, Instant::now());
+                if !p.heard.is_empty() {
+                    heard = p;
+                }
                 if self.screen(ctx, true).await? {
                     return Ok(());
                 }
                 // Une nouvelle réplique pendant la marche : on y répond (jamais un
                 // simple « joueur arrivé » : on ne salue pas en marchant).
                 if self.active().is_some() && last_turn.elapsed() >= cooldown {
-                    let now = Instant::now();
-                    if let Some(t @ Trigger::Heard(_)) = self.trigger(&perceive(&ctx.world, now), now) {
+                    if let Some(t @ Trigger::Heard(_)) = self.trigger_after(&ctx.world, &heard) {
                         break t;
                     }
                 }
@@ -2931,6 +2952,19 @@ mod tests {
         a.run(&mut c).await.unwrap(); // `screen` puis le tour de décision
         assert_eq!(fake.intent_calls(), 1);
         assert!(!a.can_run(&c), "plus rien à interpréter");
+    }
+
+    #[tokio::test]
+    async fn a_line_the_game_clears_while_it_is_being_interpreted_is_still_answered() {
+        let (rt, _) = runtime(&[r#"{"tool":"say","text":"Oui."}"#], true);
+        let a = action(Some(json!({})), Some(rt));
+        let w = world_with_alice(1002.0);
+        say(&w, ALICE, "Monte dans le camion");
+        let heard = perceive(&w, Instant::now());
+        w.apply(&frame(GorcKind::UpdateProperty, ALICE, json!({ "conversation": null })));
+        assert!(matches!(a.trigger_after(&w, &heard), Some(Trigger::Heard(h)) if h.text == "Monte dans le camion"));
+        a.handled.lock().unwrap().insert(ALICE.into(), heard.heard[0].at);
+        assert!(!matches!(a.trigger_after(&w, &heard), Some(Trigger::Heard(_))), "une seule fois");
     }
 
     #[tokio::test]

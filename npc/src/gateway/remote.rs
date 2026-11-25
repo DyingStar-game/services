@@ -31,8 +31,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use super::{
-    act::Act,
-    body::{Body, Live},
+    body::{Body, Live, Request},
     control::{AckResult, ClientMessage, MAX_FRAME, QueryKind, ServerMessage, bound_text, check_hello},
     link::{self, Link},
     now_s,
@@ -179,7 +178,10 @@ impl Remote {
         let mut view = self.view.lock().unwrap();
         view.last_seen = now_s();
         match msg {
-            ClientMessage::Hello { .. } | ClientMessage::Act { .. } => {}
+            ClientMessage::Hello { .. }
+            | ClientMessage::Act { .. }
+            | ClientMessage::Skill { .. }
+            | ClientMessage::Cancel { .. } => {}
             ClientMessage::State { action, muted, last_say, model_latency_ms } => {
                 view.state = Some(json!({
                     "action": action.as_deref().map(bound_text),
@@ -259,14 +261,14 @@ pub async fn listen_webtransport(st: AppState, endpoint: wtransport::Endpoint<wt
 
 /// Who a client is, and what its NPC runs on; or why it is turned away (and
 /// whether that is final).
-async fn welcome(st: &AppState, hello: ClientMessage) -> std::result::Result<(Uuid, RemoteView, String, NpcSpec), String> {
+async fn welcome(st: &AppState, hello: ClientMessage) -> std::result::Result<(Uuid, RemoteView, String, NpcSpec, bool), String> {
     let bad = |r: &str| Err(r.to_string());
     if check_hello(&hello).is_err() {
         return bad("incompatible protocol: update the client");
     }
     let ClientMessage::Hello { version, capabilities, key, .. } = hello else { return bad("hello expected") };
     let pool = st.mgr.pool();
-    let Ok(Some(id)) = db::gateway_keys::npc_of(pool, &key).await else { return bad("unknown key") };
+    let Ok(Some((id, vehicles))) = db::gateway_keys::lookup(pool, &key).await else { return bad("unknown key") };
     let Ok(row) = db::npcs::require(pool, id).await else { return bad("unknown NPC") };
     let Ok(spec) = row.to_spec() else { return bad("invalid NPC") };
     let view = RemoteView {
@@ -276,7 +278,7 @@ async fn welcome(st: &AppState, hello: ClientMessage) -> std::result::Result<(Uu
         last_seen: now_s(),
         ..Default::default()
     };
-    Ok((id, view, row.login, spec))
+    Ok((id, view, row.login, spec, vehicles))
 }
 
 /// May this NPC be in game now? Checked once registered, so a decision taken
@@ -299,7 +301,7 @@ async fn serve(st: AppState, mut l: Link<ClientMessage, ServerMessage>) {
         ClientMessage::Hello { key, .. } => key.clone(),
         _ => String::new(),
     };
-    let (id, view, login, spec) = match welcome(&st, hello).await {
+    let (id, view, login, spec, vehicles) = match welcome(&st, hello).await {
         Ok(w) => w,
         Err(reason) => {
             warn!(%reason, "gateway client refused");
@@ -328,6 +330,7 @@ async fn serve(st: AppState, mut l: Link<ClientMessage, ServerMessage>) {
                 id,
                 login,
                 spec,
+                vehicles,
                 live: Arc::clone(&remote.live),
                 out: l.tx.clone(),
             };
@@ -370,7 +373,7 @@ async fn receive(
     remote: &Remote,
     id: Uuid,
     rx: &mut mpsc::Receiver<ClientMessage>,
-    acts: mpsc::Sender<(u64, Act)>,
+    acts: mpsc::Sender<Request>,
 ) -> &'static str {
     let mut window = (Instant::now(), 0u32);
     loop {
@@ -386,14 +389,22 @@ async fn receive(
         if window.1 > RATE_MAX {
             return "too many messages";
         }
-        match msg {
-            ClientMessage::Act { act_id, act } => {
-                if let Err(mpsc::error::TrySendError::Full(_)) = acts.try_send((act_id, act)) {
-                    let refused = Some("too many acts".into());
-                    let _ = remote.tx.try_send(ServerMessage::ActResult { act_id, refused });
-                }
+        let (act_id, request) = match msg {
+            ClientMessage::Act { act_id, act } => (act_id, Request::Act(act_id, act)),
+            ClientMessage::Skill { act_id, skill } => (act_id, Request::Skill(act_id, skill)),
+            // Never dropped: it stops something.
+            ClientMessage::Cancel { act_id } => {
+                let _ = acts.send(Request::Cancel(act_id)).await;
+                continue;
             }
-            m => remote.handle(id, m),
+            m => {
+                remote.handle(id, m);
+                continue;
+            }
+        };
+        if let Err(mpsc::error::TrySendError::Full(_)) = acts.try_send(request) {
+            let refused = Some("too many acts".into());
+            let _ = remote.tx.try_send(ServerMessage::ActResult { act_id, refused, outcome: None });
         }
     }
 }

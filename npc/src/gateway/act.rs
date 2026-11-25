@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::order::WorldCheck;
-use crate::{horizon::messages::Vec3, world::view::WorldView};
+use crate::{actions::vehicle_access, horizon::messages::Vec3, world::view::WorldView};
 
 const MAX_SAY: usize = 300;
 
@@ -73,6 +73,9 @@ impl Act {
             Self::GoTo { frame, position } | Self::Face { frame, position } => {
                 if !(position.x.is_finite() && position.y.is_finite() && position.z.is_finite()) {
                     return Err("position");
+                }
+                if matches!(self, Self::GoTo { .. }) && vehicle_access::aboard(world).is_some() {
+                    return Err("aboard a vehicle");
                 }
                 if !bounds.in_bounds(position, Some(frame)) {
                     return Err("out of bounds");

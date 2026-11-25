@@ -8,7 +8,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Map, Value, json};
 
 use crate::{
     horizon::messages::{GorcFrame, GorcKind, Vec3},
@@ -20,6 +20,12 @@ use crate::{
 
 /// People further than this are not perceived.
 pub const RADIUS_M: f64 = 60.0;
+/// Vehicles, for an NPC granted them.
+const VEHICLE_RADIUS_M: f64 = 200.0;
+const MAX_VEHICLES: usize = 8;
+/// What a client needs of a vehicle: to board it and know its state.
+const VEHICLE_PROPS: [&str; 6] = ["scenename", "seats", "doors", "engine", "handbrake", "pilot_uuid"];
+const TURNED: f64 = 0.02;
 const MAX_PEOPLE: usize = 64;
 const MAX_DEPTH: usize = 16;
 /// Positions lost on the way are repeated reliably.
@@ -47,6 +53,9 @@ pub struct Entity {
     pub said_ms_ago: u64,
     /// Changes with each line, even one with the same words.
     pub said_id: u64,
+    /// Vehicles only.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub props: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -83,18 +92,21 @@ struct Face {
     name: Option<String>,
     is_npc: bool,
     said: Option<(String, Option<Instant>)>,
+    props: Map<String, Value>,
 }
 
 struct Known {
     face: Face,
     reliable: Vec3,
     latest: Vec3,
+    rotation: Vec3,
     said_id: u64,
 }
 
 /// Gateway side: tracks what the client has been told.
 #[derive(Default)]
 pub struct Tracker {
+    vehicles: bool,
     seq: u64,
     me: Option<Me>,
     me_latest: Option<Vec3>,
@@ -103,6 +115,10 @@ pub struct Tracker {
 }
 
 impl Tracker {
+    pub fn new(vehicles: bool) -> Self {
+        Self { vehicles, ..Default::default() }
+    }
+
     /// What to send now: a reliable delta and a lossy motion. The caller must
     /// deliver the delta, or drop the channel.
     pub fn step(&mut self, world: &WorldView, now: Instant) -> (Option<Delta>, Option<Motion>) {
@@ -129,7 +145,7 @@ impl Tracker {
             }
         }
 
-        let (people, frames) = visible(world);
+        let (people, frames) = visible(world, self.vehicles);
         let mut present = HashSet::new();
         for p in people {
             let face = Face {
@@ -137,8 +153,9 @@ impl Tracker {
                 name: p.name.clone(),
                 is_npc: p.is_npc,
                 said: p.conversation.clone().map(|c| (c, p.conversation_since)),
+                props: Map::new(),
             };
-            self.tell(&p.uuid.clone(), face, p.position, settle, true, &mut delta, &mut items, || Entity {
+            self.tell(&p.uuid.clone(), face, (p.position, p.rotation), settle, true, &mut delta, &mut items, || Entity {
                 id: p.uuid.clone(),
                 kind: "player".into(),
                 parent: p.parent_id.clone(),
@@ -149,12 +166,18 @@ impl Tracker {
                 said: p.conversation.clone(),
                 said_ms_ago: p.conversation_since.map(|t| now.saturating_duration_since(t).as_millis() as u64).unwrap_or(0),
                 said_id: 0,
+                props: Map::new(),
             });
             present.insert(p.uuid);
         }
         for o in frames {
-            let face = Face { parent: o.parent_id.clone(), name: None, is_npc: false, said: None };
-            self.tell(&o.uuid.clone(), face, o.position, settle, false, &mut delta, &mut items, || Entity {
+            let vehicle = self.vehicles && o.object_type == "vehicle";
+            let mut props = Map::new();
+            if vehicle {
+                props.extend(VEHICLE_PROPS.iter().filter_map(|k| Some((k.to_string(), o.props.get(*k)?.clone()))));
+            }
+            let face = Face { parent: o.parent_id.clone(), name: None, is_npc: false, said: None, props: props.clone() };
+            self.tell(&o.uuid.clone(), face, (o.position, o.rotation), settle, vehicle, &mut delta, &mut items, || Entity {
                 id: o.uuid.clone(),
                 kind: o.object_type.clone(),
                 parent: o.parent_id.clone(),
@@ -165,6 +188,7 @@ impl Tracker {
                 said: None,
                 said_ms_ago: 0,
                 said_id: 0,
+                props,
             });
             present.insert(o.uuid);
         }
@@ -186,7 +210,7 @@ impl Tracker {
         &mut self,
         id: &str,
         face: Face,
-        position: Vec3,
+        (position, rotation): (Vec3, Vec3),
         settle: bool,
         live: bool,
         delta: &mut Delta,
@@ -195,7 +219,10 @@ impl Tracker {
     ) {
         let parent = face.parent.clone();
         match self.known.get_mut(id) {
-            Some(k) if k.face == face && !(settle && dist(k.reliable, position) > MOVED_M) => {
+            Some(k)
+                if k.face == face
+                    && !(settle && (dist(k.reliable, position) > MOVED_M || dist(k.rotation, rotation) > TURNED)) =>
+            {
                 if live && dist(k.latest, position) > MOVED_M {
                     k.latest = position;
                     items.push(Moved { id: id.into(), parent, position });
@@ -206,7 +233,7 @@ impl Tracker {
                     Some(k) if k.face.said == face.said => k.said_id,
                     _ => self.seq,
                 };
-                self.known.insert(id.into(), Known { face, reliable: position, latest: position, said_id });
+                self.known.insert(id.into(), Known { face, reliable: position, latest: position, rotation, said_id });
                 delta.seen.push(Entity { said_id, ..entity() });
             }
         }
@@ -214,7 +241,7 @@ impl Tracker {
 }
 
 /// People nearby, nearest first, and the frames needed to place them.
-fn visible(world: &WorldView) -> (Vec<PlayerState>, Vec<ObjectState>) {
+fn visible(world: &WorldView, vehicles: bool) -> (Vec<PlayerState>, Vec<ObjectState>) {
     let Some(here) = world.my_position() else { return Default::default() };
     let my_frame = world.my_frame();
     let here_global = world.my_global_position();
@@ -234,7 +261,24 @@ fn visible(world: &WorldView) -> (Vec<PlayerState>, Vec<ObjectState>) {
     people.truncate(MAX_PEOPLE);
 
     let mut frames: HashMap<String, ObjectState> = HashMap::new();
-    let starts = people.iter().map(|(_, p)| p.parent_id.clone()).chain([my_frame, world.my_parent()]);
+    let mut parked: Vec<(f64, ObjectState)> = Vec::new();
+    if let (true, Some(me)) = (vehicles, here_global) {
+        for o in world.objects.iter().filter(|o| o.object_type == "vehicle") {
+            let Some(g) = world.resolve_global(o.position, o.parent_id.as_deref()) else { continue };
+            let d = dist(me, g);
+            if d <= VEHICLE_RADIUS_M {
+                parked.push((d, o.value().clone()));
+            }
+        }
+        parked.sort_by(|a, b| a.0.total_cmp(&b.0));
+        parked.truncate(MAX_VEHICLES);
+    }
+    let starts: Vec<Option<String>> = people
+        .iter()
+        .map(|(_, p)| p.parent_id.clone())
+        .chain(parked.iter().map(|(_, o)| Some(o.uuid.clone())))
+        .chain([my_frame, world.my_parent()])
+        .collect();
     for start in starts {
         let mut cursor = start;
         for _ in 0..MAX_DEPTH {
@@ -275,6 +319,8 @@ impl Mirror {
                 o.parent_id = e.parent;
                 o.position = e.position;
                 o.rotation = e.rotation;
+                o.scenename = e.props.get("scenename").and_then(|s| s.as_str()).map(str::to_string);
+                o.props = e.props;
                 world.objects.insert(e.id, o);
                 continue;
             }
@@ -314,6 +360,9 @@ impl Mirror {
                 p.position = i.position;
                 p.parent_id = i.parent;
                 p.last_seen = Instant::now();
+            } else if let Some(mut o) = world.objects.get_mut(&i.id) {
+                o.position = i.position;
+                o.parent_id = i.parent;
             }
         }
     }
@@ -376,6 +425,26 @@ mod tests {
         w.players.get_mut("near").unwrap().position = at(300.0);
         m.delta(&c, t.step(&w, now).0.unwrap());
         assert!(c.players.is_empty(), "walked away");
+    }
+
+    #[test]
+    fn vehicles_are_shown_to_those_granted_them_with_their_seats() {
+        let w = world();
+        let mut o = ObjectState::new("truck".into(), "vehicle".into());
+        o.parent_id = Some("house".into());
+        o.position = at(40.0);
+        o.props.insert("seats".into(), json!({"seat_driver": "me"}));
+        o.props.insert("cargo".into(), json!("secret"));
+        w.objects.insert("truck".into(), o);
+        let now = Instant::now();
+        let (c, mut m) = (WorldView::new("me".into()), Mirror::default());
+        m.delta(&c, Tracker::new(true).step(&w, now).0.unwrap());
+        assert_eq!(c.seated_vehicle().as_deref(), Some("truck"));
+        assert!(c.objects.get("truck").unwrap().props.get("cargo").is_none());
+        w.objects.get_mut("truck").unwrap().props.insert("seats".into(), json!({"seat_driver": ""}));
+        let c = WorldView::new("me".into());
+        Mirror::default().delta(&c, Tracker::new(false).step(&w, now).0.unwrap());
+        assert!(!c.objects.contains_key("truck"));
     }
 
     #[test]

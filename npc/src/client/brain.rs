@@ -10,7 +10,7 @@ use std::{
 
 use rand::{SeedableRng, rngs::StdRng};
 use serde_json::Value;
-use tokio::{sync::mpsc, task::JoinHandle, time};
+use tokio::{sync::{mpsc, oneshot}, task::JoinHandle, time};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
@@ -25,6 +25,7 @@ use crate::{
         link::Link,
         now_s,
         order::{Order, OrderKind},
+        skill::Desk,
         slot::Moderation,
         view::Mirror,
     },
@@ -99,12 +100,27 @@ impl Rtt {
     }
 }
 
+/// Cancel the skills whose caller gave up (told to stop, held…).
+async fn cancel_dropped(
+    skills: &mut HashMap<u64, oneshot::Sender<Option<Value>>>,
+    tx: &mpsc::Sender<ClientMessage>,
+) -> bool {
+    let dropped: Vec<u64> = skills.iter().filter(|(_, d)| d.is_closed()).map(|(id, _)| *id).collect();
+    for act_id in dropped {
+        skills.remove(&act_id);
+        if tx.send(ClientMessage::Cancel { act_id }).await.is_err() {
+            return false;
+        }
+    }
+    true
+}
+
 impl Brain {
     pub async fn run(&self, mut link: Link<ServerMessage, ClientMessage>, key: &str) -> End {
         let hello = ClientMessage::Hello {
             version: env!("CARGO_PKG_VERSION").into(),
             protocol: PROTOCOL_VERSION,
-            capabilities: ["act", "memory"].map(String::from).to_vec(),
+            capabilities: ["act", "skill", "memory"].map(String::from).to_vec(),
             key: key.into(),
         };
         if link.tx.send(hello).await.is_err() {
@@ -115,6 +131,9 @@ impl Brain {
         moderation.set_told_silent(true);
         let (out_tx, mut out_rx) = mpsc::channel::<Value>(64);
         let sender = HorizonSender::from_channel(out_tx).moderated(Arc::clone(&moderation));
+        let (desk, mut calls) = Desk::new();
+        let sender = sender.with_desk(desk);
+        let mut skills: HashMap<u64, oneshot::Sender<Option<Value>>> = HashMap::new();
 
         let mut life: Option<Life> = None;
         let mut held = false;
@@ -135,10 +154,11 @@ impl Brain {
                     match msg {
                         None => return End::Lost,
                         Some(ServerMessage::Refused { reason }) => return End::Refused(reason),
-                        Some(ServerMessage::Welcome { player_id }) => {
-                            info!(%player_id, "in game");
+                        Some(ServerMessage::Welcome { player_id, vehicles }) => {
+                            info!(%player_id, vehicles, "in game");
                             sent.clear();
-                            life = match self.begin(&player_id) {
+                            skills.clear();
+                            life = match self.begin(&player_id, vehicles) {
                                 Ok(l) => Some(l),
                                 Err(e) => return End::Refused(e.to_string()),
                             };
@@ -146,6 +166,7 @@ impl Brain {
                         Some(ServerMessage::OutOfGame) => {
                             warn!("out of game; the gateway is reconnecting");
                             life = None;
+                            skills.clear();
                         }
                         Some(ServerMessage::Status { silenced, held: h }) => {
                             moderation.set_told_silent(silenced);
@@ -168,7 +189,10 @@ impl Brain {
                                 l.mirror.motion(&l.world, m);
                             }
                         }
-                        Some(ServerMessage::ActResult { act_id, refused }) => {
+                        Some(ServerMessage::ActResult { act_id, refused, outcome }) => {
+                            if let Some(done) = skills.remove(&act_id) {
+                                let _ = done.send(outcome);
+                            }
                             if let Some(t) = sent.remove(&act_id) {
                                 rtt.0.push(t.elapsed().as_millis());
                             }
@@ -201,7 +225,25 @@ impl Brain {
                         return End::Lost;
                     }
                 }
+                Some(call) = calls.recv() => {
+                    if held || life.is_none() {
+                        continue;
+                    }
+                    // A skill given up must be over for this one to be taken.
+                    if !cancel_dropped(&mut skills, &link.tx).await {
+                        return End::Lost;
+                    }
+                    info!(skill = ?call.skill, "skill asked");
+                    act_id += 1;
+                    skills.insert(act_id, call.done);
+                    if link.tx.send(ClientMessage::Skill { act_id, skill: call.skill }).await.is_err() {
+                        return End::Lost;
+                    }
+                }
                 _ = tick.tick() => {
+                    if !cancel_dropped(&mut skills, &link.tx).await {
+                        return End::Lost;
+                    }
                     if let (false, Some(l)) = (held, life.as_mut()) {
                         self.think(l, &sender);
                     }
@@ -229,8 +271,8 @@ impl Brain {
         }
     }
 
-    fn begin(&self, player_id: &str) -> crate::error::Result<Life> {
-        let spec = self.def.to_spec(player_id)?;
+    fn begin(&self, player_id: &str, vehicles: bool) -> crate::error::Result<Life> {
+        let spec = self.def.to_spec(player_id, vehicles)?;
         Ok(Life {
             id: player_id.parse().ok(),
             world: Arc::new(WorldView::new(player_id.into())),

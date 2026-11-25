@@ -68,6 +68,9 @@ pub fn engine_on(world: &WorldView) -> Option<bool> {
 /// Allume (`true`) ou coupe (`false`) le moteur du véhicule que le PNJ conduit.
 /// `true` quand l'état répliqué confirme.
 pub async fn set_engine(ctx: &ActionContext, on: bool) -> Result<bool> {
+    if let Some(desk) = ctx.send.desk() {
+        return desk.engine(on).await;
+    }
     let Some(vehicle) = driving_seat_of(&ctx.world) else {
         return Ok(false);
     };
@@ -86,7 +89,7 @@ pub enum SeatPref {
 }
 
 /// Une place libre d'un véhicule.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Seat {
     /// Clé attendue par `enter_vehicle` (`seat_driver`, `seat_passenger`…).
     pub key: String,
@@ -139,6 +142,9 @@ pub fn boarding_plan(o: &ObjectState) -> Option<BoardingPlan> {
 /// l'ordre de préférence — si quelqu'un (un autre PNJ qui montait en même temps) a pris la
 /// place entre-temps, on passe à la suivante. `Some(place)` quand le serveur a assis le PNJ.
 pub async fn enter(ctx: &ActionContext, vehicle: &str, pref: SeatPref) -> Result<Option<Seat>> {
+    if let Some(desk) = ctx.send.desk() {
+        return desk.enter(vehicle, pref).await;
+    }
     let mut tried: Vec<String> = Vec::new();
     loop {
         // Relu à chaque tentative : l'état du véhicule a pu changer.
@@ -172,6 +178,9 @@ pub async fn enter(ctx: &ActionContext, vehicle: &str, pref: SeatPref) -> Result
 
 /// Descend de `vehicle`. `true` quand le PNJ n'y est plus.
 pub async fn exit(ctx: &ActionContext, vehicle: &str) -> Result<bool> {
+    if let Some(desk) = ctx.send.desk() {
+        return desk.exit().await;
+    }
     let door = ctx.world.objects.get(vehicle).and_then(|o| my_seat_door(&o, &ctx.world.my_uuid));
     if let Some(door) = door {
         // Le serveur refuse de laisser sortir un joueur assis derrière une porte fermée.

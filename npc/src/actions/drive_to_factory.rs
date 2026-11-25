@@ -1065,12 +1065,12 @@ async fn park_and_exit(ctx: &ActionContext, plan: &Plan, truck: &str) -> Result<
 }
 
 /// Issue d'une conduite à la demande.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum DriveEnd {
     /// Arrivé, camion garé, PNJ descendu.
     Arrived,
     /// Pas partie, ou interrompue (raison courte, dite au joueur).
-    Failed(&'static str),
+    Failed(std::borrow::Cow<'static, str>),
 }
 
 /// Villages d'usines où l'on peut conduire un camion depuis `from` (repère planète),
@@ -1095,13 +1095,19 @@ pub(crate) fn factory_destinations(wd: &WorldData, from: Vec3) -> Vec<(Village, 
 /// scripté (route, circulation, obstacles, stationnement) ; seul le départ du
 /// garage est remplacé par un départ d'où le camion se trouve.
 pub(crate) async fn drive_truck_to(ctx: &mut ActionContext, truck: &str, dest_village: &str) -> Result<DriveEnd> {
+    if let Some(desk) = ctx.send.desk() {
+        ctx.state.set_status(NpcStatus::Driving);
+        let end = desk.drive(dest_village).await;
+        ctx.state.set_status(NpcStatus::Idle);
+        return end;
+    }
     let npc = ctx.npc_name.clone();
     let Some(wd) = WorldData::shared() else {
-        return Ok(DriveEnd::Failed("je n'ai pas la carte des routes"));
+        return Ok(DriveEnd::Failed("je n'ai pas la carte des routes".into()));
     };
     let layouts = SceneLayouts::shared();
     let Some(truck_l) = layouts.get(TRUCK_SCENE) else {
-        return Ok(DriveEnd::Failed("je ne connais pas ce camion"));
+        return Ok(DriveEnd::Failed("je ne connais pas ce camion".into()));
     };
     let is_truck = ctx
         .world
@@ -1110,17 +1116,17 @@ pub(crate) async fn drive_truck_to(ctx: &mut ActionContext, truck: &str, dest_vi
         .and_then(|o| o.property("scenename").and_then(Value::as_str).map(|s| scene_layouts::normalize(s) == TRUCK_SCENE))
         .unwrap_or(false);
     if !is_truck {
-        return Ok(DriveEnd::Failed("je ne sais conduire que le camion"));
+        return Ok(DriveEnd::Failed("je ne sais conduire que le camion".into()));
     }
     let (Some(seat), Some(veh)) = (truck_l.driver_seat(), truck_l.vehicle.clone()) else {
-        return Ok(DriveEnd::Failed("je ne connais pas ce camion"));
+        return Ok(DriveEnd::Failed("je ne connais pas ce camion".into()));
     };
     let Some(door) = truck_l.door(&seat.door_id).cloned() else {
-        return Ok(DriveEnd::Failed("je ne connais pas ce camion"));
+        return Ok(DriveEnd::Failed("je ne connais pas ce camion".into()));
     };
     let radius = wd.radius_m();
     let Some(here) = driving::object_planet_position(&ctx.world, truck, radius) else {
-        return Ok(DriveEnd::Failed("je ne sais pas où est le camion"));
+        return Ok(DriveEnd::Failed("je ne sais pas où est le camion".into()));
     };
     let Some(dest) = wd
         .villages
@@ -1128,7 +1134,7 @@ pub(crate) async fn drive_truck_to(ctx: &mut ActionContext, truck: &str, dest_vi
         .filter(|v| v.kind == crate::world_data::poi::VillageKind::Factory)
         .cloned()
     else {
-        return Ok(DriveEnd::Failed("je ne connais pas cette destination"));
+        return Ok(DriveEnd::Failed("je ne connais pas cette destination".into()));
     };
     let Some(origin) = wd
         .villages
@@ -1137,14 +1143,14 @@ pub(crate) async fn drive_truck_to(ctx: &mut ActionContext, truck: &str, dest_vi
         .min_by(|a, b| geo::arc_m(a.unit, here, radius).total_cmp(&geo::arc_m(b.unit, here, radius)))
         .cloned()
     else {
-        return Ok(DriveEnd::Failed("je ne sais pas où je suis"));
+        return Ok(DriveEnd::Failed("je ne sais pas où je suis".into()));
     };
     let Some(access) = wd.graph.locate(dest.unit) else {
-        return Ok(DriveEnd::Failed("il n'y a pas de route jusque là"));
+        return Ok(DriveEnd::Failed("il n'y a pas de route jusque là".into()));
     };
     let dest_access = geo::scale(geo::lonlat_to_unit(access.lonlat.0, access.lonlat.1), radius);
     if wd.route(here, dest_access).is_none() {
-        return Ok(DriveEnd::Failed("il n'y a pas de route jusque là"));
+        return Ok(DriveEnd::Failed("il n'y a pas de route jusque là".into()));
     }
     let plan = Plan {
         radius,
@@ -1182,11 +1188,14 @@ pub(crate) async fn drive_truck_to(ctx: &mut ActionContext, truck: &str, dest_vi
     if !out? {
         warn!(npc = %npc, %truck, "could not get out of the truck");
     }
-    Ok(if arrived { DriveEnd::Arrived } else { DriveEnd::Failed("la route est coupée ou je me suis arrêté") })
+    Ok(if arrived { DriveEnd::Arrived } else { DriveEnd::Failed("la route est coupée ou je me suis arrêté".into()) })
 }
 
 /// Arrête net `truck` : plus de gaz, frein, frein à main.
 pub(crate) async fn brake_truck(ctx: &ActionContext, truck: &str) -> Result<()> {
+    if let Some(desk) = ctx.send.desk() {
+        return desk.brake().await;
+    }
     send_input(ctx, truck, &Command::STOP).await?;
     let _ = set_control(ctx, truck, "vehicle_handbrake", true, |s| s.handbrake).await?;
     Ok(())
