@@ -182,6 +182,9 @@ struct Life {
     mind: Option<MindLife>,
 }
 
+/// Where a service call's answer goes: `(status, body)`, or why it failed.
+type Answer = oneshot::Sender<std::result::Result<(u16, Value), String>>;
+
 /// A step under way: whether it got there, and whom it met.
 type StepRun = JoinHandle<(bool, Option<String>)>;
 
@@ -291,7 +294,7 @@ impl Brain {
         let sender = HorizonSender::from_channel(out_tx).moderated(Arc::clone(&moderation));
         let (desk, mut calls, mut asks_rx) = Desk::with_services();
         let sender = sender.with_desk(Arc::clone(&desk));
-        let mut asks: HashMap<u64, oneshot::Sender<std::result::Result<(u16, Value), String>>> = HashMap::new();
+        let mut asks: HashMap<u64, Answer> = HashMap::new();
         let mut call_id = 0u64;
         let mut skills: HashMap<u64, oneshot::Sender<Option<Value>>> = HashMap::new();
 
