@@ -143,6 +143,7 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
         workforce: Default::default(),
         minds,
         dialogues,
+        social: Default::default(),
     });
     let llm = LlmRuntime::from_settings(
         &cfg.llm,

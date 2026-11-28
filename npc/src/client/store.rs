@@ -52,6 +52,10 @@ CREATE TABLE IF NOT EXISTS needs (
     needs   TEXT NOT NULL,
     at      TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS promises (
+    npc_id   TEXT PRIMARY KEY,
+    promises TEXT NOT NULL
+);
 ";
 
 /// A note, as the moderation's queries show it.
@@ -323,6 +327,29 @@ impl Store {
         Ok(v.and_then(|t| serde_json::from_str(&t).ok()))
     }
 
+    /// An NPC's promises as last kept (`mind::promise`).
+    pub async fn promises(&self, npc: Uuid) -> Result<Vec<crate::mind::promise::Promise>> {
+        let v: Option<String> = sqlx::query_scalar("SELECT promises FROM promises WHERE npc_id = ?")
+            .bind(npc.to_string())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db_err)?;
+        Ok(v.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default())
+    }
+
+    pub async fn save_promises(&self, npc: Uuid, promises: &[crate::mind::promise::Promise]) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO promises (npc_id, promises) VALUES (?, ?)
+             ON CONFLICT (npc_id) DO UPDATE SET promises = excluded.promises",
+        )
+        .bind(npc.to_string())
+        .bind(serde_json::to_string(promises)?)
+        .execute(&self.pool)
+        .await
+        .map_err(db_err)?;
+        Ok(())
+    }
+
     pub async fn save_needs(&self, npc: Uuid, needs: &std::collections::HashMap<String, f64>) -> Result<()> {
         sqlx::query(
             "INSERT INTO needs (npc_id, needs, at) VALUES (?, ?, ?)
@@ -441,6 +468,25 @@ mod tests {
         let first = m.assign(npc, Some("M0003"), 5, depot).await.unwrap();
         assert_eq!(m.assign(npc, Some("M0009"), 5, None).await.unwrap(), first, "kept");
         assert_eq!(m.assignment(npc).await.unwrap(), Some(first));
+    }
+
+    #[tokio::test]
+    async fn promises_are_kept_by_npc() {
+        let m = Store::in_memory().await.unwrap();
+        let npc = Uuid::new_v4();
+        assert!(m.promises(npc).await.unwrap().is_empty());
+        let p = crate::mind::promise::Promise {
+            goal: "rejoindre".into(),
+            to: "alice".into(),
+            to_name: None,
+            place: None,
+            strength: 0.8,
+            until: 99,
+        };
+        m.save_promises(npc, std::slice::from_ref(&p)).await.unwrap();
+        assert_eq!(m.promises(npc).await.unwrap(), [p]);
+        m.save_promises(npc, &[]).await.unwrap();
+        assert!(m.promises(npc).await.unwrap().is_empty(), "kept ones go");
     }
 
     #[tokio::test]

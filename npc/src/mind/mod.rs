@@ -8,6 +8,7 @@ pub mod model;
 pub mod needs;
 pub mod plan;
 pub mod promise;
+pub mod social;
 pub mod utility;
 
 pub use model::Mind;

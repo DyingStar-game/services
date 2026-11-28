@@ -85,6 +85,8 @@ pub struct Shared {
     pub minds: HashMap<String, Arc<Mind>>,
     /// Dialogue trees by id (`config/dialogues/<id>.yaml`).
     pub dialogues: HashMap<String, Arc<crate::dialogue::Dialogue>>,
+    /// Who invited whom to talk, among its NPCs.
+    pub social: Arc<crate::mind::social::Social>,
 }
 
 impl Shared {
@@ -297,6 +299,7 @@ impl Brain {
             Source::Defined(_) => None,
         };
         let mut kept = self.shared.store.needs(npc).await.ok().flatten();
+        let mut promised = self.shared.store.promises(npc).await.unwrap_or_default();
         let mut clock: Option<Clock> = None;
         let mut activity = None;
         let mut life: Option<Life> = None;
@@ -327,11 +330,18 @@ impl Brain {
                             sent.clear();
                             skills.clear();
                             // Needs as kept: the last session's, else those saved before.
-                            if let Some(m) = life.as_ref().and_then(|l| l.mind.as_ref()) {
-                                kept = Some(m.agent.snapshot());
+                            if let Some(l) = life.as_ref() {
+                                if let Some(m) = l.mind.as_ref() {
+                                    kept = Some(m.agent.snapshot());
+                                }
+                                promised = crate::mind::promise::pending(&l.state);
                             }
                             life = match self.begin(&player_id, vehicles, fields.as_ref(), kept.as_ref()) {
-                                Ok(l) => Some(l),
+                                Ok(l) => {
+                                    // Its word holds across sessions.
+                                    crate::mind::promise::restore(&l.state, &promised);
+                                    Some(l)
+                                }
                                 Err(e) => return End::Refused(e.to_string()),
                             };
                         }
@@ -677,11 +687,11 @@ impl Brain {
         }
         if m.saved.elapsed() >= NEEDS_EVERY {
             m.saved = Instant::now();
-            self.keep_needs(m.agent.snapshot());
+            self.keep_mind(m.agent.snapshot(), crate::mind::promise::pending(&l.state));
         }
         let hours = m.last.elapsed().as_secs_f64() * time.map_or(1.0, |(_, c)| c.rate()) / 3600.0;
         m.last = Instant::now();
-        let mut senses = crate::mind::exec::senses(&m.places, &l.spec, &l.world, &l.state);
+        let mut senses = crate::mind::exec::senses(&m.places, &l.spec, &l.world, &l.state, &self.shared.social);
         if let Some(a) = activity {
             senses.insert(format!("shift.{}", a.key()), 1.0);
         }
@@ -693,7 +703,7 @@ impl Brain {
         }
         // Off its hours and home, with nothing under way: out of the game.
         if activity == Some(Activity::Off) && senses.get("at.maison") == Some(&1.0) && m.step.is_none() {
-            self.keep_needs(m.agent.snapshot());
+            self.keep_mind(m.agent.snapshot(), crate::mind::promise::pending(&l.state));
             return true;
         }
         let before = m.agent.goal().map(str::to_string);
@@ -746,11 +756,15 @@ impl Brain {
         });
     }
 
-    fn keep_needs(&self, needs: HashMap<String, f64>) {
+    /// Its needs and promises, kept in the client's store.
+    fn keep_mind(&self, needs: HashMap<String, f64>, promises: Vec<crate::mind::promise::Promise>) {
         let (store, npc) = (Arc::clone(&self.shared.store), self.npc);
         tokio::spawn(async move {
             if let Err(e) = store.save_needs(npc, &needs).await {
                 warn!(error = %e, "cannot keep the NPC's needs");
+            }
+            if let Err(e) = store.save_promises(npc, &promises).await {
+                warn!(error = %e, "cannot keep the NPC's promises");
             }
         });
     }
@@ -759,11 +773,11 @@ impl Brain {
         let mut ctx = self.context(l, sender, None, role);
         let spec = l.spec.clone();
         let m = l.mind.as_mut().expect("a mind");
-        let (prim, mut partner) = (p.primitive.clone(), m.partner.clone());
+        let (prim, mut partner, social) = (p.primitive.clone(), m.partner.clone(), Arc::clone(&self.shared.social));
         debug!(step = %p.label, "step");
         let h = tokio::spawn(
             async move {
-                match crate::mind::exec::run(&prim, &mut ctx, &spec, &mut partner).await {
+                match crate::mind::exec::run(&prim, &mut ctx, &spec, &mut partner, &social).await {
                     Ok(ok) => (ok, partner),
                     Err(e) => {
                         warn!(error = %e, "step failed");

@@ -34,10 +34,12 @@ pub enum ToolKind {
     /// S'engager envers le joueur qui parle sur un but de son esprit (`docs/NPC_CERVEAU.md`) :
     /// le modèle propose, l'esprit fera quand ses besoins le permettront.
     Promise,
+    /// Se dédire d'une promesse en cours.
+    Renounce,
 }
 
 impl ToolKind {
-    pub const ALL: [ToolKind; 16] = [
+    pub const ALL: [ToolKind; 17] = [
         Self::Say,
         Self::GoToPlace,
         Self::Wait,
@@ -54,6 +56,7 @@ impl ToolKind {
         Self::Wallet,
         Self::Pay,
         Self::Promise,
+        Self::Renounce,
     ];
 
     /// Outils véhicule : capacité de base de tout PNJ (voir `LlmConfig::vehicle`).
@@ -78,6 +81,7 @@ impl ToolKind {
             Self::Wallet => "wallet",
             Self::Pay => "pay",
             Self::Promise => "promise",
+            Self::Renounce => "renounce",
         }
     }
 
@@ -103,6 +107,7 @@ impl ToolKind {
             Self::Wallet => "wallet : consulter ton solde quand on te demande combien tu as ; tu en parles ensuite",
             Self::Pay => "pay : donner de l'argent au joueur qui te parle, seulement s'il te le demande et si tu es d'accord (champ `amount`, entier > 0)",
             Self::Remember => "remember : retenir une information utile pour plus tard, sans rien dire (champ `note`)",
+            Self::Renounce => "renounce : te dédire d'une de tes promesses en cours (`goal`), si tu ne peux ou ne veux plus la tenir ; `text` : ce que tu dis au joueur, honnêtement",
             Self::Promise => "promise : t'engager envers le joueur qui te parle à faire l'une des choses de la liste de tes engagements possibles (`goal`, et `place_id` si un lieu est en jeu) ; `text` : ce que tu lui réponds. Tu le feras quand ta faim, ta fatigue et ton service le permettront, pas forcément tout de suite : ne promets pas de le faire à l'instant",
         }
     }
@@ -180,6 +185,8 @@ pub enum Intent {
     Pay { to: String, amount: u64, say: Option<String> },
     /// S'engager envers `to` sur le but `goal` de l'esprit, au lieu `place_id` s'il y en a un.
     Promise { to: String, goal: String, place_id: Option<String>, say: Option<String> },
+    /// Se dédire de la promesse portant sur `goal`.
+    Renounce { goal: String, say: Option<String> },
 }
 
 impl Intent {
@@ -201,6 +208,7 @@ impl Intent {
             Self::Wallet => ToolKind::Wallet,
             Self::Pay { .. } => ToolKind::Pay,
             Self::Promise { .. } => ToolKind::Promise,
+            Self::Renounce { .. } => ToolKind::Renounce,
         }
     }
 }
@@ -278,8 +286,12 @@ pub fn response_schema(ctx: &ValidationContext) -> Value {
     if ctx.allowed_tools.contains(&ToolKind::Pay) {
         schema["properties"]["amount"] = json!({ "type": "integer", "minimum": 1, "maximum": ctx.max_pay.max(1) });
     }
-    if ctx.allowed_tools.contains(&ToolKind::Promise) {
-        schema["properties"]["goal"] = json!({ "type": "string", "enum": ctx.promises });
+    let goals: Vec<&String> = match (ctx.allowed_tools.contains(&ToolKind::Promise), ctx.allowed_tools.contains(&ToolKind::Renounce)) {
+        (false, false) => Vec::new(),
+        (p, r) => ctx.promises.iter().filter(|_| p).chain(ctx.pending.iter().filter(|_| r)).collect(),
+    };
+    if !goals.is_empty() {
+        schema["properties"]["goal"] = json!({ "type": "string", "enum": goals });
     }
     if ctx.allowed_tools.contains(&ToolKind::Remember) {
         schema["properties"]["note"] = json!({ "type": "string", "maxLength": super::memory::MAX_NOTE_CHARS });

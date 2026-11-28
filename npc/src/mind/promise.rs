@@ -81,6 +81,21 @@ pub fn give(state: &NpcState, mut p: Promise) {
     }
 }
 
+/// Promises kept from before, with their own deadlines (expired ones dropped).
+pub fn restore(state: &NpcState, kept: &[Promise]) {
+    let now = now_s();
+    for p in kept.iter().filter(|p| p.until > now) {
+        if let Ok(v) = serde_json::to_value(p) {
+            state.set(format!("{PROMISE_PREFIX}{}", p.goal), v);
+        }
+    }
+}
+
+/// The model takes its word back.
+pub fn renounce(state: &NpcState, goal: &str) -> Option<Promise> {
+    keep(state, goal)
+}
+
 /// The promises still to keep; the expired ones are let go.
 pub fn pending(state: &NpcState) -> Vec<Promise> {
     let now = now_s();
@@ -189,6 +204,18 @@ mod tests {
         }
         assert!(keep(&st, "aider").is_some());
         assert!(pending(&st).is_empty() && keep(&st, "aider").is_none());
+    }
+
+    #[test]
+    fn promises_come_back_with_their_deadline() {
+        let st = NpcState::new();
+        let mut p = promise("aider");
+        p.until = now_s() + 10;
+        let mut old = promise("vieux");
+        old.until = 1;
+        restore(&st, &[p.clone(), old]);
+        assert_eq!(pending(&st), [p], "the expired one is not brought back");
+        assert!(renounce(&st, "aider").is_some() && pending(&st).is_empty());
     }
 
     #[test]

@@ -36,6 +36,8 @@ const FOCUS: Duration = Duration::from_secs(300);
 const POLL: Duration = Duration::from_millis(250);
 /// What is said, met, by a mind without a model.
 const SMALL_TALK: [&str; 4] = ["Salut !", "Ça va ?", "Belle journée, hein.", "Quoi de neuf ?"];
+/// … and what is answered.
+const SMALL_TALK_BACK: [&str; 4] = ["Salut, ça va bien.", "Tranquille, et toi ?", "Pas mal, pas mal.", "Toujours la même routine."];
 
 fn dist(a: Vec3, b: Vec3) -> f64 {
     ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt()
@@ -79,8 +81,15 @@ pub fn senses(
     spec: &NpcSpec,
     world: &WorldView,
     state: &crate::npc::state::NpcState,
+    social: &super::social::Social,
 ) -> Inputs {
     let mut i = Inputs::new();
+    // Someone of the client came to talk to it, and is near.
+    let invited = social.invitation(&world.my_uuid).is_some_and(|inv| {
+        let (Some(me), Some(p)) = (world.my_global_position(), world.players.get(&inv.from)) else { return false };
+        world.resolve_global(p.position, p.parent_id.as_deref()).is_some_and(|g| dist(g, me) <= MEET_RANGE_M)
+    });
+    i.insert("invited".into(), f64::from(u8::from(invited)));
     for p in places {
         let here = place(p, spec, world, state).and_then(|(f, at)| distance_to(world, &f, at)).is_some_and(|d| d <= AT_M);
         i.insert(format!("at.{p}"), f64::from(u8::from(here)));
@@ -141,7 +150,13 @@ async fn face(ctx: &ActionContext, frame: &str, at: Vec3) -> Result<()> {
 /// Carry out one primitive. `Ok(false)`: it did not get there (unknown place,
 /// nobody to meet, no arrival…), the plan is redone. `partner`: whom `meet`
 /// found, for `chat`.
-pub async fn run(p: &Primitive, ctx: &mut ActionContext, spec: &NpcSpec, partner: &mut Option<String>) -> Result<bool> {
+pub async fn run(
+    p: &Primitive,
+    ctx: &mut ActionContext,
+    spec: &NpcSpec,
+    partner: &mut Option<String>,
+    social: &super::social::Social,
+) -> Result<bool> {
     match p {
         Primitive::WalkTo(name) => {
             let Some((frame, at)) = place(name, spec, &ctx.world, &ctx.state) else {
@@ -161,16 +176,26 @@ pub async fn run(p: &Primitive, ctx: &mut ActionContext, spec: &NpcSpec, partner
             walk(ctx, &frame, at).await
         }
         Primitive::Meet(who) => {
-            let found = if who == super::promise::PROMISED {
+            let in_view = |id: &str| {
+                let x = ctx.world.players.get(id)?;
+                Some((id.to_string(), x.parent_id.clone().unwrap_or_default(), x.position))
+            };
+            let mut answering = false;
+            let found = match who.as_str() {
                 // Whom it promised, if in view.
-                super::promise::current(&ctx.state).and_then(|p| {
-                    let x = ctx.world.players.get(&p.to)?;
-                    Some((p.to.clone(), x.parent_id.clone().unwrap_or_default(), x.position))
-                })
-            } else {
-                someone_to_meet(&ctx.world)
+                super::promise::PROMISED => super::promise::current(&ctx.state).and_then(|p| in_view(&p.to)),
+                // Who came to talk to it.
+                super::social::INVITER => {
+                    answering = true;
+                    social.accept(&ctx.world.my_uuid).and_then(|from| in_view(&from))
+                }
+                _ => someone_to_meet(&ctx.world),
             };
             let Some((uuid, frame, at)) = found else { return Ok(false) };
+            if !answering {
+                // It will know someone comes to talk to it.
+                social.invite(&ctx.world.my_uuid, &uuid);
+            }
             let Some(me) = ctx.world.my_position() else { return Ok(false) };
             let mine = ctx.world.my_parent().unwrap_or_default();
             // Stand a little short of them, on our side, in their frame.
@@ -196,12 +221,21 @@ pub async fn run(p: &Primitive, ctx: &mut ActionContext, spec: &NpcSpec, partner
             if let Some(p) = ctx.world.players.get(&who) {
                 face(ctx, p.parent_id.as_deref().unwrap_or(""), p.position).await?;
             }
-            let line = SMALL_TALK[ctx.rng.gen_range(0..SMALL_TALK.len())];
-            ctx.send
-                .send("player", "client_action", json!({ "action": "dialog", "to": who, "text": line, "uuid": ctx.world.my_uuid }))
-                .await?;
+            // Someone already spoke to it: it answers; a voice of its own (a model)
+            // answers by itself (`llm_turn`).
+            let spoken_to = ctx.world.players.get(&who).is_some_and(|p| p.conversation.is_some());
+            let has_voice = spec.llm.is_some() && spec.action_profile.iter().any(|a| a == "llm_turn");
+            if !(spoken_to && has_voice) {
+                let lines = if spoken_to { &SMALL_TALK_BACK } else { &SMALL_TALK };
+                let line = lines[ctx.rng.gen_range(0..lines.len())];
+                ctx.send
+                    .send("player", "client_action", json!({ "action": "dialog", "to": who, "text": line, "uuid": ctx.world.my_uuid }))
+                    .await?;
+            }
             ctx.state.talk_for(Duration::from_secs(u64::from(*s)));
             time::sleep(Duration::from_secs(u64::from(*s))).await;
+            // Whoever had invited it: the talk is over.
+            social.finish(&ctx.world.my_uuid);
             Ok(true)
         }
         Primitive::Routine(actions, seconds) => {

@@ -38,6 +38,8 @@ pub struct ValidationContext {
     pub max_pay: u64,
     /// Buts de son esprit sur lesquels le PNJ peut s'engager (`promise`).
     pub promises: Vec<String>,
+    /// Buts de ses promesses en cours (`renounce`).
+    pub pending: Vec<String>,
 }
 
 impl Default for ValidationContext {
@@ -53,6 +55,7 @@ impl Default for ValidationContext {
             wait_range: (1, 60),
             max_pay: 0,
             promises: Vec::new(),
+            pending: Vec::new(),
         }
     }
 }
@@ -161,6 +164,11 @@ pub fn validate(turn: &RawTurn, ctx: &ValidationContext) -> Result<Intent, Rejec
                 None => None,
             };
             Ok(Intent::Promise { to, goal, place_id, say: companion_say(turn, ctx) })
+        }
+        ToolKind::Renounce => {
+            let goal = turn.goal.as_deref().map(str::trim).filter(|g| !g.is_empty()).ok_or(Rejection::MissingField("goal"))?;
+            let goal = ctx.pending.iter().find(|p| p.as_str() == goal).cloned().ok_or_else(|| Rejection::UnknownTool(truncate(goal, 40)))?;
+            Ok(Intent::Renounce { goal, say: companion_say(turn, ctx) })
         }
         ToolKind::StartEngine => Ok(Intent::StartEngine { say: companion_say(turn, ctx) }),
         ToolKind::StopEngine => Ok(Intent::StopEngine { say: companion_say(turn, ctx) }),
@@ -410,6 +418,10 @@ mod tests {
         assert!(p(None, None).is_err(), "a goal");
         assert!(p(Some("voler"), None).is_err(), "only what the mind offers");
         assert!(p(Some("rejoindre"), Some("lune")).is_err(), "a known place");
+        let r = ValidationContext { pending: vec!["rejoindre".into()], ..ctx() };
+        let renounce = |goal: &str| validate(&RawTurn { goal: Some(goal.into()), ..turn("renounce") }, &r);
+        assert_eq!(renounce("rejoindre"), Ok(Intent::Renounce { goal: "rejoindre".into(), say: None }));
+        assert!(renounce("aller_voir").is_err(), "only a promise under way");
         let alone = ValidationContext { default_target: Some("parti".into()), ..c.clone() };
         assert!(validate(&RawTurn { goal: Some("rejoindre".into()), ..turn("promise") }, &alone).is_err(), "to someone here");
     }

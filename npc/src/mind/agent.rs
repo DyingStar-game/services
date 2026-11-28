@@ -285,6 +285,22 @@ mod tests {
     }
 
     #[test]
+    fn invited_it_stops_to_answer_unless_it_is_starving() {
+        let m = Arc::new(Mind::load("config/minds/villager.yaml").unwrap());
+        let mut a = Agent::new(Arc::clone(&m));
+        let now = Instant::now();
+        let Next::Switch(Some(_)) = a.tick(&senses(&[]), 0.0, false, now) else { panic!() };
+        assert_eq!(a.goal(), Some("flaner"));
+        let next = a.tick(&senses(&[("invited", 1.0)]), 0.0, true, now);
+        assert_eq!(a.goal(), Some("repondre"), "urgent: the stroll is cut");
+        assert!(matches!(next, Next::Switch(Some(Planned { primitive: Primitive::Meet(ref w), .. })) if w == "invitant"));
+        let mut b = Agent::new(Arc::clone(&m));
+        b.needs.0[m.needs.iter().position(|n| n.name == "faim").unwrap()] = 100.0;
+        b.tick(&senses(&[("invited", 1.0)]), 0.0, false, now);
+        assert_eq!(b.goal(), Some("manger"), "starving: the meal first");
+    }
+
+    #[test]
     fn a_goal_change_stops_the_step_under_way() {
         let m = Arc::new(Mind::parse(VILLAGE).unwrap());
         let mut a = Agent::new(Arc::clone(&m));

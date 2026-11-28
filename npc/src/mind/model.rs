@@ -393,8 +393,9 @@ pub struct Mind {
 }
 
 /// Inputs given by the senses: their prefix, and whether a name follows.
-const INPUTS: [(&str, bool); 9] = [
+const INPUTS: [(&str, bool); 10] = [
     ("want", true),
+    ("invited", false),
     ("need", true),
     ("trait", true),
     ("shift", true),

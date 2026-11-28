@@ -24,6 +24,14 @@ goals:
       - { input: trait.sociable, curve: linear }
     task: bavarder
   flaner: { weight: 0.2, about: flâner dans le village, task: flaner }
+  # Un autre PNJ vient lui parler : il s'arrête pour répondre (urgent, mais pas au
+  # point de lâcher un repas ou sa nuit quand il en a vraiment besoin).
+  repondre:
+    about: répondre à quelqu'un qui vient te parler
+    urgent: true
+    weight: 0.9
+    consider: [{ input: invited }]
+    task: repondre
   # Ce que son modèle peut lui faire promettre (outil `promise`) : tenu quand la faim,
   # la fatigue et l'envie de parler le laissent faire.
   rejoindre:
@@ -50,6 +58,8 @@ tasks:
     - do: [{ stroll: 40 }, { wait: 30 }]
   rejoindre:
     - do: [{ meet: promesse }, causer]
+  repondre:
+    - do: [{ meet: invitant }, causer]
   aller_voir:
     - do: [{ walk_to: promesse }, { wait: 60 }]
 

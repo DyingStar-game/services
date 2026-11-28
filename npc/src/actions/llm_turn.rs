@@ -134,6 +134,8 @@ struct ToolCtx {
     may_pay: bool,
     /// Son esprit offre des buts à promettre, et un joueur vient de lui parler.
     may_promise: bool,
+    /// Il a des promesses en cours, et un joueur vient de lui parler.
+    may_renounce: bool,
 }
 
 /// Issue de l'exécution d'un plan.
@@ -919,6 +921,7 @@ impl LlmTurn {
                 ToolKind::Pay => k.economie && k.may_pay && !p.nearby.is_empty() && k.asks.pay,
                 // S'engager : à qui vient de lui parler, sur ce que son esprit offre.
                 ToolKind::Promise => k.may_promise && !p.nearby.is_empty(),
+                ToolKind::Renounce => k.may_renounce && !p.nearby.is_empty(),
             })
             .collect()
     }
@@ -1176,6 +1179,8 @@ impl LlmTurn {
                         && self.last_pay.lock().unwrap().is_none_or(|t| t.elapsed() >= PAY_GAP),
                     may_promise: matches!(&trigger, Trigger::Heard(h) if !h.is_npc)
                         && crate::mind::promise::summary(&ctx.state).is_some_and(|s| !s.offers.is_empty()),
+                    may_renounce: matches!(&trigger, Trigger::Heard(h) if !h.is_npc)
+                        && !crate::mind::promise::pending(&ctx.state).is_empty(),
                 },
             );
         // Un joueur qui arrive sans rien dire : le seul geste sensé est de le saluer. Avec `no_op`
@@ -1191,7 +1196,7 @@ impl LlmTurn {
         // on répond de vive voix, sans rien entreprendre qui la contrarierait.
         // Une promesse n'engage rien sur l'instant : l'esprit la tiendra plus tard.
         if chat_only {
-            allowed_tools.retain(|t| matches!(t, ToolKind::Say | ToolKind::Remember | ToolKind::Promise));
+            allowed_tools.retain(|t| matches!(t, ToolKind::Say | ToolKind::Remember | ToolKind::Promise | ToolKind::Renounce));
         }
         let vctx = ValidationContext {
             allowed_tools,
@@ -1210,6 +1215,7 @@ impl LlmTurn {
             promises: crate::mind::promise::summary(&ctx.state)
                 .map(|s| s.offers.into_iter().map(|o| o.goal).collect())
                 .unwrap_or_default(),
+            pending: crate::mind::promise::pending(&ctx.state).into_iter().map(|p| p.goal).collect(),
         };
         // Les lieux où marcher n'alourdissent le prompt que si `go_to_place` est offert.
         let shown_places: &[Place] = if vctx.allowed_tools.contains(&ToolKind::GoToPlace) { &places } else { &[] };
@@ -1423,6 +1429,16 @@ impl LlmTurn {
         }
         match decision.intent {
             Intent::NoOp | Intent::Remember => {}
+            Intent::Renounce { goal, say } => {
+                if let Some(p) = crate::mind::promise::renounce(&ctx.state, &goal) {
+                    info!(npc = %ctx.npc_name, %goal, to = ?p.to_name, "promesse retirée");
+                    self.trace("info", "llm_renounce", goal.clone(), json!({ "goal": goal, "to": p.to }));
+                    self.threads.push(&interlocutor, HistoryLine::Event(format!("tu t'es dédit de ta promesse : {goal}")), Instant::now());
+                }
+                if let Some(text) = say {
+                    self.speak(ctx, &interlocutor, text).await?;
+                }
+            }
             Intent::Promise { to, goal, place_id, say } => {
                 let place = place_id.as_ref().and_then(|id| places.iter().find(|p| p.id == *id)).map(|p| {
                     crate::mind::promise::PromisedPlace { id: p.id.to_string(), frame: p.frame.clone(), position: p.position }

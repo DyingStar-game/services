@@ -140,14 +140,14 @@ tasks:
 | 6 | Vie sociale : rencontre du PNJ le plus proche, bavardage scripté | premier niveau, essai réel |
 | 7 | Besoins gardés dans le SQLite du client | fait, essai réel |
 | 8 | Pont modèle → esprit : ressentis, promesses (`mind/promise.rs`, outil `promise`) | fait, testé (un essai réel demande un joueur) |
+| 9 | Promesses gardées dans le SQLite du client, outil `renounce` | fait, testé |
+| 10 | Bavardage à deux : invitation, le partenaire s'arrête et répond (`mind/social.rs`, `invited`, `meet: invitant`) | fait, essai réel |
 
 ## 5. Suite
 
-- **Promesses** : les garder dans le SQLite du client (elles ne survivent pas encore à
-  une reconnexion), et laisser le modèle renoncer à une promesse.
-- **Social, niveau 2** : rendez-vous à deux (le partenaire accepte et s'arrête), choix
-  du partenaire par affinité, bavardage par le LLM quand il est là, relations gardées
-  dans le SQLite du client.
+- **Social, niveau 3** : choix du partenaire par affinité, relations gardées dans le
+  SQLite du client, ouverture du bavardage par le modèle (aujourd'hui une réplique
+  écrite ; un PNJ qui a un modèle répond par lui).
 - **Métiers découpés** : remplacer `routine` du magasinier par des opérateurs (prendre
   à la réception, poser en zone, ranger), avec des faits `has.*` ; mêmes actes.
 - **Objets intelligents** : un bâtiment annonce ce qu'on y fait (manger, dormir,
