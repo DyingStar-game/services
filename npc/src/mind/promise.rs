@@ -12,6 +12,8 @@ use crate::{horizon::messages::Vec3, npc::state::NpcState};
 
 /// The mind's summary for the model, written by the brain at every weighing.
 pub const SUMMARY_KEY: &str = "mind:summary";
+/// Its inputs (needs, shift, promises…), for dialogue conditions.
+pub const INPUTS_KEY: &str = "mind:inputs";
 const PROMISE_PREFIX: &str = "want:";
 /// How strongly a promise pulls (0..1); needs that press harder win.
 pub const STRENGTH: f64 = 0.8;

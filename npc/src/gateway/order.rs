@@ -22,6 +22,17 @@ pub enum OrderKind {
     Kick,
     Quarantine,
     BanWorker,
+    /// A game master's scenario, relayed to the NPC's client: a dialogue tree
+    /// (`yaml`, added for the session, or replacing its namesake) and/or one of
+    /// its dialogues opened for a player (`open`, `player`).
+    Dialogue {
+        #[serde(default)]
+        yaml: Option<String>,
+        #[serde(default)]
+        open: Option<String>,
+        #[serde(default)]
+        player: Option<String>,
+    },
 }
 
 impl OrderKind {
@@ -36,6 +47,7 @@ impl OrderKind {
             Self::Kick => "kick",
             Self::Quarantine => "quarantine",
             Self::BanWorker => "ban_worker",
+            Self::Dialogue { .. } => "dialogue",
         }
     }
 

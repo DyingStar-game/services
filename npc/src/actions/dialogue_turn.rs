@@ -47,7 +47,7 @@ impl DialogueTurn {
 
     /// A player's line not answered yet.
     fn next(&self, ctx: &ActionContext) -> Option<Heard> {
-        if self.model_plays() || ctx.send.is_silenced() {
+        if self.model_plays() || ctx.send.is_silenced() || self.talks.lock().unwrap().list.is_empty() {
             return None;
         }
         let handled = self.handled.lock().unwrap();
@@ -61,7 +61,8 @@ impl DialogueTurn {
         let Some(h) = self.next(ctx) else { return Ok(()) };
         self.handled.lock().unwrap().insert(h.uuid.clone(), h.at);
         let now = Instant::now();
-        let mut outcome = self.talks.lock().unwrap().heard(&h.uuid, &h.text, now);
+        let facts = crate::dialogue::dialogue_facts(&ctx.state);
+        let mut outcome = self.talks.lock().unwrap().heard(&h.uuid, &h.text, now, &facts);
         if matches!(outcome, Outcome::Ask { .. }) {
             // Words alone decide here: no model to read a free sentence.
             outcome = self.talks.lock().unwrap().resolve(&h.uuid, None, now);

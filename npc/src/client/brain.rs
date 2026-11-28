@@ -384,8 +384,11 @@ impl Brain {
                             }
                         }
                         Some(ServerMessage::Order(o)) => {
-                            let ack = ClientMessage::Ack { result: self.obey(&o).await, order_id: o.order_id };
-                            let _ = link.tx.try_send(ack);
+                            let result = match &o.kind {
+                                OrderKind::Dialogue { .. } => self.stage(&o, life.as_mut(), &sender).await,
+                                _ => self.obey(&o).await,
+                            };
+                            let _ = link.tx.try_send(ClientMessage::Ack { result, order_id: o.order_id });
                         }
                         Some(ServerMessage::Query { query_id, kind, page, moderator }) => {
                             info!(%moderator, "moderation reads this NPC's memory");
@@ -633,7 +636,7 @@ impl Brain {
         let ids = own.iter().chain(mind.map_or(&[][..], |m| m.dialogues.as_slice()));
         let list: Vec<crate::dialogue::Dialogue> =
             ids.filter_map(|id| self.shared.dialogues.get(id)).map(|d| d.as_ref().clone()).collect();
-        spec.dialogues = Arc::new(list);
+        spec.dialogues = Arc::new(std::sync::Mutex::new(crate::dialogue::Dialogues::new(list)));
     }
 
     /// Its mind, and its role's name: the definition's `mind:`, else its role's.
@@ -724,6 +727,10 @@ impl Brain {
                 .collect(),
         };
         crate::mind::promise::set_summary(&l.state, &summary);
+        // Its inputs, for the conditions of its dialogues.
+        if let Ok(v) = serde_json::to_value(m.agent.inputs(&senses)) {
+            l.state.set(crate::mind::promise::INPUTS_KEY, v);
+        }
         if m.agent.goal() != before.as_deref() {
             info!(goal = ?m.agent.goal(), "goal");
         }
@@ -892,6 +899,42 @@ impl Brain {
             }
         };
         ClientMessage::QueryResult { query_id, data, next_page }
+    }
+
+    /// A game master's scenario: a dialogue for this session, and/or one opened
+    /// for a player, whose first line the NPC says.
+    async fn stage(&self, o: &Order, life: Option<&mut Life>, sender: &HorizonSender) -> AckResult {
+        let OrderKind::Dialogue { yaml, open, player } = &o.kind else { return AckResult::Refused };
+        info!(moderator = %o.moderator, open = ?open, "game master's scenario");
+        if o.expires_at.is_some_and(|t| now_s() > t) {
+            return AckResult::Refused;
+        }
+        let Some(l) = life else { return AckResult::Refused };
+        if let Some(y) = yaml {
+            match crate::dialogue::Dialogue::parse(y) {
+                Ok(d) => l.spec.dialogues.lock().unwrap().add(d),
+                Err(e) => {
+                    warn!(error = %e, "scenario refused");
+                    return AckResult::Failed;
+                }
+            }
+        }
+        let (Some(id), Some(player)) = (open, player) else { return AckResult::Done };
+        let outcome = l.spec.dialogues.lock().unwrap().open(player, id, Instant::now());
+        let crate::dialogue::Outcome::Reply { line, effects, .. } = outcome else { return AckResult::Failed };
+        for (fact, v) in effects {
+            l.state.set(format!("fact:{fact}"), serde_json::to_value(v).unwrap_or_default());
+        }
+        let text = match line {
+            crate::dialogue::Line::Exact(t) | crate::dialogue::Line::Brief { fallback: Some(t), .. } => t,
+            // A brief alone: the tree is open, the NPC answers the player's next line.
+            crate::dialogue::Line::Brief { fallback: None, .. } => return AckResult::Done,
+        };
+        l.state.talk_for(Duration::from_secs(20));
+        let said = sender
+            .send("player", "client_action", json!({ "action": "dialog", "to": player, "text": text, "uuid": l.me }))
+            .await;
+        if said.is_ok() { AckResult::Done } else { AckResult::Failed }
     }
 
     /// Silence, movement and sanctions are the gateway's own doing; only the

@@ -124,10 +124,11 @@ pub struct NpcSpec {
     #[serde(default)]
     pub action_profile: Vec<String>,
 
-    /// Its dialogue trees (`crate::dialogue`), set by whoever plays it; not
-    /// part of the stored configuration.
+    /// Its dialogue trees and where each player stands in them
+    /// (`crate::dialogue`), set by whoever plays it and shared by the actions that
+    /// play them; not part of the stored configuration.
     #[serde(skip)]
-    pub dialogues: std::sync::Arc<Vec<crate::dialogue::Dialogue>>,
+    pub dialogues: std::sync::Arc<std::sync::Mutex<crate::dialogue::Dialogues>>,
 
     /// Where the NPC works. `None` = stays in its habitation.
     #[serde(default)]

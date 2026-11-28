@@ -71,6 +71,9 @@ pub struct Start {
     pub intent: Option<String>,
     /// The first node.
     pub node: String,
+    /// It opens only when these hold (`has.quete`, `need.faim > 60`, `!done.accueil`).
+    #[serde(default)]
+    pub when: Vec<String>,
     /// Once per player (a quest given once).
     #[serde(default)]
     pub once: bool,
@@ -110,6 +113,9 @@ pub struct ChoiceDef {
     #[serde(default)]
     pub intent: Option<String>,
     pub to: String,
+    /// The choice is there only when these hold.
+    #[serde(default)]
+    pub when: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -141,6 +147,75 @@ pub struct Choice {
     words: Vec<Vec<String>>,
     pub intent: Option<String>,
     to: usize,
+    when: Vec<Cond>,
+}
+
+/// What the NPC knows, for conditions: its mind's inputs and the facts its
+/// conversations set (`dialogue_facts`). Absent = 0.
+pub type Facts = HashMap<String, f64>;
+
+/// A condition: `has.x`, `!has.x`, `need.faim > 60`; `done.<dialogue>` is
+/// whether this player went through that dialogue to its end.
+#[derive(Debug, Clone, PartialEq)]
+struct Cond {
+    name: String,
+    cmp: crate::mind::model::Cmp,
+    value: f64,
+}
+
+impl Cond {
+    fn parse(text: &str) -> Result<Self> {
+        use crate::mind::model::Cmp;
+        let t = text.trim();
+        let (name, cmp, value) = if let Some(n) = t.strip_prefix('!') {
+            (n.trim(), Cmp::Eq, 0.0)
+        } else if let Some((n, op, v)) = [">=", "<=", "!=", "==", ">", "<"].iter().find_map(|op| t.split_once(op).map(|(n, v)| (n, *op, v))) {
+            let value: f64 = v.trim().parse().map_err(|_| bad(format!("'{text}': a number after {op}")))?;
+            let cmp = match op {
+                ">=" => Cmp::Ge,
+                "<=" => Cmp::Le,
+                "!=" => Cmp::Ne,
+                "==" => Cmp::Eq,
+                ">" => Cmp::Gt,
+                _ => Cmp::Lt,
+            };
+            (n.trim(), cmp, value)
+        } else {
+            (t, Cmp::Ne, 0.0)
+        };
+        let done = name.strip_prefix("done.").is_some_and(|r| !r.is_empty());
+        if !done {
+            crate::mind::model::check_input(name).map_err(|e| bad(format!("condition '{text}': {e}")))?;
+        }
+        Ok(Self { name: name.to_string(), cmp, value })
+    }
+
+    fn holds(&self, v: f64) -> bool {
+        use crate::mind::model::Cmp;
+        match self.cmp {
+            Cmp::Lt => v < self.value,
+            Cmp::Le => v <= self.value,
+            Cmp::Gt => v > self.value,
+            Cmp::Ge => v >= self.value,
+            Cmp::Eq => v == self.value,
+            Cmp::Ne => v != self.value,
+        }
+    }
+}
+
+/// The facts conditions read, from an NPC's state: its mind's inputs (when it
+/// has a mind) and what its conversations set.
+pub fn dialogue_facts(state: &crate::npc::state::NpcState) -> Facts {
+    let mut f: Facts = state
+        .get(crate::mind::promise::INPUTS_KEY)
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    for (k, v) in state.snapshot().board {
+        if let Some(fact) = k.strip_prefix("fact:") {
+            f.insert(fact.to_string(), v.as_f64().or_else(|| v.as_bool().map(|b| f64::from(u8::from(b)))).unwrap_or(0.0));
+        }
+    }
+    f
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -158,6 +233,7 @@ struct Node {
 pub struct Dialogue {
     pub id: String,
     pub style: Style,
+    start_when: Vec<Cond>,
     start_words: Vec<Vec<String>>,
     pub start_intent: Option<String>,
     start: usize,
@@ -221,7 +297,8 @@ impl Dialogue {
                 if words.is_empty() && c.intent.is_none() {
                     return Err(bad(format!("node '{name}': a choice needs `match` words or an `intent`")));
                 }
-                choices.push(Choice { words, intent: c.intent.clone(), to: to(name, &c.to)? });
+                let when = c.when.iter().map(|w| Cond::parse(w)).collect::<Result<_>>()?;
+                choices.push(Choice { words, intent: c.intent.clone(), to: to(name, &c.to)?, when });
             }
             let otherwise = match &n.otherwise {
                 Some(o) => Some((line_of(name, &o.say, &o.llm, &[])?, o.to.as_deref().map(|t| to(name, t)).transpose()?)),
@@ -249,7 +326,8 @@ impl Dialogue {
             bounded("style example", &e.player, MAX_LINE)?;
             bounded("style example", &e.npc, MAX_LINE)?;
         }
-        Ok(Self { id, style, start_words, start_intent: f.start.intent, start, once: f.start.once, nodes })
+        let start_when = f.start.when.iter().map(|w| Cond::parse(w)).collect::<Result<_>>()?;
+        Ok(Self { id, style, start_when, start_words, start_intent: f.start.intent, start, once: f.start.once, nodes })
     }
 }
 
@@ -317,7 +395,8 @@ struct Talk {
 #[derive(Debug, Clone)]
 enum Asked {
     Start(Vec<usize>),
-    Choice,
+    /// The choices offered, by their index in the node.
+    Choice(Vec<usize>),
 }
 
 /// An NPC's dialogues and where each player stands in them.
@@ -355,26 +434,53 @@ impl Dialogues {
         self.enter(player, d, start, now)
     }
 
-    /// A player said `text` to the NPC.
-    pub fn heard(&mut self, player: &str, text: &str, now: Instant) -> Outcome {
+    /// Add a dialogue (a game master's, live), or replace the one with its id.
+    pub fn add(&mut self, d: Dialogue) {
+        match self.list.iter().position(|x| x.id == d.id) {
+            Some(i) => {
+                // Whoever was in the old one starts afresh.
+                self.talks.retain(|_, t| t.dialogue != i);
+                self.list[i] = d;
+            }
+            None => self.list.push(d),
+        }
+    }
+
+    fn holds(&self, player: &str, when: &[Cond], facts: &Facts) -> bool {
+        when.iter().all(|c| {
+            let v = match c.name.strip_prefix("done.") {
+                Some(id) => f64::from(u8::from(self.done.contains(&(player.to_string(), id.to_string())))),
+                None => facts.get(&c.name).copied().unwrap_or(0.0),
+            };
+            c.holds(v)
+        })
+    }
+
+    /// A player said `text` to the NPC; `facts`: what it knows (conditions).
+    pub fn heard(&mut self, player: &str, text: &str, now: Instant, facts: &Facts) -> Outcome {
         self.talks.retain(|_, t| now.duration_since(t.at) < IDLE);
         let norm = normalize(text);
         let said: Vec<&str> = norm.split(' ').filter(|w| !w.is_empty()).collect();
         if let Some(t) = self.talks.get(player).cloned() {
             let node = &self.list[t.dialogue].nodes[t.node];
-            if let Some(i) = node.choices.iter().position(|c| matches(&said, &c.words)) {
+            // The choices whose conditions hold, only.
+            let open: Vec<usize> = (0..node.choices.len()).filter(|i| self.holds(player, &node.choices[*i].when, facts)).collect();
+            if let Some(i) = open.iter().copied().find(|i| matches(&said, &node.choices[*i].words)) {
                 let to = node.choices[i].to;
                 return self.enter(player, t.dialogue, to, now);
             }
-            let intents: Vec<String> = node.choices.iter().filter_map(|c| c.intent.clone()).collect();
-            if !intents.is_empty() && intents.len() == node.choices.len() && t.asked.is_none() {
-                self.talks.get_mut(player).expect("there").asked = Some(Asked::Choice);
+            let with_intent: Vec<usize> = open.into_iter().filter(|i| node.choices[*i].intent.is_some()).collect();
+            if !with_intent.is_empty() && t.asked.is_none() {
+                let intents = with_intent.iter().map(|i| node.choices[*i].intent.clone().expect("filtered")).collect();
+                self.talks.get_mut(player).expect("there").asked = Some(Asked::Choice(with_intent));
                 return Outcome::Ask { intents };
             }
             return self.otherwise(player, t, now);
         }
         // Not in a dialogue: does this open one?
-        let open: Vec<usize> = (0..self.list.len()).filter(|d| self.may_open(player, *d)).collect();
+        let open: Vec<usize> = (0..self.list.len())
+            .filter(|d| self.may_open(player, *d) && self.holds(player, &self.list[*d].start_when, facts))
+            .collect();
         if let Some(d) = open.iter().copied().find(|d| matches(&said, &self.list[*d].start_words)) {
             let start = self.list[d].start;
             return self.enter(player, d, start, now);
@@ -402,14 +508,14 @@ impl Dialogues {
                 self.talks.remove(player);
                 Outcome::None
             }
-            (Some(Asked::Choice), Some(i)) => {
-                let Some(c) = self.list[t.dialogue].nodes[t.node].choices.get(i) else {
+            (Some(Asked::Choice(offered)), Some(i)) => {
+                let Some(c) = offered.get(i).and_then(|c| self.list[t.dialogue].nodes[t.node].choices.get(*c)) else {
                     return self.otherwise(player, t, now);
                 };
                 let to = c.to;
                 self.enter(player, t.dialogue, to, now)
             }
-            (Some(Asked::Choice), None) => self.otherwise(player, t, now),
+            (Some(Asked::Choice(_)), None) => self.otherwise(player, t, now),
             (None, _) => Outcome::None,
         }
     }
@@ -509,26 +615,26 @@ nodes:
     fn a_tree_is_played_on_what_players_type() {
         let mut d = Dialogues::new(vec![Dialogue::parse(FORGE).unwrap()]);
         // A sentence without its words: the model says it does not open it.
-        assert!(matches!(d.heard("p1", "Il fait beau", t()), Outcome::Ask { .. }));
+        assert!(matches!(d.heard("p1", "Il fait beau", t(), &Facts::new()), Outcome::Ask { .. }));
         assert_eq!(d.resolve("p1", None, t()), Outcome::None, "nothing to do with it");
         assert!(!d.in_dialogue("p1"));
-        let Outcome::Reply { line, ended, .. } = d.heard("p1", "Tu aurais du BOULOT ?", t()) else { panic!() };
+        let Outcome::Reply { line, ended, .. } = d.heard("p1", "Tu aurais du BOULOT ?", t(), &Facts::new()) else { panic!() };
         assert_eq!(line, Line::Exact("Du travail ? Tu sais manier une pioche ?".into()));
         assert!(!ended && d.in_dialogue("p1") && !d.in_dialogue("p2"));
-        let Outcome::Reply { line, effects, ended, .. } = d.heard("p1", "Bien sur !", t()) else { panic!() };
+        let Outcome::Reply { line, effects, ended, .. } = d.heard("p1", "Bien sur !", t(), &Facts::new()) else { panic!() };
         assert!(matches!(line, Line::Brief { ref facts, .. } if facts.len() == 1));
         assert_eq!(effects[0].0, "has.quete_minerai");
         assert!(ended && !d.in_dialogue("p1"));
-        assert_eq!(d.heard("p1", "du travail ?", t()), Outcome::None, "once per player");
-        assert!(matches!(d.heard("p2", "du travail ?", t()), Outcome::Reply { .. }), "another player may");
+        assert_eq!(d.heard("p1", "du travail ?", t(), &Facts::new()), Outcome::None, "once per player");
+        assert!(matches!(d.heard("p2", "du travail ?", t(), &Facts::new()), Outcome::Reply { .. }), "another player may");
     }
 
     #[test]
     fn when_words_do_not_tell_the_model_is_asked() {
         let mut d = Dialogues::new(vec![Dialogue::parse(FORGE).unwrap()]);
-        assert_eq!(d.heard("p", "Je cherche à gagner quelques crédits", t()), Outcome::Ask { intents: vec!["le joueur cherche du travail".into()] });
+        assert_eq!(d.heard("p", "Je cherche à gagner quelques crédits", t(), &Facts::new()), Outcome::Ask { intents: vec!["le joueur cherche du travail".into()] });
         assert!(matches!(d.resolve("p", Some(0), t()), Outcome::Reply { .. }));
-        assert_eq!(d.heard("p", "Je me débrouille avec les outils", t()), Outcome::Ask {
+        assert_eq!(d.heard("p", "Je me débrouille avec les outils", t(), &Facts::new()), Outcome::Ask {
             intents: vec!["il sait miner".into(), "il ne sait pas miner".into()]
         });
         let Outcome::Reply { node, .. } = d.resolve("p", Some(1), t()) else { panic!() };
@@ -538,24 +644,54 @@ nodes:
     #[test]
     fn an_answer_off_the_tree_asks_again_then_the_tree_goes_on() {
         let mut d = Dialogues::new(vec![Dialogue::parse(FORGE).unwrap()]);
-        d.heard("p", "travail", t());
-        assert!(matches!(d.heard("p", "hein ?", t()), Outcome::Ask { .. }));
+        d.heard("p", "travail", t(), &Facts::new());
+        assert!(matches!(d.heard("p", "hein ?", t(), &Facts::new()), Outcome::Ask { .. }));
         let Outcome::Reply { line, node, ended, .. } = d.resolve("p", None, t()) else { panic!() };
         assert!(matches!(line, Line::Brief { .. }) && node == "accueil" && !ended, "asked again, still there");
-        assert!(matches!(d.heard("p", "oui", t()), Outcome::Reply { ended: true, .. }));
+        assert!(matches!(d.heard("p", "oui", t(), &Facts::new()), Outcome::Reply { ended: true, .. }));
     }
 
     #[test]
     fn a_conversation_left_alone_is_over_and_a_game_master_may_open_one() {
         let mut d = Dialogues::new(vec![Dialogue::parse(FORGE).unwrap()]);
         let now = t();
-        d.heard("p", "travail", now);
+        d.heard("p", "travail", now, &Facts::new());
         // Too late: `oui` no longer answers anything, it is heard afresh.
-        assert!(matches!(d.heard("p", "oui", now + IDLE + Duration::from_secs(1)), Outcome::Ask { .. }));
+        assert!(matches!(d.heard("p", "oui", now + IDLE + Duration::from_secs(1), &Facts::new()), Outcome::Ask { .. }));
         assert!(!d.in_dialogue("p"));
         assert!(matches!(d.open("p", "forgeron_minerai", now), Outcome::Reply { .. }));
         assert_eq!(d.open("p", "inconnu", now), Outcome::None);
         assert!(d.style().unwrap().contains("bourru"));
+    }
+
+    #[test]
+    fn conditions_open_and_offer_only_what_holds() {
+        let tree = FORGE
+            .replace("  node: accueil\n  once: true", "  node: accueil\n  when: [\"need.faim < 80\", \"!done.forgeron_minerai\"]")
+            .replace("to: refus }", "to: refus, when: [has.diplome] }");
+        let mut d = Dialogues::new(vec![Dialogue::parse(&tree).unwrap()]);
+        let starving = Facts::from([("need.faim".to_string(), 95.0)]);
+        assert!(!matches!(d.heard("p", "travail", t(), &starving), Outcome::Reply { .. }), "too hungry to talk work");
+        d.resolve("p", None, t());
+        assert!(matches!(d.heard("p", "travail", t(), &Facts::new()), Outcome::Reply { .. }));
+        // `non` is a choice only with a diploma: here it is not heard as one.
+        assert!(matches!(d.heard("p", "non", t(), &Facts::new()), Outcome::Ask { ref intents } if intents.len() == 1));
+        let Outcome::Reply { node, .. } = d.resolve("p", Some(0), t()) else { panic!() };
+        assert_eq!(node, "proposer", "the only choice offered");
+        assert!(!matches!(d.heard("p", "travail", t(), &Facts::new()), Outcome::Reply { .. }), "done: not again");
+        assert!(Dialogue::parse(&FORGE.replace("  once: true", "  when: [humeur.joie]")).is_err(), "unknown input");
+    }
+
+    #[test]
+    fn a_dialogue_given_live_replaces_its_namesake() {
+        let mut d = Dialogues::new(vec![Dialogue::parse(FORGE).unwrap()]);
+        d.heard("p", "travail", t(), &Facts::new());
+        assert!(d.in_dialogue("p"));
+        d.add(Dialogue::parse(&FORGE.replace("Tu sais manier une pioche ?", "Tu sais conduire ?")).unwrap());
+        assert!(!d.in_dialogue("p"), "who was in the old one starts afresh");
+        assert_eq!(d.list.len(), 1);
+        let Outcome::Reply { line, .. } = d.open("p", "forgeron_minerai", t()) else { panic!() };
+        assert_eq!(line, Line::Exact("Du travail ? Tu sais conduire ?".into()));
     }
 
     #[test]

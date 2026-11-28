@@ -599,6 +599,11 @@ impl Mind {
     }
 }
 
+/// Is `name` an input the senses give (`need.faim`, `has.course`, `hour`…)?
+pub fn check_input(name: &str) -> Result<()> {
+    Compiler::default().input(name)
+}
+
 fn check_curve(c: &Curve) -> std::result::Result<(), String> {
     let finite = |x: f64| x.is_finite();
     let ok = match c {

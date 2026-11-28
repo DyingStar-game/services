@@ -216,7 +216,7 @@ impl LlmTurn {
             approached: Mutex::default(),
             replied: Mutex::default(),
             threads: Threads::new(THREAD_LINES, THREAD_IDLE),
-            dialogues: Arc::new(Mutex::new(crate::dialogue::Dialogues::new(spec.dialogues.as_ref().clone()))),
+            dialogues: Arc::clone(&spec.dialogues),
             reply_gap: REPLY_GAP,
             interpreted: Mutex::default(),
             last_said: Mutex::default(),
@@ -225,12 +225,6 @@ impl LlmTurn {
             last_chat: Mutex::default(),
             npc_chat: Mutex::default(),
         }
-    }
-
-    /// Partage l'état des dialogues avec l'action `dialogue`.
-    pub fn with_dialogues(mut self, d: Arc<Mutex<crate::dialogue::Dialogues>>) -> Self {
-        self.dialogues = d;
-        self
     }
 
     async fn speak(&self, ctx: &ActionContext, to: &str, text: String) -> Result<()> {
@@ -523,7 +517,8 @@ impl LlmTurn {
     /// répond par l'arbre (`true`), sinon la conversation habituelle reprend.
     async fn dialogue_turn(&self, ctx: &ActionContext, h: &Heard) -> Result<bool> {
         use crate::dialogue::{Line, Outcome};
-        let mut outcome = self.dialogues.lock().unwrap().heard(&h.uuid, &h.text, Instant::now());
+        let facts = crate::dialogue::dialogue_facts(&ctx.state);
+        let mut outcome = self.dialogues.lock().unwrap().heard(&h.uuid, &h.text, Instant::now(), &facts);
         if let Outcome::Ask { intents } = &outcome {
             // Les mots ne disent pas la branche : le modèle tranche, sinon aucune.
             let choice = match self.active() {
@@ -1784,7 +1779,9 @@ mod tests {
     async fn a_dialogue_tree_answers_word_for_word_then_by_brief_and_sets_its_facts() {
         let (rt, fake) = runtime(&[r#"{"tool":"say","text":"Dix minerais. Et fais gaffe aux éboulis."}"#], true);
         let mut s = spec(Some(json!({})));
-        s.dialogues = Arc::new(vec![crate::dialogue::Dialogue::parse(crate::dialogue::tests::FORGE).unwrap()]);
+        s.dialogues = Arc::new(Mutex::new(crate::dialogue::Dialogues::new(vec![
+            crate::dialogue::Dialogue::parse(crate::dialogue::tests::FORGE).unwrap(),
+        ])));
         let mut a = LlmTurn::new(&s, Some(rt));
         a.reply_gap = Duration::ZERO;
         let w = world_with_alice(1002.0);
@@ -1855,7 +1852,7 @@ mod tests {
             "    llm: Propose d'aller chercher dix minerais à la mine ; insiste sur le danger\n    say: \"Dix minerais. Gare aux éboulis.\"",
         );
         let mut s = spec(Some(json!({})));
-        s.dialogues = Arc::new(vec![crate::dialogue::Dialogue::parse(&tree).unwrap()]);
+        s.dialogues = Arc::new(Mutex::new(crate::dialogue::Dialogues::new(vec![crate::dialogue::Dialogue::parse(&tree).unwrap()])));
         let mut a = LlmTurn::new(&s, Some(rt));
         a.reply_gap = Duration::ZERO;
         let w = world_with_alice(1002.0);

@@ -36,6 +36,7 @@ pub fn build_router(st: AppState) -> Router {
         .route("/gateway-tokens/{id}/npcs", post(gateway_tokens::attach))
         .route("/gateway-tokens/{id}/npcs/{npc}", delete(gateway_tokens::detach))
         .route("/npcs/{id}/remote/forget", post(moderation::forget))
+        .route("/npcs/{id}/remote/dialogue", post(moderation::dialogue))
         .route("/npcs/{id}/remote/memories", get(moderation::remote_memories))
         .route("/remote-npcs", get(moderation::remotes))
         .route("/llm", get(llm::status).put(llm::set_switch))

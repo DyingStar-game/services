@@ -32,11 +32,16 @@ impl Outcome {
 /// `(event kind, payload)` for the audit trail of `order`.
 pub fn record(order: &Order, outcome: Outcome) -> (String, Value) {
     let kind = format!("mod_{}", order.kind.name());
+    let mut what = serde_json::to_value(&order.kind).unwrap_or(Value::Null);
+    // A scenario's text is the game master's, not the gateway's to keep: its size only.
+    if let Some(y) = what.get("yaml").and_then(Value::as_str).map(str::len) {
+        what["yaml"] = json!({ "bytes": y });
+    }
     let payload = json!({
         "order_id": order.order_id,
         "moderator": order.moderator,
         "reason": order.reason,
-        "order": serde_json::to_value(&order.kind).unwrap_or(Value::Null),
+        "order": what,
         "outcome": outcome.as_str(),
     });
     (kind, payload)
@@ -62,5 +67,21 @@ mod tests {
         assert_eq!(p["reason"], "gêne");
         assert_eq!(p["outcome"], "non_cooperative");
         assert_eq!(p["order"]["kind"], "go_home");
+    }
+
+    #[test]
+    fn a_scenario_is_audited_without_its_text() {
+        let o = Order {
+            order_id: "o2".into(),
+            kind: OrderKind::Dialogue { yaml: Some("secret plot".into()), open: Some("x".into()), player: Some("p".into()) },
+            moderator: "gm".into(),
+            reason: None,
+            expires_at: None,
+        };
+        let (kind, p) = record(&o, Outcome::Done);
+        assert_eq!(kind, "mod_dialogue");
+        assert_eq!(p["order"]["yaml"], json!({ "bytes": 11 }));
+        assert_eq!(p["order"]["open"], "x");
+        assert!(!p.to_string().contains("secret"));
     }
 }

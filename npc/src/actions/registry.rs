@@ -55,11 +55,11 @@ impl ActionRegistry {
         };
         // Where each player stands in the NPC's dialogue trees, one state for the
         // two actions that play them (with a model, without).
-        let talks = Arc::new(Mutex::new(crate::dialogue::Dialogues::new(spec.dialogues.as_ref().clone())));
+        let talks = Arc::clone(&spec.dialogues);
         vec![
             Arc::new(super::detect_player_and_greet::DetectPlayerAndGreet::default()),
             // Dialogue par modèle local ; inerte sans bloc `llm:` ni LLM_ENABLED.
-            Arc::new(super::llm_turn::LlmTurn::new(spec, llm.cloned()).with_dialogues(Arc::clone(&talks))),
+            Arc::new(super::llm_turn::LlmTurn::new(spec, llm.cloned())),
             // Ses arbres de dialogue, quand aucun modèle ne les joue.
             Arc::new(super::dialogue_turn::DialogueTurn::new(talks, spec, llm.cloned())),
             Arc::new(super::go_to_point::GoToPoint::default()),
@@ -132,8 +132,9 @@ impl ActionRegistry {
     pub fn from_spec(spec: &NpcSpec, llm: Option<&Arc<crate::llm::LlmRuntime>>) -> Self {
         let entries = Self::catalogue(spec, llm)
             .into_iter()
-            // Its dialogue trees are played whatever its profile says.
-            .filter(|a| spec.action_profile.iter().any(|n| n == a.name()) || (a.name() == "dialogue" && !spec.dialogues.is_empty()))
+            // Its dialogue trees are played whatever its profile says (a game
+            // master may give it one live).
+            .filter(|a| spec.action_profile.iter().any(|n| n == a.name()) || a.name() == "dialogue")
             .map(|action| {
                 let timing = match spec.action_timing.get(action.name()) {
                     Some(ov) => ov.apply(action.timing()),

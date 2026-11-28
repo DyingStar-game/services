@@ -1,6 +1,6 @@
 # Dialogues des PNJ : arbres écrits par les maîtres du jeu (conception)
 
-Statut : **cœur fait, avec et sans modèle** (2026-11-28) : format, lecture et validation, déroulé sur le texte
+Statut : **fait, avec et sans modèle, conditions et envoi en direct** (2026-11-28) : format, lecture et validation, déroulé sur le texte
 libre des joueurs, branchement dans `llm_turn`, effets lus par l'esprit. Code :
 `src/dialogue/` ; exemple : `config/dialogues/cantine_menu.yaml`.
 
@@ -36,12 +36,14 @@ start:
   intent: le joueur demande ce qu'il y a à manger   # pour le modèle, si aucun mot
   node: menu
   once: false                    # une seule fois par joueur
+  when: ["need.faim < 80", "!done.cantine_menu"]   # conditions (toutes)
 nodes:
   menu:
     llm: Annonce le plat du jour  # ou `say: "…"` (l'un ou l'autre)
     facts: ["Plat du jour : ragoût de racines"]
     choices:
       - { match: [oui], intent: il accepte, to: servir }
+      - { match: [credit], intent: il veut payer plus tard, to: ardoise, when: [has.client_fidele] }
     otherwise: { llm: "Repose la question" }   # sinon : reste ici ; sans : sort de l'arbre
   servir:
     say: "Installe-toi."
@@ -60,6 +62,19 @@ nodes:
    habituelle reprend la main.
 4. Une conversation laissée 5 min est close.
 
+**Conditions** (`when:` de l'ouverture et des choix, toutes requises) : les entrées de
+l'esprit (`need.*`, `shift.*`, `want.*`, `at.*`, `role.*`, `hour`, `invited`), les faits
+posés par les dialogues (`has.*`), et `done.<dialogue>` (ce joueur a mené ce dialogue à
+son terme). Syntaxe : `has.x`, `!has.x`, `need.faim > 60`. Un choix dont les conditions
+ne tiennent pas n'existe pas pour ce joueur (ni par ses mots, ni pour le modèle).
+
+**Maître du jeu en direct** : `POST /api/admin/npcs/{id}/remote/dialogue` (rôle
+modérateur) avec `yaml` (un dialogue, ajouté pour la session ou remplaçant son
+homonyme) et/ou `open` + `player` (ouvrir un de ses dialogues pour ce joueur : le PNJ dit
+la première réplique). Le dialogue est vérifié par l'API puis relayé par la gateway
+comme un ordre (`mod_dialogue`) ; le journal de modération n'en garde que la taille.
+Pour une ouverture en direct, donner un `say` au premier nœud.
+
 ## 4. Où sont les dialogues
 
 - `config/dialogues/*.yaml` (`NPC_DIALOGUES`), chargés et vérifiés au démarrage du
@@ -71,8 +86,7 @@ nodes:
 
 | Sujet | Idée |
 |---|---|
-| MJ en direct | un ordre de contrôle relayé par la gateway (`scenario`) : ouvrir un dialogue d'un PNJ pour un joueur, ou lui pousser un arbre le temps d'une session |
 | Rechargement à chaud | relire `config/dialogues` sans redémarrer le client |
-| Conditions | `when:` sur un nœud ou un choix (faits `has.*`, besoins, heure, relation au joueur) |
+| MJ, suite | panneau d'admin pour écrire et envoyer ; envoi à tous les PNJ d'un rôle ou d'un lieu |
 | Outil d'édition | éditeur graphique d'arbres (Studio), sur ce format |
 | Relations | mémoriser ce qui s'est dit avec chaque joueur (SQLite), au-delà de `once` |

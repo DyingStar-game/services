@@ -63,6 +63,18 @@ pub struct ForgetBody {
     pub reason: Option<String>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DialogueBody {
+    /// A dialogue tree in YAML (`docs/NPC_DIALOGUES.md`), for this session.
+    pub yaml: Option<String>,
+    /// The id of one of its dialogues to open now…
+    pub open: Option<String>,
+    /// … for this player.
+    pub player: Option<Uuid>,
+    pub reason: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct MemoryQuery {
     pub filter: Option<String>,
@@ -373,6 +385,32 @@ pub async fn forget(
 ) -> Result<Json<Value>> {
     remote(&st, id)?;
     let order = make(&caller, OrderKind::Forget { memory_id: b.memory_id }, b.reason)?;
+    match relay(&st, &caller, id, &order).await? {
+        Some(out) => Ok(answer(&order, out)),
+        None => Err(NpcError::NotFound("remote NPC".into())),
+    }
+}
+
+/// A game master gives a remote NPC a dialogue and/or opens one for a player.
+/// The tree is checked here and relayed; nothing of it is kept.
+pub async fn dialogue(
+    State(st): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    Path(id): Path<Uuid>,
+    Json(b): Json<DialogueBody>,
+) -> Result<Json<Value>> {
+    remote(&st, id)?;
+    if b.yaml.is_none() && b.open.is_none() {
+        return Err(NpcError::BadRequest("`yaml`, `open`, or both".into()));
+    }
+    if b.open.is_some() != b.player.is_some() {
+        return Err(NpcError::BadRequest("`open` goes with `player`".into()));
+    }
+    if let Some(y) = &b.yaml {
+        crate::dialogue::Dialogue::parse(y)?;
+    }
+    let kind = OrderKind::Dialogue { yaml: b.yaml, open: b.open, player: b.player.map(|p| p.to_string()) };
+    let order = make(&caller, kind, b.reason)?;
     match relay(&st, &caller, id, &order).await? {
         Some(out) => Ok(answer(&order, out)),
         None => Err(NpcError::NotFound("remote NPC".into())),
