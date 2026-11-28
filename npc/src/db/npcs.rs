@@ -71,39 +71,72 @@ impl NpcRow {
     /// config blocks of `action_config` merged at the top level. Fails on
     /// malformed JSON, so writes validate through it before saving.
     pub fn to_spec(&self) -> Result<NpcSpec> {
-        let mut obj = match &self.action_config.0 {
-            Value::Object(m) => m.clone(),
-            Value::Null => Map::new(),
-            _ => return Err(NpcError::BadRequest("actionConfig must be an object".into())),
-        };
-        if let Some(k) = obj.keys().find(|k| !ACTION_CONFIG_KEYS.contains(&k.as_str())) {
-            return Err(NpcError::BadRequest(format!(
-                "unknown actionConfig key '{k}' (expected one of {ACTION_CONFIG_KEYS:?})"
-            )));
-        }
-        let place = |p: &Option<Json<Value>>| p.as_ref().map(|j| j.0.clone()).unwrap_or(Value::Null);
-        obj.insert("name".into(), json!(self.display_name));
-        obj.insert("uuid".into(), json!(self.id.to_string()));
-        obj.insert("action_profile".into(), json!(self.action_profile));
-        obj.insert("schedule".into(), json!(self.schedule_pattern));
-        obj.insert("place_where_work".into(), place(&self.place_where_work));
-        obj.insert("home".into(), place(&self.home));
-        obj.insert("meal_place".into(), place(&self.meal_place));
-        obj.insert("mandatory_place".into(), place(&self.mandatory_place));
-        obj.insert("action_timing".into(), self.action_timing.0.clone());
-        let spec: NpcSpec = serde_json::from_value(Value::Object(obj))
-            .map_err(|e| NpcError::BadRequest(format!("invalid NPC configuration: {e}")))?;
-        if let Some(llm) = &spec.llm {
-            llm.validate()
-                .map_err(|e| NpcError::BadRequest(format!("invalid llm configuration: {e}")))?;
-        }
-        Ok(spec)
+        let place = |p: &Option<Json<Value>>| p.as_ref().map(|j| j.0.clone());
+        let (work, home, meal, mandatory) =
+            (place(&self.place_where_work), place(&self.home), place(&self.meal_place), place(&self.mandatory_place));
+        build_spec(SpecParts {
+            uuid: &self.id.to_string(),
+            name: &self.display_name,
+            action_profile: &self.action_profile,
+            schedule: self.schedule_pattern.as_deref(),
+            place_where_work: work.as_ref(),
+            home: home.as_ref(),
+            meal_place: meal.as_ref(),
+            mandatory_place: mandatory.as_ref(),
+            action_timing: &self.action_timing.0,
+            action_config: &self.action_config.0,
+        })
     }
 
     /// The automatic assignment (storekeeper / villager) has yet to run.
     pub fn assignment_pending(&self) -> bool {
         self.role == "unassigned" && !self.role_locked
     }
+}
+
+/// What a spec is built from: a row of the service's, or a role a client gave.
+pub struct SpecParts<'a> {
+    pub uuid: &'a str,
+    pub name: &'a str,
+    pub action_profile: &'a [String],
+    pub schedule: Option<&'a str>,
+    pub place_where_work: Option<&'a Value>,
+    pub home: Option<&'a Value>,
+    pub meal_place: Option<&'a Value>,
+    pub mandatory_place: Option<&'a Value>,
+    pub action_timing: &'a Value,
+    /// Per-action blocks, and `llm`.
+    pub action_config: &'a Value,
+}
+
+/// One way to build a spec, so the service and a client agree on it.
+pub fn build_spec(p: SpecParts<'_>) -> Result<NpcSpec> {
+    let mut obj = match p.action_config {
+        Value::Object(m) => m.clone(),
+        Value::Null => Map::new(),
+        _ => return Err(NpcError::BadRequest("actionConfig must be an object".into())),
+    };
+    if let Some(k) = obj.keys().find(|k| !ACTION_CONFIG_KEYS.contains(&k.as_str())) {
+        return Err(NpcError::BadRequest(format!(
+            "unknown actionConfig key '{k}' (expected one of {ACTION_CONFIG_KEYS:?})"
+        )));
+    }
+    let place = |p: Option<&Value>| p.cloned().unwrap_or(Value::Null);
+    obj.insert("name".into(), json!(p.name));
+    obj.insert("uuid".into(), json!(p.uuid));
+    obj.insert("action_profile".into(), json!(p.action_profile));
+    obj.insert("schedule".into(), json!(p.schedule));
+    obj.insert("place_where_work".into(), place(p.place_where_work));
+    obj.insert("home".into(), place(p.home));
+    obj.insert("meal_place".into(), place(p.meal_place));
+    obj.insert("mandatory_place".into(), place(p.mandatory_place));
+    obj.insert("action_timing".into(), p.action_timing.clone());
+    let spec: NpcSpec = serde_json::from_value(Value::Object(obj))
+        .map_err(|e| NpcError::BadRequest(format!("invalid NPC configuration: {e}")))?;
+    if let Some(llm) = &spec.llm {
+        llm.validate().map_err(|e| NpcError::BadRequest(format!("invalid llm configuration: {e}")))?;
+    }
+    Ok(spec)
 }
 
 /// A row to insert (Keycloak account already created).

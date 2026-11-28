@@ -16,9 +16,14 @@ use crate::{auth::Caller, db::gateway_tokens as tokens, error::Result, state::Ap
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Create {
     pub label: String,
+    #[serde(default)]
     pub max_npcs: i32,
     #[serde(default)]
     pub vehicles: bool,
+    /// The project's own client, which plays every NPC no other token holds;
+    /// one at most. The service then runs none.
+    #[serde(default)]
+    pub house: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -39,7 +44,8 @@ fn trace(st: &AppState, caller: &Caller, what: &str, data: Value) {
 }
 
 async fn close_all(st: &AppState, id: Uuid) -> Result<()> {
-    for npc in tokens::npcs(st.mgr.pool(), id).await? {
+    let t = tokens::get(st.mgr.pool(), id).await?;
+    for npc in tokens::played_by(st.mgr.pool(), &t).await? {
         st.remotes.close(npc);
     }
     Ok(())
@@ -48,7 +54,7 @@ async fn close_all(st: &AppState, id: Uuid) -> Result<()> {
 pub async fn list(State(st): State<AppState>) -> Result<Json<Value>> {
     let mut items = Vec::new();
     for t in tokens::all(st.mgr.pool()).await? {
-        let npcs = tokens::npcs(st.mgr.pool(), t.id).await?;
+        let npcs = tokens::played_by(st.mgr.pool(), &t).await?;
         let connected = npcs.iter().filter(|n| st.remotes.get(**n).is_some()).count();
         let mut v = serde_json::to_value(&t)?;
         v["npcs"] = json!(npcs);
@@ -65,8 +71,21 @@ pub async fn create(
     Json(b): Json<Create>,
 ) -> Result<(StatusCode, Json<Value>)> {
     caller.require_admin()?;
-    let (t, key) = tokens::create(st.mgr.pool(), &b.label, b.max_npcs, b.vehicles, &caller.label()).await?;
-    trace(&st, &caller, "created", json!({ "token": t.id, "label": t.label, "maxNpcs": t.max_npcs, "vehicles": t.vehicles }));
+    let (t, key) = if b.house {
+        tokens::create_house(st.mgr.pool(), &caller.label()).await?
+    } else {
+        tokens::create(st.mgr.pool(), &b.label, b.max_npcs, b.vehicles, &caller.label()).await?
+    };
+    trace(
+        &st,
+        &caller,
+        "created",
+        json!({ "token": t.id, "label": t.label, "maxNpcs": t.max_npcs, "vehicles": t.vehicles, "house": t.house }),
+    );
+    if t.house {
+        // The service stops running its NPCs.
+        st.mgr.poke();
+    }
     Ok((StatusCode::CREATED, Json(json!({ "token": t, "key": key }))))
 }
 
@@ -104,7 +123,8 @@ pub async fn delete(
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode> {
     caller.require_admin()?;
-    let npcs = tokens::npcs(st.mgr.pool(), id).await?;
+    let t = tokens::get(st.mgr.pool(), id).await?;
+    let npcs = tokens::played_by(st.mgr.pool(), &t).await?;
     tokens::delete(st.mgr.pool(), id).await?;
     npcs.iter().for_each(|n| st.remotes.close(*n));
     trace(&st, &caller, "deleted", json!({ "token": id, "npcs": npcs }));

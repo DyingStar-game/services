@@ -553,32 +553,14 @@ async fn session_loop(
                 // `reception_owner` claim replicated on the depot; fall back to
                 // the deterministic election when it is not replicated at all —
                 // or when the claim is stale (see `is_off_shift_worker`).
-                let depot_role = match depot_uuid.as_deref() {
-                    Some(d) => {
-                        let owner = world
-                            .objects
-                            .get(d)
-                            .and_then(|o| o.property("reception_owner").cloned());
-                        // A counter still owned by a co-worker who is off shift
-                        // blocks every magasinier that IS on shift: they all read
-                        // themselves as stockers and nobody ever takes the box off
-                        // the reception. Ignore such a claim and re-elect.
-                        let stale = owner
-                            .as_ref()
-                            .and_then(|v| v.as_str())
-                            .filter(|o| !o.is_empty() && *o != my_uuid)
-                            .is_some_and(|o| {
-                                ctx.svc.workforce.is_off_shift_worker(d, o, &schedule, plan.clock.now())
-                            });
-                        match crate::depot::role_from_owner(owner.as_ref(), &my_uuid)
-                            .filter(|_| !stale)
-                        {
-                            Some(r) => r,
-                            None => ctx.svc.workforce.role_for(d, &my_uuid, &schedule, plan.clock.now()),
-                        }
-                    }
-                    None => DepotRole::Uncoordinated,
-                };
+                let depot_role = crate::depot::role_now(
+                    &world,
+                    depot_uuid.as_deref(),
+                    &my_uuid,
+                    &ctx.svc.workforce,
+                    &schedule,
+                    plan.clock.now(),
+                );
                 // The role decides whether the NPC may touch the reception at
                 // all, so a silent flip is the hardest depot stall to diagnose.
                 if last_depot_role != Some(depot_role) {
@@ -714,6 +696,13 @@ async fn session_loop(
 /// The assignment request for an NPC whose planet-frame position resolves,
 /// with the cargo_depots it sees as fallback workplaces.
 fn first_position_event(id: Uuid, world: &WorldView) -> Option<RuntimeEvent> {
+    let (planet_pos, depots) = seen_from_here(world)?;
+    Some(RuntimeEvent::FirstPosition { id, planet_pos, depots })
+}
+
+/// Where the NPC stands on the planet and the cargo_depots it sees: what the
+/// service needs to give it a role. `None` until its position resolves.
+pub fn seen_from_here(world: &WorldView) -> Option<(crate::horizon::messages::Vec3, Vec<DepotCandidate>)> {
     let wd = WorldData::shared()?;
     let radius = wd.radius_m();
     let planet_pos = driving::my_planet_position(world, radius)?;
@@ -732,5 +721,5 @@ fn first_position_event(id: Uuid, world: &WorldView) -> Option<RuntimeEvent> {
             Some(DepotCandidate { uuid, scenename: o.scenename.clone(), planet_pos: pos })
         })
         .collect();
-    Some(RuntimeEvent::FirstPosition { id, planet_pos, depots })
+    Some((planet_pos, depots))
 }

@@ -69,7 +69,10 @@ pub async fn list(State(st): State<AppState>, Query(q): Query<ListQuery>) -> Res
     let items: Vec<NpcView> = rows
         .into_iter()
         .map(|row| {
-            let live = live.get(&row.id).cloned().unwrap_or_else(stopped);
+            let live = match st.remotes.get(row.id) {
+                Some(r) => r.live_status(),
+                None => live.get(&row.id).cloned().unwrap_or_else(stopped),
+            };
             NpcView { row, live }
         })
         .filter(|v| q.online.is_none_or(|o| v.live.connected == o))
@@ -123,7 +126,10 @@ pub async fn get(State(st): State<AppState>, Path(id): Path<Uuid>) -> Result<Jso
         Some(v) => db::workplaces::get(st.mgr.pool(), v).await?,
         None => None,
     };
-    let live = st.mgr.live(id).await;
+    let live = match st.remotes.get(id) {
+        Some(r) => r.live_status(),
+        None => st.mgr.live(id).await,
+    };
     Ok(Json(json!({
         "npc": NpcView { row, live },
         "routine": routine,
@@ -292,7 +298,10 @@ pub async fn patch(
         // at the next connection.
         st.mgr.svc.tokens.forget(id).await;
     }
-    let live = st.mgr.live(id).await;
+    let live = match st.remotes.get(id) {
+        Some(r) => r.live_status(),
+        None => st.mgr.live(id).await,
+    };
     Ok(Json(json!({ "npc": NpcView { row, live } })))
 }
 
@@ -312,7 +321,10 @@ async fn set_enabled(st: &AppState, caller: &Caller, id: Uuid, enabled: bool) ->
     db::npcs::set_enabled(st.mgr.pool(), &[id], enabled).await?;
     st.mgr.poke();
     let row = db::npcs::require(st.mgr.pool(), id).await?;
-    let live = st.mgr.live(id).await;
+    let live = match st.remotes.get(id) {
+        Some(r) => r.live_status(),
+        None => st.mgr.live(id).await,
+    };
     Ok(Json(json!({ "npc": NpcView { row, live } })))
 }
 
@@ -355,7 +367,10 @@ pub async fn reassign(
     let row = db::npcs::save(st.mgr.pool(), &row).await?;
     st.mgr.events().info(id, "reassign", format!("role reset by {}", caller.label()), None);
     st.mgr.poke();
-    let live = st.mgr.live(id).await;
+    let live = match st.remotes.get(id) {
+        Some(r) => r.live_status(),
+        None => st.mgr.live(id).await,
+    };
     Ok(Json(json!({ "npc": NpcView { row, live } })))
 }
 

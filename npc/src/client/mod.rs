@@ -6,8 +6,8 @@
 pub mod brain;
 pub mod connect;
 pub mod definition;
-pub mod memory;
 pub mod routine;
+pub mod store;
 
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 
@@ -42,7 +42,36 @@ pub struct ClientConfig {
     /// Accept any certificate on WebTransport (development only).
     pub wt_insecure: bool,
     pub key: String,
+    /// The client's store (`client.sqlite`: notes, roles), and the old JSON
+    /// memory files taken in from there.
     pub memory_dir: PathBuf,
+    /// Role templates (`config/roles.yaml`): set, the NPCs without a definition
+    /// are given a role by the client, as the service did (house client).
+    pub roles: Option<PathBuf>,
+    /// The roles' shift patterns (`config/schedules.yaml`).
+    pub schedules: PathBuf,
+    /// Minds (`config/minds/*.yaml`), by file name.
+    pub minds: PathBuf,
+}
+
+/// Every mind of `dir`, checked: the actions they run exist.
+pub fn load_minds(dir: &std::path::Path) -> Result<HashMap<String, Arc<crate::mind::Mind>>> {
+    let mut out = HashMap::new();
+    let Ok(entries) = std::fs::read_dir(dir) else { return Ok(out) };
+    let spec: crate::npc::spec::NpcSpec = serde_json::from_value(serde_json::json!({ "uuid": "" }))?;
+    let known: Vec<&str> = crate::actions::ActionRegistry::catalogue(&spec, None).iter().map(|a| a.name()).collect();
+    for e in entries.flatten() {
+        let path = e.path();
+        let (Some(name), Some("yaml")) = (path.file_stem().and_then(|s| s.to_str()), path.extension().and_then(|s| s.to_str())) else {
+            continue;
+        };
+        let mind = crate::mind::Mind::load(&path.to_string_lossy())?;
+        if let Some(a) = mind.actions().into_iter().find(|a| !known.contains(a)) {
+            return Err(NpcError::Config(format!("{}: unknown action '{a}'", path.display())));
+        }
+        out.insert(name.to_string(), Arc::new(mind));
+    }
+    Ok(out)
 }
 
 /// The definition an NPC is played with: its own, else the one for all.
@@ -54,13 +83,44 @@ pub fn definition_for<'a>(defs: &'a [Definition], npc: &RosterNpc) -> Option<&'a
 }
 
 /// Play the token's NPCs. Returns only when the gateway refuses the token.
+///
+/// An NPC with a definition here is played on it. Without one, it is given a
+/// role if the client has role templates (`roles`), and not played otherwise.
+/// What the client knows of its NPCs stays in its own store.
 pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
-    let memory = Arc::new(memory::MemoryDir::new(cfg.memory_dir.clone())?);
+    let store = Arc::new(store::Store::open(&cfg.memory_dir.join("client.sqlite")).await?);
+    store.import_json(&cfg.memory_dir).await?;
+    let roles = match &cfg.roles {
+        Some(p) => Some(Arc::new(crate::roles::RoleTemplates::load(&p.to_string_lossy())?)),
+        None => None,
+    };
+    let schedule = match std::fs::read_to_string(&cfg.schedules) {
+        Ok(text) => crate::schedule::Schedule::from_yaml(&text).map_err(|e| NpcError::Config(format!("{}: {e}", cfg.schedules.display())))?,
+        Err(_) if roles.is_none() => crate::schedule::Schedule::empty(),
+        Err(e) => return Err(NpcError::Config(format!("{}: {e}", cfg.schedules.display()))),
+    };
+    let minds = load_minds(&cfg.minds)?;
+    // A player's definition may only use what a client may run.
+    for d in &defs {
+        let Some(name) = &d.mind else { continue };
+        let m = minds.get(name).ok_or_else(|| NpcError::Config(format!("{}: no mind '{name}' in {}", d.name, cfg.minds.display())))?;
+        if let Some(a) = m.actions().into_iter().find(|a| !definition::ACTIONS.contains(a)) {
+            return Err(NpcError::Config(format!("{}: mind '{name}' runs '{a}', not available in the client", d.name)));
+        }
+    }
+    info!(minds = minds.len(), "minds loaded");
+    let shared = Arc::new(brain::Shared {
+        store: Arc::clone(&store),
+        roles,
+        schedule: Arc::new(schedule),
+        workforce: Default::default(),
+        minds,
+    });
     let llm = LlmRuntime::from_settings(
         &cfg.llm,
-        Some(Arc::clone(&memory) as Arc<dyn crate::llm::MemoryStore>),
+        Some(Arc::clone(&store) as Arc<dyn crate::llm::MemoryStore>),
         EventSink::log(),
-        // No player API: a player's NPC has no economy (NPC_GATEWAY §2).
+        // No player API: the economy is not the client's (NPC_GATEWAY §2).
         None,
     );
     let cfg = Arc::new(cfg);
@@ -82,28 +142,49 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
             if playing.get(&npc.id).is_some_and(|p| !p.0.is_finished()) {
                 continue;
             }
-            let Some(def) = definition_for(&defs, &npc) else {
-                if !undefined.contains(&npc.id) {
-                    warn!(npc = %npc.name, id = %npc.id, "no definition for this NPC; not played");
-                    undefined.push(npc.id);
+            let source = match definition_for(&defs, &npc) {
+                Some(def) => {
+                    // Off its hours, it has no business in game.
+                    let off = def.schedule.as_ref().is_some_and(|t| {
+                        routine::Routine::new(t, &def.action_profile).may_leave(routine::Clock::new(npc.clock).now())
+                    });
+                    if off {
+                        continue;
+                    }
+                    let mut def = def.clone();
+                    if def.npc.is_none() {
+                        // One definition for several: each keeps its own name.
+                        def.name = npc.name.clone();
+                    }
+                    brain::Source::Defined(Box::new(def))
                 }
-                continue;
+                None if shared.roles.is_some() => {
+                    // Off its shift by its role: not now.
+                    if off_shift(&shared, &npc).await {
+                        continue;
+                    }
+                    brain::Source::Assigned
+                }
+                None => {
+                    if !undefined.contains(&npc.id) {
+                        warn!(npc = %npc.name, id = %npc.id, "no definition for this NPC; not played");
+                        undefined.push(npc.id);
+                    }
+                    continue;
+                }
             };
-            // Off its hours, it has no business in game.
-            let off = def.schedule.as_ref().is_some_and(|t| {
-                routine::Routine::new(t, &def.action_profile).may_leave(routine::Clock::new(npc.clock).now())
-            });
-            if off {
-                continue;
-            }
-            let mut def = def.clone();
-            if def.npc.is_none() {
-                // One definition for several: each keeps its own name.
-                def.name = npc.name.clone();
-            }
-            info!(npc = %npc.name, max, "playing");
-            let brain = brain::Brain { npc: npc.id, def, memory: memory.of(npc.id)?, llm: llm.clone() };
-            let span = info_span!("npc", name = %npc.name);
+            let assigned = matches!(source, brain::Source::Assigned);
+            info!(npc = %npc.name, max, assigned, "playing");
+            let brain = brain::Brain {
+                npc: npc.id,
+                name: npc.name.clone(),
+                source,
+                llm: llm.clone(),
+                shared: Arc::clone(&shared),
+            };
+            // Named and keyed like the service's runtimes, so the lines of each
+            // NPC are told apart (`logs`).
+            let span = info_span!("npc", id = %npc.id, name = %npc.name);
             let task = tokio::spawn(play(Arc::clone(&cfg), brain).instrument(span));
             playing.insert(npc.id, Playing(task));
             time::sleep(STAGGER).await;
@@ -132,6 +213,14 @@ async fn open(cfg: &ClientConfig) -> Result<Link<ServerMessage, ClientMessage>> 
         }
     }
     Err(last)
+}
+
+/// Off its role's shift now (the NPC's own time, from the roster's clock).
+async fn off_shift(shared: &brain::Shared, npc: &RosterNpc) -> bool {
+    let Ok(Some(a)) = shared.store.assignment(npc.id).await else { return false };
+    let Some(pattern) = shared.fields(&a).and_then(|f| f.schedule) else { return false };
+    let now = routine::Clock::new(npc.clock).now();
+    shared.schedule.activity_at(&pattern, now) == Some(crate::schedule::Activity::Off)
 }
 
 async fn roster(cfg: &ClientConfig) -> Result<(Vec<RosterNpc>, u32)> {
@@ -195,3 +284,4 @@ mod tests {
         assert!(definition_for(&[def("npc: Autre")], &npc).is_none());
     }
 }
+

@@ -1,0 +1,53 @@
+# Esprit d'un magasinier (docs/NPC_CERVEAU.md) : son emploi du temps dit quand
+# travailler, manger, faire ses activités ou rentrer ; ses besoins suivent. Le
+# travail au dépôt reste l'arbitrage éprouvé du service (`routine`), le temps
+# de le découper en étapes.
+format_version: 1
+needs:
+  faim:    { start: 20, per_hour: 3 }
+  fatigue: { start: 10, per_hour: 2.5 }
+
+goals:
+  travailler:
+    consider: [{ input: shift.work }]
+    task: travailler
+  passer_le_relais:
+    consider: [{ input: shift.transmission }]
+    task: travailler
+  repas_d_equipe:
+    consider: [{ input: shift.meal }]
+    task: repas
+  activites:
+    consider: [{ input: shift.mandatory }]
+    task: activites
+  rentrer:
+    consider: [{ input: shift.off }]
+    task: rentrer
+
+tasks:
+  travailler:
+    - do:
+        - routine:
+            actions:
+              - going_to_work
+              - reception_players
+              - depot_reception_coordinator
+              - depot_store_reception_to_temp_area
+              - depot_store_item
+            seconds: 900
+  repas:
+    - do: [manger]
+  activites:
+    - do: [{ walk_to: activite }, { wait: 600 }]
+  rentrer:
+    - do: [dormir]
+
+operators:
+  manger:
+    primitive: { wait: 600 }
+    requires: [at.repas]
+    effects: { need.faim: -60 }
+  dormir:
+    primitive: { wait: 1800 }
+    requires: [at.maison]
+    effects: { need.fatigue: -80 }

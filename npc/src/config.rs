@@ -106,6 +106,9 @@ pub struct Config {
     /// outside production.
     pub gateway_wt_cert: Option<String>,
     pub gateway_wt_key: Option<String>,
+    /// Key of the house token (the project's client in the cluster), set at
+    /// start; unset = the house token, if any, is managed from the admin API.
+    pub gateway_house_key: Option<String>,
 
     /// Backend LLM local (Ollama / LM Studio) des PNJ ; coupé par défaut.
     pub llm: crate::llm::LlmSettings,
@@ -309,6 +312,7 @@ impl Config {
                 .map(|v| v.parse().expect("GATEWAY_WT_BIND must be ip:port")),
             gateway_wt_cert: non_empty("GATEWAY_WT_CERT"),
             gateway_wt_key: non_empty("GATEWAY_WT_KEY"),
+            gateway_house_key: non_empty("GATEWAY_HOUSE_KEY"),
             llm: crate::llm::LlmSettings::from_env(),
         }
     }

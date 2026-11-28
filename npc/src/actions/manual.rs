@@ -206,14 +206,21 @@ async fn run_action(ctx: &mut ActionContext, spec: &NpcSpec, params: &Value) -> 
         spec = serde_json::from_value(v)
             .map_err(|e| NpcError::BadRequest(format!("invalid config for {}: {e}", p.action)))?;
     }
-    let action = ActionRegistry::catalogue(&spec, None)
+    focus(ctx, &spec, &p.action, Duration::from_secs(p.duration_s)).await
+}
+
+/// Run one of the catalogue's actions for at most `duration`, as often as it is
+/// eligible, until it has had nothing to do for a while (a mind's `action:`
+/// step, a manual task).
+pub async fn focus(ctx: &mut ActionContext, spec: &NpcSpec, name: &str, duration: Duration) -> Result<()> {
+    let action = ActionRegistry::catalogue(spec, None)
         .into_iter()
-        .find(|a| a.name() == p.action)
-        .ok_or_else(|| NpcError::BadRequest(format!("unknown action '{}'", p.action)))?;
+        .find(|a| a.name() == name)
+        .ok_or_else(|| NpcError::BadRequest(format!("unknown action '{name}'")))?;
     // No schedule gating while focused.
     ctx.allowed_actions = None;
 
-    let deadline = Instant::now() + Duration::from_secs(p.duration_s);
+    let deadline = Instant::now() + duration;
     let mut runs = 0u32;
     let mut last_active = Instant::now();
     while Instant::now() < deadline {
@@ -232,11 +239,11 @@ async fn run_action(ctx: &mut ActionContext, spec: &NpcSpec, params: &Value) -> 
     }
     if runs == 0 {
         return Err(NpcError::Protocol(format!(
-            "timeout: '{}' never became eligible in {}s",
-            p.action, p.duration_s
+            "timeout: '{name}' never became eligible in {}s",
+            duration.as_secs()
         )));
     }
-    info!(npc = %ctx.npc_name, action = %p.action, runs, "focused action over");
+    info!(npc = %ctx.npc_name, action = %name, runs, "focused action over");
     Ok(())
 }
 

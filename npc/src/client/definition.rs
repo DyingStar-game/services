@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::routine::{PLACE_ACTIONS, Timetable};
 use crate::{
     error::{NpcError, Result},
-    llm::{LlmConfig, ToolKind},
+    llm::{LlmConfig, ToolKind, geography},
     npc::spec::{NpcSpec, PlaceWhereWork, TakeAWalkConfig, TimingOverride},
 };
 
@@ -17,17 +17,39 @@ const MAX_NAME: usize = 64;
 const MAX_PERSONA: usize = 4000;
 
 /// What a client may run (§4.1); the rest stays with the service.
-pub const ACTIONS: [&str; 7] = [
+pub const ACTIONS: [&str; 8] = [
     "llm_turn",
     "detect_player_and_greet",
     "go_home",
+    "going_to_work",
     "go_to_meal",
     "mandatory_activity",
     "follow_player",
     "take_a_walk",
 ];
+/// The place each of these actions goes to; without it, the action has nowhere to go.
+const NEEDS_PLACE: [(&str, &str); 3] =
+    [("going_to_work", "work_place"), ("go_to_meal", "meal_place"), ("mandatory_activity", "mandatory_place")];
 /// Economy tools are never offered to a player's NPC.
 const RESERVED_TOOLS: [&str; 3] = ["pay", "wallet", "social_status"];
+
+/// A place: a kind of building the NPC goes to the nearest of (`cantine`,
+/// `depot`…, see [`geography::place_names`]), or a fixed point in a frame.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Spot {
+    Named(String),
+    Fixed(PlaceWhereWork),
+}
+
+impl Spot {
+    pub fn fixed(&self) -> Option<&PlaceWhereWork> {
+        match self {
+            Self::Fixed(p) => Some(p),
+            Self::Named(_) => None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,15 +61,22 @@ pub struct Definition {
     pub npc: Option<String>,
     pub name: String,
     pub action_profile: Vec<String>,
+    /// Without it, where the NPC appeared.
     #[serde(default)]
-    pub home: Option<PlaceWhereWork>,
+    pub home: Option<Spot>,
     #[serde(default)]
-    pub meal_place: Option<PlaceWhereWork>,
+    pub work_place: Option<Spot>,
     #[serde(default)]
-    pub mandatory_place: Option<PlaceWhereWork>,
+    pub meal_place: Option<Spot>,
+    #[serde(default)]
+    pub mandatory_place: Option<Spot>,
     /// When to do what. Without it, any action at any hour.
     #[serde(default)]
     pub schedule: Option<Timetable>,
+    /// A mind (`config/minds/<name>.yaml`): it decides, the action profile
+    /// only lends it the dialogue (`docs/NPC_CERVEAU.md`).
+    #[serde(default)]
+    pub mind: Option<String>,
     #[serde(default)]
     pub take_a_walk: Option<TakeAWalkConfig>,
     #[serde(default)]
@@ -105,6 +134,20 @@ impl Definition {
                 }
             }
         }
+        for (field, spot) in self.spots() {
+            if let Some(Spot::Named(n)) = spot {
+                if !geography::place_names().any(|k| k == n) {
+                    let known: Vec<&str> = geography::place_names().collect();
+                    return bad(format!("{field}: unknown place '{n}' (one of: {})", known.join(", ")));
+                }
+            }
+        }
+        for (action, field) in NEEDS_PLACE {
+            let set = self.spots().into_iter().any(|(f, s)| f == field && s.is_some());
+            if self.action_profile.iter().any(|a| a == action) && !set {
+                return bad(format!("action '{action}' needs a `{field}`"));
+            }
+        }
         if self.action_profile.iter().any(|a| a == "llm_turn") && self.llm.is_none() {
             return bad("llm_turn needs an `llm` block".into());
         }
@@ -123,7 +166,29 @@ impl Definition {
         Ok(())
     }
 
-    /// `vehicles`: what the gateway grants, whatever the definition asks.
+    /// Each place of the definition, by field.
+    pub fn spots(&self) -> [(&'static str, Option<&Spot>); 4] {
+        [
+            ("home", self.home.as_ref()),
+            ("work_place", self.work_place.as_ref()),
+            ("meal_place", self.meal_place.as_ref()),
+            ("mandatory_place", self.mandatory_place.as_ref()),
+        ]
+    }
+
+    /// Places named rather than fixed: found in game by the brain.
+    pub fn named_spots(&self) -> Vec<(&'static str, String)> {
+        self.spots()
+            .into_iter()
+            .filter_map(|(f, s)| match s? {
+                Spot::Named(n) => Some((f, n.clone())),
+                Spot::Fixed(_) => None,
+            })
+            .collect()
+    }
+
+    /// `vehicles`: what the gateway grants, whatever the definition asks. Named
+    /// places are left out: the brain sets them once it sees them.
     pub fn to_spec(&self, uuid: &str, vehicles: bool) -> Result<NpcSpec> {
         let mut llm = self.llm.clone();
         if let Some(l) = llm.as_mut().filter(|_| !vehicles) {
@@ -137,9 +202,10 @@ impl Definition {
             "uuid": uuid,
             "name": self.name.trim(),
             "action_profile": self.action_profile,
-            "home": self.home,
-            "meal_place": self.meal_place,
-            "mandatory_place": self.mandatory_place,
+            "home": self.home.as_ref().and_then(Spot::fixed),
+            "place_where_work": self.work_place.as_ref().and_then(Spot::fixed),
+            "meal_place": self.meal_place.as_ref().and_then(Spot::fixed),
+            "mandatory_place": self.mandatory_place.as_ref().and_then(Spot::fixed),
             "take_a_walk": self.take_a_walk,
             "action_timing": self.action_timing,
             "goap": self.goap,
@@ -192,5 +258,21 @@ mod tests {
         assert!(Definition::parse("format_version: 1\nname: Z\naction_profile: [go_home]").is_err());
         assert!(Definition::parse("format_version: 1\nname: Z\naction_profile: [go_home]\nschedule: {days: ['.T']}").is_ok());
         assert!(Definition::parse(&format!("{OK}#{}", "x".repeat(MAX_BYTES))).is_err());
+    }
+
+    #[test]
+    fn places_are_named_or_fixed_and_required_by_their_actions() {
+        let d = |rest: &str| {
+            Definition::parse(&format!(
+                "format_version: 1\nname: Z\naction_profile: [going_to_work, go_to_meal]\nschedule: {{days: ['.T']}}\n{rest}"
+            ))
+        };
+        assert!(d("meal_place: cantine").is_err(), "no work_place");
+        assert!(d("work_place: depot\nmeal_place: hammam").is_err(), "unknown place");
+        let ok = d("work_place: depot\nmeal_place: {uuid: f, position: {x: 1, y: 2, z: 3}}").unwrap();
+        assert_eq!(ok.named_spots(), [("work_place", "depot".to_string())]);
+        let spec = ok.to_spec("u", false).unwrap();
+        assert!(spec.place_where_work.is_none(), "found in game");
+        assert_eq!(spec.meal_place.unwrap().uuid, "f");
     }
 }

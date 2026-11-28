@@ -46,6 +46,10 @@ async fn main() -> anyhow::Result<()> {
 
     info!(?config, "Starting NPC service");
     let pool = db::connection::init(&config.database_url).await?;
+    if let Some(key) = &config.gateway_house_key {
+        let t = db::gateway_tokens::ensure_house(&pool, key).await?;
+        info!(token = %t.id, "house token set: its client plays the NPCs, the service runs none");
+    }
 
     // `npc import-schedules [--overwrite] [file]`: import and exit.
     let args: Vec<String> = std::env::args().collect();

@@ -1,0 +1,48 @@
+# Esprit d'un villageois (docs/NPC_CERVEAU.md) : il mange quand il a faim, dort
+# quand il est fatigué, va parler aux autres quand il se sent seul, flâne sinon.
+format_version: 1
+needs:
+  faim:    { start: 25, per_hour: 4 }
+  fatigue: { start: 15, per_hour: 3 }
+  social:  { start: 60, per_hour: -5 }   # 100 = comblé
+traits: { sociable: 0.6 }
+
+goals:
+  manger:
+    consider: [{ input: need.faim, curve: { logistic: { mid: 65, steep: 0.15 } } }]
+    task: prendre_un_repas
+  dormir:
+    consider: [{ input: need.fatigue, curve: { logistic: { mid: 75, steep: 0.12 } } }]
+    task: dormir
+  bavarder:
+    consider:
+      - { input: need.social, curve: { inverse: { from: 0, to: 100 } } }
+      - { input: nearby.npc, curve: bool }
+      - { input: trait.sociable, curve: linear }
+    task: bavarder
+  flaner: { weight: 0.2, task: flaner }
+
+tasks:
+  # Le trajet jusqu'à la cantine ou la maison n'est pas écrit : manger exige
+  # d'y être, le planificateur ajoute la marche.
+  prendre_un_repas:
+    - do: [manger]
+  dormir:
+    - do: [se_coucher]
+  bavarder:
+    - do: [{ meet: someone }, causer]
+  flaner:
+    - do: [{ stroll: 40 }, { wait: 30 }]
+
+operators:
+  manger:
+    primitive: { wait: 240 }
+    requires: [at.cantine]
+    effects: { need.faim: -70 }
+  se_coucher:
+    primitive: { wait: 900 }
+    requires: [at.maison]
+    effects: { need.fatigue: -80 }
+  causer:
+    primitive: { chat: 45 }
+    effects: { need.social: 50 }

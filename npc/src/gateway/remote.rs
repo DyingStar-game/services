@@ -142,6 +142,27 @@ pub struct Answer {
 }
 
 impl Remote {
+    /// What the admin panel shows of an NPC played by a client, as for one the
+    /// service runs: in game or not, what it does, where it is in its day.
+    pub fn live_status(&self) -> crate::npc::manager::LiveStatus {
+        let view = self.view();
+        let state = view.state.unwrap_or_default();
+        let text = |k: &str| state.get(k).and_then(|v| v.as_str()).map(str::to_string);
+        let since = ::time::OffsetDateTime::from_unix_timestamp(view.connected_at as i64).ok();
+        crate::npc::manager::LiveStatus {
+            running: true,
+            connected: self.live.in_game.load(Ordering::Relaxed),
+            status: text("status"),
+            current_action: text("action").filter(|a| a != "idle").map(|name| crate::npc::manager::CurrentAction {
+                task_id: name.strip_prefix("manual:").and_then(|t| t.parse().ok()),
+                source: "client",
+                name,
+                started_at: since.unwrap_or_else(::time::OffsetDateTime::now_utc),
+            }),
+            running_since: since,
+        }
+    }
+
     pub fn view(&self) -> RemoteView {
         self.view.lock().unwrap().clone()
     }
@@ -182,12 +203,13 @@ impl Remote {
             | ClientMessage::Act { .. }
             | ClientMessage::Skill { .. }
             | ClientMessage::Cancel { .. } => {}
-            ClientMessage::State { action, muted, last_say, model_latency_ms } => {
+            ClientMessage::State { action, muted, last_say, model_latency_ms, status } => {
                 view.state = Some(json!({
                     "action": action.as_deref().map(bound_text),
                     "muted": muted,
                     "lastSay": last_say.as_deref().map(bound_text),
                     "modelLatencyMs": model_latency_ms,
+                    "status": status.as_deref().map(bound_text),
                 }));
             }
             ClientMessage::Report { event, detail } => {
@@ -261,7 +283,7 @@ pub async fn listen_webtransport(st: AppState, endpoint: Arc<wtransport::Endpoin
 
 enum Welcome {
     Roster(ServerMessage),
-    Play { id: Uuid, view: RemoteView, login: String, spec: NpcSpec, vehicles: bool },
+    Play { id: Uuid, view: RemoteView, login: String, spec: NpcSpec, vehicles: bool, house: bool },
 }
 
 /// Who a client is, and what its NPC runs on; or why it is turned away (and
@@ -275,7 +297,7 @@ async fn welcome(st: &AppState, hello: ClientMessage) -> std::result::Result<Wel
     let pool = st.mgr.pool();
     let Ok(Some(token)) = db::gateway_tokens::by_key(pool, &key).await else { return bad("unknown key") };
     let Some(id) = npc else {
-        let Ok(npcs) = db::gateway_tokens::roster(pool, token.id).await else { return bad("unavailable") };
+        let Ok(npcs) = db::gateway_tokens::roster(pool, &token).await else { return bad("unavailable") };
         let mut roster = Vec::with_capacity(npcs.len());
         for (id, name) in npcs {
             let Ok(spec) = db::npcs::require(pool, id).await.and_then(|r| r.to_spec()) else { continue };
@@ -296,7 +318,7 @@ async fn welcome(st: &AppState, hello: ClientMessage) -> std::result::Result<Wel
         last_seen: now_s(),
         ..Default::default()
     };
-    Ok(Welcome::Play { id, view, login: row.login, spec, vehicles: token.vehicles })
+    Ok(Welcome::Play { id, view, login: row.login, spec, vehicles: token.vehicles, house: token.house })
 }
 
 /// May this NPC be in game now? Checked once registered, so a decision taken
@@ -319,12 +341,12 @@ async fn serve(st: AppState, mut l: Link<ClientMessage, ServerMessage>) {
         ClientMessage::Hello { key, .. } => key.clone(),
         _ => String::new(),
     };
-    let (id, view, login, spec, vehicles) = match welcome(&st, hello).await {
+    let (id, view, login, spec, vehicles, house) = match welcome(&st, hello).await {
         Ok(Welcome::Roster(r)) => {
             let _ = l.tx.send(r).await;
             return;
         }
-        Ok(Welcome::Play { id, view, login, spec, vehicles }) => (id, view, login, spec, vehicles),
+        Ok(Welcome::Play { id, view, login, spec, vehicles, house }) => (id, view, login, spec, vehicles, house),
         Err(reason) => {
             warn!(%reason, "gateway client refused");
             let _ = l.tx.send(ServerMessage::Refused { reason }).await;
@@ -353,6 +375,7 @@ async fn serve(st: AppState, mut l: Link<ClientMessage, ServerMessage>) {
                 login,
                 spec,
                 vehicles,
+                full_view: house,
                 live: Arc::clone(&remote.live),
                 out: l.tx.clone(),
             };

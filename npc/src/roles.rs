@@ -86,6 +86,47 @@ impl RoleTemplates {
         self.storekeeper.schedule.replace("{slot}", &slot.to_string())
     }
 
+    /// What storekeeper `slot` of `village`, working at `depot`, is made of.
+    /// `schedule` is the pattern to use (`None` when it does not exist).
+    pub fn storekeeper(&self, village: &str, slot: u8, depot: &Depot<'_>, schedule: Option<String>) -> RoleFields {
+        let t = &self.storekeeper;
+        let layout = depot
+            .scenename
+            .and_then(|s| t.layouts.get(s).or_else(|| t.layouts.get(file_name(s))))
+            .unwrap_or_else(|| &t.layouts["default"]);
+        let i = (slot as usize).saturating_sub(1);
+        let place = |positions: &Vec<Vec3>| {
+            positions.get(i).map(|p| json!({ "uuid": depot.id.to_string(), "planet": depot.planet, "position": p }))
+        };
+        RoleFields {
+            role: "storekeeper",
+            village: Some(village.to_string()),
+            slot: Some(slot),
+            schedule,
+            action_profile: t.action_profile.clone(),
+            place_where_work: place(&layout.work),
+            meal_place: place(&layout.meal),
+            mandatory_place: place(&layout.mandatory),
+            action_config: object_or_empty(&t.action_config),
+        }
+    }
+
+    /// What a villager (of `village`, if known) is made of.
+    pub fn villager(&self, village: Option<&str>, schedule: Option<String>) -> RoleFields {
+        let t = &self.villager;
+        RoleFields {
+            role: "villager",
+            village: village.map(str::to_string),
+            slot: None,
+            schedule,
+            action_profile: t.action_profile.clone(),
+            place_where_work: None,
+            meal_place: None,
+            mandatory_place: None,
+            action_config: object_or_empty(&t.action_config),
+        }
+    }
+
     /// Turn `row` into storekeeper `slot` of `village`, working at `depot`.
     /// `schedule` is the pattern to use (`None` when it does not exist).
     pub fn apply_storekeeper(
@@ -96,42 +137,58 @@ impl RoleTemplates {
         depot: &Depot<'_>,
         schedule: Option<String>,
     ) {
-        let t = &self.storekeeper;
-        let layout = depot
-            .scenename
-            .and_then(|s| t.layouts.get(s).or_else(|| t.layouts.get(file_name(s))))
-            .unwrap_or_else(|| &t.layouts["default"]);
-        let i = (slot as usize).saturating_sub(1);
-        let place = |positions: &Vec<Vec3>| {
-            positions.get(i).map(|p| {
-                Json(json!({ "uuid": depot.id.to_string(), "planet": depot.planet, "position": p }))
-            })
-        };
-        row.role = "storekeeper".into();
-        row.village_code = Some(village.to_string());
-        row.storekeeper_slot = Some(slot as i16);
-        row.schedule_pattern = schedule;
-        row.action_profile = t.action_profile.clone();
-        row.place_where_work = place(&layout.work);
-        row.meal_place = place(&layout.meal);
-        row.mandatory_place = place(&layout.mandatory);
-        row.home = None;
-        row.action_config = Json(object_or_empty(&t.action_config));
+        self.storekeeper(village, slot, depot, schedule).apply(row);
     }
 
-    /// Turn `row` into a villager (of `village` when known).
     pub fn apply_villager(&self, row: &mut NpcRow, village: Option<&str>, schedule: Option<String>) {
-        let t = &self.villager;
-        row.role = "villager".into();
-        row.village_code = village.map(str::to_string);
-        row.storekeeper_slot = None;
-        row.schedule_pattern = schedule;
-        row.action_profile = t.action_profile.clone();
-        row.place_where_work = None;
-        row.meal_place = None;
-        row.mandatory_place = None;
+        self.villager(village, schedule).apply(row);
+    }
+}
+
+/// What a role makes of an NPC, wherever that is kept: the service's database,
+/// or the store of the client that plays it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RoleFields {
+    pub role: &'static str,
+    pub village: Option<String>,
+    pub slot: Option<u8>,
+    pub schedule: Option<String>,
+    pub action_profile: Vec<String>,
+    pub place_where_work: Option<Value>,
+    pub meal_place: Option<Value>,
+    pub mandatory_place: Option<Value>,
+    pub action_config: Value,
+}
+
+impl RoleFields {
+    pub fn apply(self, row: &mut NpcRow) {
+        row.role = self.role.into();
+        row.village_code = self.village;
+        row.storekeeper_slot = self.slot.map(i16::from);
+        row.schedule_pattern = self.schedule;
+        row.action_profile = self.action_profile;
+        row.place_where_work = self.place_where_work.map(Json);
+        row.meal_place = self.meal_place.map(Json);
+        row.mandatory_place = self.mandatory_place.map(Json);
         row.home = None;
-        row.action_config = Json(object_or_empty(&t.action_config));
+        row.action_config = Json(self.action_config);
+    }
+
+    /// The spec of NPC `uuid` called `name` in this role, as the service builds
+    /// it from its database.
+    pub fn to_spec(&self, uuid: &str, name: &str) -> Result<crate::npc::spec::NpcSpec> {
+        crate::db::npcs::build_spec(crate::db::npcs::SpecParts {
+            uuid,
+            name,
+            action_profile: &self.action_profile,
+            schedule: self.schedule.as_deref(),
+            place_where_work: self.place_where_work.as_ref(),
+            home: None,
+            meal_place: self.meal_place.as_ref(),
+            mandatory_place: self.mandatory_place.as_ref(),
+            action_timing: &json!({}),
+            action_config: &self.action_config,
+        })
     }
 }
 
@@ -157,6 +214,23 @@ mod tests {
         let t = templates();
         assert_eq!(t.storekeeper_slots(), 5);
         assert_eq!(t.storekeeper_schedule(3), "magasinier_3");
+    }
+
+    #[test]
+    fn a_client_builds_the_same_spec_as_the_service_for_a_role() {
+        let t = templates();
+        let mut row = crate::db::npcs::tests::row();
+        let depot = Depot { id: Uuid::new_v4(), scenename: None, planet: "tarsis_3" };
+        let fields = t.storekeeper("M0012", 3, &depot, Some("magasinier_3".into()));
+        fields.clone().apply(&mut row);
+        let from_db = serde_json::to_value(row.to_spec().unwrap()).unwrap();
+        let from_client = serde_json::to_value(fields.to_spec(&row.id.to_string(), &row.display_name).unwrap()).unwrap();
+        assert_eq!(from_db, from_client);
+        let villager = t.villager(Some("M0012"), None);
+        villager.clone().apply(&mut row);
+        let from_db = serde_json::to_value(row.to_spec().unwrap()).unwrap();
+        let from_client = serde_json::to_value(villager.to_spec(&row.id.to_string(), &row.display_name).unwrap()).unwrap();
+        assert_eq!(from_db, from_client);
     }
 
     #[test]

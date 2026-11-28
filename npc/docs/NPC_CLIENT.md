@@ -7,6 +7,14 @@ choix des actions ; il **n'a ni jeton de jeu ni session Horizon** : perception e
 actes passent par la gateway (`NPC_GATEWAY.md`, décision du 2026-11-25, qui remplace
 §1.1, §4.4 et §9 sur ce point). Même crate que le service : `npc-core`, SDK, Studio
 et distribution restent à faire. Véhicules : compétences demandées à la gateway, si le jeton les accorde.
+**Emploi du temps et lieux** (2026-11-28) : la définition porte un `schedule`
+(grille d'heures planétaires comme `config/schedules.yaml`) ; `home`, `work_place`,
+`meal_place`, `mandatory_place` sont des coordonnées **ou un nom de lieu** (`cantine`,
+`depot`, `mairie`…, liste dans `llm/geography.rs`) que le client cherche parmi les
+structures qu'il voit ; `going_to_work`, `go_to_meal`, `mandatory_activity` et `go_home`
+suivent l'heure (exemple : `config/client/cantiniere.yaml`). Restent au service :
+affectation des rôles, coordination des dépôts, actions de stockage (actes « prendre /
+poser » à ajouter à la gateway).
 **Un client porte plusieurs PNJ** : il demande à la gateway la liste de ceux de son
 jeton (toutes les 60 s) et joue chacun avec sa définition (`npc: <id ou nom>`) ou la
 définition commune (sans `npc`) ; une mémoire par PNJ dans `NPC_MEMORY_DIR`. Le harnais valide

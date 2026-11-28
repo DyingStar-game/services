@@ -1,6 +1,12 @@
 //! The NPC's brain: perception comes from the gateway, the service's own
-//! actions decide (dialogue, planner, strolls), and what they send leaves as
-//! typed acts. Same arbitration as in the service.
+//! actions decide (dialogue, planner, strolls, depot work), and what they send
+//! leaves as typed acts. Same arbitration as in the service.
+//!
+//! Two sources of what the NPC is: a definition of its owner's, or a role the
+//! client gives it itself at its first spawn (storekeeper of its village, or
+//! villager), from the same templates and schedules as the service's — the
+//! house client plays the hosted NPCs that way (`docs/MIGRATION_CLIENT_MAISON.md`).
+//! Everything the client knows of its NPCs stays in its own store.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -9,21 +15,21 @@ use std::{
 };
 
 use rand::{SeedableRng, rngs::StdRng};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::{sync::{mpsc, oneshot}, task::JoinHandle, time};
-use tracing::{debug, info, warn};
+use tracing::{Instrument, debug, info, warn};
 use uuid::Uuid;
 
-use super::{definition::Definition, memory::LocalMemory, routine::{Clock, Routine}};
+use super::{definition::Definition, routine::{Clock, Routine}, store::{Assignment, Store}};
 use crate::{
     actions::{ActionContext, ActionRegistry},
-    depot::DepotRole,
+    depot::{DepotRole, DepotWorkforce},
     gateway::{
         act::Act,
         body::remember_home,
+        control::{AckResult, ClientMessage, PROTOCOL_VERSION, QueryKind, ServerMessage},
         exec,
         gate::{Gate, Perceived, Situation},
-        control::{AckResult, ClientMessage, PROTOCOL_VERSION, QueryKind, ServerMessage},
         link::Link,
         now_s,
         order::{Order, OrderKind},
@@ -33,8 +39,12 @@ use crate::{
     },
     horizon::client::HorizonSender,
     llm::LlmRuntime,
-    npc::{spec::NpcSpec, state::{NpcState, NpcStatus}},
+    npc::{spec::{NpcSpec, PlaceWhereWork}, state::{NpcState, NpcStatus}},
+    mind::{Mind, agent::{Agent, Next}, plan::Planned},
+    roles::{Depot, RoleFields, RoleTemplates},
+    schedule::{Activity, Schedule},
     world::view::WorldView,
+    world_data::WorldData,
 };
 
 const TICK: Duration = Duration::from_millis(200);
@@ -44,12 +54,89 @@ const STATS_EVERY: Duration = Duration::from_secs(30);
 const SETTLE: Duration = Duration::from_secs(5);
 /// The gateway beats every 10 s.
 const SILENT: Duration = Duration::from_secs(45);
+/// How far a cargo_depot may be to count as the village's warehouse (as the service).
+const DEPOT_RANGE_M: f64 = 2_000.0;
+/// A mind weighs its goals this often.
+const MIND_EVERY: Duration = Duration::from_secs(1);
+/// Its needs are kept this often (and when it leaves).
+const NEEDS_EVERY: Duration = Duration::from_secs(60);
+
+/// What the NPC is played on.
+pub enum Source {
+    /// Its owner's definition.
+    Defined(Box<Definition>),
+    /// A role the client gives it (`Shared::roles`).
+    Assigned,
+}
+
+/// What the brains of one client share.
+pub struct Shared {
+    /// The NPCs' notes and roles.
+    pub store: Arc<Store>,
+    /// Role templates (`config/roles.yaml`): set, the NPCs without a definition
+    /// are given a role.
+    pub roles: Option<Arc<RoleTemplates>>,
+    /// Shift patterns (`config/schedules.yaml`) of the roles.
+    pub schedule: Arc<Schedule>,
+    /// Who works at which depot, for the reception election (as the service).
+    pub workforce: DepotWorkforce,
+    /// Minds by name (`config/minds/<name>.yaml`): a definition's `mind:`, or
+    /// the role's own (`villager`, `storekeeper`).
+    pub minds: HashMap<String, Arc<Mind>>,
+}
+
+impl Shared {
+    /// What an NPC's role makes of it.
+    pub fn fields(&self, a: &Assignment) -> Option<RoleFields> {
+        let roles = self.roles.as_ref()?;
+        let known = |p: String| self.schedule.has_pattern(&p).then_some(p);
+        match (a.role.as_str(), &a.village, a.slot, &a.depot) {
+            ("storekeeper", Some(village), Some(slot), Some(depot)) => {
+                let planet = WorldData::shared().map(|w| w.config.planet.clone()).unwrap_or_default();
+                let depot = Depot { id: depot.parse().ok()?, scenename: a.depot_scene.as_deref(), planet: &planet };
+                Some(roles.storekeeper(village, slot, &depot, known(roles.storekeeper_schedule(slot))))
+            }
+            _ => Some(roles.villager(a.village.as_deref(), roles.villager.schedule.clone().and_then(known))),
+        }
+    }
+
+    /// Give a role to an NPC that stands at `planet_pos` and sees `depots`, as
+    /// the service does: a storekeeper slot of its Mining village while one is
+    /// free and the warehouse is seen, else a villager. `None`: no templates.
+    pub async fn assign(
+        &self,
+        npc: Uuid,
+        planet_pos: crate::horizon::messages::Vec3,
+        depots: &[crate::npc::manager::DepotCandidate],
+    ) -> crate::error::Result<Option<Assignment>> {
+        let Some(roles) = &self.roles else { return Ok(None) };
+        let wd = WorldData::shared();
+        let village = wd.as_ref().and_then(|w| w.home_mining_village(planet_pos)).map(|v| v.name.clone());
+        let dist = |d: &crate::npc::manager::DepotCandidate| {
+            let (a, b) = (d.planet_pos, planet_pos);
+            ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt()
+        };
+        let depot = depots
+            .iter()
+            .map(|d| (d, dist(d)))
+            .filter(|(_, m)| *m <= DEPOT_RANGE_M)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(d, _)| (d.uuid.to_string(), d.scenename.clone()));
+        if village.is_some() && depot.is_none() {
+            // Its warehouse is not seen yet: a villager this time, asked again next session.
+            return Ok(Some(Assignment { role: "villager".into(), village, slot: None, depot: None, depot_scene: None }));
+        }
+        let depot = depot.as_ref().map(|(d, s)| (d.as_str(), s.as_deref()));
+        Ok(Some(self.store.assign(npc, village.as_deref(), roles.storekeeper_slots(), depot).await?))
+    }
+}
 
 pub struct Brain {
     pub npc: Uuid,
-    pub def: Definition,
-    pub memory: Arc<LocalMemory>,
+    pub name: String,
+    pub source: Source,
     pub llm: Option<Arc<LlmRuntime>>,
+    pub shared: Arc<Shared>,
 }
 
 pub enum End {
@@ -67,6 +154,7 @@ struct Running {
 /// One game session as the brain lives it; dropping it stops what is in flight.
 struct Life {
     id: Option<Uuid>,
+    me: String,
     spec: NpcSpec,
     vehicles: bool,
     world: Arc<WorldView>,
@@ -74,14 +162,57 @@ struct Life {
     registry: Arc<ActionRegistry>,
     mirror: Mirror,
     since: Instant,
+    /// Places the definition names, not seen yet: `(field, name)`.
+    pending: Vec<(&'static str, String)>,
     slot: Option<Running>,
     chat: Option<JoinHandle<()>>,
+    /// No role yet: one is given once its position is known.
+    unassigned: bool,
+    role: Option<DepotRole>,
+    last_action: Option<&'static str>,
+    /// Its mind, if it has one: it then decides instead of the priorities.
+    mind: Option<MindLife>,
+}
+
+/// A step under way: whether it got there, and whom it met.
+type StepRun = JoinHandle<(bool, Option<String>)>;
+
+/// A mind at work in one session.
+struct MindLife {
+    agent: Agent,
+    /// Places it senses: those of the mind, and home (to leave the game from).
+    places: Vec<String>,
+    /// The role it has (`role.*` input).
+    role: Option<String>,
+    step: Option<(Planned, StepRun)>,
+    /// Whom it met, for its chats.
+    partner: Option<String>,
+    last: Instant,
+    saved: Instant,
+}
+
+impl MindLife {
+    fn new(mind: Arc<Mind>, role: Option<String>, kept: Option<&HashMap<String, f64>>) -> Self {
+        let mut places: Vec<String> = mind.places().into_iter().map(str::to_string).collect();
+        if !places.iter().any(|p| p == "maison") {
+            places.push("maison".into());
+        }
+        places.sort();
+        let mut agent = Agent::new(mind);
+        if let Some(k) = kept {
+            agent.restore(k);
+        }
+        Self { agent, places, role, step: None, partner: None, last: Instant::now(), saved: Instant::now() }
+    }
 }
 
 impl Life {
     fn halt(&mut self) {
         if let Some(r) = self.slot.take() {
             r.handle.abort();
+        }
+        if let Some((_, h)) = self.mind.as_mut().and_then(|m| m.step.take()) {
+            h.abort();
         }
         if let Some(h) = self.chat.take() {
             h.abort();
@@ -148,7 +279,22 @@ impl Brain {
         let sender = sender.with_desk(desk);
         let mut skills: HashMap<u64, oneshot::Sender<Option<Value>>> = HashMap::new();
 
-        let routine = self.def.schedule.as_ref().map(|t| Routine::new(t, &self.def.action_profile));
+        let routine = match &self.source {
+            Source::Defined(d) => d.schedule.as_ref().map(|t| Routine::new(t, &d.action_profile)),
+            Source::Assigned => None,
+        };
+        // The role kept from an earlier session, if any.
+        let mut fields = match &self.source {
+            Source::Assigned => match self.shared.store.assignment(npc).await {
+                Ok(a) => a.and_then(|a| self.shared.fields(&a)),
+                Err(e) => {
+                    warn!(error = %e, "cannot read the NPC's role");
+                    None
+                }
+            },
+            Source::Defined(_) => None,
+        };
+        let mut kept = self.shared.store.needs(npc).await.ok().flatten();
         let mut clock: Option<Clock> = None;
         let mut activity = None;
         let mut life: Option<Life> = None;
@@ -178,7 +324,11 @@ impl Brain {
                             info!(%player_id, vehicles, "in game");
                             sent.clear();
                             skills.clear();
-                            life = match self.begin(&player_id, vehicles) {
+                            // Needs as kept: the last session's, else those saved before.
+                            if let Some(m) = life.as_ref().and_then(|l| l.mind.as_ref()) {
+                                kept = Some(m.agent.snapshot());
+                            }
+                            life = match self.begin(&player_id, vehicles, fields.as_ref(), kept.as_ref()) {
                                 Ok(l) => Some(l),
                                 Err(e) => return End::Refused(e.to_string()),
                             };
@@ -222,12 +372,12 @@ impl Brain {
                             }
                         }
                         Some(ServerMessage::Order(o)) => {
-                            let ack = ClientMessage::Ack { result: self.obey(&o), order_id: o.order_id };
+                            let ack = ClientMessage::Ack { result: self.obey(&o).await, order_id: o.order_id };
                             let _ = link.tx.try_send(ack);
                         }
                         Some(ServerMessage::Query { query_id, kind, page, moderator }) => {
                             info!(%moderator, "moderation reads this NPC's memory");
-                            let _ = link.tx.try_send(self.answer(query_id, kind, page));
+                            let _ = link.tx.try_send(self.answer(query_id, kind, page).await);
                         }
                     }
                 }
@@ -281,34 +431,102 @@ impl Brain {
                     if !cancel_dropped(&mut skills, &link.tx).await {
                         return End::Lost;
                     }
-                    if let (false, Some(l)) = (held, life.as_mut()) {
-                        let now = clock.map(|c| c.now());
-                        let mut allowed = None;
-                        if let (Some(r), Some(t)) = (&routine, now) {
-                            allowed = r.allowed(t);
-                            let a = r.activity(t);
-                            if a != activity {
-                                activity = a;
-                                info!(day = t.day, hour = t.hour, activity = a.map(|a| a.key()), "hour of the timetable");
+                    let Some(l) = life.as_mut() else { continue };
+                    if held {
+                        continue;
+                    }
+                    let now = clock.map(|c| c.now());
+                    let mut allowed = None;
+                    let mut role = DepotRole::Uncoordinated;
+                    match &self.source {
+                        Source::Defined(_) => {
+                            if let (Some(r), Some(t)) = (&routine, now) {
+                                allowed = r.allowed(t);
+                                let a = r.activity(t);
+                                if a != activity {
+                                    activity = a;
+                                    info!(day = t.day, hour = t.hour, activity = a.map(|a| a.key()), "hour of the timetable");
+                                }
+                                if r.may_leave(t) && l.state.status() == NpcStatus::AtHome {
+                                    info!("home and off; leaving the game");
+                                    return End::Off;
+                                }
                             }
-                            if r.may_leave(t) && l.state.status() == NpcStatus::AtHome {
-                                info!("home and off; leaving the game");
-                                return End::Off;
+                            // With a timetable, nothing is done before the time is known.
+                            if routine.is_some() && now.is_none() {
+                                continue;
                             }
                         }
-                        // With a timetable, nothing is done before the time is known.
-                        if routine.is_none() || now.is_some() {
-                            self.think(l, &sender, allowed);
+                        Source::Assigned => {
+                            // First spawn: once it knows where it stands, it gets a role.
+                            if l.unassigned && l.since.elapsed() >= SETTLE {
+                                if let Some((pos, depots)) = crate::npc::runtime::seen_from_here(&l.world) {
+                                    l.unassigned = false;
+                                    match self.shared.assign(npc, pos, &depots).await {
+                                        Ok(Some(a)) => {
+                                            info!(role = %a.role, village = ?a.village, slot = ?a.slot, "role given");
+                                            fields = self.shared.fields(&a);
+                                            if let Some(f) = &fields {
+                                                self.take_role(l, f);
+                                            }
+                                        }
+                                        Ok(None) => {}
+                                        Err(e) => warn!(error = %e, "cannot give the NPC a role"),
+                                    }
+                                }
+                            }
+                            // Nothing is done before the time is known.
+                            let Some(t) = now else { continue };
+                            if let Some(pattern) = l.spec.schedule.clone().filter(|p| self.shared.schedule.has_pattern(p)) {
+                                let s = &self.shared.schedule;
+                                allowed = s.allowed_actions_at(&pattern, t);
+                                let a = s.activity_at(&pattern, t);
+                                if a != activity {
+                                    activity = a;
+                                    info!(day = t.day, hour = t.hour, activity = a.map(|a| a.key()), "hour of the schedule");
+                                }
+                                // Off shift and settled at home: no business in game.
+                                if a == Some(Activity::Off) && l.state.status() == NpcStatus::AtHome {
+                                    info!("off shift and home; leaving the game");
+                                    return End::Off;
+                                }
+                                role = crate::depot::role_now(
+                                    &l.world,
+                                    l.spec.place_where_work.as_ref().map(|w| w.uuid.as_str()),
+                                    &l.me,
+                                    &self.shared.workforce,
+                                    s,
+                                    t,
+                                );
+                            }
+                            if l.role != Some(role) && l.spec.place_where_work.is_some() {
+                                info!(?role, "depot role");
+                                l.role = Some(role);
+                            }
                         }
+                    }
+                    if l.mind.is_some() {
+                        let t = now.zip(clock);
+                        if self.mind_tick(l, &sender, activity, t, role) {
+                            info!("off shift and home; leaving the game");
+                            return End::Off;
+                        }
+                    } else {
+                        self.think(l, &sender, allowed, role);
                     }
                 }
                 _ = state_tick.tick() => {
                     let action = life.as_ref().map(|l| l.slot.as_ref().map_or("idle", |r| r.name).to_string());
+                    let status = life
+                        .as_ref()
+                        .and_then(|l| serde_json::to_value(l.state.status()).ok())
+                        .and_then(|v| v.as_str().map(str::to_string));
                     let _ = link.tx.try_send(ClientMessage::State {
                         action,
                         muted: moderation.is_silenced(),
                         last_say: None,
                         model_latency_ms: None,
+                        status,
                     });
                 }
                 _ = stats_tick.tick() => {
@@ -327,10 +545,24 @@ impl Brain {
         }
     }
 
-    fn begin(&self, player_id: &str, vehicles: bool) -> crate::error::Result<Life> {
-        let spec = self.def.to_spec(player_id, vehicles)?;
-        Ok(Life {
+    fn begin(
+        &self,
+        player_id: &str,
+        vehicles: bool,
+        fields: Option<&RoleFields>,
+        kept: Option<&HashMap<String, f64>>,
+    ) -> crate::error::Result<Life> {
+        let (spec, pending) = match &self.source {
+            Source::Defined(d) => (d.to_spec(player_id, vehicles)?, d.named_spots()),
+            // Without a role yet, nothing to do until it has one.
+            Source::Assigned => match fields {
+                Some(f) => (f.to_spec(player_id, &self.name)?, Vec::new()),
+                None => (empty_spec(player_id), Vec::new()),
+            },
+        };
+        let mut l = Life {
             id: player_id.parse().ok(),
+            me: player_id.to_string(),
             vehicles,
             world: Arc::new(WorldView::new(player_id.into())),
             state: Arc::new(NpcState::new()),
@@ -338,12 +570,188 @@ impl Brain {
             spec,
             mirror: Mirror::default(),
             since: Instant::now(),
+            pending,
             slot: None,
             chat: None,
-        })
+            unassigned: matches!(self.source, Source::Assigned) && fields.is_none(),
+            role: None,
+            last_action: None,
+            mind: self.mind_for(fields).map(|(m, r)| MindLife::new(m, r, kept)),
+        };
+        if matches!(self.source, Source::Assigned) {
+            self.settle_in(&mut l);
+        }
+        Ok(l)
     }
 
-    fn think(&self, l: &mut Life, sender: &HorizonSender, allowed: Option<HashSet<String>>) {
+    /// A role given while in game: the actions are rebuilt on it.
+    fn take_role(&self, l: &mut Life, f: &RoleFields) {
+        match f.to_spec(&l.me, &self.name) {
+            Ok(spec) => {
+                l.registry = Arc::new(ActionRegistry::from_spec(&spec, self.llm.as_ref()));
+                l.spec = spec;
+                self.settle_in(l);
+                l.halt();
+                l.mind = self.mind_for(Some(f)).map(|(m, r)| MindLife::new(m, r, None));
+            }
+            Err(e) => warn!(error = %e, "the role's spec is invalid"),
+        }
+    }
+
+    /// An NPC that works spawns in its habitation, and `going_to_work` walks it
+    /// out from there (as the service's runtime); its depot knows it.
+    fn settle_in(&self, l: &mut Life) {
+        if l.spec.place_where_work.is_some() && l.slot.is_none() {
+            l.state.set_status(NpcStatus::AtHome);
+        }
+        self.shared.workforce.insert_spec(&l.spec);
+    }
+
+    /// Its mind, and its role's name: the definition's `mind:`, else its role's.
+    fn mind_for(&self, fields: Option<&RoleFields>) -> Option<(Arc<Mind>, Option<String>)> {
+        match &self.source {
+            Source::Defined(d) => {
+                let name = d.mind.as_ref()?;
+                let m = self.shared.minds.get(name);
+                if m.is_none() {
+                    warn!(mind = %name, "no such mind; played on its action profile");
+                }
+                Some((Arc::clone(m?), None))
+            }
+            Source::Assigned => {
+                let role = fields?.role;
+                Some((Arc::clone(self.shared.minds.get(role)?), Some(role.to_string())))
+            }
+        }
+    }
+
+    /// The mind weighs its goals and runs its plan, one step at a time.
+    /// `true`: off its hours and home, it leaves the game.
+    fn mind_tick(
+        &self,
+        l: &mut Life,
+        sender: &HorizonSender,
+        activity: Option<Activity>,
+        time: Option<(crate::clock::PlanetTime, Clock)>,
+        role: DepotRole,
+    ) -> bool {
+        remember_home(&l.world, &l.state);
+        if l.since.elapsed() < SETTLE || l.world.my_position().is_none() {
+            return false;
+        }
+        let m = l.mind.as_mut().expect("a mind");
+        if m.step.as_ref().is_some_and(|s| s.1.is_finished()) {
+            let (step, h) = m.step.take().expect("checked");
+            let (ok, partner) = futures_util::FutureExt::now_or_never(h).and_then(|r| r.ok()).unwrap_or((false, None));
+            m.partner = partner;
+            info!(goal = ?m.agent.goal(), step = %step.label, ok, "step over");
+            m.agent.done(&step, ok, Instant::now());
+        }
+        if m.last.elapsed() < MIND_EVERY {
+            return false;
+        }
+        if m.saved.elapsed() >= NEEDS_EVERY {
+            m.saved = Instant::now();
+            self.keep_needs(m.agent.snapshot());
+        }
+        let hours = m.last.elapsed().as_secs_f64() * time.map_or(1.0, |(_, c)| c.rate()) / 3600.0;
+        m.last = Instant::now();
+        let mut senses = crate::mind::exec::senses(&m.places, &l.spec, &l.world, &l.state);
+        if let Some(a) = activity {
+            senses.insert(format!("shift.{}", a.key()), 1.0);
+        }
+        if let Some(r) = &m.role {
+            senses.insert(format!("role.{r}"), 1.0);
+        }
+        if let Some((t, c)) = time {
+            senses.insert("hour".into(), t.hour_f / c.rotation_h());
+        }
+        // Off its hours and home, with nothing under way: out of the game.
+        if activity == Some(Activity::Off) && senses.get("at.maison") == Some(&1.0) && m.step.is_none() {
+            self.keep_needs(m.agent.snapshot());
+            return true;
+        }
+        let before = m.agent.goal().map(str::to_string);
+        let next = m.agent.tick(&senses, hours, m.step.is_some(), Instant::now());
+        if m.agent.goal() != before.as_deref() {
+            info!(goal = ?m.agent.goal(), "goal");
+        }
+        match next {
+            Next::Wait => {}
+            Next::Run(p) => self.start_step(l, sender, p, role),
+            Next::Switch(p) => {
+                l.halt();
+                if let Some(p) = p {
+                    self.start_step(l, sender, p, role);
+                }
+            }
+        }
+        // Still answers aloud while it goes about its plan.
+        if l.mind.as_ref().is_some_and(|m| m.step.is_some()) {
+            self.chat_aside(l, sender, None);
+        }
+        false
+    }
+
+    fn keep_needs(&self, needs: HashMap<String, f64>) {
+        let (store, npc) = (Arc::clone(&self.shared.store), self.npc);
+        tokio::spawn(async move {
+            if let Err(e) = store.save_needs(npc, &needs).await {
+                warn!(error = %e, "cannot keep the NPC's needs");
+            }
+        });
+    }
+
+    fn start_step(&self, l: &mut Life, sender: &HorizonSender, p: Planned, role: DepotRole) {
+        let mut ctx = self.context(l, sender, None, role);
+        let spec = l.spec.clone();
+        let m = l.mind.as_mut().expect("a mind");
+        let (prim, mut partner) = (p.primitive.clone(), m.partner.clone());
+        debug!(step = %p.label, "step");
+        let h = tokio::spawn(
+            async move {
+                match crate::mind::exec::run(&prim, &mut ctx, &spec, &mut partner).await {
+                    Ok(ok) => (ok, partner),
+                    Err(e) => {
+                        warn!(error = %e, "step failed");
+                        (false, partner)
+                    }
+                }
+            }
+            .in_current_span(),
+        );
+        m.step = Some((p, h));
+    }
+
+    fn context(&self, l: &Life, sender: &HorizonSender, allowed: Option<HashSet<String>>, role: DepotRole) -> ActionContext {
+        ActionContext {
+            npc_name: self.name.clone(),
+            world: Arc::clone(&l.world),
+            state: Arc::clone(&l.state),
+            send: sender.clone(),
+            rng: StdRng::from_entropy(),
+            allowed_actions: allowed,
+            depot_role: role,
+            npc_id: l.id,
+        }
+    }
+
+    /// While something else holds the NPC, it still answers aloud.
+    fn chat_aside(&self, l: &mut Life, sender: &HorizonSender, allowed: Option<HashSet<String>>) {
+        if l.chat.as_ref().is_some_and(|h| !h.is_finished()) {
+            return;
+        }
+        let mut ctx = self.context(l, sender, allowed, DepotRole::Uncoordinated);
+        if let Some(a) = l.registry.chat_candidate(&ctx) {
+            l.chat = Some(tokio::spawn(async move {
+                if let Err(e) = a.run_chat(&mut ctx).await {
+                    warn!(error = %e, "spoken answer failed");
+                }
+            }.in_current_span()));
+        }
+    }
+
+    fn think(&self, l: &mut Life, sender: &HorizonSender, allowed: Option<HashSet<String>>, role: DepotRole) {
         remember_home(&l.world, &l.state);
         if l.slot.as_ref().is_some_and(|r| r.handle.is_finished()) {
             l.slot = None;
@@ -351,69 +759,91 @@ impl Brain {
         if l.since.elapsed() < SETTLE || l.world.my_position().is_none() {
             return;
         }
-        let mut ctx = ActionContext {
-            npc_name: self.def.name.clone(),
-            world: Arc::clone(&l.world),
-            state: Arc::clone(&l.state),
-            send: sender.clone(),
-            rng: StdRng::from_entropy(),
-            allowed_actions: allowed,
-            depot_role: DepotRole::Uncoordinated,
-            npc_id: l.id,
-        };
+        if l.slot.is_none() && !l.pending.is_empty() {
+            self.find_places(l);
+        }
         if let Some(r) = &l.slot {
             // Still answers aloud while something else holds the slot.
-            if r.name != "llm_turn" && l.chat.as_ref().is_none_or(|h| h.is_finished()) {
-                if let Some(a) = l.registry.chat_candidate(&ctx) {
-                    l.chat = Some(tokio::spawn(async move {
-                        if let Err(e) = a.run_chat(&mut ctx).await {
-                            warn!(error = %e, "spoken answer failed");
-                        }
-                    }));
-                }
+            if r.name != "llm_turn" {
+                self.chat_aside(l, sender, allowed);
             }
             return;
         }
+        let mut ctx = self.context(l, sender, allowed, role);
         let Some(action) = l.registry.pick(&ctx) else { return };
         let name = action.name();
+        if l.last_action != Some(name) {
+            l.last_action = Some(name);
+            debug!(action = name, "action started");
+        }
         l.registry.mark_started(name);
-        let timeout = l.registry.timing_of(name).and_then(|t| t.timeout).unwrap_or(Duration::MAX);
+        let timeout = l.registry.timing_of(name).and_then(|t| t.timeout);
         let reg = Arc::clone(&l.registry);
         let handle = tokio::spawn(async move {
-            match time::timeout(timeout, action.run(&mut ctx)).await {
+            match time::timeout(timeout.unwrap_or(Duration::MAX), action.run(&mut ctx)).await {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => warn!(action = name, error = %e, "action failed"),
                 Err(_) => warn!(action = name, "action timed out"),
             }
             reg.mark_finished(name);
-        });
+        }.in_current_span());
         l.slot = Some(Running { handle, name });
     }
 
-    fn answer(&self, query_id: String, kind: QueryKind, page: Option<String>) -> ClientMessage {
-        let (data, next_page) = match kind {
-            QueryKind::MemoryList { filter } => {
-                let (notes, next) = self.memory.list(filter.as_deref(), page.as_deref());
-                (serde_json::json!(notes), next)
+    /// Look for the named places among what the NPC sees; the actions are
+    /// rebuilt on the ones found, as the service does on a new spec.
+    fn find_places(&self, l: &mut Life) {
+        let Some(wd) = crate::world_data::WorldData::shared() else { return };
+        let mut found = false;
+        l.pending.retain(|(field, name)| {
+            let Some(p) = crate::llm::geography::place_named(&l.world, &wd, name) else { return true };
+            info!(place = %field, %name, at = %p.desc, "place found");
+            let spot = Some(PlaceWhereWork { uuid: p.frame, planet: None, position: p.position });
+            match *field {
+                "home" => l.spec.home = spot,
+                "work_place" => l.spec.place_where_work = spot,
+                "meal_place" => l.spec.meal_place = spot,
+                _ => l.spec.mandatory_place = spot,
             }
-            QueryKind::MemoryGet { memory_id } => (serde_json::json!(self.memory.get(&memory_id)), None),
+            found = true;
+            false
+        });
+        if found {
+            l.registry = Arc::new(ActionRegistry::from_spec(&l.spec, self.llm.as_ref()));
+        }
+    }
+
+    async fn answer(&self, query_id: String, kind: QueryKind, page: Option<String>) -> ClientMessage {
+        let store = &self.shared.store;
+        let (data, next_page) = match kind {
+            QueryKind::MemoryList { filter } => match store.list(self.npc, filter.as_deref(), page.as_deref()).await {
+                Ok((notes, next)) => (json!(notes), next),
+                Err(e) => (json!({ "error": e.to_string() }), None),
+            },
+            QueryKind::MemoryGet { memory_id } => {
+                (json!(store.get(self.npc, &memory_id).await.ok().flatten()), None)
+            }
         };
         ClientMessage::QueryResult { query_id, data, next_page }
     }
 
     /// Silence, movement and sanctions are the gateway's own doing; only the
     /// memory lives here.
-    fn obey(&self, o: &Order) -> AckResult {
+    async fn obey(&self, o: &Order) -> AckResult {
         info!(order = o.kind.name(), moderator = %o.moderator, reason = ?o.reason, "moderation order");
         if o.expires_at.is_some_and(|t| now_s() > t) {
             return AckResult::Refused;
         }
         match &o.kind {
-            OrderKind::Forget { memory_id } => match self.memory.forget(memory_id.as_deref()) {
+            OrderKind::Forget { memory_id } => match self.shared.store.forget(self.npc, memory_id.as_deref()).await {
                 Ok(n) if n > 0 || memory_id.is_none() => AckResult::Done,
                 _ => AckResult::Failed,
             },
             _ => AckResult::Refused,
         }
     }
+}
+
+fn empty_spec(uuid: &str) -> NpcSpec {
+    serde_json::from_value(json!({ "uuid": uuid })).expect("a spec with defaults")
 }

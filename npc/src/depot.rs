@@ -46,6 +46,33 @@ pub fn role_from_owner(owner_prop: Option<&Value>, my_uuid: &str) -> Option<Depo
 }
 
 /// One magasinier as far as depot coordination cares.
+/// The NPC's role at its depot this tick: the `reception_owner` claim the
+/// depot replicates, unless held by a co-worker off shift; else the
+/// deterministic election. Same answer for the service's NPCs and a client's.
+pub fn role_now(
+    world: &crate::world::view::WorldView,
+    depot_uuid: Option<&str>,
+    my_uuid: &str,
+    workforce: &DepotWorkforce,
+    schedule: &Schedule,
+    now: PlanetTime,
+) -> DepotRole {
+    let Some(d) = depot_uuid else { return DepotRole::Uncoordinated };
+    let owner = world.objects.get(d).and_then(|o| o.property("reception_owner").cloned());
+    // A counter still owned by a co-worker who is off shift blocks every
+    // magasinier that IS on shift: they all read themselves as stockers and
+    // nobody ever takes the box off the reception. Ignore such a claim.
+    let stale = owner
+        .as_ref()
+        .and_then(|v| v.as_str())
+        .filter(|o| !o.is_empty() && *o != my_uuid)
+        .is_some_and(|o| workforce.is_off_shift_worker(d, o, schedule, now));
+    match role_from_owner(owner.as_ref(), my_uuid).filter(|_| !stale) {
+        Some(r) => r,
+        None => workforce.role_for(d, my_uuid, schedule, now),
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Worker {
     uuid: String,

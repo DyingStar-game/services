@@ -20,7 +20,12 @@ migrations `0003` à `0006`), au 2026-11-25.
 >   (`vehicles`) ; une conduite coupée (annulation, modération, client
 >   perdu) freine le véhicule ;
 > - il reçoit une **perception filtrée** (personnes à moins de 60 m et leurs
->   repères ; véhicules à moins de 200 m s'ils sont accordés), en différences à 5 Hz ;
+>   repères ; véhicules à moins de 200 m s'ils sont accordés ; **structures** à moins
+>   de 1,5 km — bâtiments, dépôts, mine, village — envoyées une fois, avec leur scène,
+>   leur nom et leur empreinte au sol, sans leurs propriétés de travail ni le mobilier
+>   urbain), en différences à 5 Hz ;
+> - il reçoit l'**heure planétaire** (`clock`, protocole 5) ; ce qu'il en fait
+>   (emploi du temps) est son affaire ;
 > - silence, déplacement et expulsion sont appliqués par la gateway : un client
 >   modifié ne peut pas les ignorer ;
 > - un PNJ rattaché n'est plus exécuté par le service ; le détacher (ou supprimer le

@@ -1,4 +1,7 @@
-//! `npc-client run|check <definition.yaml>…`.
+//! `npc-client run [<definition.yaml>…]` | `npc-client check <definition.yaml>…`.
+//!
+//! Without a definition, `run` plays the NPCs it gives a role to itself
+//! (`NPC_ROLES`, `NPC_SCHEDULES`): the house client, in the cluster.
 
 use std::path::{Path, PathBuf};
 
@@ -9,7 +12,7 @@ use npc::{
 };
 use tracing_subscriber::EnvFilter;
 
-const USAGE: &str = "usage: npc-client run|check <definition.yaml>…";
+const USAGE: &str = "usage: npc-client run [<definition.yaml>…] | npc-client check <definition.yaml>…";
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -18,7 +21,7 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "npc=info".into()))
         .init();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let Some((cmd, paths)) = args.split_first().filter(|(_, p)| !p.is_empty()) else { bail!(USAGE) };
+    let Some((cmd, paths)) = args.split_first().filter(|(c, p)| *c == "run" || !p.is_empty()) else { bail!(USAGE) };
 
     let mut defs = Vec::new();
     for path in paths {
@@ -42,10 +45,15 @@ async fn main() -> anyhow::Result<()> {
             }
             let key = var("NPC_GATEWAY_KEY").context("NPC_GATEWAY_KEY is not set")?;
             let wt_insecure = var("NPC_GATEWAY_INSECURE").is_some_and(|v| v == "true" || v == "1");
-            let memory_dir = var("NPC_MEMORY_DIR")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| Path::new(&paths[0]).with_file_name("memory"));
-            let cfg = ClientConfig { llm: LlmSettings::from_env(), gateway_urls, wt_insecure, key, memory_dir };
+            let memory_dir = var("NPC_MEMORY_DIR").map(PathBuf::from).unwrap_or_else(|| match paths.first() {
+                Some(p) => Path::new(p).with_file_name("memory"),
+                None => PathBuf::from("memory"),
+            });
+            // The house client gives roles to the NPCs it has no definition for.
+            let roles = var("NPC_ROLES").map(PathBuf::from);
+            let schedules = var("NPC_SCHEDULES").map(PathBuf::from).unwrap_or_else(|| "config/schedules.yaml".into());
+            let minds = var("NPC_MINDS").map(PathBuf::from).unwrap_or_else(|| "config/minds".into());
+            let cfg = ClientConfig { llm: LlmSettings::from_env(), gateway_urls, wt_insecure, key, memory_dir, roles, schedules, minds };
             tokio::select! {
                 r = client::run(cfg, defs) => r?,
                 _ = tokio::signal::ctrl_c() => {}

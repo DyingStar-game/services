@@ -1,0 +1,125 @@
+# Cerveau des PNJ : utilité + HTN/GOAP, déclaré en données (conception)
+
+Statut : **étapes 1 à 7 faites** (2026-11-28). Remplace, à terme, le GOAP-lite de `planning/` et
+l'arbitrage par priorités du registre d'actions. Lot F de
+`NPC_ROADMAP_COMPORTEMENTS.md`, cadré par les choix du 2026-11-28 :
+
+- cibles : **besoins et motivations**, **métiers en chaînes**, **vie sociale entre PNJ** ;
+- auteurs : comportements **déclarés en données** (YAML, plus tard le Studio), le Rust
+  ne fournit que des primitives ;
+- moteur : **utilité** pour choisir le but, **HTN** pour le décomposer, **GOAP** pour
+  l'imprévu ;
+- échelle : **des centaines de PNJ par client**.
+
+Le module vit dans `src/mind/`, pur (sans Horizon ni base), et tourne dans le client
+(PNJ distants et client maison). Le LLM reste au dialogue.
+
+## 1. Les quatre étages
+
+```
+ capteurs (Rust)          faits : need.faim, shift, at.cantine, role, nearby.npc…
+      │
+ 1. besoins               dérivent avec l'heure planétaire, changent par les effets
+      │
+ 2. utilité               chaque but a un score = produit de considérations (courbes)
+      │                   le meilleur gagne, avec hystérésis (on ne papillonne pas)
+ 3. HTN (+ GOAP)          le but devient une liste de tâches primitives :
+      │                   méthodes ordonnées (première applicable), `achieve:` délègue
+      │                   au GOAP sur les effets déclarés des opérateurs
+ 4. exécution             une primitive à la fois (walk_to, wait, interact, chat…),
+                          effets appliqués à la réussite, replanification à l'échec,
+                          interruption par un but plus urgent
+```
+
+## 2. Format (exemple réduit)
+
+```yaml
+format_version: 1
+needs:                                  # 0..100, dérive par heure planétaire
+  faim:     { start: 30, per_hour: 5 }
+  fatigue:  { start: 20, per_hour: 3 }
+  social:   { start: 50, per_hour: -4 } # 100 = comblé
+traits: { sociable: 0.6, assidu: 0.8 }  # 0..1, surchargeables par PNJ
+
+goals:                                  # choisi par l'utilité
+  travailler:
+    consider:
+      - { input: shift.work, curve: bool }
+      - { input: trait.assidu, curve: linear }
+    task: travailler
+  manger:
+    consider:
+      - { input: need.faim, curve: { logistic: { mid: 60, steep: 0.15 } } }
+    task: prendre_un_repas
+  bavarder:
+    consider:
+      - { input: need.social, curve: { inverse: { from: 0, to: 100 } } }
+      - { input: nearby.npc, curve: bool }
+      - { input: trait.sociable, curve: linear }
+    task: bavarder
+  flaner: { weight: 0.15, task: flaner }   # toujours un peu tentant : repli
+
+tasks:                                  # HTN : méthodes essayées dans l'ordre
+  prendre_un_repas:
+    - when: [at.cantine]
+      do: [manger_sur_place]
+    - do: [{ walk_to: cantine }, manger_sur_place]
+  bavarder:
+    - do: [{ meet: someone }, { chat: 60 }]
+
+operators:                              # primitives, avec leurs effets
+  manger_sur_place:
+    primitive: { wait: 600 }
+    requires: [at.cantine]
+    effects: { need.faim: -70 }
+```
+
+Les entrées (`input`) : `need.<nom>`, `trait.<nom>`, `shift.<activité>` (emploi du
+temps), `at.<lieu>`, `role.<rôle>`, `nearby.npc`, `nearby.player`, `hour` (0..1). Une
+considération rend un nombre dans 0..1 ; le score d'un but est le produit de ses
+considérations (compensé pour ne pas punir les buts qui en ont beaucoup) fois `weight`.
+
+## 3. Règles
+
+- **Déterministe et testable** : à faits égaux, mêmes choix ; le hasard passe par le
+  générateur de l'`ActionContext`.
+- **Validation au chargement** : primitive inconnue, tâche inconnue, cycle HTN, entrée
+  inconnue, but sans tâche → refus avec un message clair (comme `npc-client check`).
+- **Coûts maîtrisés** : utilité réévaluée chaque seconde, plan recalculé seulement au
+  changement de but ou à l'échec ; GOAP borné (nombre de nœuds) ; état de planification
+  compact (faits internés en entiers).
+- **Hystérésis** : un but en cours garde la main tant qu'un autre ne le dépasse pas
+  d'une marge, sauf but marqué `urgent`.
+- **Social** : dans un client, un tableau de rendez-vous partagé apparie deux PNJ qui
+  veulent bavarder (aucune donnée par la gateway) ; entre clients différents, seulement
+  ce que la perception montre.
+- **Migration** : un PNJ passe au nouveau cerveau par un champ `mind:` (définition ou
+  gabarit de rôle). Les actions existantes deviennent des primitives (`action: <nom>`)
+  le temps d'être découpées.
+
+## 4. Phasage
+
+| # | Étape | État |
+|---|---|---|
+| 1 | Modèle, chargement et validation du YAML (`mind/model.rs`) | fait, testé |
+| 2 | Besoins, utilité : courbes, score compensé, hystérésis, buts au repos (`needs.rs`, `utility.rs`) | fait, testé |
+| 3 | HTN + GOAP borné, prérequis non écrits trouvés seuls (`plan.rs`, propriété « tout plan se rejoue ») | fait, testé |
+| 4 | Agent et primitives en jeu : `walk_to`, `wait`, `stroll`, `meet`, `chat`, `action`, `routine` (`agent.rs`, `exec.rs`) | fait, essai réel |
+| 5 | Client : `mind:` d'une définition, esprit du rôle (`config/minds/villager.yaml`, `storekeeper.yaml`) | fait, essai réel |
+| 6 | Vie sociale : rencontre du PNJ le plus proche, bavardage scripté | premier niveau, essai réel |
+| 7 | Besoins gardés dans le SQLite du client | fait, essai réel |
+
+## 5. Suite
+
+- **Social, niveau 2** : rendez-vous à deux (le partenaire accepte et s'arrête), choix
+  du partenaire par affinité, bavardage par le LLM quand il est là, relations gardées
+  dans le SQLite du client.
+- **Métiers découpés** : remplacer `routine` du magasinier par des opérateurs (prendre
+  à la réception, poser en zone, ranger), avec des faits `has.*` ; mêmes actes.
+- **Objets intelligents** : un bâtiment annonce ce qu'on y fait (manger, dormir,
+  travailler) ; les places viennent de la perception plutôt que des noms.
+- **Accueil** : saluer un joueur comme but réactif (`nearby.player`), interrompant.
+- **Personnalité** : traits par PNJ (tirés à l'affectation, gardés), qui pèsent dans
+  l'utilité.
+- **Coûts** : mesurer à quelques centaines de PNJ ; niveau de détail selon la distance
+  aux joueurs.

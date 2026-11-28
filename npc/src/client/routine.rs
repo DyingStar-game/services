@@ -17,7 +17,7 @@ use crate::{
 const PATTERN: &str = "npc";
 const ACTIVITIES: [&str; 5] = ["work", "transmission", "meal", "mandatory", "off"];
 /// Going somewhere and staying: only makes sense at given hours.
-pub const PLACE_ACTIONS: [&str; 3] = ["go_home", "go_to_meal", "mandatory_activity"];
+pub const PLACE_ACTIONS: [&str; 4] = ["go_home", "going_to_work", "go_to_meal", "mandatory_activity"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -58,9 +58,12 @@ impl Timetable {
 
     fn schedule(&self, profile: &[String]) -> Schedule {
         let free: Vec<String> = profile.iter().filter(|a| !PLACE_ACTIONS.contains(&a.as_str())).cloned().collect();
+        // With a work place, work hours are spent there: the free actions would
+        // walk it off.
+        let work = if profile.iter().any(|a| a == "going_to_work") { vec!["going_to_work".into()] } else { free };
         let mut actions: HashMap<String, Vec<String>> = HashMap::from([
-            ("work".into(), free.clone()),
-            ("transmission".into(), free),
+            ("work".into(), work.clone()),
+            ("transmission".into(), work),
             ("meal".into(), vec!["go_to_meal".into()]),
             ("mandatory".into(), vec!["mandatory_activity".into()]),
             ("off".into(), vec!["go_home".into()]),
@@ -81,6 +84,16 @@ pub struct Clock {
 impl Clock {
     pub fn new(told: GameClock) -> Self {
         Self { at: Instant::now(), told }
+    }
+
+    /// Planetary seconds per real second.
+    pub fn rate(&self) -> f64 {
+        self.told.rate
+    }
+
+    /// Hours in a planetary day.
+    pub fn rotation_h(&self) -> f64 {
+        if self.told.rotation_h > 0.0 { self.told.rotation_h } else { 25.0 }
     }
 
     pub fn now(&self) -> PlanetTime {
@@ -151,6 +164,10 @@ mod tests {
         assert!(may(3, "go_to_meal") && !may(3, "take_a_walk"));
         assert!(may(4, "go_home") && may(4, "llm_turn"));
         assert!(r.may_leave(at(0)) && !r.may_leave(at(1)));
+        let worker: Vec<String> = ["llm_turn", "take_a_walk", "going_to_work"].map(String::from).to_vec();
+        let r = Routine::new(&t, &worker);
+        assert!(r.allowed(at(1)).unwrap().contains("going_to_work") && !r.allowed(at(1)).unwrap().contains("take_a_walk"));
+        assert!(r.allowed(at(1)).unwrap().contains("llm_turn"), "always");
         let stay: Timetable = serde_yaml::from_str("days: ['.T']\nleave_when_off: false").unwrap();
         assert!(!Routine::new(&stay, &profile).may_leave(at(0)));
     }

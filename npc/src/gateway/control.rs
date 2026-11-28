@@ -14,10 +14,11 @@ use super::{
 };
 
 /// Bumped on any incompatible change; the gateway refuses other majors.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
-/// Largest frame either side accepts.
-pub const MAX_FRAME: usize = 64 * 1024;
+/// Largest frame either side accepts. A view is cut into deltas well under it
+/// (`view::DELTA_BUDGET`).
+pub const MAX_FRAME: usize = 256 * 1024;
 
 /// Longest free text accepted in `report` / `state` (bounded, §8).
 pub const MAX_TEXT: usize = 2000;
@@ -34,6 +35,9 @@ pub enum ClientMessage {
         muted: bool,
         last_say: Option<String>,
         model_latency_ms: Option<u64>,
+        /// Where the NPC is in its day (`at_work`, `going_home`…).
+        #[serde(default)]
+        status: Option<String>,
     },
     Act { act_id: u64, act: Act },
     /// Answered by `ActResult` once over.
