@@ -60,6 +60,8 @@ pub struct Body {
     /// House token: everything Horizon sends, unfiltered (its client runs the
     /// depot work, which reads the depots' own properties).
     pub full_view: bool,
+    /// The other remote NPCs' channels, for an invitation to talk.
+    pub others: Arc<super::remote::RemoteRegistry>,
     pub live: Arc<Live>,
     pub out: mpsc::Sender<ServerMessage>,
 }
@@ -240,6 +242,17 @@ impl Body {
                         ) {
                             debug!(npc = %self.login, ?act, why, "act refused");
                             self.refuse(act_id, why);
+                            continue;
+                        }
+                        // An invitation goes to the other NPC's client, never to the game.
+                        if let Act::Invite { to } = &act {
+                            let delivered = to
+                                .parse()
+                                .ok()
+                                .and_then(|id| self.others.get(id))
+                                .is_some_and(|r| r.tell(ServerMessage::Invited { from: me.to_string() }));
+                            debug!(npc = %self.login, %to, delivered, "invitation to talk");
+                            let _ = self.out.try_send(ServerMessage::ActResult { act_id, refused: None, outcome: Some(serde_json::json!(delivered)) });
                             continue;
                         }
                         // As the service's own actions do: a past arrival is spent.

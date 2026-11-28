@@ -12,6 +12,8 @@ const MAX_SAY: usize = 300;
 pub const REACH_M: f64 = 6.0;
 /// A kiosk is pressed from within its garage.
 const KIOSK_RANGE_M: f64 = 60.0;
+/// Another NPC is invited to talk from this close.
+pub const INVITE_RANGE_M: f64 = 40.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
@@ -27,6 +29,9 @@ pub enum Act {
     Look { pitch: f64 },
     /// Press a garage's truck kiosk (vehicles must be granted).
     KioskSpawn { garage: String, kiosk: String },
+    /// Let another NPC know it comes to talk to it: not a game message, the
+    /// gateway hands it to that NPC's client (`ServerMessage::Invited`).
+    Invite { to: String },
 }
 
 impl Act {
@@ -54,6 +59,7 @@ impl Act {
                 Self::Look { pitch: d["head"].as_f64()? }
             }
             "kiosk_spawn" => Self::KioskSpawn { garage: text("target_uuid"), kiosk: text("kiosk") },
+            "npc_invite" => Self::Invite { to: text("to") },
             _ => return None,
         })
     }
@@ -77,6 +83,8 @@ impl Act {
             Self::Interact { target } => json!({ "action": "action", "target_uuid": target }),
             Self::Look { pitch } => json!({ "action": "update_property", "head": pitch }),
             Self::KioskSpawn { garage, kiosk } => json!({ "action": "kiosk_spawn", "target_uuid": garage, "kiosk": kiosk }),
+            // Never sent to the game.
+            Self::Invite { to } => json!({ "action": "npc_invite", "to": to }),
         }
     }
 
@@ -116,6 +124,15 @@ impl Act {
             Self::Look { pitch } => {
                 if !pitch.is_finite() || pitch.abs() > std::f64::consts::FRAC_PI_2 {
                     return Err("pitch");
+                }
+            }
+            Self::Invite { to } => {
+                let Some(p) = world.players.get(to).filter(|p| p.is_npc) else { return Err("no NPC to invite") };
+                let me = world.my_global_position().ok_or("position unknown")?;
+                let at = world.resolve_global(p.position, p.parent_id.as_deref()).ok_or("position unknown")?;
+                let d = ((at.x - me.x).powi(2) + (at.y - me.y).powi(2) + (at.z - me.z).powi(2)).sqrt();
+                if d > INVITE_RANGE_M {
+                    return Err("too far to invite");
                 }
             }
             Self::KioskSpawn { garage, kiosk } => {
@@ -214,6 +231,17 @@ mod tests {
         assert!(take("near").is_ok() && take("far").is_err() && take("unseen").is_err());
         assert!(Act::Look { pitch: 0.4 }.check(&w, &Anywhere).is_ok());
         assert!(Act::Look { pitch: 3.0 }.check(&w, &Anywhere).is_err());
+        for (id, x, npc) in [("npc_near", 10.0, true), ("npc_far", 90.0, true), ("player", 5.0, false)] {
+            let mut p = PlayerState::new(id.into());
+            p.position = here(x);
+            p.is_npc = npc;
+            w.players.insert(id.into(), p);
+        }
+        let invite = |to: &str| Act::Invite { to: to.into() }.check(&w, &Anywhere);
+        assert!(invite("npc_near").is_ok());
+        assert!(invite("npc_far").is_err() && invite("player").is_err() && invite("ghost").is_err(), "an NPC, near");
+        let m = json!({"namespace": "player", "event": "client_action", "data": {"action": "npc_invite", "to": "npc_near"}});
+        assert_eq!(Act::from_message(&m), Some(Act::Invite { to: "npc_near".into() }));
         let kiosk = |k: &str| Act::KioskSpawn { garage: "far".into(), kiosk: k.into() }.check(&w, &Anywhere);
         assert!(kiosk("Kiosk").is_ok() && kiosk("").is_err());
     }

@@ -351,6 +351,13 @@ impl Brain {
                                 Err(e) => return End::Refused(e.to_string()),
                             };
                         }
+                        Some(ServerMessage::Invited { from }) => {
+                            // Another NPC, maybe another client's, comes to talk to it.
+                            if let Some(l) = life.as_ref() {
+                                debug!(%from, "invited to talk");
+                                self.shared.social.invite(&from, &l.me);
+                            }
+                        }
                         Some(ServerMessage::OutOfGame) => {
                             warn!("out of game; the gateway is reconnecting");
                             life = None;

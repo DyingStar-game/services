@@ -193,8 +193,10 @@ pub async fn run(
             };
             let Some((uuid, frame, at)) = found else { return Ok(false) };
             if !answering {
-                // It will know someone comes to talk to it.
+                // It will know someone comes to talk to it: here if it is ours, through
+                // the gateway whatever client plays it.
                 social.invite(&ctx.world.my_uuid, &uuid);
+                ctx.send.send("player", "client_action", json!({ "action": "npc_invite", "to": uuid })).await?;
             }
             let Some(me) = ctx.world.my_position() else { return Ok(false) };
             let mine = ctx.world.my_parent().unwrap_or_default();

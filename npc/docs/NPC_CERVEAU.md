@@ -142,6 +142,7 @@ tasks:
 | 8 | Pont modèle → esprit : ressentis, promesses (`mind/promise.rs`, outil `promise`) | fait, testé (un essai réel demande un joueur) |
 | 9 | Promesses gardées dans le SQLite du client, outil `renounce` | fait, testé |
 | 10 | Bavardage à deux : invitation, le partenaire s'arrête et répond (`mind/social.rs`, `invited`, `meet: invitant`) | fait, essai réel |
+| 10 bis | Bavardage entre clients différents : l'invitation est un acte (`npc_invite`, PNJ en vue, à 40 m), la gateway la remet au client de l'autre (`invited`), sans rien garder | fait, essai réel |
 | 11 | Personnalité : traits tirés par PNJ dans des fourchettes (déterministe, d'après son id), surchargeables par sa définition, dits au modèle (« Ton caractère : … ») | fait, testé |
 
 ## 5. Suite

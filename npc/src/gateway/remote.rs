@@ -163,6 +163,11 @@ impl Remote {
         }
     }
 
+    /// Hand it a message, if its channel has room.
+    pub fn tell(&self, m: ServerMessage) -> bool {
+        self.tx.try_send(m).is_ok()
+    }
+
     pub fn view(&self) -> RemoteView {
         self.view.lock().unwrap().clone()
     }
@@ -376,6 +381,7 @@ async fn serve(st: AppState, mut l: Link<ClientMessage, ServerMessage>) {
                 spec,
                 vehicles,
                 full_view: house,
+                others: Arc::clone(&st.remotes),
                 live: Arc::clone(&remote.live),
                 out: l.tx.clone(),
             };

@@ -68,6 +68,8 @@ pub enum ServerMessage {
     Status { silenced: bool, held: bool },
     View(Delta),
     Motion(Motion),
+    /// Another NPC, near, comes to talk to this one (`Act::Invite`).
+    Invited { from: String },
     /// `outcome`: what a skill came to; absent when it failed.
     ActResult { act_id: u64, refused: Option<String>, outcome: Option<serde_json::Value> },
     Order(Order),
