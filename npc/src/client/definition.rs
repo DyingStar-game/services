@@ -77,6 +77,9 @@ pub struct Definition {
     /// only lends it the dialogue (`docs/NPC_CERVEAU.md`).
     #[serde(default)]
     pub mind: Option<String>,
+    /// Its dialogue trees (`config/dialogues/<id>.yaml`), beside its mind's.
+    #[serde(default)]
+    pub dialogues: Vec<String>,
     #[serde(default)]
     pub take_a_walk: Option<TakeAWalkConfig>,
     #[serde(default)]

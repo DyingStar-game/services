@@ -29,6 +29,9 @@ pub struct MindFile {
     pub tasks: BTreeMap<String, Vec<MethodDef>>,
     #[serde(default)]
     pub operators: BTreeMap<String, OperatorDef>,
+    /// Its dialogue trees (`config/dialogues/<id>.yaml`).
+    #[serde(default)]
+    pub dialogues: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -368,6 +371,7 @@ pub struct Mind {
     pub goals: Vec<Goal>,
     pub tasks: Vec<Task>,
     pub operators: Vec<Operator>,
+    pub dialogues: Vec<String>,
 }
 
 /// Inputs given by the senses: their prefix, and whether a name follows.
@@ -521,7 +525,7 @@ impl Mind {
             return Err(bad("a mind needs at least one goal".into()));
         }
 
-        let mind = Mind { facts: c.facts, index: c.index, needs, traits: file.traits, goals, tasks, operators };
+        let mind = Mind { facts: c.facts, index: c.index, needs, traits: file.traits, goals, tasks, operators, dialogues: file.dialogues };
         mind.check_cycles()?;
         Ok(mind)
     }

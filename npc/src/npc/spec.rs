@@ -124,6 +124,11 @@ pub struct NpcSpec {
     #[serde(default)]
     pub action_profile: Vec<String>,
 
+    /// Its dialogue trees (`crate::dialogue`), set by whoever plays it; not
+    /// part of the stored configuration.
+    #[serde(skip)]
+    pub dialogues: std::sync::Arc<Vec<crate::dialogue::Dialogue>>,
+
     /// Where the NPC works. `None` = stays in its habitation.
     #[serde(default)]
     pub place_where_work: Option<PlaceWhereWork>,

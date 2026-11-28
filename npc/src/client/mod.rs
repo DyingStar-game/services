@@ -52,6 +52,26 @@ pub struct ClientConfig {
     pub schedules: PathBuf,
     /// Minds (`config/minds/*.yaml`), by file name.
     pub minds: PathBuf,
+    /// Dialogue trees (`config/dialogues/*.yaml`), by their id.
+    pub dialogues: PathBuf,
+}
+
+/// Every dialogue of `dir`, by its id.
+pub fn load_dialogues(dir: &std::path::Path) -> Result<HashMap<String, Arc<crate::dialogue::Dialogue>>> {
+    let mut out = HashMap::new();
+    let Ok(entries) = std::fs::read_dir(dir) else { return Ok(out) };
+    for e in entries.flatten() {
+        let path = e.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("yaml") {
+            continue;
+        }
+        let d = crate::dialogue::Dialogue::load(&path.to_string_lossy())?;
+        if out.contains_key(&d.id) {
+            return Err(NpcError::Config(format!("{}: a second dialogue '{}'", path.display(), d.id)));
+        }
+        out.insert(d.id.clone(), Arc::new(d));
+    }
+    Ok(out)
 }
 
 /// Every mind of `dir`, checked: the actions they run exist.
@@ -108,13 +128,21 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
             return Err(NpcError::Config(format!("{}: mind '{name}' runs '{a}', not available in the client", d.name)));
         }
     }
-    info!(minds = minds.len(), "minds loaded");
+    let dialogues = load_dialogues(&cfg.dialogues)?;
+    let named = defs.iter().flat_map(|d| &d.dialogues).chain(minds.values().flat_map(|m| &m.dialogues));
+    for id in named {
+        if !dialogues.contains_key(id) {
+            return Err(NpcError::Config(format!("no dialogue '{id}' in {}", cfg.dialogues.display())));
+        }
+    }
+    info!(minds = minds.len(), dialogues = dialogues.len(), "minds and dialogues loaded");
     let shared = Arc::new(brain::Shared {
         store: Arc::clone(&store),
         roles,
         schedule: Arc::new(schedule),
         workforce: Default::default(),
         minds,
+        dialogues,
     });
     let llm = LlmRuntime::from_settings(
         &cfg.llm,

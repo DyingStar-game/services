@@ -83,6 +83,13 @@ pub fn senses(
         let here = place(p, spec, world, state).and_then(|(f, at)| distance_to(world, &f, at)).is_some_and(|d| d <= AT_M);
         i.insert(format!("at.{p}"), f64::from(u8::from(here)));
     }
+    // What its conversations settled (`has.*`, set by a dialogue's node).
+    for (k, v) in state.snapshot().board {
+        if let Some(fact) = k.strip_prefix("fact:") {
+            let x = v.as_f64().or_else(|| v.as_bool().map(|b| f64::from(u8::from(b)))).unwrap_or(0.0);
+            i.insert(fact.to_string(), x);
+        }
+    }
     if let Some(me) = world.my_global_position() {
         let (mut npcs, mut players) = (0.0, 0.0);
         for p in world.players.iter() {

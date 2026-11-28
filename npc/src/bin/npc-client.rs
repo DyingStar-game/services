@@ -53,7 +53,9 @@ async fn main() -> anyhow::Result<()> {
             let roles = var("NPC_ROLES").map(PathBuf::from);
             let schedules = var("NPC_SCHEDULES").map(PathBuf::from).unwrap_or_else(|| "config/schedules.yaml".into());
             let minds = var("NPC_MINDS").map(PathBuf::from).unwrap_or_else(|| "config/minds".into());
-            let cfg = ClientConfig { llm: LlmSettings::from_env(), gateway_urls, wt_insecure, key, memory_dir, roles, schedules, minds };
+            let dialogues = var("NPC_DIALOGUES").map(PathBuf::from).unwrap_or_else(|| "config/dialogues".into());
+            let cfg =
+                ClientConfig { llm: LlmSettings::from_env(), gateway_urls, wt_insecure, key, memory_dir, roles, schedules, minds, dialogues };
             tokio::select! {
                 r = client::run(cfg, defs) => r?,
                 _ = tokio::signal::ctrl_c() => {}

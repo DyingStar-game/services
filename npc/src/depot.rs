@@ -231,6 +231,7 @@ mod tests {
             name: Some(uuid.to_string()),
             uuid: uuid.to_string(),
             action_profile: vec![],
+            dialogues: Default::default(),
             place_where_work: Some(PlaceWhereWork {
                 uuid: DEPOT.to_string(),
                 planet: None,

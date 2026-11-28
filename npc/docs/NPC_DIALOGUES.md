@@ -1,0 +1,73 @@
+# Dialogues des PNJ : arbres écrits par les maîtres du jeu (conception)
+
+Statut : **cœur fait** (2026-11-28) : format, lecture et validation, déroulé sur le texte
+libre des joueurs, branchement dans `llm_turn`, effets lus par l'esprit. Code :
+`src/dialogue/` ; exemple : `config/dialogues/cantine_menu.yaml`.
+
+## 1. Principe (choix du 2026-11-28)
+
+- Le joueur **écrit librement** dans le chat, comme aujourd'hui : rien à faire côté Godot.
+- Chaque nœud est **mixte** : `say` est dit mot pour mot (scénario), `llm` est une
+  **consigne** que le modèle formule avec la persona du PNJ, en ne donnant que les
+  `facts` du nœud.
+- Le **style** d'un dialogue (ton, exemples d'échanges) nourrit le modèle **en tout
+  temps**, dans l'arbre et en dehors : c'est la façon de parler du PNJ.
+- Un nœud peut poser des faits `has.*` dans l'esprit du PNJ (`docs/NPC_CERVEAU.md`) :
+  une conversation peut donc faire naître un but (une course, une quête).
+- Les données restent au client (fichiers, SQLite) ; la gateway ne fait que relayer.
+
+## 2. Format
+
+```yaml
+format_version: 1
+id: cantine_menu                 # unique parmi les dialogues
+style:
+  tone: chaleureuse, un peu bavarde
+  examples:
+    - { player: "Salut", npc: "Salut mon grand ! T'as faim ?" }
+start:
+  match: [menu, "a manger"]      # mots ou expressions qui l'ouvrent
+  intent: le joueur demande ce qu'il y a à manger   # pour le modèle, si aucun mot
+  node: menu
+  once: false                    # une seule fois par joueur
+nodes:
+  menu:
+    llm: Annonce le plat du jour  # ou `say: "…"` (l'un ou l'autre)
+    facts: ["Plat du jour : ragoût de racines"]
+    choices:
+      - { match: [oui], intent: il accepte, to: servir }
+    otherwise: { llm: "Repose la question" }   # sinon : reste ici ; sans : sort de l'arbre
+  servir:
+    say: "Installe-toi."
+    effects: { has.repas_servi: true }
+    end: true
+```
+
+## 3. Déroulé
+
+1. Hors dialogue, une phrase qui contient un mot de `start.match` ouvre l'arbre ; sinon,
+   si des arbres ont une `intent`, le modèle dit laquelle la phrase veut dire (ou aucune).
+2. Dans un dialogue, la réponse du joueur choisit la branche par ses mots (sans casse ni
+   accents, mots entiers) ; à défaut, le modèle classe la phrase parmi les `intent` des
+   choix (sortie JSON contrainte, délai court).
+3. Rien ne convient : `otherwise` (redemander, ou aller ailleurs), sinon la conversation
+   habituelle reprend la main.
+4. Une conversation laissée 5 min est close.
+
+## 4. Où sont les dialogues
+
+- `config/dialogues/*.yaml` (`NPC_DIALOGUES`), chargés et vérifiés au démarrage du
+  client : un dialogue nommé et absent empêche de démarrer.
+- Un PNJ les reçoit par sa définition (`dialogues: [cantine_menu]`) et par son esprit
+  (`dialogues:` dans `config/minds/<rôle>.yaml`, donc par rôle pour le client maison).
+
+## 5. Reste à faire
+
+| Sujet | Idée |
+|---|---|
+| Sans LLM | aujourd'hui l'arbre passe par `llm_turn` : un PNJ sans modèle ne joue pas ses arbres ; jouer les nœuds `say` sans modèle |
+| MJ en direct | un ordre de contrôle relayé par la gateway (`scenario`) : ouvrir un dialogue d'un PNJ pour un joueur, ou lui pousser un arbre le temps d'une session |
+| Rechargement à chaud | relire `config/dialogues` sans redémarrer le client |
+| Conditions | `when:` sur un nœud ou un choix (faits `has.*`, besoins, heure, relation au joueur) |
+| Outil d'édition | éditeur graphique d'arbres (Studio), sur ce format |
+| Relations | mémoriser ce qui s'est dit avec chaque joueur (SQLite), au-delà de `once` |

@@ -15,6 +15,7 @@ schedule:
     - "......TTTTTTrTTTTTT......"
     - "......TTTTTTrTTTTTT......"
     - "........................."
+dialogues: [cantine_menu]
 llm:
   tools: [say, no_op, stop]
   persona: "Cantinière du village, sert les repas des mineurs. Parle peu, avec chaleur."

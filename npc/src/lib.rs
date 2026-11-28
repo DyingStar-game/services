@@ -9,6 +9,7 @@ pub mod config;
 pub mod crypto;
 pub mod db;
 pub mod depot;
+pub mod dialogue;
 pub mod error;
 pub mod events;
 pub mod gateway;

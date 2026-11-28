@@ -141,7 +141,7 @@ pub fn schema() -> Value {
 }
 
 /// Texte joueur sûr : blancs réduits, borné, sans les marques de l'encadré.
-fn clean(text: &str) -> String {
+pub(crate) fn clean(text: &str) -> String {
     sanitize_text(text)
         .replace("<<", "« ")
         .replace(">>", " »")

@@ -83,6 +83,8 @@ pub struct Shared {
     /// Minds by name (`config/minds/<name>.yaml`): a definition's `mind:`, or
     /// the role's own (`villager`, `storekeeper`).
     pub minds: HashMap<String, Arc<Mind>>,
+    /// Dialogue trees by id (`config/dialogues/<id>.yaml`).
+    pub dialogues: HashMap<String, Arc<crate::dialogue::Dialogue>>,
 }
 
 impl Shared {
@@ -560,6 +562,9 @@ impl Brain {
                 None => (empty_spec(player_id), Vec::new()),
             },
         };
+        let mut spec = spec;
+        let mind = self.mind_for(fields);
+        self.give_dialogues(&mut spec, mind.as_ref().map(|(m, _)| m.as_ref()));
         let mut l = Life {
             id: player_id.parse().ok(),
             me: player_id.to_string(),
@@ -576,7 +581,7 @@ impl Brain {
             unassigned: matches!(self.source, Source::Assigned) && fields.is_none(),
             role: None,
             last_action: None,
-            mind: self.mind_for(fields).map(|(m, r)| MindLife::new(m, r, kept)),
+            mind: mind.map(|(m, r)| MindLife::new(m, r, kept)),
         };
         if matches!(self.source, Source::Assigned) {
             self.settle_in(&mut l);
@@ -587,12 +592,14 @@ impl Brain {
     /// A role given while in game: the actions are rebuilt on it.
     fn take_role(&self, l: &mut Life, f: &RoleFields) {
         match f.to_spec(&l.me, &self.name) {
-            Ok(spec) => {
+            Ok(mut spec) => {
+                let mind = self.mind_for(Some(f));
+                self.give_dialogues(&mut spec, mind.as_ref().map(|(m, _)| m.as_ref()));
                 l.registry = Arc::new(ActionRegistry::from_spec(&spec, self.llm.as_ref()));
                 l.spec = spec;
                 self.settle_in(l);
                 l.halt();
-                l.mind = self.mind_for(Some(f)).map(|(m, r)| MindLife::new(m, r, None));
+                l.mind = mind.map(|(m, r)| MindLife::new(m, r, None));
             }
             Err(e) => warn!(error = %e, "the role's spec is invalid"),
         }
@@ -605,6 +612,18 @@ impl Brain {
             l.state.set_status(NpcStatus::AtHome);
         }
         self.shared.workforce.insert_spec(&l.spec);
+    }
+
+    /// Its dialogue trees: its definition's and its mind's.
+    fn give_dialogues(&self, spec: &mut NpcSpec, mind: Option<&Mind>) {
+        let own = match &self.source {
+            Source::Defined(d) => d.dialogues.as_slice(),
+            Source::Assigned => &[],
+        };
+        let ids = own.iter().chain(mind.map_or(&[][..], |m| m.dialogues.as_slice()));
+        let list: Vec<crate::dialogue::Dialogue> =
+            ids.filter_map(|id| self.shared.dialogues.get(id)).map(|d| d.as_ref().clone()).collect();
+        spec.dialogues = Arc::new(list);
     }
 
     /// Its mind, and its role's name: the definition's `mind:`, else its role's.
