@@ -2,25 +2,40 @@
 # quand il est fatigué, va parler aux autres quand il se sent seul, flâne sinon.
 format_version: 1
 needs:
-  faim:    { start: 25, per_hour: 4 }
-  fatigue: { start: 15, per_hour: 3 }
-  social:  { start: 60, per_hour: -5 }   # 100 = comblé
+  faim:    { start: 25, per_hour: 4, high: tu as faim }
+  fatigue: { start: 15, per_hour: 3, high: tu es fatigué }
+  social:  { start: 60, per_hour: -5, low: tu te sens seul }   # 100 = comblé
 traits: { sociable: 0.6 }
 
 goals:
   manger:
+    about: aller manger
     consider: [{ input: need.faim, curve: { logistic: { mid: 65, steep: 0.15 } } }]
     task: prendre_un_repas
   dormir:
+    about: aller dormir
     consider: [{ input: need.fatigue, curve: { logistic: { mid: 75, steep: 0.12 } } }]
     task: dormir
   bavarder:
+    about: discuter avec quelqu'un
     consider:
       - { input: need.social, curve: { inverse: { from: 0, to: 100 } } }
       - { input: nearby.npc, curve: bool }
       - { input: trait.sociable, curve: linear }
     task: bavarder
-  flaner: { weight: 0.2, task: flaner }
+  flaner: { weight: 0.2, about: flâner dans le village, task: flaner }
+  # Ce que son modèle peut lui faire promettre (outil `promise`) : tenu quand la faim,
+  # la fatigue et l'envie de parler le laissent faire.
+  rejoindre:
+    about: retrouver plus tard la personne qui te parle, pour discuter
+    promise: true
+    consider: [{ input: want.rejoindre, curve: linear }]
+    task: rejoindre
+  aller_voir:
+    about: aller à un lieu pour quelqu'un (y passer, voir ce qui s'y passe)
+    promise: true
+    consider: [{ input: want.aller_voir, curve: linear }]
+    task: aller_voir
 
 tasks:
   # Le trajet jusqu'à la cantine ou la maison n'est pas écrit : manger exige
@@ -33,6 +48,10 @@ tasks:
     - do: [{ meet: someone }, causer]
   flaner:
     - do: [{ stroll: 40 }, { wait: 30 }]
+  rejoindre:
+    - do: [{ meet: promesse }, causer]
+  aller_voir:
+    - do: [{ walk_to: promesse }, { wait: 60 }]
 
 operators:
   manger:

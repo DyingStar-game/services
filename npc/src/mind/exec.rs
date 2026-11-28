@@ -47,6 +47,8 @@ fn dist(a: Vec3, b: Vec3) -> f64 {
 pub fn place(name: &str, spec: &NpcSpec, world: &WorldView, state: &crate::npc::state::NpcState) -> Option<(String, Vec3)> {
     let own = |p: &Option<crate::npc::spec::PlaceWhereWork>| p.as_ref().map(|p| (p.uuid.clone(), p.position));
     match name {
+        // The place of the promise behind the goal under way.
+        super::promise::PROMISED => super::promise::current(state)?.place.map(|p| (p.frame, p.position)),
         "travail" | "work" => own(&spec.place_where_work),
         "repas" | "meal" => own(&spec.meal_place),
         "activite" | "mandatory" => own(&spec.mandatory_place),
@@ -82,6 +84,10 @@ pub fn senses(
     for p in places {
         let here = place(p, spec, world, state).and_then(|(f, at)| distance_to(world, &f, at)).is_some_and(|d| d <= AT_M);
         i.insert(format!("at.{p}"), f64::from(u8::from(here)));
+    }
+    // What it promised (`want.<goal>`), as strong as the promise.
+    for p in super::promise::pending(state) {
+        i.insert(format!("want.{}", p.goal), p.strength);
     }
     // What its conversations settled (`has.*`, set by a dialogue's node).
     for (k, v) in state.snapshot().board {
@@ -154,8 +160,17 @@ pub async fn run(p: &Primitive, ctx: &mut ActionContext, spec: &NpcSpec, partner
             };
             walk(ctx, &frame, at).await
         }
-        Primitive::Meet(_) => {
-            let Some((uuid, frame, at)) = someone_to_meet(&ctx.world) else { return Ok(false) };
+        Primitive::Meet(who) => {
+            let found = if who == super::promise::PROMISED {
+                // Whom it promised, if in view.
+                super::promise::current(&ctx.state).and_then(|p| {
+                    let x = ctx.world.players.get(&p.to)?;
+                    Some((p.to.clone(), x.parent_id.clone().unwrap_or_default(), x.position))
+                })
+            } else {
+                someone_to_meet(&ctx.world)
+            };
+            let Some((uuid, frame, at)) = found else { return Ok(false) };
             let Some(me) = ctx.world.my_position() else { return Ok(false) };
             let mine = ctx.world.my_parent().unwrap_or_default();
             // Stand a little short of them, on our side, in their frame.

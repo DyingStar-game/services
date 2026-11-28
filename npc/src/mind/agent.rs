@@ -133,8 +133,8 @@ impl Agent {
         self.plan.pop_front()
     }
 
-    /// How the step went.
-    pub fn done(&mut self, step: &Planned, ok: bool, now: Instant) {
+    /// How the step went. The goal it achieved, if it was its last step.
+    pub fn done(&mut self, step: &Planned, ok: bool, now: Instant) -> Option<String> {
         if ok {
             self.failures = 0;
             self.needs.apply(&self.mind, &step.effects);
@@ -149,10 +149,12 @@ impl Agent {
             }
             if self.plan.is_empty() {
                 // Achieved: choose afresh.
+                let achieved = self.goal().map(str::to_string);
                 self.selector.release();
                 self.goal = None;
+                return achieved;
             }
-            return;
+            return None;
         }
         self.plan.clear();
         self.failures += 1;
@@ -161,6 +163,28 @@ impl Agent {
                 self.rest(g, now);
             }
         }
+        None
+    }
+
+    /// What the NPC feels, as its mind says it (`high` / `low` of its needs).
+    pub fn feelings(&self) -> Vec<String> {
+        self.mind
+            .needs
+            .iter()
+            .zip(&self.needs.0)
+            .filter_map(|(n, v)| match (*v >= 60.0, *v <= 30.0) {
+                (true, _) => n.high.clone(),
+                (_, true) => n.low.clone(),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[cfg(test)]
+    fn release_for_test(&mut self) {
+        self.selector.release();
+        self.goal = None;
+        self.plan.clear();
     }
 
     fn rest(&mut self, g: usize, now: Instant) {
@@ -202,7 +226,7 @@ mod tests {
         let there = senses(&[("at.cantine", 1.0)]);
         let Next::Run(step) = a.tick(&there, 0.0, false, now) else { panic!() };
         assert_eq!(step.label, "manger_sur_place");
-        a.done(&step, true, now);
+        assert_eq!(a.done(&step, true, now).as_deref(), Some("manger"), "the meal is over");
         assert!(a.inputs(&there)["need.faim"] < 20.0, "fed");
         assert!(matches!(a.tick(&there, 0.0, false, now), Next::Switch(_)));
         assert_eq!(a.goal(), Some("flaner"));
@@ -241,6 +265,23 @@ mod tests {
         assert_eq!(b.needs, Agent::new(Arc::clone(&m)).needs, "unknown needs are let go");
         b.restore(&kept);
         assert_eq!(b.needs, a.needs);
+    }
+
+    #[test]
+    fn a_promise_waits_for_hunger_then_is_kept() {
+        let m = Arc::new(Mind::load("config/minds/villager.yaml").unwrap());
+        let mut a = Agent::new(Arc::clone(&m));
+        let now = Instant::now();
+        let faim = m.needs.iter().position(|n| n.name == "faim").unwrap();
+        a.needs.0[faim] = 98.0;
+        let promised = senses(&[("want.rejoindre", crate::mind::promise::STRENGTH)]);
+        a.tick(&promised, 0.0, false, now);
+        assert_eq!(a.goal(), Some("manger"), "starving: the meal first");
+        assert!(a.feelings().contains(&"tu as faim".to_string()));
+        a.needs.0[faim] = 10.0;
+        a.release_for_test();
+        a.tick(&promised, 0.0, false, now);
+        assert_eq!(a.goal(), Some("rejoindre"), "fed: the promise");
     }
 
     #[test]

@@ -43,6 +43,13 @@ pub struct NeedDef {
     /// Drift per planetary hour (negative: it empties).
     #[serde(default)]
     pub per_hour: f64,
+    /// What the NPC feels when it is high (60 and more), told to its model:
+    /// `tu as faim`.
+    #[serde(default)]
+    pub high: Option<String>,
+    /// … and when it is low (30 and less): `tu te sens seul`.
+    #[serde(default)]
+    pub low: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -57,6 +64,13 @@ pub struct GoalDef {
     /// Takes over at once from a goal under way, whatever the margin.
     #[serde(default)]
     pub urgent: bool,
+    /// What it is, in a few words, for the NPC's model: `aider quelqu'un à
+    /// porter quelque chose`.
+    #[serde(default)]
+    pub about: Option<String>,
+    /// The model may commit the NPC to it, for whoever it talks to (`want.<goal>`).
+    #[serde(default)]
+    pub promise: bool,
 }
 
 fn one() -> f64 {
@@ -350,6 +364,8 @@ pub struct Goal {
     pub consider: Vec<Consider>,
     pub task: usize,
     pub urgent: bool,
+    pub about: Option<String>,
+    pub promise: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -358,6 +374,8 @@ pub struct Need {
     pub fact: FactId,
     pub start: f64,
     pub per_hour: f64,
+    pub high: Option<String>,
+    pub low: Option<String>,
 }
 
 /// A mind ready to run.
@@ -375,7 +393,8 @@ pub struct Mind {
 }
 
 /// Inputs given by the senses: their prefix, and whether a name follows.
-const INPUTS: [(&str, bool); 8] = [
+const INPUTS: [(&str, bool); 9] = [
+    ("want", true),
     ("need", true),
     ("trait", true),
     ("shift", true),
@@ -458,7 +477,14 @@ impl Mind {
             if !(0.0..=NEED_MAX).contains(&d.start) || !d.per_hour.is_finite() {
                 return Err(bad(format!("need '{name}': start within 0..100, a finite per_hour")));
             }
-            needs.push(Need { name: name.clone(), fact: c.fact(&format!("need.{name}"))?, start: d.start, per_hour: d.per_hour });
+            needs.push(Need {
+                name: name.clone(),
+                fact: c.fact(&format!("need.{name}"))?,
+                start: d.start,
+                per_hour: d.per_hour,
+                high: d.high.clone(),
+                low: d.low.clone(),
+            });
         }
         for (name, v) in &file.traits {
             if !(0.0..=1.0).contains(v) {
@@ -519,7 +545,18 @@ impl Mind {
                 check_curve(&k.curve).map_err(|e| bad(format!("goal '{name}': {e}")))?;
                 consider.push(Consider { input: k.input.clone(), curve: k.curve });
             }
-            goals.push(Goal { name: name.clone(), weight: g.weight, consider, task, urgent: g.urgent });
+            if g.promise && g.about.is_none() {
+                return Err(bad(format!("goal '{name}': a goal one may promise says what it is (`about`)")));
+            }
+            goals.push(Goal {
+                name: name.clone(),
+                weight: g.weight,
+                consider,
+                task,
+                urgent: g.urgent,
+                about: g.about.clone(),
+                promise: g.promise,
+            });
         }
         if goals.is_empty() {
             return Err(bad("a mind needs at least one goal".into()));

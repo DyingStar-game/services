@@ -664,7 +664,13 @@ impl Brain {
             let (ok, partner) = futures_util::FutureExt::now_or_never(h).and_then(|r| r.ok()).unwrap_or((false, None));
             m.partner = partner;
             info!(goal = ?m.agent.goal(), step = %step.label, ok, "step over");
-            m.agent.done(&step, ok, Instant::now());
+            if let Some(goal) = m.agent.done(&step, ok, Instant::now()) {
+                // A promise behind it is kept, and remembered.
+                if let Some(p) = crate::mind::promise::keep(&l.state, &goal) {
+                    info!(%goal, to = ?p.to_name, "promise kept");
+                    self.remember_kept(&p, &goal);
+                }
+            }
         }
         if m.last.elapsed() < MIND_EVERY {
             return false;
@@ -692,6 +698,22 @@ impl Brain {
         }
         let before = m.agent.goal().map(str::to_string);
         let next = m.agent.tick(&senses, hours, m.step.is_some(), Instant::now());
+        // What its model is told of it (`mind::promise`).
+        let mind = &m.agent.mind;
+        let goal = m.agent.goal().map(str::to_string);
+        let summary = crate::mind::promise::Summary {
+            doing: goal.as_deref().and_then(|g| mind.goals.iter().find(|x| x.name == g)).and_then(|g| g.about.clone()),
+            goal,
+            feel: m.agent.feelings(),
+            shift: activity.map(|a| a.key().to_string()),
+            offers: mind
+                .goals
+                .iter()
+                .filter(|g| g.promise)
+                .map(|g| crate::mind::promise::Offer { goal: g.name.clone(), about: g.about.clone().unwrap_or_default() })
+                .collect(),
+        };
+        crate::mind::promise::set_summary(&l.state, &summary);
         if m.agent.goal() != before.as_deref() {
             info!(goal = ?m.agent.goal(), "goal");
         }
@@ -710,6 +732,18 @@ impl Brain {
             self.chat_aside(l, sender, None);
         }
         false
+    }
+
+    /// A kept promise is something to remember, for its next conversations.
+    fn remember_kept(&self, p: &crate::mind::promise::Promise, goal: &str) {
+        let (store, npc, p, goal) = (Arc::clone(&self.shared.store), self.npc, p.clone(), goal.to_string());
+        tokio::spawn(async move {
+            use crate::llm::MemoryStore;
+            let note = crate::llm::MemoryNote { text: format!("Tu as tenu ta promesse ({goal})."), importance: 3 };
+            if let Err(e) = store.remember(npc, Some((&p.to, p.to_name.as_deref())), &note).await {
+                warn!(error = %e, "cannot remember a kept promise");
+            }
+        });
     }
 
     fn keep_needs(&self, needs: HashMap<String, f64>) {

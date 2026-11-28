@@ -97,6 +97,37 @@ considérations (compensé pour ne pas punir les buts qui en ont beaucoup) fois 
   gabarit de rôle). Les actions existantes deviennent des primitives (`action: <nom>`)
   le temps d'être découpées.
 
+## 3 bis. Le modèle propose, l'esprit décide
+
+Le LLM donne la touche réaliste, l'esprit garde la cohérence :
+
+- **Le modèle voit l'esprit** : ce qu'il ressent (`high` / `low` des besoins : « tu as
+  faim », « tu te sens seul »), ce qu'il fait (`about` du but en cours), son service,
+  ses promesses en cours, et ce qu'il peut promettre.
+- **Il peut promettre** (outil `promise`, à mettre dans `llm.tools`) l'un des buts
+  marqués `promise: true`, envers le joueur qui lui parle, avec un lieu connu s'il le
+  faut. Une promesse devient une entrée `want.<but>` (force 0,8, une heure) que
+  l'utilité pèse comme le reste : un PNJ affamé mange d'abord, puis tient parole.
+- Les étapes du but promis trouvent le lieu et la personne par `walk_to: promesse` et
+  `meet: promesse`. Tenue, la promesse disparaît et le PNJ s'en souvient (« tu as tenu
+  ta promesse ») pour ses conversations suivantes.
+- Un PNJ qui a un esprit ne fait, par le modèle, que parler, retenir et promettre : il
+  ne se déplace que par son esprit.
+
+```yaml
+needs:
+  faim: { start: 25, per_hour: 4, high: tu as faim }
+goals:
+  rejoindre:
+    about: retrouver plus tard la personne qui te parle, pour discuter
+    promise: true
+    consider: [{ input: want.rejoindre, curve: linear }]
+    task: rejoindre
+tasks:
+  rejoindre:
+    - do: [{ meet: promesse }, causer]
+```
+
 ## 4. Phasage
 
 | # | Étape | État |
@@ -108,9 +139,12 @@ considérations (compensé pour ne pas punir les buts qui en ont beaucoup) fois 
 | 5 | Client : `mind:` d'une définition, esprit du rôle (`config/minds/villager.yaml`, `storekeeper.yaml`) | fait, essai réel |
 | 6 | Vie sociale : rencontre du PNJ le plus proche, bavardage scripté | premier niveau, essai réel |
 | 7 | Besoins gardés dans le SQLite du client | fait, essai réel |
+| 8 | Pont modèle → esprit : ressentis, promesses (`mind/promise.rs`, outil `promise`) | fait, testé (un essai réel demande un joueur) |
 
 ## 5. Suite
 
+- **Promesses** : les garder dans le SQLite du client (elles ne survivent pas encore à
+  une reconnexion), et laisser le modèle renoncer à une promesse.
 - **Social, niveau 2** : rendez-vous à deux (le partenaire accepte et s'arrête), choix
   du partenaire par affinité, bavardage par le LLM quand il est là, relations gardées
   dans le SQLite du client.

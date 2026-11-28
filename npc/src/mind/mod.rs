@@ -7,6 +7,7 @@ pub mod exec;
 pub mod model;
 pub mod needs;
 pub mod plan;
+pub mod promise;
 pub mod utility;
 
 pub use model::Mind;

@@ -132,6 +132,8 @@ struct ToolCtx {
     economie: bool,
     /// Un don est possible : plafond `pay_max` > 0 et pas de don dans la dernière minute.
     may_pay: bool,
+    /// Son esprit offre des buts à promettre, et un joueur vient de lui parler.
+    may_promise: bool,
 }
 
 /// Issue de l'exécution d'un plan.
@@ -915,6 +917,8 @@ impl LlmTurn {
                 ToolKind::Wallet => k.economie && k.asks.wallet,
                 // Donner de l'argent : toujours sur demande explicite, jamais « de lui-même ».
                 ToolKind::Pay => k.economie && k.may_pay && !p.nearby.is_empty() && k.asks.pay,
+                // S'engager : à qui vient de lui parler, sur ce que son esprit offre.
+                ToolKind::Promise => k.may_promise && !p.nearby.is_empty(),
             })
             .collect()
     }
@@ -1170,6 +1174,8 @@ impl LlmTurn {
                     economie: rt.api.as_ref().is_some_and(|a| a.has_economie()) && ctx.npc_id.is_some(),
                     may_pay: cfg.pay_max > 0
                         && self.last_pay.lock().unwrap().is_none_or(|t| t.elapsed() >= PAY_GAP),
+                    may_promise: matches!(&trigger, Trigger::Heard(h) if !h.is_npc)
+                        && crate::mind::promise::summary(&ctx.state).is_some_and(|s| !s.offers.is_empty()),
                 },
             );
         // Un joueur qui arrive sans rien dire : le seul geste sensé est de le saluer. Avec `no_op`
@@ -1183,8 +1189,9 @@ impl LlmTurn {
         }
         // Pendant qu'une autre action (ordre d'admin, trajet scripté) tient l'emplacement :
         // on répond de vive voix, sans rien entreprendre qui la contrarierait.
+        // Une promesse n'engage rien sur l'instant : l'esprit la tiendra plus tard.
         if chat_only {
-            allowed_tools.retain(|t| matches!(t, ToolKind::Say | ToolKind::Remember));
+            allowed_tools.retain(|t| matches!(t, ToolKind::Say | ToolKind::Remember | ToolKind::Promise));
         }
         let vctx = ValidationContext {
             allowed_tools,
@@ -1200,6 +1207,9 @@ impl LlmTurn {
             max_text_chars: cfg.max_text_chars,
             wait_range: WAIT_RANGE_S,
             max_pay: cfg.pay_max,
+            promises: crate::mind::promise::summary(&ctx.state)
+                .map(|s| s.offers.into_iter().map(|o| o.goal).collect())
+                .unwrap_or_default(),
         };
         // Les lieux où marcher n'alourdissent le prompt que si `go_to_place` est offert.
         let shown_places: &[Place] = if vctx.allowed_tools.contains(&ToolKind::GoToPlace) { &places } else { &[] };
@@ -1211,6 +1221,10 @@ impl LlmTurn {
         if let Some(line) = map.as_deref().and_then(|wd| crate::llm::geography::orientation_line(&ctx.world, wd)) {
             situation.push('\n');
             situation.push_str(&line);
+        }
+        // Ce que son esprit ressent, fait, a promis et peut promettre.
+        if let Some(mind) = crate::mind::promise::render(&ctx.state) {
+            situation.push_str(&mind);
         }
         if !drive_places.is_empty() {
             situation.push_str("\nDestinations où tu peux conduire le camion (outil drive_to, reprends l'identifiant dans `place_id`) :");
@@ -1409,6 +1423,29 @@ impl LlmTurn {
         }
         match decision.intent {
             Intent::NoOp | Intent::Remember => {}
+            Intent::Promise { to, goal, place_id, say } => {
+                let place = place_id.as_ref().and_then(|id| places.iter().find(|p| p.id == *id)).map(|p| {
+                    crate::mind::promise::PromisedPlace { id: p.id.to_string(), frame: p.frame.clone(), position: p.position }
+                });
+                let to_name = perception.player(&to).and_then(|p| p.name.clone());
+                info!(npc = %ctx.npc_name, %goal, to = ?to_name, place = ?place_id, "promesse");
+                self.trace("info", "llm_promise", goal.clone(), json!({ "to": to, "goal": goal, "place": place_id }));
+                crate::mind::promise::give(
+                    &ctx.state,
+                    crate::mind::promise::Promise {
+                        goal: goal.clone(),
+                        to: to.clone(),
+                        to_name,
+                        place,
+                        strength: crate::mind::promise::STRENGTH,
+                        until: 0,
+                    },
+                );
+                self.threads.push(&interlocutor, HistoryLine::Event(format!("tu lui as promis : {goal}")), Instant::now());
+                if let Some(text) = say {
+                    self.speak(ctx, &interlocutor, text).await?;
+                }
+            }
             Intent::SocialStatus | Intent::Wallet | Intent::Pay { .. } => {
                 self.consult(ctx, rt, &interlocutor, &perception, &decision.intent).await?;
             }
@@ -1751,6 +1788,41 @@ mod tests {
         assert!(user.contains("dix minerais") && user.contains("5 crédits"), "brief and its facts: {user}");
         assert!(system.contains("bourru") || user.contains("bourru"), "its way of speaking");
         assert_eq!(c.state.get("fact:has.quete_minerai"), Some(json!(true)), "for the mind");
+    }
+
+    #[tokio::test]
+    async fn the_model_sees_the_mind_and_may_promise_what_it_offers() {
+        let (rt, fake) = runtime(
+            &[r#"{"tool":"promise","goal":"rejoindre","text":"Pas maintenant, j'ai trop faim. Je passe te voir après manger."}"#],
+            true,
+        );
+        let mut a = LlmTurn::new(&spec(Some(json!({"tools": ["say", "promise"]}))), Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1002.0);
+        say(&w, ALICE, "Tu viens m'aider à porter mes caisses ?");
+        let (mut c, mut rx) = ctx(Arc::clone(&w));
+        crate::mind::promise::set_summary(
+            &c.state,
+            &crate::mind::promise::Summary {
+                goal: Some("manger".into()),
+                doing: Some("aller manger".into()),
+                feel: vec!["tu as faim".into()],
+                shift: None,
+                offers: vec![crate::mind::promise::Offer { goal: "rejoindre".into(), about: "retrouver la personne plus tard".into() }],
+            },
+        );
+        a.run(&mut c).await.unwrap();
+        let user = fake.seen.lock().unwrap().last().unwrap().messages[1].content.clone();
+        assert!(user.contains("tu as faim") && user.contains("aller manger") && user.contains("- rejoindre :"), "{user}");
+        let said = loop {
+            let m = rx.try_recv().unwrap();
+            if m["data"]["action"] == "dialog" {
+                break m;
+            }
+        };
+        assert!(said["data"]["text"].as_str().unwrap().contains("après manger"));
+        let p = crate::mind::promise::of(&c.state, "rejoindre").expect("promised");
+        assert_eq!(p.to, ALICE);
     }
 
     #[tokio::test]

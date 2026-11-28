@@ -31,10 +31,13 @@ pub enum ToolKind {
     Wallet,
     /// Donner de l'argent à un joueur proche (plafonné, voir `LlmConfig::pay_max`).
     Pay,
+    /// S'engager envers le joueur qui parle sur un but de son esprit (`docs/NPC_CERVEAU.md`) :
+    /// le modèle propose, l'esprit fera quand ses besoins le permettront.
+    Promise,
 }
 
 impl ToolKind {
-    pub const ALL: [ToolKind; 15] = [
+    pub const ALL: [ToolKind; 16] = [
         Self::Say,
         Self::GoToPlace,
         Self::Wait,
@@ -50,6 +53,7 @@ impl ToolKind {
         Self::SocialStatus,
         Self::Wallet,
         Self::Pay,
+        Self::Promise,
     ];
 
     /// Outils véhicule : capacité de base de tout PNJ (voir `LlmConfig::vehicle`).
@@ -73,6 +77,7 @@ impl ToolKind {
             Self::SocialStatus => "social_status",
             Self::Wallet => "wallet",
             Self::Pay => "pay",
+            Self::Promise => "promise",
         }
     }
 
@@ -98,6 +103,7 @@ impl ToolKind {
             Self::Wallet => "wallet : consulter ton solde quand on te demande combien tu as ; tu en parles ensuite",
             Self::Pay => "pay : donner de l'argent au joueur qui te parle, seulement s'il te le demande et si tu es d'accord (champ `amount`, entier > 0)",
             Self::Remember => "remember : retenir une information utile pour plus tard, sans rien dire (champ `note`)",
+            Self::Promise => "promise : t'engager envers le joueur qui te parle à faire l'une des choses de la liste de tes engagements possibles (`goal`, et `place_id` si un lieu est en jeu) ; `text` : ce que tu lui réponds. Tu le feras quand ta faim, ta fatigue et ton service le permettront, pas forcément tout de suite : ne promets pas de le faire à l'instant",
         }
     }
 }
@@ -129,6 +135,9 @@ pub struct RawTurn {
     /// `pay` : montant à donner.
     #[serde(default, deserialize_with = "lenient_number")]
     pub amount: Option<f64>,
+    /// `promise` : le but de l'esprit sur lequel le PNJ s'engage.
+    #[serde(default)]
+    pub goal: Option<String>,
 }
 
 fn lenient_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
@@ -169,6 +178,8 @@ pub enum Intent {
     Wallet,
     /// Donner `amount` au joueur `to` (déjà validé : proche, montant plafonné).
     Pay { to: String, amount: u64, say: Option<String> },
+    /// S'engager envers `to` sur le but `goal` de l'esprit, au lieu `place_id` s'il y en a un.
+    Promise { to: String, goal: String, place_id: Option<String>, say: Option<String> },
 }
 
 impl Intent {
@@ -189,6 +200,7 @@ impl Intent {
             Self::SocialStatus => ToolKind::SocialStatus,
             Self::Wallet => ToolKind::Wallet,
             Self::Pay { .. } => ToolKind::Pay,
+            Self::Promise { .. } => ToolKind::Promise,
         }
     }
 }
@@ -265,6 +277,9 @@ pub fn response_schema(ctx: &ValidationContext) -> Value {
     }
     if ctx.allowed_tools.contains(&ToolKind::Pay) {
         schema["properties"]["amount"] = json!({ "type": "integer", "minimum": 1, "maximum": ctx.max_pay.max(1) });
+    }
+    if ctx.allowed_tools.contains(&ToolKind::Promise) {
+        schema["properties"]["goal"] = json!({ "type": "string", "enum": ctx.promises });
     }
     if ctx.allowed_tools.contains(&ToolKind::Remember) {
         schema["properties"]["note"] = json!({ "type": "string", "maxLength": super::memory::MAX_NOTE_CHARS });

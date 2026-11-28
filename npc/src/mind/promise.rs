@@ -1,0 +1,203 @@
+//! Between the NPC's model and its mind (`docs/NPC_CERVEAU.md` §6): the model
+//! sees what the mind feels and does, and may commit the NPC to one of the
+//! mind's goals for whoever it talks to. The mind keeps the last word: a promise
+//! is one more input (`want.<goal>`), weighed against hunger, tiredness and the
+//! shift, honoured when they allow, dropped once kept or expired.
+//!
+//! Both sides meet in the NPC's state (its blackboard), within one client.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{horizon::messages::Vec3, npc::state::NpcState};
+
+/// The mind's summary for the model, written by the brain at every weighing.
+pub const SUMMARY_KEY: &str = "mind:summary";
+const PROMISE_PREFIX: &str = "want:";
+/// How strongly a promise pulls (0..1); needs that press harder win.
+pub const STRENGTH: f64 = 0.8;
+/// A promise not kept within this is let go (real seconds).
+pub const LIFETIME_S: u64 = 3600;
+/// The place and the person a promise names, for its goal's steps.
+pub const PROMISED: &str = "promesse";
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Summary {
+    /// The goal under way, and what it is.
+    pub goal: Option<String>,
+    pub doing: Option<String>,
+    /// What it feels (`tu as faim`).
+    pub feel: Vec<String>,
+    /// The activity of its shift now (`work`, `meal`…).
+    pub shift: Option<String>,
+    /// The goals it may be committed to.
+    pub offers: Vec<Offer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Offer {
+    pub goal: String,
+    pub about: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PromisedPlace {
+    pub id: String,
+    pub frame: String,
+    pub position: Vec3,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Promise {
+    pub goal: String,
+    /// Whom it was made to (their uuid) and their name.
+    pub to: String,
+    pub to_name: Option<String>,
+    pub place: Option<PromisedPlace>,
+    pub strength: f64,
+    /// Unix seconds.
+    pub until: u64,
+}
+
+fn now_s() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+pub fn summary(state: &NpcState) -> Option<Summary> {
+    serde_json::from_value(state.get(SUMMARY_KEY)?).ok()
+}
+
+pub fn set_summary(state: &NpcState, s: &Summary) {
+    if let Ok(v) = serde_json::to_value(s) {
+        state.set(SUMMARY_KEY, v);
+    }
+}
+
+/// Make a promise (a new one on the same goal replaces it).
+pub fn give(state: &NpcState, mut p: Promise) {
+    p.until = now_s() + LIFETIME_S;
+    p.strength = p.strength.clamp(0.0, 1.0);
+    if let Ok(v) = serde_json::to_value(&p) {
+        state.set(format!("{PROMISE_PREFIX}{}", p.goal), v);
+    }
+}
+
+/// The promises still to keep; the expired ones are let go.
+pub fn pending(state: &NpcState) -> Vec<Promise> {
+    let now = now_s();
+    let mut out = Vec::new();
+    for (k, v) in state.snapshot().board {
+        if !k.starts_with(PROMISE_PREFIX) {
+            continue;
+        }
+        match serde_json::from_value::<Promise>(v) {
+            Ok(p) if p.until > now => out.push(p),
+            _ => {
+                state.remove(&k);
+            }
+        }
+    }
+    out.sort_by(|a, b| a.goal.cmp(&b.goal));
+    out
+}
+
+pub fn of(state: &NpcState, goal: &str) -> Option<Promise> {
+    pending(state).into_iter().find(|p| p.goal == goal)
+}
+
+/// Kept: it pulls no more.
+pub fn keep(state: &NpcState, goal: &str) -> Option<Promise> {
+    let p = of(state, goal)?;
+    state.remove(&format!("{PROMISE_PREFIX}{goal}"));
+    Some(p)
+}
+
+/// The promise behind the goal under way.
+pub fn current(state: &NpcState) -> Option<Promise> {
+    of(state, &summary(state)?.goal?)
+}
+
+/// What the model is told of the mind: feelings, what it does, its shift, its
+/// promises, and what it may promise.
+pub fn render(state: &NpcState) -> Option<String> {
+    let s = summary(state)?;
+    let mut out = String::new();
+    if !s.feel.is_empty() {
+        out.push_str(&format!("\nCe que tu ressens : {}.", s.feel.join(", ")));
+    }
+    if let Some(d) = s.doing.or(s.goal) {
+        out.push_str(&format!("\nCe que tu es en train de faire : {d}."));
+    }
+    if let Some(sh) = s.shift {
+        let what = match sh.as_str() {
+            "work" | "transmission" => "tu es à ton service",
+            "meal" => "c'est l'heure de ton repas",
+            "mandatory" => "c'est l'heure de tes activités obligatoires",
+            "off" => "tu n'es pas de service",
+            _ => "",
+        };
+        if !what.is_empty() {
+            out.push_str(&format!("\nTon emploi du temps : {what}."));
+        }
+    }
+    let promises = pending(state);
+    let about = |g: &str| s.offers.iter().find(|o| o.goal == g).map_or(g.to_string(), |o| o.about.clone());
+    if !promises.is_empty() {
+        out.push_str("\nTes promesses en cours :");
+        for p in &promises {
+            let to = p.to_name.as_deref().unwrap_or("quelqu'un");
+            let at = p.place.as_ref().map(|x| format!(" ({})", x.id)).unwrap_or_default();
+            out.push_str(&format!("\n- à {to} : {}{at}", about(&p.goal)));
+        }
+    }
+    if !s.offers.is_empty() {
+        out.push_str("\nCe que tu peux promettre (outil `promise`, champ `goal`) :");
+        for o in &s.offers {
+            out.push_str(&format!("\n- {} : {}", o.goal, o.about));
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn promise(goal: &str) -> Promise {
+        Promise { goal: goal.into(), to: "alice".into(), to_name: Some("Alice".into()), place: None, strength: 3.0, until: 0 }
+    }
+
+    #[test]
+    fn promises_are_given_found_kept_and_shown_to_the_model() {
+        let st = NpcState::new();
+        assert!(render(&st).is_none(), "no mind, nothing told");
+        set_summary(
+            &st,
+            &Summary {
+                goal: Some("aider".into()),
+                doing: None,
+                feel: vec!["tu as faim".into()],
+                shift: Some("work".into()),
+                offers: vec![Offer { goal: "aider".into(), about: "aider quelqu'un à porter".into() }],
+            },
+        );
+        give(&st, promise("aider"));
+        assert_eq!(pending(&st)[0].strength, 1.0, "bounded");
+        assert_eq!(current(&st).unwrap().to, "alice");
+        let told = render(&st).unwrap();
+        for part in ["tu as faim", "à ton service", "à Alice : aider quelqu'un à porter", "- aider :"] {
+            assert!(told.contains(part), "{part} in {told}");
+        }
+        assert!(keep(&st, "aider").is_some());
+        assert!(pending(&st).is_empty() && keep(&st, "aider").is_none());
+    }
+
+    #[test]
+    fn an_expired_promise_is_let_go() {
+        let st = NpcState::new();
+        let mut p = promise("aider");
+        p.until = 1;
+        st.set("want:aider", serde_json::to_value(&p).unwrap());
+        assert!(pending(&st).is_empty());
+        assert!(st.get("want:aider").is_none());
+    }
+}

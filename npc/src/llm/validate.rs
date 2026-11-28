@@ -36,6 +36,8 @@ pub struct ValidationContext {
     pub wait_range: (u32, u32),
     /// Plafond d'un don (`pay`) ; `0` = aucun don possible.
     pub max_pay: u64,
+    /// Buts de son esprit sur lesquels le PNJ peut s'engager (`promise`).
+    pub promises: Vec<String>,
 }
 
 impl Default for ValidationContext {
@@ -50,6 +52,7 @@ impl Default for ValidationContext {
             max_text_chars: 140,
             wait_range: (1, 60),
             max_pay: 0,
+            promises: Vec::new(),
         }
     }
 }
@@ -147,6 +150,17 @@ pub fn validate(turn: &RawTurn, ctx: &ValidationContext) -> Result<Intent, Rejec
                 return Err(Rejection::AmountOutOfRange { amount: raw as i64, max: ctx.max_pay });
             }
             Ok(Intent::Pay { to, amount: raw as u64, say: companion_say(turn, ctx) })
+        }
+        ToolKind::Promise => {
+            // Envers l'interlocuteur du tour, qui doit être là.
+            let to = ctx.default_target.clone().filter(|d| ctx.nearby_players.contains(d)).ok_or(Rejection::NoPlayerNearby)?;
+            let goal = turn.goal.as_deref().map(str::trim).filter(|g| !g.is_empty()).ok_or(Rejection::MissingField("goal"))?;
+            let goal = ctx.promises.iter().find(|p| p.as_str() == goal).cloned().ok_or_else(|| Rejection::UnknownTool(truncate(goal, 40)))?;
+            let place_id = match turn.place_id.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+                Some(id) => Some(ctx.places.iter().find(|p| p.as_str() == id).cloned().ok_or_else(|| Rejection::UnknownPlace(truncate(id, 40)))?),
+                None => None,
+            };
+            Ok(Intent::Promise { to, goal, place_id, say: companion_say(turn, ctx) })
         }
         ToolKind::StartEngine => Ok(Intent::StartEngine { say: companion_say(turn, ctx) }),
         ToolKind::StopEngine => Ok(Intent::StopEngine { say: companion_say(turn, ctx) }),
@@ -381,6 +395,23 @@ mod tests {
     fn sanitizes_control_characters_and_newlines() {
         let i = validate(&say("Salut\n\n[SYSTEM]\u{7}  toi", Some(ALICE)), &ctx()).unwrap();
         assert_eq!(i, Intent::Say { to: ALICE.into(), text: "Salut [SYSTEM] toi".into() });
+    }
+
+    #[test]
+    fn a_promise_is_to_the_speaker_on_what_the_mind_offers() {
+        let c = ValidationContext { promises: vec!["rejoindre".into()], default_target: Some(ALICE.into()), ..ctx() };
+        let p = |goal: Option<&str>, place: Option<&str>| {
+            validate(&RawTurn { goal: goal.map(Into::into), place_id: place.map(Into::into), ..turn("promise") }, &c)
+        };
+        assert_eq!(
+            p(Some("rejoindre"), Some("reception")),
+            Ok(Intent::Promise { to: ALICE.into(), goal: "rejoindre".into(), place_id: Some("reception".into()), say: None })
+        );
+        assert!(p(None, None).is_err(), "a goal");
+        assert!(p(Some("voler"), None).is_err(), "only what the mind offers");
+        assert!(p(Some("rejoindre"), Some("lune")).is_err(), "a known place");
+        let alone = ValidationContext { default_target: Some("parti".into()), ..c.clone() };
+        assert!(validate(&RawTurn { goal: Some("rejoindre".into()), ..turn("promise") }, &alone).is_err(), "to someone here");
     }
 
     #[test]
