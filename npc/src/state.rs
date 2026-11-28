@@ -8,4 +8,6 @@ pub struct AppState {
     pub mgr: Arc<NpcManager>,
     pub auth: Arc<Auth>,
     pub remotes: Arc<crate::gateway::remote::RemoteRegistry>,
+    /// The game's services, for the clients' NPCs.
+    pub relay: Arc<crate::gateway::services::Relay>,
 }

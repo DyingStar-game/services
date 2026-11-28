@@ -21,3 +21,13 @@ est dans un Secret partagé : le service crée le jeton à son démarrage
 à publier sous `dyingstar/npc-client`.
 
     git apply <services>/npc/deploy/kubernetes/service-npc-house.patch
+
+## Keycloak : audiences des PNJ
+
+`keycloak-npc-audiences.patch` (dépôt `kubernetes`, dev et préprod) donne au client
+`npc-login` les audiences des API de joueur (`social-api`, `economie-api`,
+`inventory-api`, `market-api`, `mission-api`) : dans l'import du realm (realm neuf) et
+dans `CLIENT_AUD` du job de bootstrap (realm existant, rejoué à chaque sync). Sans elles,
+les services répondent 401 « Invalid token » aux appels qu'un PNJ fait par la gateway.
+
+    git apply <services>/npc/deploy/kubernetes/keycloak-npc-audiences.patch

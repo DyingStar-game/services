@@ -136,6 +136,8 @@ struct ToolCtx {
     may_promise: bool,
     /// Il a des promesses en cours, et un joueur vient de lui parler.
     may_renounce: bool,
+    /// Il connaît ses amis (services du jeu), un joueur qui n'en est pas lui parle.
+    may_befriend: bool,
 }
 
 /// Issue de l'exécution d'un plan.
@@ -917,6 +919,7 @@ impl LlmTurn {
                 // S'engager : à qui vient de lui parler, sur ce que son esprit offre.
                 ToolKind::Promise => k.may_promise && !p.nearby.is_empty(),
                 ToolKind::Renounce => k.may_renounce && !p.nearby.is_empty(),
+                ToolKind::Befriend => k.may_befriend && !p.nearby.is_empty(),
             })
             .collect()
     }
@@ -1176,6 +1179,9 @@ impl LlmTurn {
                         && crate::mind::promise::summary(&ctx.state).is_some_and(|s| !s.offers.is_empty()),
                     may_renounce: matches!(&trigger, Trigger::Heard(h) if !h.is_npc)
                         && !crate::mind::promise::pending(&ctx.state).is_empty(),
+                    may_befriend: matches!(&trigger, Trigger::Heard(h) if !h.is_npc)
+                        && crate::mind::knowledge::of(&ctx.state).is_some()
+                        && !crate::mind::knowledge::is_friend(&ctx.state, &interlocutor),
                 },
             );
         // Un joueur qui arrive sans rien dire : le seul geste sensé est de le saluer. Avec `no_op`
@@ -1191,7 +1197,9 @@ impl LlmTurn {
         // on répond de vive voix, sans rien entreprendre qui la contrarierait.
         // Une promesse n'engage rien sur l'instant : l'esprit la tiendra plus tard.
         if chat_only {
-            allowed_tools.retain(|t| matches!(t, ToolKind::Say | ToolKind::Remember | ToolKind::Promise | ToolKind::Renounce));
+            allowed_tools.retain(|t| {
+                matches!(t, ToolKind::Say | ToolKind::Remember | ToolKind::Promise | ToolKind::Renounce | ToolKind::Befriend)
+            });
         }
         let vctx = ValidationContext {
             allowed_tools,
@@ -1226,6 +1234,10 @@ impl LlmTurn {
         // Ce que son esprit ressent, fait, a promis et peut promettre.
         if let Some(mind) = crate::mind::promise::render(&ctx.state) {
             situation.push_str(&mind);
+        }
+        // Ce que les services du jeu lui disent de lui : amis, corporation, argent, biens.
+        if let Some(k) = crate::mind::knowledge::of(&ctx.state) {
+            situation.push_str(&crate::mind::knowledge::render(&k));
         }
         if !drive_places.is_empty() {
             situation.push_str("\nDestinations où tu peux conduire le camion (outil drive_to, reprends l'identifiant dans `place_id`) :");
@@ -1424,6 +1436,23 @@ impl LlmTurn {
         }
         match decision.intent {
             Intent::NoOp | Intent::Remember => {}
+            Intent::Befriend { to, say } => {
+                if let Some(text) = say {
+                    self.speak(ctx, &interlocutor, text).await?;
+                }
+                let made = match ctx.send.desk() {
+                    Some(desk) => crate::mind::knowledge::befriend(desk, &ctx.state, &to).await,
+                    None => Err("no services here".into()),
+                };
+                match made {
+                    Ok(()) => {
+                        info!(npc = %ctx.npc_name, %to, "amitié");
+                        self.trace("info", "llm_befriend", to.clone(), json!({ "to": to }));
+                        self.threads.push(&interlocutor, HistoryLine::Event("tu lui as offert ton amitié".into()), Instant::now());
+                    }
+                    Err(e) => warn!(npc = %ctx.npc_name, error = %e, "amitié impossible"),
+                }
+            }
             Intent::Renounce { goal, say } => {
                 if let Some(p) = crate::mind::promise::renounce(&ctx.state, &goal) {
                     info!(npc = %ctx.npc_name, %goal, to = ?p.to_name, "promesse retirée");

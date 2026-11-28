@@ -438,9 +438,12 @@ pub struct Mind {
 }
 
 /// Inputs given by the senses: their prefix, and whether a name follows.
-const INPUTS: [(&str, bool); 10] = [
+const INPUTS: [(&str, bool); 12] = [
     ("want", true),
     ("invited", false),
+    // From the game's services (`mind::knowledge`).
+    ("money", false),
+    ("owns", true),
     ("need", true),
     ("trait", true),
     ("shift", true),

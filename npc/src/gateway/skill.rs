@@ -169,12 +169,35 @@ pub struct Call {
 
 pub struct Desk {
     tx: mpsc::Sender<Call>,
+    asks: Option<mpsc::Sender<Ask>>,
+}
+
+/// Client side: a call to one of the game's services, as the NPC.
+pub struct Ask {
+    pub call: super::services::ServiceCall,
+    /// `(status, body)`, or why it could not be made.
+    pub done: oneshot::Sender<std::result::Result<(u16, Value), String>>,
 }
 
 impl Desk {
     pub fn new() -> (Arc<Self>, mpsc::Receiver<Call>) {
         let (tx, rx) = mpsc::channel(8);
-        (Arc::new(Self { tx }), rx)
+        (Arc::new(Self { tx, asks: None }), rx)
+    }
+
+    /// A desk that also reaches the game's services (`gateway::services`).
+    pub fn with_services() -> (Arc<Self>, mpsc::Receiver<Call>, mpsc::Receiver<Ask>) {
+        let (tx, rx) = mpsc::channel(8);
+        let (asks, asks_rx) = mpsc::channel(16);
+        (Arc::new(Self { tx, asks: Some(asks) }), rx, asks_rx)
+    }
+
+    /// Call a game service as the NPC.
+    pub async fn ask(&self, call: super::services::ServiceCall) -> std::result::Result<(u16, Value), String> {
+        let asks = self.asks.as_ref().ok_or("no services here")?;
+        let (done, rx) = oneshot::channel();
+        asks.send(Ask { call, done }).await.map_err(|_| "gateway gone".to_string())?;
+        rx.await.unwrap_or_else(|_| Err("gateway gone".into()))
     }
 
     /// `None`: refused, failed, or out of game.

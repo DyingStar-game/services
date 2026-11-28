@@ -46,6 +46,9 @@ pub enum ClientMessage {
     Ack { order_id: String, result: AckResult },
     Report { event: String, detail: Option<String> },
     QueryResult { query_id: String, data: serde_json::Value, next_page: Option<String> },
+    /// One of the game's services, as the NPC (`gateway::services`); answered
+    /// by `CallResult`, several may be under way.
+    Call { call_id: u64, call: super::services::ServiceCall },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -68,6 +71,8 @@ pub enum ServerMessage {
     Status { silenced: bool, held: bool },
     View(Delta),
     Motion(Motion),
+    /// `status`: the service's HTTP status; `error`: refused or unreachable.
+    CallResult { call_id: u64, status: u16, body: Option<serde_json::Value>, error: Option<String> },
     /// Another NPC, near, comes to talk to this one (`Act::Invite`).
     Invited { from: String },
     /// `outcome`: what a skill came to; absent when it failed.

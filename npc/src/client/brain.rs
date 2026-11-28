@@ -60,6 +60,10 @@ const DEPOT_RANGE_M: f64 = 2_000.0;
 const MIND_EVERY: Duration = Duration::from_secs(1);
 /// Its needs are kept this often (and when it leaves).
 const NEEDS_EVERY: Duration = Duration::from_secs(60);
+/// What it knows of itself from the game's services is read again this often.
+const KNOW_EVERY: Duration = Duration::from_secs(120);
+/// Friend requests are accepted from this sociability on (`trait.sociable`).
+const ACCEPTS_FRIENDS_FROM: f64 = 0.4;
 
 /// What the NPC is played on.
 pub enum Source {
@@ -285,8 +289,10 @@ impl Brain {
         moderation.set_told_silent(true);
         let (out_tx, mut out_rx) = mpsc::channel::<Value>(64);
         let sender = HorizonSender::from_channel(out_tx).moderated(Arc::clone(&moderation));
-        let (desk, mut calls) = Desk::new();
-        let sender = sender.with_desk(desk);
+        let (desk, mut calls, mut asks_rx) = Desk::with_services();
+        let sender = sender.with_desk(Arc::clone(&desk));
+        let mut asks: HashMap<u64, oneshot::Sender<std::result::Result<(u16, Value), String>>> = HashMap::new();
+        let mut call_id = 0u64;
         let mut skills: HashMap<u64, oneshot::Sender<Option<Value>>> = HashMap::new();
 
         let routine = match &self.source {
@@ -318,6 +324,8 @@ impl Brain {
         tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
         let mut state_tick = time::interval(STATE_EVERY);
         let mut stats_tick = time::interval(STATS_EVERY);
+        let mut know_tick = time::interval(KNOW_EVERY);
+        know_tick.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
         let mut bytes = 0;
         let mut gate = Gate::default();
         let (mut blocked, mut refused_count) = (0u32, 0u32);
@@ -350,6 +358,14 @@ impl Brain {
                                 }
                                 Err(e) => return End::Refused(e.to_string()),
                             };
+                        }
+                        Some(ServerMessage::CallResult { call_id, status, body, error }) => {
+                            if let Some(done) = asks.remove(&call_id) {
+                                let _ = done.send(match error {
+                                    Some(e) => Err(e),
+                                    None => Ok((status, body.unwrap_or(Value::Null))),
+                                });
+                            }
                         }
                         Some(ServerMessage::Invited { from }) => {
                             // Another NPC, maybe another client's, comes to talk to it.
@@ -455,6 +471,14 @@ impl Brain {
                         return End::Lost;
                     }
                 }
+                Some(ask) = asks_rx.recv() => {
+                    call_id += 1;
+                    asks.retain(|_, d| !d.is_closed());
+                    asks.insert(call_id, ask.done);
+                    if link.tx.send(ClientMessage::Call { call_id, call: ask.call }).await.is_err() {
+                        return End::Lost;
+                    }
+                }
                 _ = tick.tick() => {
                     if !cancel_dropped(&mut skills, &link.tx).await {
                         return End::Lost;
@@ -556,6 +580,40 @@ impl Brain {
                         model_latency_ms: None,
                         status,
                     });
+                }
+                _ = know_tick.tick() => {
+                    let Some(l) = life.as_ref() else { continue };
+                    // Let the session settle first; the next round reads it.
+                    if l.since.elapsed() < SETTLE {
+                        continue;
+                    }
+                    let (desk, state) = (Arc::clone(&desk), Arc::clone(&l.state));
+                    tokio::spawn(
+                        async move {
+                            let k = crate::mind::knowledge::learn(&desk).await;
+                            debug!(
+                                corporations = k.corporations.len(),
+                                friends = k.friends.len(),
+                                requests = k.requests.len(),
+                                wallet = ?k.wallet,
+                                goods = k.goods.len(),
+                                "what it knows of itself"
+                            );
+                            crate::mind::knowledge::store(&state, &k);
+                            // Friendships offered: accepted as its character goes.
+                            let sociable = crate::dialogue::dialogue_facts(&state).get("trait.sociable").copied().unwrap_or(0.5);
+                            if sociable < ACCEPTS_FRIENDS_FROM {
+                                return;
+                            }
+                            for r in &k.requests {
+                                match crate::mind::knowledge::befriend(&desk, &state, &r.from).await {
+                                    Ok(()) => info!(friend = %r.name, "friend request accepted"),
+                                    Err(e) => debug!(error = %e, "friend request not accepted"),
+                                }
+                            }
+                        }
+                        .in_current_span(),
+                    );
                 }
                 _ = stats_tick.tick() => {
                     let total = link.stats.bytes_in.load(Ordering::Relaxed);

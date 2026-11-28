@@ -27,6 +27,7 @@ pub mod link;
 pub mod mute;
 pub mod order;
 pub mod remote;
+pub mod services;
 pub mod skill;
 pub mod slot;
 pub mod view;

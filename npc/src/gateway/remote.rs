@@ -207,7 +207,8 @@ impl Remote {
             ClientMessage::Hello { .. }
             | ClientMessage::Act { .. }
             | ClientMessage::Skill { .. }
-            | ClientMessage::Cancel { .. } => {}
+            | ClientMessage::Cancel { .. }
+            | ClientMessage::Call { .. } => {}
             ClientMessage::State { action, muted, last_say, model_latency_ms, status } => {
                 view.state = Some(json!({
                     "action": action.as_deref().map(bound_text),
@@ -288,7 +289,15 @@ pub async fn listen_webtransport(st: AppState, endpoint: Arc<wtransport::Endpoin
 
 enum Welcome {
     Roster(ServerMessage),
-    Play { id: Uuid, view: RemoteView, login: String, spec: NpcSpec, vehicles: bool, house: bool },
+    Play {
+        id: Uuid,
+        view: RemoteView,
+        login: String,
+        spec: NpcSpec,
+        vehicles: bool,
+        house: bool,
+        services: super::services::Grants,
+    },
 }
 
 /// Who a client is, and what its NPC runs on; or why it is turned away (and
@@ -323,7 +332,15 @@ async fn welcome(st: &AppState, hello: ClientMessage) -> std::result::Result<Wel
         last_seen: now_s(),
         ..Default::default()
     };
-    Ok(Welcome::Play { id, view, login: row.login, spec, vehicles: token.vehicles, house: token.house })
+    Ok(Welcome::Play {
+        id,
+        view,
+        login: row.login,
+        spec,
+        vehicles: token.vehicles,
+        house: token.house,
+        services: token.services.0,
+    })
 }
 
 /// May this NPC be in game now? Checked once registered, so a decision taken
@@ -346,12 +363,14 @@ async fn serve(st: AppState, mut l: Link<ClientMessage, ServerMessage>) {
         ClientMessage::Hello { key, .. } => key.clone(),
         _ => String::new(),
     };
-    let (id, view, login, spec, vehicles, house) = match welcome(&st, hello).await {
+    let (id, view, login, spec, vehicles, house, services) = match welcome(&st, hello).await {
         Ok(Welcome::Roster(r)) => {
             let _ = l.tx.send(r).await;
             return;
         }
-        Ok(Welcome::Play { id, view, login, spec, vehicles, house }) => (id, view, login, spec, vehicles, house),
+        Ok(Welcome::Play { id, view, login, spec, vehicles, house, services }) => {
+            (id, view, login, spec, vehicles, house, services)
+        }
         Err(reason) => {
             warn!(%reason, "gateway client refused");
             let _ = l.tx.send(ServerMessage::Refused { reason }).await;
@@ -374,6 +393,15 @@ async fn serve(st: AppState, mut l: Link<ClientMessage, ServerMessage>) {
         Ok(Ok(mute)) => {
             remote.live.moderation.set_mute(mute);
             info!(npc_id = %id, "remote NPC registered");
+            let calls = Calls {
+                relay: Arc::clone(&st.relay),
+                id,
+                login: login.clone(),
+                grants: services,
+                tx: l.tx.clone(),
+                busy: Arc::new(tokio::sync::Semaphore::new(MAX_CALLS)),
+                events: st.mgr.events().clone(),
+            };
             let body = Body {
                 svc: Arc::clone(&st.mgr.svc),
                 id,
@@ -389,7 +417,7 @@ async fn serve(st: AppState, mut l: Link<ClientMessage, ServerMessage>) {
             // Ending either way drops the game session with the body.
             tokio::select! {
                 why = body.run(&mut acts_rx) => why,
-                why = receive(&remote, id, &mut l.rx, acts) => why,
+                why = receive(&remote, id, &mut l.rx, acts, &calls) => why,
                 reason = watch(&st, id, &key) => {
                     let _ = l.tx.try_send(ServerMessage::Refused { reason: reason.into() });
                     reason
@@ -406,6 +434,48 @@ async fn serve(st: AppState, mut l: Link<ClientMessage, ServerMessage>) {
     remote.acks.clear();
     remote.queries.clear();
     warn!(npc_id = %id, why, "gateway client gone");
+}
+
+/// Service calls under way at once, per channel.
+const MAX_CALLS: usize = 4;
+
+/// A channel's calls to the game's services (`gateway::services`).
+struct Calls {
+    relay: Arc<super::services::Relay>,
+    id: Uuid,
+    login: String,
+    grants: super::services::Grants,
+    tx: mpsc::Sender<ServerMessage>,
+    busy: Arc<tokio::sync::Semaphore>,
+    events: crate::events::EventSink,
+}
+
+impl Calls {
+    fn start(&self, call_id: u64, call: super::services::ServiceCall) {
+        let answer = move |status, body, error| ServerMessage::CallResult { call_id, status, body, error };
+        let Ok(permit) = Arc::clone(&self.busy).try_acquire_owned() else {
+            let _ = self.tx.try_send(answer(0, None, Some("too many calls under way".into())));
+            return;
+        };
+        let (relay, id, login, grants, tx, events) =
+            (Arc::clone(&self.relay), self.id, self.login.clone(), self.grants.clone(), self.tx.clone(), self.events.clone());
+        tokio::spawn(async move {
+            let writes = super::services::route(&call, &grants).unwrap_or(false);
+            let m = match relay.call(id, &login, &call, &grants).await {
+                Ok((status, body)) => {
+                    if writes {
+                        // Who did what, not with what: the route only.
+                        let what = format!("{} {} {}", call.service, call.method.to_ascii_uppercase(), call.path);
+                        events.info(id, "service_write", what, Some(json!({ "status": status })));
+                    }
+                    answer(status, Some(body), None)
+                }
+                Err(e) => answer(0, None, Some(e)),
+            };
+            let _ = tx.send(m).await;
+            drop(permit);
+        });
+    }
 }
 
 /// Ends when the NPC may no longer play: disabled, deleted, key revoked…
@@ -425,6 +495,7 @@ async fn receive(
     id: Uuid,
     rx: &mut mpsc::Receiver<ClientMessage>,
     acts: mpsc::Sender<Request>,
+    calls: &Calls,
 ) -> &'static str {
     let mut window = (Instant::now(), 0u32);
     loop {
@@ -446,6 +517,10 @@ async fn receive(
             // Never dropped: it stops something.
             ClientMessage::Cancel { act_id } => {
                 let _ = acts.send(Request::Cancel(act_id)).await;
+                continue;
+            }
+            ClientMessage::Call { call_id, call } => {
+                calls.start(call_id, call);
                 continue;
             }
             m => {

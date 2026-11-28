@@ -94,6 +94,10 @@ pub fn senses(
         let here = place(p, spec, world, state).and_then(|(f, at)| distance_to(world, &f, at)).is_some_and(|d| d <= AT_M);
         i.insert(format!("at.{p}"), f64::from(u8::from(here)));
     }
+    // What it knows from the game's services (money, goods).
+    if let Some(k) = super::knowledge::of(state) {
+        i.extend(super::knowledge::inputs(&k));
+    }
     // What it promised (`want.<goal>`), as strong as the promise.
     for p in super::promise::pending(state) {
         i.insert(format!("want.{}", p.goal), p.strength);
@@ -189,7 +193,7 @@ pub async fn run(
                     answering = true;
                     social.accept(&ctx.world.my_uuid).and_then(|from| in_view(&from))
                 }
-                _ => someone_to_meet(&ctx.world),
+                _ => someone_to_meet(&ctx.world, &ctx.state),
             };
             let Some((uuid, frame, at)) = found else { return Ok(false) };
             if !answering {
@@ -282,8 +286,11 @@ async fn routine(ctx: &mut ActionContext, spec: &NpcSpec, actions: &[String], du
     Ok(())
 }
 
-/// The nearest other NPC in range: `(uuid, frame, position)`.
-fn someone_to_meet(world: &WorldView) -> Option<(String, String, Vec3)> {
+/// A friend counts as this much nearer.
+const FRIEND_BONUS_M: f64 = 20.0;
+
+/// The nearest other NPC in range, friends first: `(uuid, frame, position)`.
+fn someone_to_meet(world: &WorldView, state: &crate::npc::state::NpcState) -> Option<(String, String, Vec3)> {
     let me = world.my_global_position()?;
     world
         .players
@@ -291,7 +298,8 @@ fn someone_to_meet(world: &WorldView) -> Option<(String, String, Vec3)> {
         .filter(|p| p.is_npc && p.uuid != world.my_uuid)
         .filter_map(|p| {
             let d = dist(world.resolve_global(p.position, p.parent_id.as_deref())?, me);
-            (d <= MEET_RANGE_M).then(|| (d, p.uuid.clone(), p.parent_id.clone().unwrap_or_default(), p.position))
+            let bonus = if super::knowledge::is_friend(state, &p.uuid) { FRIEND_BONUS_M } else { 0.0 };
+            (d <= MEET_RANGE_M).then(|| (d - bonus, p.uuid.clone(), p.parent_id.clone().unwrap_or_default(), p.position))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, u, f, at)| (u, f, at))

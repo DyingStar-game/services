@@ -27,12 +27,14 @@ pub struct Token {
     /// The project's own client: plays every enabled NPC no other token holds,
     /// and is trusted with what the service did itself (`docs/MIGRATION_CLIENT_MAISON.md`).
     pub house: bool,
+    /// The game's services its NPCs may use, and how (`gateway::services`).
+    pub services: sqlx::types::Json<crate::gateway::services::Grants>,
     pub created_by: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
 }
 
-const COLS: &str = "id, label, max_npcs, vehicles, house, created_by, created_at";
+const COLS: &str = "id, label, max_npcs, vehicles, house, services, created_by, created_at";
 
 fn hash(key: &str) -> Vec<u8> {
     Sha256::digest(key.as_bytes()).to_vec()
@@ -56,20 +58,28 @@ fn missing(id: Uuid) -> NpcError {
 }
 
 /// A new token and its key, which cannot be read back.
-pub async fn create(pool: &PgPool, label: &str, max_npcs: i32, vehicles: bool, by: &str) -> Result<(Token, String)> {
+pub async fn create(
+    pool: &PgPool,
+    label: &str,
+    max_npcs: i32,
+    vehicles: bool,
+    services: &crate::gateway::services::Grants,
+    by: &str,
+) -> Result<(Token, String)> {
     let label = label.trim();
     if label.is_empty() || label.chars().count() > 100 {
         return Err(NpcError::BadRequest("label must be 1..=100 characters".into()));
     }
     let key = new_key();
     let t = sqlx::query_as(&format!(
-        "INSERT INTO gateway_tokens (label, key_hash, max_npcs, vehicles, created_by)
-         VALUES ($1, $2, $3, $4, $5) RETURNING {COLS}"
+        "INSERT INTO gateway_tokens (label, key_hash, max_npcs, vehicles, services, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING {COLS}"
     ))
     .bind(label)
     .bind(hash(&key))
     .bind(checked(max_npcs)?)
     .bind(vehicles)
+    .bind(sqlx::types::Json(services))
     .bind(by)
     .fetch_one(pool)
     .await?;
@@ -103,7 +113,13 @@ pub async fn all(pool: &PgPool) -> Result<Vec<Token>> {
 
 /// Change the limit or the vehicle grant. The limit never goes below what is
 /// already attached: detach first, so it is clear which NPCs go.
-pub async fn update(pool: &PgPool, id: Uuid, max_npcs: Option<i32>, vehicles: Option<bool>) -> Result<Token> {
+pub async fn update(
+    pool: &PgPool,
+    id: Uuid,
+    max_npcs: Option<i32>,
+    vehicles: Option<bool>,
+    services: Option<&crate::gateway::services::Grants>,
+) -> Result<Token> {
     let mut tx = pool.begin().await?;
     let t = lock(&mut tx, id).await?;
     let max = checked(max_npcs.unwrap_or(t.max_npcs))?;
@@ -111,10 +127,13 @@ pub async fn update(pool: &PgPool, id: Uuid, max_npcs: Option<i32>, vehicles: Op
     if attached > i64::from(max) {
         return Err(NpcError::Conflict(format!("{attached} NPCs are attached to this token; detach some first")));
     }
-    let t = sqlx::query_as(&format!("UPDATE gateway_tokens SET max_npcs = $2, vehicles = $3 WHERE id = $1 RETURNING {COLS}"))
+    let t = sqlx::query_as(&format!(
+        "UPDATE gateway_tokens SET max_npcs = $2, vehicles = $3, services = $4 WHERE id = $1 RETURNING {COLS}"
+    ))
         .bind(id)
         .bind(max)
         .bind(vehicles.unwrap_or(t.vehicles))
+        .bind(sqlx::types::Json(services.cloned().unwrap_or(t.services.0)))
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -142,13 +161,14 @@ pub async fn ensure_house(pool: &PgPool, key: &str) -> Result<Token> {
         return Err(NpcError::Config(format!("the house key must start with '{PREFIX}' and be long enough")));
     }
     Ok(sqlx::query_as(&format!(
-        "INSERT INTO gateway_tokens (label, key_hash, max_npcs, vehicles, house, created_by)
-         VALUES ('house', $1, $2, TRUE, TRUE, 'service')
-         ON CONFLICT (house) WHERE house DO UPDATE SET key_hash = EXCLUDED.key_hash
+        "INSERT INTO gateway_tokens (label, key_hash, max_npcs, vehicles, house, services, created_by)
+         VALUES ('house', $1, $2, TRUE, TRUE, $3, 'service')
+         ON CONFLICT (house) WHERE house DO UPDATE SET key_hash = EXCLUDED.key_hash, services = EXCLUDED.services
          RETURNING {COLS}"
     ))
     .bind(hash(key))
     .bind(MAX_NPCS)
+    .bind(sqlx::types::Json(crate::gateway::services::all()))
     .fetch_one(pool)
     .await?)
 }
@@ -157,12 +177,13 @@ pub async fn ensure_house(pool: &PgPool, key: &str) -> Result<Token> {
 pub async fn create_house(pool: &PgPool, by: &str) -> Result<(Token, String)> {
     let key = new_key();
     let t = sqlx::query_as(&format!(
-        "INSERT INTO gateway_tokens (label, key_hash, max_npcs, vehicles, house, created_by)
-         VALUES ('house', $1, $2, TRUE, TRUE, $3)
+        "INSERT INTO gateway_tokens (label, key_hash, max_npcs, vehicles, house, services, created_by)
+         VALUES ('house', $1, $2, TRUE, TRUE, $3, $4)
          ON CONFLICT (house) WHERE house DO NOTHING RETURNING {COLS}"
     ))
     .bind(hash(&key))
     .bind(MAX_NPCS)
+    .bind(sqlx::types::Json(crate::gateway::services::all()))
     .bind(by)
     .fetch_optional(pool)
     .await?
@@ -322,17 +343,17 @@ mod tests {
     async fn a_token_plays_its_npcs_up_to_its_limit() {
         let Some(pool) = crate::db::testdb::fresh().await else { return };
         let (a, b, c) = (npc(&pool, "a").await, npc(&pool, "b").await, npc(&pool, "c").await);
-        let (t, key) = create(&pool, "farm", 2, true, "adm").await.unwrap();
-        assert!(create(&pool, "x", 0, true, "adm").await.is_err());
+        let (t, key) = create(&pool, "farm", 2, true, &Default::default(), "adm").await.unwrap();
+        assert!(create(&pool, "x", 0, true, &Default::default(), "adm").await.is_err());
         assert!(attach(&pool, t.id, &[a, b, c]).await.is_err(), "over the limit");
         assert!(npcs(&pool, t.id).await.unwrap().is_empty(), "all or none");
         attach(&pool, t.id, &[a, b]).await.unwrap();
         attach(&pool, t.id, &[a]).await.unwrap();
         assert!(attach(&pool, t.id, &[c]).await.is_err());
-        assert!(update(&pool, t.id, Some(1), None).await.is_err(), "below what is attached");
+        assert!(update(&pool, t.id, Some(1), None, None).await.is_err(), "below what is attached");
         assert!(plays(&pool, &key, a).await.unwrap() && !plays(&pool, &key, c).await.unwrap());
 
-        let (u, _) = create(&pool, "other", 5, false, "adm").await.unwrap();
+        let (u, _) = create(&pool, "other", 5, false, &Default::default(), "adm").await.unwrap();
         assert!(attach(&pool, u.id, &[c, a]).await.is_err(), "a is taken");
         assert!(!remote_npcs(&pool).await.unwrap().contains(&c), "all or none");
 
@@ -345,7 +366,7 @@ mod tests {
         assert!(by_key(&pool, &key).await.unwrap().is_none() && !plays(&pool, &key, a).await.unwrap());
         assert!(by_key(&pool, &new).await.unwrap().is_some_and(|x| x.vehicles && x.max_npcs == 2));
         detach(&pool, t.id, b).await.unwrap();
-        update(&pool, t.id, Some(1), Some(false)).await.unwrap();
+        update(&pool, t.id, Some(1), Some(false), None).await.unwrap();
         delete(&pool, t.id).await.unwrap();
         assert!(remote_npcs(&pool).await.unwrap().is_empty());
     }
@@ -355,13 +376,14 @@ mod tests {
         let Some(pool) = crate::db::testdb::fresh().await else { return };
         crate::db::settings::set_enabled(&pool, true, None).await.unwrap();
         let (a, b) = (npc(&pool, "a").await, npc(&pool, "b").await);
-        let (t, _) = create(&pool, "player", 1, false, "adm").await.unwrap();
+        let (t, _) = create(&pool, "player", 1, false, &Default::default(), "adm").await.unwrap();
         attach(&pool, t.id, &[a]).await.unwrap();
         assert_eq!(remote_npcs(&pool).await.unwrap().len(), 1, "no house: the service runs b");
 
         assert!(ensure_house(&pool, "npcgw_short").await.is_err());
         let key = format!("{PREFIX}{}", "k".repeat(40));
         let h = ensure_house(&pool, &key).await.unwrap();
+        assert_eq!(h.services.0, crate::gateway::services::all(), "the house client may use every service");
         assert_eq!(ensure_house(&pool, &key).await.unwrap().id, h.id, "idempotent");
         assert!(create_house(&pool, "adm").await.is_err(), "one house token");
         assert!(attach(&pool, h.id, &[b]).await.is_err(), "nothing to attach");
@@ -376,7 +398,7 @@ mod tests {
     #[tokio::test]
     async fn simultaneous_attachments_cannot_pass_the_limit() {
         let Some(pool) = crate::db::testdb::fresh().await else { return };
-        let (t, _) = create(&pool, "farm", 3, false, "adm").await.unwrap();
+        let (t, _) = create(&pool, "farm", 3, false, &Default::default(), "adm").await.unwrap();
         let mut tasks = Vec::new();
         for i in 0..10 {
             let id = npc(&pool, &format!("n{i}")).await;

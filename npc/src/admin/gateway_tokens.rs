@@ -24,6 +24,9 @@ pub struct Create {
     /// one at most. The service then runs none.
     #[serde(default)]
     pub house: bool,
+    /// The game's services its NPCs may use: `{"social": "read" | "write", …}`.
+    #[serde(default)]
+    pub services: crate::gateway::services::Grants,
 }
 
 #[derive(Debug, Deserialize)]
@@ -31,6 +34,7 @@ pub struct Create {
 pub struct Patch {
     pub max_npcs: Option<i32>,
     pub vehicles: Option<bool>,
+    pub services: Option<crate::gateway::services::Grants>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -49,6 +53,16 @@ async fn close_all(st: &AppState, id: Uuid) -> Result<()> {
         st.remotes.close(npc);
     }
     Ok(())
+}
+
+fn check_services(s: &crate::gateway::services::Grants) -> Result<()> {
+    match s.keys().find(|k| !crate::gateway::services::SERVICES.contains(&k.as_str())) {
+        Some(k) => Err(crate::error::NpcError::BadRequest(format!(
+            "unknown service '{k}' (one of: {})",
+            crate::gateway::services::SERVICES.join(", ")
+        ))),
+        None => Ok(()),
+    }
 }
 
 pub async fn list(State(st): State<AppState>) -> Result<Json<Value>> {
@@ -74,7 +88,8 @@ pub async fn create(
     let (t, key) = if b.house {
         tokens::create_house(st.mgr.pool(), &caller.label()).await?
     } else {
-        tokens::create(st.mgr.pool(), &b.label, b.max_npcs, b.vehicles, &caller.label()).await?
+        check_services(&b.services)?;
+        tokens::create(st.mgr.pool(), &b.label, b.max_npcs, b.vehicles, &b.services, &caller.label()).await?
     };
     trace(
         &st,
@@ -96,8 +111,11 @@ pub async fn patch(
     Json(b): Json<Patch>,
 ) -> Result<Json<Value>> {
     caller.require_admin()?;
-    let t = tokens::update(st.mgr.pool(), id, b.max_npcs, b.vehicles).await?;
-    if b.vehicles.is_some() {
+    if let Some(s) = &b.services {
+        check_services(s)?;
+    }
+    let t = tokens::update(st.mgr.pool(), id, b.max_npcs, b.vehicles, b.services.as_ref()).await?;
+    if b.vehicles.is_some() || b.services.is_some() {
         // The grant is read when a channel opens.
         close_all(&st, id).await?;
     }

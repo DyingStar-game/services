@@ -179,7 +179,26 @@ async fn main() -> anyhow::Result<()> {
     let manager = NpcManager::new(svc, kc, usim, roles, names, passwords, logs);
     manager.start();
 
-    let st = AppState { mgr: Arc::clone(&manager), auth: Arc::new(Auth::new(&config, http)), remotes: Default::default() };
+    let relay = npc::gateway::services::Relay::new(
+        http.clone(),
+        [
+            ("social", &config.social_url),
+            ("economie", &config.economie_url),
+            ("inventory", &config.inventory_url),
+            ("market", &config.market_url),
+            ("mission", &config.mission_url),
+        ]
+        .into_iter()
+        .map(|(s, u)| (s.to_string(), u.clone()))
+        .collect(),
+        Arc::clone(&manager.svc.tokens),
+    );
+    let st = AppState {
+        mgr: Arc::clone(&manager),
+        auth: Arc::new(Auth::new(&config, http)),
+        remotes: Default::default(),
+        relay: Arc::new(relay),
+    };
     if let Some(bind) = config.gateway_wt_bind {
         let endpoint = webtransport_endpoint(&config, bind).await?;
         info!(%bind, "gateway listening on WebTransport");

@@ -1,0 +1,122 @@
+diff --git a/keycloak-managed/dev/04-realm-import.yaml b/keycloak-managed/dev/04-realm-import.yaml
+index 4b418b8..69309bc 100644
+--- a/keycloak-managed/dev/04-realm-import.yaml
++++ b/keycloak-managed/dev/04-realm-import.yaml
+@@ -758,6 +758,44 @@ spec:
+               id.token.claim: "true"
+               introspection.token.claim: "true"
+               userinfo.token.claim: "true"
++          # Un PNJ appelle les API de joueur avec son propre jeton (gateway,
++          # services du jeu) : mêmes audiences qu'un joueur. Répliqué dans
++          # CLIENT_AUD du job de bootstrap (realm déjà présent).
++          - name: social-api-audience
++            protocol: openid-connect
++            protocolMapper: oidc-audience-mapper
++            config:
++              included.custom.audience: social-api
++              access.token.claim: "true"
++              id.token.claim: "false"
++          - name: economie-api-audience
++            protocol: openid-connect
++            protocolMapper: oidc-audience-mapper
++            config:
++              included.custom.audience: economie-api
++              access.token.claim: "true"
++              id.token.claim: "false"
++          - name: inventory-api-audience
++            protocol: openid-connect
++            protocolMapper: oidc-audience-mapper
++            config:
++              included.custom.audience: inventory-api
++              access.token.claim: "true"
++              id.token.claim: "false"
++          - name: market-api-audience
++            protocol: openid-connect
++            protocolMapper: oidc-audience-mapper
++            config:
++              included.custom.audience: market-api
++              access.token.claim: "true"
++              id.token.claim: "false"
++          - name: mission-api-audience
++            protocol: openid-connect
++            protocolMapper: oidc-audience-mapper
++            config:
++              included.custom.audience: mission-api
++              access.token.claim: "true"
++              id.token.claim: "false"
+       # Panneau d'admin : client confidentiel du BFF, flow standard + PKCE.
+       # Le secret, les redirect URIs et les client roles sont portés par la CR
+       # KeycloakOIDCClient `dyingstar-admin` (06-service-clients.yaml) ; ce
+diff --git a/keycloak-managed/dev/07-role-bootstrap-job.yaml b/keycloak-managed/dev/07-role-bootstrap-job.yaml
+index 08504ff..6177937 100644
+--- a/keycloak-managed/dev/07-role-bootstrap-job.yaml
++++ b/keycloak-managed/dev/07-role-bootstrap-job.yaml
+@@ -165,6 +165,7 @@ spec:
+                 [svc-chat]="social-api"
+                 [svc-universesimulator]="mission-api inventory-api social-api economie-api"
+                 [svc-npc]="universesimulator-api"
++                [npc-login]="social-api economie-api inventory-api market-api mission-api"
+               )
+ 
+               mpresent=0
+diff --git a/keycloak-managed/preprod/04-realm-import.yaml b/keycloak-managed/preprod/04-realm-import.yaml
+index 882e330..1c8bd04 100644
+--- a/keycloak-managed/preprod/04-realm-import.yaml
++++ b/keycloak-managed/preprod/04-realm-import.yaml
+@@ -728,6 +728,44 @@ spec:
+               id.token.claim: "true"
+               introspection.token.claim: "true"
+               userinfo.token.claim: "true"
++          # Un PNJ appelle les API de joueur avec son propre jeton (gateway,
++          # services du jeu) : mêmes audiences qu'un joueur. Répliqué dans
++          # CLIENT_AUD du job de bootstrap (realm déjà présent).
++          - name: social-api-audience
++            protocol: openid-connect
++            protocolMapper: oidc-audience-mapper
++            config:
++              included.custom.audience: social-api
++              access.token.claim: "true"
++              id.token.claim: "false"
++          - name: economie-api-audience
++            protocol: openid-connect
++            protocolMapper: oidc-audience-mapper
++            config:
++              included.custom.audience: economie-api
++              access.token.claim: "true"
++              id.token.claim: "false"
++          - name: inventory-api-audience
++            protocol: openid-connect
++            protocolMapper: oidc-audience-mapper
++            config:
++              included.custom.audience: inventory-api
++              access.token.claim: "true"
++              id.token.claim: "false"
++          - name: market-api-audience
++            protocol: openid-connect
++            protocolMapper: oidc-audience-mapper
++            config:
++              included.custom.audience: market-api
++              access.token.claim: "true"
++              id.token.claim: "false"
++          - name: mission-api-audience
++            protocol: openid-connect
++            protocolMapper: oidc-audience-mapper
++            config:
++              included.custom.audience: mission-api
++              access.token.claim: "true"
++              id.token.claim: "false"
+       # Panneau d'admin : client confidentiel du BFF, flow standard + PKCE.
+       # Le secret, les redirect URIs et les client roles sont portés par la CR
+       # KeycloakOIDCClient `dyingstar-admin` (06-service-clients.yaml) ; ce
+diff --git a/keycloak-managed/preprod/08-role-bootstrap-job.yaml b/keycloak-managed/preprod/08-role-bootstrap-job.yaml
+index b710f41..0f5e17d 100644
+--- a/keycloak-managed/preprod/08-role-bootstrap-job.yaml
++++ b/keycloak-managed/preprod/08-role-bootstrap-job.yaml
+@@ -164,6 +164,7 @@ spec:
+                 [svc-chat]="social-api"
+                 [svc-universesimulator]="mission-api inventory-api social-api economie-api"
+                 [svc-npc]="universesimulator-api"
++                [npc-login]="social-api economie-api inventory-api market-api mission-api"
+               )
+ 
+               mpresent=0

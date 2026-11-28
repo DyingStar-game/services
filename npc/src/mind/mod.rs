@@ -4,6 +4,7 @@
 
 pub mod agent;
 pub mod exec;
+pub mod knowledge;
 pub mod model;
 pub mod needs;
 pub mod plan;

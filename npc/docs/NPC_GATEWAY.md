@@ -24,6 +24,13 @@ migrations `0003` à `0006`), au 2026-11-25.
 >   de 1,5 km — bâtiments, dépôts, mine, village — envoyées une fois, avec leur scène,
 >   leur nom et leur empreinte au sol, sans leurs propriétés de travail ni le mobilier
 >   urbain), en différences à 5 Hz ;
+> - **services du jeu** (Social, Économie, Inventaire, Marché, Missions) : la gateway
+>   appelle les **routes de joueur** avec le compte du PNJ, sur une liste fermée
+>   (`gateway/services.rs`), selon les droits du jeton (`services`, lecture ou écriture
+>   par service ; tout pour le jeton maison), 4 appels à la fois au plus, réponses
+>   bornées ; les écritures sont tracées (route seule), rien n'est gardé. Les jetons des
+>   PNJ (`npc-login`) doivent porter les audiences de ces API
+>   (`deploy/kubernetes/keycloak-npc-audiences.patch`) ;
 > - il reçoit l'**heure planétaire** (`clock`, protocole 5) ; ce qu'il en fait
 >   (emploi du temps) est son affaire ;
 > - silence, déplacement et expulsion sont appliqués par la gateway : un client

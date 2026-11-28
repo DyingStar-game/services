@@ -36,10 +36,12 @@ pub enum ToolKind {
     Promise,
     /// Se dédire d'une promesse en cours.
     Renounce,
+    /// Devenir ami (Social) avec le joueur qui parle.
+    Befriend,
 }
 
 impl ToolKind {
-    pub const ALL: [ToolKind; 17] = [
+    pub const ALL: [ToolKind; 18] = [
         Self::Say,
         Self::GoToPlace,
         Self::Wait,
@@ -57,6 +59,7 @@ impl ToolKind {
         Self::Pay,
         Self::Promise,
         Self::Renounce,
+        Self::Befriend,
     ];
 
     /// Outils véhicule : capacité de base de tout PNJ (voir `LlmConfig::vehicle`).
@@ -82,6 +85,7 @@ impl ToolKind {
             Self::Pay => "pay",
             Self::Promise => "promise",
             Self::Renounce => "renounce",
+            Self::Befriend => "befriend",
         }
     }
 
@@ -107,6 +111,7 @@ impl ToolKind {
             Self::Wallet => "wallet : consulter ton solde quand on te demande combien tu as ; tu en parles ensuite",
             Self::Pay => "pay : donner de l'argent au joueur qui te parle, seulement s'il te le demande et si tu es d'accord (champ `amount`, entier > 0)",
             Self::Remember => "remember : retenir une information utile pour plus tard, sans rien dire (champ `note`)",
+            Self::Befriend => "befriend : devenir ami avec le joueur qui te parle (tu acceptes sa demande s'il t'en a fait une, sinon tu lui proposes ton amitié), seulement si tu le veux vraiment ; `text` : ce que tu lui dis",
             Self::Renounce => "renounce : te dédire d'une de tes promesses en cours (`goal`), si tu ne peux ou ne veux plus la tenir ; `text` : ce que tu dis au joueur, honnêtement",
             Self::Promise => "promise : t'engager envers le joueur qui te parle à faire l'une des choses de la liste de tes engagements possibles (`goal`, et `place_id` si un lieu est en jeu) ; `text` : ce que tu lui réponds. Tu le feras quand ta faim, ta fatigue et ton service le permettront, pas forcément tout de suite : ne promets pas de le faire à l'instant",
         }
@@ -187,6 +192,8 @@ pub enum Intent {
     Promise { to: String, goal: String, place_id: Option<String>, say: Option<String> },
     /// Se dédire de la promesse portant sur `goal`.
     Renounce { goal: String, say: Option<String> },
+    /// Devenir ami avec `to`.
+    Befriend { to: String, say: Option<String> },
 }
 
 impl Intent {
@@ -209,6 +216,7 @@ impl Intent {
             Self::Pay { .. } => ToolKind::Pay,
             Self::Promise { .. } => ToolKind::Promise,
             Self::Renounce { .. } => ToolKind::Renounce,
+            Self::Befriend { .. } => ToolKind::Befriend,
         }
     }
 }

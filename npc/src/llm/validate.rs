@@ -165,6 +165,10 @@ pub fn validate(turn: &RawTurn, ctx: &ValidationContext) -> Result<Intent, Rejec
             };
             Ok(Intent::Promise { to, goal, place_id, say: companion_say(turn, ctx) })
         }
+        ToolKind::Befriend => {
+            let to = ctx.default_target.clone().filter(|d| ctx.nearby_players.contains(d)).ok_or(Rejection::NoPlayerNearby)?;
+            Ok(Intent::Befriend { to, say: companion_say(turn, ctx) })
+        }
         ToolKind::Renounce => {
             let goal = turn.goal.as_deref().map(str::trim).filter(|g| !g.is_empty()).ok_or(Rejection::MissingField("goal"))?;
             let goal = ctx.pending.iter().find(|p| p.as_str() == goal).cloned().ok_or_else(|| Rejection::UnknownTool(truncate(goal, 40)))?;

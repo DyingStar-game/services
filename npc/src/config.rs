@@ -67,6 +67,10 @@ pub struct Config {
     /// Empty = the matching tools are never offered.
     pub social_url: String,
     pub economie_url: String,
+    /// Inventaire, Marché, Missions: for the clients' NPCs (`gateway::services`).
+    pub inventory_url: String,
+    pub market_url: String,
+    pub mission_url: String,
 
     /// Days of NPC events kept in the database.
     pub events_retention_days: u32,
@@ -219,6 +223,8 @@ impl Config {
 
         let social_url = env::var("SOCIAL_URL").unwrap_or_default().trim_end_matches('/').to_string();
         let economie_url = env::var("ECONOMIE_URL").unwrap_or_default().trim_end_matches('/').to_string();
+        let url = |n: &str| env::var(n).unwrap_or_default().trim_end_matches('/').to_string();
+        let (inventory_url, market_url, mission_url) = (url("INVENTORY_URL"), url("MARKET_URL"), url("MISSION_URL"));
 
         let events_retention_days = env::var("NPC_EVENTS_RETENTION_DAYS")
             .ok()
@@ -296,6 +302,9 @@ impl Config {
             universesimulator_url,
             social_url,
             economie_url,
+            inventory_url,
+            market_url,
+            mission_url,
             events_retention_days,
             log_buffer_lines,
             roles_path,
