@@ -2,10 +2,13 @@
 # quand il est fatigué, va parler aux autres quand il se sent seul, flâne sinon.
 format_version: 1
 needs:
-  faim:    { start: 25, per_hour: 4, high: tu as faim }
-  fatigue: { start: 15, per_hour: 3, high: tu es fatigué }
-  social:  { start: 60, per_hour: -5, low: tu te sens seul }   # 100 = comblé
-traits: { sociable: 0.6 }
+  faim:    { start: 25, per_hour: 4, high: "tu as faim" }
+  fatigue: { start: 15, per_hour: 3, high: "tu es fatigué" }
+  social:  { start: 60, per_hour: -5, low: "tu te sens seul" }   # 100 = comblé
+# Chacun tire son caractère dans ces fourchettes (toujours le même pour un même PNJ).
+traits:
+  sociable: { min: 0.15, max: 0.95, high: "bavard et chaleureux", low: "réservé, peu causant" }
+  curieux:  { min: 0.2, max: 0.9, high: "curieux de tout", low: "casanier" }
 
 goals:
   manger:
@@ -23,7 +26,12 @@ goals:
       - { input: nearby.npc, curve: bool }
       - { input: trait.sociable, curve: linear }
     task: bavarder
-  flaner: { weight: 0.2, about: flâner dans le village, task: flaner }
+  flaner:
+    weight: 0.2
+    about: flâner dans le village
+    # Un casanier flâne moins (jamais à zéro : il faut bien faire quelque chose).
+    consider: [{ input: trait.curieux, curve: { linear: { from: -1, to: 1 } } }]
+    task: flaner
   # Un autre PNJ vient lui parler : il s'arrête pour répondre (urgent, mais pas au
   # point de lâcher un repas ou sa nuit quand il en a vraiment besoin).
   repondre:

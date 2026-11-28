@@ -4,8 +4,11 @@
 # de le découper en étapes.
 format_version: 1
 needs:
-  faim:    { start: 20, per_hour: 3 }
-  fatigue: { start: 10, per_hour: 2.5 }
+  faim:    { start: 20, per_hour: 3, high: "tu as faim" }
+  fatigue: { start: 10, per_hour: 2.5, high: "tu es fatigué" }
+traits:
+  aimable:  { min: 0.2, max: 0.9, high: "aimable avec les clients", low: "bourru" }
+  rigueur:  { min: 0.3, max: 1.0, high: "méticuleux", low: "un peu brouillon" }
 
 goals:
   travailler:

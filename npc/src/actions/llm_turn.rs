@@ -1820,6 +1820,7 @@ mod tests {
                 goal: Some("manger".into()),
                 doing: Some("aller manger".into()),
                 feel: vec!["tu as faim".into()],
+                personality: Vec::new(),
                 shift: None,
                 offers: vec![crate::mind::promise::Offer { goal: "rejoindre".into(), about: "retrouver la personne plus tard".into() }],
             },

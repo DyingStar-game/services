@@ -80,6 +80,9 @@ pub struct Definition {
     /// Its dialogue trees (`config/dialogues/<id>.yaml`), beside its mind's.
     #[serde(default)]
     pub dialogues: Vec<String>,
+    /// Its personality, 0..1, over what its mind would draw (`sociable: 0.9`).
+    #[serde(default)]
+    pub traits: std::collections::BTreeMap<String, f64>,
     #[serde(default)]
     pub take_a_walk: Option<TakeAWalkConfig>,
     #[serde(default)]

@@ -196,13 +196,19 @@ struct MindLife {
 }
 
 impl MindLife {
-    fn new(mind: Arc<Mind>, role: Option<String>, kept: Option<&HashMap<String, f64>>) -> Self {
+    fn new(
+        mind: Arc<Mind>,
+        role: Option<String>,
+        kept: Option<&HashMap<String, f64>>,
+        seed: &str,
+        traits: &std::collections::BTreeMap<String, f64>,
+    ) -> Self {
         let mut places: Vec<String> = mind.places().into_iter().map(str::to_string).collect();
         if !places.iter().any(|p| p == "maison") {
             places.push("maison".into());
         }
         places.sort();
-        let mut agent = Agent::new(mind);
+        let mut agent = Agent::new(mind).with_traits(seed, traits);
         if let Some(k) = kept {
             agent.restore(k);
         }
@@ -594,7 +600,7 @@ impl Brain {
             unassigned: matches!(self.source, Source::Assigned) && fields.is_none(),
             role: None,
             last_action: None,
-            mind: mind.map(|(m, r)| MindLife::new(m, r, kept)),
+            mind: mind.map(|(m, r)| MindLife::new(m, r, kept, player_id, self.traits())),
         };
         if matches!(self.source, Source::Assigned) {
             self.settle_in(&mut l);
@@ -612,7 +618,7 @@ impl Brain {
                 l.spec = spec;
                 self.settle_in(l);
                 l.halt();
-                l.mind = mind.map(|(m, r)| MindLife::new(m, r, None));
+                l.mind = mind.map(|(m, r)| MindLife::new(m, r, None, &l.me, self.traits()));
             }
             Err(e) => warn!(error = %e, "the role's spec is invalid"),
         }
@@ -625,6 +631,15 @@ impl Brain {
             l.state.set_status(NpcStatus::AtHome);
         }
         self.shared.workforce.insert_spec(&l.spec);
+    }
+
+    /// The traits its definition sets.
+    fn traits(&self) -> &std::collections::BTreeMap<String, f64> {
+        static NONE: std::sync::OnceLock<std::collections::BTreeMap<String, f64>> = std::sync::OnceLock::new();
+        match &self.source {
+            Source::Defined(d) => &d.traits,
+            Source::Assigned => NONE.get_or_init(Default::default),
+        }
     }
 
     /// Its dialogue trees: its definition's and its mind's.
@@ -718,6 +733,7 @@ impl Brain {
             doing: goal.as_deref().and_then(|g| mind.goals.iter().find(|x| x.name == g)).and_then(|g| g.about.clone()),
             goal,
             feel: m.agent.feelings(),
+            personality: m.agent.mind.personality(&m.agent.traits),
             shift: activity.map(|a| a.key().to_string()),
             offers: mind
                 .goals

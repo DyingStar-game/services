@@ -29,6 +29,9 @@ pub struct Summary {
     pub doing: Option<String>,
     /// What it feels (`tu as faim`).
     pub feel: Vec<String>,
+    /// How its personality shows (`bavard`, `réservé`).
+    #[serde(default)]
+    pub personality: Vec<String>,
     /// The activity of its shift now (`work`, `meal`…).
     pub shift: Option<String>,
     /// The goals it may be committed to.
@@ -138,6 +141,9 @@ pub fn current(state: &NpcState) -> Option<Promise> {
 pub fn render(state: &NpcState) -> Option<String> {
     let s = summary(state)?;
     let mut out = String::new();
+    if !s.personality.is_empty() {
+        out.push_str(&format!("\nTon caractère : {}.", s.personality.join(", ")));
+    }
     if !s.feel.is_empty() {
         out.push_str(&format!("\nCe que tu ressens : {}.", s.feel.join(", ")));
     }
@@ -193,6 +199,7 @@ mod tests {
                 goal: Some("aider".into()),
                 doing: None,
                 feel: vec!["tu as faim".into()],
+                personality: vec!["bavard".into()],
                 shift: Some("work".into()),
                 offers: vec![Offer { goal: "aider".into(), about: "aider quelqu'un à porter".into() }],
             },
@@ -201,7 +208,7 @@ mod tests {
         assert_eq!(pending(&st)[0].strength, 1.0, "bounded");
         assert_eq!(current(&st).unwrap().to, "alice");
         let told = render(&st).unwrap();
-        for part in ["tu as faim", "à ton service", "à Alice : aider quelqu'un à porter", "- aider :"] {
+        for part in ["Ton caractère : bavard", "tu as faim", "à ton service", "à Alice : aider quelqu'un à porter", "- aider :"] {
             assert!(told.contains(part), "{part} in {told}");
         }
         assert!(keep(&st, "aider").is_some());

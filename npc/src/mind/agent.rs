@@ -33,6 +33,8 @@ pub enum Next {
 pub struct Agent {
     pub mind: Arc<Mind>,
     pub needs: Needs,
+    /// Its personality (`trait.*`), drawn once.
+    pub traits: std::collections::BTreeMap<String, f64>,
     selector: Selector,
     goal: Option<usize>,
     plan: VecDeque<Planned>,
@@ -45,9 +47,11 @@ pub struct Agent {
 impl Agent {
     pub fn new(mind: Arc<Mind>) -> Self {
         let needs = Needs::new(&mind);
+        let traits = mind.draw_traits("", &Default::default());
         Self {
             mind,
             needs,
+            traits,
             selector: Selector::default(),
             goal: None,
             plan: VecDeque::new(),
@@ -71,6 +75,12 @@ impl Agent {
         }
     }
 
+    /// Its own personality: drawn from `seed` (its id), its definition's traits winning.
+    pub fn with_traits(mut self, seed: &str, set: &std::collections::BTreeMap<String, f64>) -> Self {
+        self.traits = self.mind.draw_traits(seed, set);
+        self
+    }
+
     pub fn goal(&self) -> Option<&str> {
         self.goal.map(|g| self.mind.goals[g].name.as_str())
     }
@@ -79,7 +89,7 @@ impl Agent {
     /// what its own steps did.
     pub fn inputs(&self, senses: &Inputs) -> Inputs {
         let mut i = senses.clone();
-        for (k, v) in &self.mind.traits {
+        for (k, v) in &self.traits {
             i.entry(format!("trait.{k}")).or_insert(*v);
         }
         i.extend(self.needs.inputs(&self.mind));

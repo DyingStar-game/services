@@ -142,6 +142,7 @@ tasks:
 | 8 | Pont modèle → esprit : ressentis, promesses (`mind/promise.rs`, outil `promise`) | fait, testé (un essai réel demande un joueur) |
 | 9 | Promesses gardées dans le SQLite du client, outil `renounce` | fait, testé |
 | 10 | Bavardage à deux : invitation, le partenaire s'arrête et répond (`mind/social.rs`, `invited`, `meet: invitant`) | fait, essai réel |
+| 11 | Personnalité : traits tirés par PNJ dans des fourchettes (déterministe, d'après son id), surchargeables par sa définition, dits au modèle (« Ton caractère : … ») | fait, testé |
 
 ## 5. Suite
 
@@ -153,7 +154,5 @@ tasks:
 - **Objets intelligents** : un bâtiment annonce ce qu'on y fait (manger, dormir,
   travailler) ; les places viennent de la perception plutôt que des noms.
 - **Accueil** : saluer un joueur comme but réactif (`nearby.player`), interrompant.
-- **Personnalité** : traits par PNJ (tirés à l'affectation, gardés), qui pèsent dans
-  l'utilité.
 - **Coûts** : mesurer à quelques centaines de PNJ ; niveau de détail selon la distance
   aux joueurs.

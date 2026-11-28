@@ -23,8 +23,9 @@ pub struct MindFile {
     pub format_version: u32,
     #[serde(default)]
     pub needs: BTreeMap<String, NeedDef>,
+    /// Personality, 0..1: a value, or a range each NPC draws its own in.
     #[serde(default)]
-    pub traits: BTreeMap<String, f64>,
+    pub traits: BTreeMap<String, TraitDef>,
     pub goals: BTreeMap<String, GoalDef>,
     pub tasks: BTreeMap<String, Vec<MethodDef>>,
     #[serde(default)]
@@ -50,6 +51,50 @@ pub struct NeedDef {
     /// … and when it is low (30 and less): `tu te sens seul`.
     #[serde(default)]
     pub low: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum TraitDef {
+    Fixed(f64),
+    Ranged(TraitRange),
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TraitRange {
+    #[serde(default)]
+    pub min: f64,
+    #[serde(default = "one")]
+    pub max: f64,
+    /// How it shows, said to the NPC's model when it is high (`chaleureux`)…
+    #[serde(default)]
+    pub high: Option<String>,
+    /// … or low (`réservé`).
+    #[serde(default)]
+    pub low: Option<String>,
+}
+
+/// A trait of personality, compiled.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Trait {
+    pub name: String,
+    pub min: f64,
+    pub max: f64,
+    pub high: Option<String>,
+    pub low: Option<String>,
+}
+
+/// FNV-1a: a hash that stays the same from one build to the next.
+fn stable_hash(parts: &[&str]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for p in parts {
+        for b in p.bytes().chain([0u8]) {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    h
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -385,7 +430,7 @@ pub struct Mind {
     pub facts: Vec<String>,
     index: HashMap<String, FactId>,
     pub needs: Vec<Need>,
-    pub traits: BTreeMap<String, f64>,
+    pub traits: Vec<Trait>,
     pub goals: Vec<Goal>,
     pub tasks: Vec<Task>,
     pub operators: Vec<Operator>,
@@ -438,6 +483,33 @@ impl Mind {
         State(vec![0; self.facts.len()])
     }
 
+    /// One NPC's personality: each trait drawn in its range from `seed` (its
+    /// id), always the same for the same NPC; `set` (its definition's) wins.
+    pub fn draw_traits(&self, seed: &str, set: &BTreeMap<String, f64>) -> BTreeMap<String, f64> {
+        self.traits
+            .iter()
+            .map(|t| {
+                let v = set.get(&t.name).copied().filter(|v| (0.0..=1.0).contains(v)).unwrap_or_else(|| {
+                    let u = (stable_hash(&[seed, &t.name]) >> 11) as f64 / (1u64 << 53) as f64;
+                    t.min + (t.max - t.min) * u
+                });
+                (t.name.clone(), v)
+            })
+            .collect()
+    }
+
+    /// How a personality shows: the words of its marked traits.
+    pub fn personality(&self, traits: &BTreeMap<String, f64>) -> Vec<String> {
+        self.traits
+            .iter()
+            .filter_map(|t| match traits.get(&t.name).copied()? {
+                v if v >= 0.66 => t.high.clone(),
+                v if v <= 0.33 => t.low.clone(),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub fn goal(&self, name: &str) -> Option<usize> {
         self.goals.iter().position(|g| g.name == name)
     }
@@ -487,10 +559,16 @@ impl Mind {
                 low: d.low.clone(),
             });
         }
-        for (name, v) in &file.traits {
-            if !(0.0..=1.0).contains(v) {
-                return Err(bad(format!("trait '{name}' must be within 0..1")));
+        let mut traits = Vec::new();
+        for (name, d) in &file.traits {
+            let (min, max, high, low) = match d {
+                TraitDef::Fixed(v) => (*v, *v, None, None),
+                TraitDef::Ranged(r) => (r.min, r.max, r.high.clone(), r.low.clone()),
+            };
+            if !((0.0..=1.0).contains(&min) && (0.0..=1.0).contains(&max) && min <= max) {
+                return Err(bad(format!("trait '{name}' must be within 0..1 (min ≤ max)")));
             }
+            traits.push(Trait { name: name.clone(), min, max, high, low });
         }
 
         let mut operators = Vec::new();
@@ -563,7 +641,7 @@ impl Mind {
             return Err(bad("a mind needs at least one goal".into()));
         }
 
-        let mind = Mind { facts: c.facts, index: c.index, needs, traits: file.traits, goals, tasks, operators, dialogues: file.dialogues };
+        let mind = Mind { facts: c.facts, index: c.index, needs, traits, goals, tasks, operators, dialogues: file.dialogues };
         mind.check_cycles()?;
         Ok(mind)
     }
@@ -772,6 +850,7 @@ operators:
             ("{ need.faim: -70 }", "{ need.faim: true }", "effect on"),
             ("format_version: 1", "format_version: 2", "not supported"),
             ("traits: { sociable: 0.6 }", "traits: { sociable: 3 }", "within 0..1"),
+            ("traits: { sociable: 0.6 }", "traits: { sociable: { min: 0.8, max: 0.2 } }", "min ≤ max"),
             ("mid: 60, steep: 0.15", "mid: 60, steep: 0", "invalid curve"),
         ] {
             let text = VILLAGE.replace(from, to);
@@ -779,6 +858,24 @@ operators:
             let e = Mind::parse(&text).unwrap_err().to_string();
             assert!(e.contains(why), "{to}: {e}");
         }
+    }
+
+    #[test]
+    fn each_npc_draws_its_own_personality_and_keeps_it() {
+        let m = Mind::parse(&VILLAGE.replace(
+            "traits: { sociable: 0.6 }",
+            "traits: { sociable: { min: 0.1, max: 0.9, high: bavard, low: taiseux }, fixe: 0.5 }",
+        ))
+        .unwrap();
+        let none = BTreeMap::new();
+        let a = m.draw_traits("npc-a", &none);
+        assert_eq!(a, m.draw_traits("npc-a", &none), "the same NPC, the same character");
+        assert!((0.1..=0.9).contains(&a["sociable"]) && a["fixe"] == 0.5);
+        let many: Vec<f64> = (0..50).map(|i| m.draw_traits(&format!("npc-{i}"), &none)["sociable"]).collect();
+        assert!(many.iter().any(|v| *v < 0.33) && many.iter().any(|v| *v > 0.66), "they differ");
+        let set = BTreeMap::from([("sociable".to_string(), 0.95)]);
+        assert_eq!(m.draw_traits("npc-a", &set)["sociable"], 0.95, "its definition wins");
+        assert_eq!(m.personality(&m.draw_traits("x", &set)), ["bavard"]);
     }
 
     #[test]
