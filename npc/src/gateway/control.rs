@@ -14,7 +14,7 @@ use super::{
 };
 
 /// Bumped on any incompatible change; the gateway refuses other majors.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// Largest frame either side accepts.
 pub const MAX_FRAME: usize = 64 * 1024;
@@ -51,6 +51,8 @@ pub enum ServerMessage {
     Refused { reason: String },
     /// The NPCs this token may play now, and how many at most.
     Roster { npcs: Vec<RosterNpc>, max_npcs: u32 },
+    /// What time it is where the NPC lives. What to do of it is its client's.
+    Clock(GameClock),
     /// In game as this player. Sent again whenever the session restarts: what
     /// was seen before is void.
     /// `vehicles`: vehicle skills are granted.
@@ -78,6 +80,27 @@ pub enum ServerMessage {
 pub struct RosterNpc {
     pub id: Uuid,
     pub name: String,
+    pub clock: GameClock,
+}
+
+/// Planetary time, and how to carry it on.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct GameClock {
+    /// Day of the rota, from 0.
+    pub day: u32,
+    pub hour: f64,
+    /// Hours in a day.
+    pub rotation_h: f64,
+    pub rota_days: u32,
+    /// Planetary seconds per real second.
+    pub rate: f64,
+}
+
+impl GameClock {
+    pub fn read(c: &crate::clock::PlanetClock) -> Self {
+        let t = c.now();
+        Self { day: t.day, hour: t.hour_f, rotation_h: c.rotation_h(), rota_days: c.rota_days(), rate: c.rate() }
+    }
 }
 
 impl Lossy for ClientMessage {

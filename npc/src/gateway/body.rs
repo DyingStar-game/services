@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::{
     act::Act,
-    control::ServerMessage,
+    control::{GameClock, ServerMessage},
     exec,
     gate::{Gate, Situation},
     skill::{self, Running, Skill},
@@ -36,6 +36,8 @@ use crate::{
 
 /// How often the client's view is refreshed.
 const VIEW_EVERY: Duration = Duration::from_millis(200);
+/// Keeps the clients' clocks from drifting.
+const CLOCK_EVERY: Duration = Duration::from_secs(60);
 const HEARTBEAT: Duration = Duration::from_secs(10);
 /// A client this far behind is cut rather than left with a wrong world.
 const SEND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -165,6 +167,11 @@ impl Body {
         let mut beat = Instant::now();
         let mut tick = time::interval(VIEW_EVERY);
         tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+        let (_, _, clock) = self.svc.clock_for(&self.spec).await;
+        if !self.tell(ServerMessage::Clock(GameClock::read(&clock))).await {
+            return Err("client too slow");
+        }
+        let mut clock_sent = Instant::now();
         if !self.tell(ServerMessage::Welcome { player_id: me.into(), vehicles: self.vehicles }).await {
             return Err("client too slow");
         }
@@ -280,6 +287,10 @@ impl Body {
                         if !self.tell(ServerMessage::Status { silenced, held }).await {
                             return Err("client too slow");
                         }
+                    }
+                    if clock_sent.elapsed() >= CLOCK_EVERY {
+                        clock_sent = Instant::now();
+                        let _ = self.out.try_send(ServerMessage::Clock(GameClock::read(&clock)));
                     }
                     let (delta, motion) = tracker.step(&world, Instant::now());
                     if let Some(d) = delta {

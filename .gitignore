@@ -16,3 +16,6 @@ persistence/Cargo.lock
 
 # Python bytecode (npc/scripts)
 __pycache__/
+
+# graphify (graphe de connaissance local)
+graphify-out/

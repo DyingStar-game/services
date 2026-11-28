@@ -93,6 +93,15 @@ impl PlanetClock {
         self.time_at(unix_now())
     }
 
+    /// Planetary seconds per real second (0 when the clock is pinned).
+    pub fn rate(&self) -> f64 {
+        if self.params.override_unix.is_some() { 0.0 } else { self.params.time_scale }
+    }
+
+    pub fn rota_days(&self) -> u32 {
+        self.params.rota_days
+    }
+
     /// Planetary time for a given real Unix second — pure, so it is unit-testable
     /// without touching the system clock.
     pub fn time_at(&self, real_unix: f64) -> PlanetTime {

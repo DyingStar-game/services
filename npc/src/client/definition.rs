@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::routine::{PLACE_ACTIONS, Timetable};
 use crate::{
     error::{NpcError, Result},
     llm::{LlmConfig, ToolKind},
@@ -16,7 +17,15 @@ const MAX_NAME: usize = 64;
 const MAX_PERSONA: usize = 4000;
 
 /// What a client may run (§4.1); the rest stays with the service.
-pub const ACTIONS: [&str; 5] = ["llm_turn", "detect_player_and_greet", "go_home", "follow_player", "take_a_walk"];
+pub const ACTIONS: [&str; 7] = [
+    "llm_turn",
+    "detect_player_and_greet",
+    "go_home",
+    "go_to_meal",
+    "mandatory_activity",
+    "follow_player",
+    "take_a_walk",
+];
 /// Economy tools are never offered to a player's NPC.
 const RESERVED_TOOLS: [&str; 3] = ["pay", "wallet", "social_status"];
 
@@ -32,6 +41,13 @@ pub struct Definition {
     pub action_profile: Vec<String>,
     #[serde(default)]
     pub home: Option<PlaceWhereWork>,
+    #[serde(default)]
+    pub meal_place: Option<PlaceWhereWork>,
+    #[serde(default)]
+    pub mandatory_place: Option<PlaceWhereWork>,
+    /// When to do what. Without it, any action at any hour.
+    #[serde(default)]
+    pub schedule: Option<Timetable>,
     #[serde(default)]
     pub take_a_walk: Option<TakeAWalkConfig>,
     #[serde(default)]
@@ -81,6 +97,14 @@ impl Definition {
                 return bad(format!("action_timing names '{a}', absent from action_profile"));
             }
         }
+        match &self.schedule {
+            Some(t) => t.validate(&self.action_profile).map_err(NpcError::BadRequest)?,
+            None => {
+                if let Some(a) = self.action_profile.iter().find(|a| PLACE_ACTIONS.contains(&a.as_str())) {
+                    return bad(format!("action '{a}' needs a `schedule`: it is done at given hours"));
+                }
+            }
+        }
         if self.action_profile.iter().any(|a| a == "llm_turn") && self.llm.is_none() {
             return bad("llm_turn needs an `llm` block".into());
         }
@@ -114,6 +138,8 @@ impl Definition {
             "name": self.name.trim(),
             "action_profile": self.action_profile,
             "home": self.home,
+            "meal_place": self.meal_place,
+            "mandatory_place": self.mandatory_place,
             "take_a_walk": self.take_a_walk,
             "action_timing": self.action_timing,
             "goap": self.goap,
@@ -163,6 +189,8 @@ mod tests {
             assert!(Definition::parse(&OK.replace(from, to)).is_err(), "{to}");
         }
         assert!(Definition::parse("format_version: 1\nname: Z\naction_profile: [llm_turn]").is_err());
+        assert!(Definition::parse("format_version: 1\nname: Z\naction_profile: [go_home]").is_err());
+        assert!(Definition::parse("format_version: 1\nname: Z\naction_profile: [go_home]\nschedule: {days: ['.T']}").is_ok());
         assert!(Definition::parse(&format!("{OK}#{}", "x".repeat(MAX_BYTES))).is_err());
     }
 }

@@ -32,7 +32,7 @@ use uuid::Uuid;
 
 use super::{
     body::{Body, Live, Request},
-    control::{AckResult, ClientMessage, MAX_FRAME, QueryKind, RosterNpc, ServerMessage, bound_text, check_hello},
+    control::{AckResult, ClientMessage, GameClock, MAX_FRAME, QueryKind, RosterNpc, ServerMessage, bound_text, check_hello},
     link::{self, Link},
     now_s,
     order::Order,
@@ -276,8 +276,13 @@ async fn welcome(st: &AppState, hello: ClientMessage) -> std::result::Result<Wel
     let Ok(Some(token)) = db::gateway_tokens::by_key(pool, &key).await else { return bad("unknown key") };
     let Some(id) = npc else {
         let Ok(npcs) = db::gateway_tokens::roster(pool, token.id).await else { return bad("unavailable") };
-        let npcs = npcs.into_iter().map(|(id, name)| RosterNpc { id, name }).collect();
-        return Ok(Welcome::Roster(ServerMessage::Roster { npcs, max_npcs: token.max_npcs as u32 }));
+        let mut roster = Vec::with_capacity(npcs.len());
+        for (id, name) in npcs {
+            let Ok(spec) = db::npcs::require(pool, id).await.and_then(|r| r.to_spec()) else { continue };
+            let (_, _, clock) = st.mgr.svc.clock_for(&spec).await;
+            roster.push(RosterNpc { id, name, clock: GameClock::read(&clock) });
+        }
+        return Ok(Welcome::Roster(ServerMessage::Roster { npcs: roster, max_npcs: token.max_npcs as u32 }));
     };
     if !matches!(db::gateway_tokens::plays(pool, &key, id).await, Ok(true)) {
         return bad("this token does not play this NPC");

@@ -3,7 +3,7 @@
 //! typed acts. Same arbitration as in the service.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
@@ -14,7 +14,7 @@ use tokio::{sync::{mpsc, oneshot}, task::JoinHandle, time};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
-use super::{definition::Definition, memory::LocalMemory};
+use super::{definition::Definition, memory::LocalMemory, routine::{Clock, Routine}};
 use crate::{
     actions::{ActionContext, ActionRegistry},
     depot::DepotRole,
@@ -33,7 +33,7 @@ use crate::{
     },
     horizon::client::HorizonSender,
     llm::LlmRuntime,
-    npc::{spec::NpcSpec, state::NpcState},
+    npc::{spec::NpcSpec, state::{NpcState, NpcStatus}},
     world::view::WorldView,
 };
 
@@ -53,6 +53,8 @@ pub struct Brain {
 }
 
 pub enum End {
+    /// Off its hours and home: out of game until it is on again.
+    Off,
     Lost,
     Refused(String),
 }
@@ -146,6 +148,9 @@ impl Brain {
         let sender = sender.with_desk(desk);
         let mut skills: HashMap<u64, oneshot::Sender<Option<Value>>> = HashMap::new();
 
+        let routine = self.def.schedule.as_ref().map(|t| Routine::new(t, &self.def.action_profile));
+        let mut clock: Option<Clock> = None;
+        let mut activity = None;
         let mut life: Option<Life> = None;
         let mut held = false;
         let mut act_id = 0u64;
@@ -167,6 +172,7 @@ impl Brain {
                     match msg {
                         None => return End::Lost,
                         Some(ServerMessage::Refused { reason }) => return End::Refused(reason),
+                        Some(ServerMessage::Clock(c)) => clock = Some(Clock::new(c)),
                         Some(ServerMessage::Roster { .. }) => return End::Lost,
                         Some(ServerMessage::Welcome { player_id, vehicles }) => {
                             info!(%player_id, vehicles, "in game");
@@ -190,7 +196,7 @@ impl Brain {
                             held = h;
                             if let (true, Some(l)) = (held, life.as_mut()) {
                                 l.halt();
-                                l.state.set_status(crate::npc::state::NpcStatus::Idle);
+                                l.state.set_status(NpcStatus::Idle);
                             }
                         }
                         Some(ServerMessage::View(d)) => {
@@ -276,7 +282,24 @@ impl Brain {
                         return End::Lost;
                     }
                     if let (false, Some(l)) = (held, life.as_mut()) {
-                        self.think(l, &sender);
+                        let now = clock.map(|c| c.now());
+                        let mut allowed = None;
+                        if let (Some(r), Some(t)) = (&routine, now) {
+                            allowed = r.allowed(t);
+                            let a = r.activity(t);
+                            if a != activity {
+                                activity = a;
+                                info!(day = t.day, hour = t.hour, activity = a.map(|a| a.key()), "hour of the timetable");
+                            }
+                            if r.may_leave(t) && l.state.status() == NpcStatus::AtHome {
+                                info!("home and off; leaving the game");
+                                return End::Off;
+                            }
+                        }
+                        // With a timetable, nothing is done before the time is known.
+                        if routine.is_none() || now.is_some() {
+                            self.think(l, &sender, allowed);
+                        }
                     }
                 }
                 _ = state_tick.tick() => {
@@ -320,7 +343,7 @@ impl Brain {
         })
     }
 
-    fn think(&self, l: &mut Life, sender: &HorizonSender) {
+    fn think(&self, l: &mut Life, sender: &HorizonSender, allowed: Option<HashSet<String>>) {
         remember_home(&l.world, &l.state);
         if l.slot.as_ref().is_some_and(|r| r.handle.is_finished()) {
             l.slot = None;
@@ -334,7 +357,7 @@ impl Brain {
             state: Arc::clone(&l.state),
             send: sender.clone(),
             rng: StdRng::from_entropy(),
-            allowed_actions: None,
+            allowed_actions: allowed,
             depot_role: DepotRole::Uncoordinated,
             npc_id: l.id,
         };

@@ -7,6 +7,7 @@ pub mod brain;
 pub mod connect;
 pub mod definition;
 pub mod memory;
+pub mod routine;
 
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 
@@ -88,6 +89,13 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
                 }
                 continue;
             };
+            // Off its hours, it has no business in game.
+            let off = def.schedule.as_ref().is_some_and(|t| {
+                routine::Routine::new(t, &def.action_profile).may_leave(routine::Clock::new(npc.clock).now())
+            });
+            if off {
+                continue;
+            }
             let mut def = def.clone();
             if def.npc.is_none() {
                 // One definition for several: each keeps its own name.
@@ -155,6 +163,7 @@ async fn play(cfg: Arc<ClientConfig>, brain: brain::Brain) {
                     // Back to the roster, which says whether it may still play.
                     return;
                 }
+                brain::End::Off => return,
                 brain::End::Lost => warn!("gateway lost"),
             }
         }
@@ -172,7 +181,11 @@ mod tests {
             Definition::parse(&format!("format_version: 1\nname: D\naction_profile: []\n{npc}")).unwrap()
         };
         let id = Uuid::new_v4();
-        let npc = RosterNpc { id, name: "Zoé Vernier".into() };
+        let npc = RosterNpc {
+            id,
+            name: "Zoé Vernier".into(),
+            clock: crate::gateway::control::GameClock { day: 0, hour: 0.0, rotation_h: 25.0, rota_days: 5, rate: 1.0 },
+        };
         let own = [def(""), def(&format!("npc: {id}"))];
         assert_eq!(definition_for(&own, &npc).unwrap().npc, Some(id.to_string()));
         let named = [def("npc: Zoé Vernier"), def("")];
