@@ -25,6 +25,20 @@ const VEHICLE_RADIUS_M: f64 = 200.0;
 const MAX_VEHICLES: usize = 8;
 /// What a client needs of a vehicle: to board it and know its state.
 const VEHICLE_PROPS: [&str; 6] = ["scenename", "seats", "doors", "engine", "handbrake", "pilot_uuid"];
+/// Structures (buildings, depots, mine, village) are sent once, as far as the
+/// landmarks the NPC may be told about.
+pub const PLACE_RADIUS_M: f64 = 1_500.0;
+const MAX_PLACES: usize = 160;
+/// Not structures: people, vehicles, celestial frames, server state.
+const NOT_PLACES: [&str; 6] = ["player", "GorcPlayer", "vehicle", "planet", "star", "serverinfo"];
+/// Street furniture: neither a landmark nor worth the bytes.
+const SMALL_PROPS: [&str; 2] = ["/props/furniture/", "/urban/streets/"];
+/// What a client needs of a structure: what it is, its name and its size.
+const PLACE_PROPS: [&str; 8] = ["scenename", "name", "type", "population", "radius_m", "size", "available", "total"];
+/// A delta is cut under this; what does not fit goes in the next one.
+pub const DELTA_BUDGET: usize = 96 * 1024;
+/// A property this large is left out of a full view.
+const MAX_PROP: usize = 16 * 1024;
 const TURNED: f64 = 0.02;
 const MAX_PEOPLE: usize = 64;
 const MAX_DEPTH: usize = 16;
@@ -107,6 +121,10 @@ struct Known {
 #[derive(Default)]
 pub struct Tracker {
     vehicles: bool,
+    /// Everything, unfiltered (house token).
+    full: bool,
+    /// Bytes left in the delta under way.
+    budget: usize,
     seq: u64,
     me: Option<Me>,
     me_latest: Option<Vec3>,
@@ -119,6 +137,11 @@ impl Tracker {
         Self { vehicles, ..Default::default() }
     }
 
+    /// Every person and every object Horizon sends, with their properties.
+    pub fn full() -> Self {
+        Self { vehicles: true, full: true, ..Default::default() }
+    }
+
     /// What to send now: a reliable delta and a lossy motion. The caller must
     /// deliver the delta, or drop the channel.
     pub fn step(&mut self, world: &WorldView, now: Instant) -> (Option<Delta>, Option<Motion>) {
@@ -127,6 +150,7 @@ impl Tracker {
             self.settled = Some(now);
         }
         self.seq += 1;
+        self.budget = DELTA_BUDGET;
         let mut delta = Delta { seq: self.seq, ..Default::default() };
         let mut items = Vec::new();
 
@@ -145,7 +169,7 @@ impl Tracker {
             }
         }
 
-        let (people, frames) = visible(world, self.vehicles);
+        let (people, frames, places) = if self.full { everything(world) } else { visible(world, self.vehicles) };
         let mut present = HashSet::new();
         for p in people {
             let face = Face {
@@ -175,9 +199,34 @@ impl Tracker {
             let mut props = Map::new();
             if vehicle {
                 props.extend(VEHICLE_PROPS.iter().filter_map(|k| Some((k.to_string(), o.props.get(*k)?.clone()))));
+            } else if is_place(&o) {
+                props = place_props(&o);
             }
             let face = Face { parent: o.parent_id.clone(), name: None, is_npc: false, said: None, props: props.clone() };
             self.tell(&o.uuid.clone(), face, (o.position, o.rotation), settle, vehicle, &mut delta, &mut items, || Entity {
+                id: o.uuid.clone(),
+                kind: o.object_type.clone(),
+                parent: o.parent_id.clone(),
+                position: o.position,
+                rotation: o.rotation,
+                name: None,
+                is_npc: false,
+                said: None,
+                said_ms_ago: 0,
+                said_id: 0,
+                props,
+            });
+            present.insert(o.uuid);
+        }
+        for o in places {
+            if present.contains(&o.uuid) {
+                continue;
+            }
+            let props = if self.full { full_props(&o) } else { place_props(&o) };
+            // Vehicles move: their positions go as motion.
+            let live = self.full && o.object_type == "vehicle";
+            let face = Face { parent: o.parent_id.clone(), name: None, is_npc: false, said: None, props: props.clone() };
+            self.tell(&o.uuid.clone(), face, (o.position, o.rotation), settle, live, &mut delta, &mut items, || Entity {
                 id: o.uuid.clone(),
                 kind: o.object_type.clone(),
                 parent: o.parent_id.clone(),
@@ -233,15 +282,73 @@ impl Tracker {
                     Some(k) if k.face.said == face.said => k.said_id,
                     _ => self.seq,
                 };
+                let e = Entity { said_id, ..entity() };
+                // Too much for this delta: the next step sends it (it stays
+                // unknown meanwhile, so it is not reported gone either).
+                let size = serde_json::to_vec(&e).map_or(usize::MAX, |b| b.len());
+                if size > self.budget && !delta.seen.is_empty() {
+                    return;
+                }
+                self.budget = self.budget.saturating_sub(size);
                 self.known.insert(id.into(), Known { face, reliable: position, latest: position, rotation, said_id });
-                delta.seen.push(Entity { said_id, ..entity() });
+                delta.seen.push(e);
             }
         }
     }
 }
 
-/// People nearby, nearest first, and the frames needed to place them.
-fn visible(world: &WorldView, vehicles: bool) -> (Vec<PlayerState>, Vec<ObjectState>) {
+/// A structure, as opposed to a person, a vehicle or a frame of reference.
+fn is_place(o: &ObjectState) -> bool {
+    !NOT_PLACES.contains(&o.object_type.as_str())
+        && !o.scenename.as_deref().is_some_and(|s| SMALL_PROPS.iter().any(|p| s.contains(p)))
+}
+
+/// The properties of a structure a client gets, and its footprint (half sizes
+/// and heading of the pad the terrain was levelled for), when known.
+fn place_props(o: &ObjectState) -> Map<String, Value> {
+    let mut props: Map<String, Value> =
+        PLACE_PROPS.iter().filter_map(|k| Some((k.to_string(), o.props.get(*k)?.clone()))).collect();
+    let pad = o
+        .props
+        .get("terrain_settled")
+        .and_then(|t| t.get("pads"))
+        .and_then(Value::as_object)
+        .and_then(|pads| pads.values().next());
+    if let Some(pad) = pad {
+        let f: Map<String, Value> =
+            ["hx", "hy", "yaw"].iter().filter_map(|k| Some((k.to_string(), pad.get(*k)?.clone()))).collect();
+        if f.len() == 3 {
+            props.insert("footprint".into(), Value::Object(f));
+        }
+    }
+    props
+}
+
+/// What a full view gives of an object: its properties, a huge one aside, and
+/// the footprint rather than the terrain data it comes from.
+fn full_props(o: &ObjectState) -> Map<String, Value> {
+    let mut props: Map<String, Value> = o
+        .props
+        .iter()
+        .filter(|(k, v)| *k != "terrain_settled" && serde_json::to_vec(v).map_or(false, |b| b.len() <= MAX_PROP))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    if let Some(f) = place_props(o).remove("footprint") {
+        props.insert("footprint".into(), f);
+    }
+    props
+}
+
+/// Everyone and everything (house token): the service's own NPCs saw as much.
+fn everything(world: &WorldView) -> (Vec<PlayerState>, Vec<ObjectState>, Vec<ObjectState>) {
+    let people = world.players.iter().map(|p| p.value().clone()).collect();
+    let objects = world.objects.iter().filter(|o| o.object_type != "serverinfo").map(|o| o.value().clone()).collect();
+    (people, Vec::new(), objects)
+}
+
+/// People nearby, nearest first, the frames needed to place them, and the
+/// structures around.
+fn visible(world: &WorldView, vehicles: bool) -> (Vec<PlayerState>, Vec<ObjectState>, Vec<ObjectState>) {
     let Some(here) = world.my_position() else { return Default::default() };
     let my_frame = world.my_frame();
     let here_global = world.my_global_position();
@@ -273,10 +380,23 @@ fn visible(world: &WorldView, vehicles: bool) -> (Vec<PlayerState>, Vec<ObjectSt
         parked.sort_by(|a, b| a.0.total_cmp(&b.0));
         parked.truncate(MAX_VEHICLES);
     }
+    let mut places: Vec<(f64, ObjectState)> = Vec::new();
+    if let Some(me) = here_global {
+        for o in world.objects.iter().filter(|o| is_place(o)) {
+            let Some(g) = world.resolve_global(o.position, o.parent_id.as_deref()) else { continue };
+            let d = dist(me, g);
+            if d <= PLACE_RADIUS_M {
+                places.push((d, o.value().clone()));
+            }
+        }
+        places.sort_by(|a, b| a.0.total_cmp(&b.0));
+        places.truncate(MAX_PLACES);
+    }
     let starts: Vec<Option<String>> = people
         .iter()
         .map(|(_, p)| p.parent_id.clone())
         .chain(parked.iter().map(|(_, o)| Some(o.uuid.clone())))
+        .chain(places.iter().map(|(_, o)| o.parent_id.clone()))
         .chain([my_frame, world.my_parent()])
         .collect();
     for start in starts {
@@ -288,7 +408,11 @@ fn visible(world: &WorldView, vehicles: bool) -> (Vec<PlayerState>, Vec<ObjectSt
             frames.insert(id, o);
         }
     }
-    (people.into_iter().map(|(_, p)| p).collect(), frames.into_values().collect())
+    (
+        people.into_iter().map(|(_, p)| p).collect(),
+        frames.into_values().collect(),
+        places.into_iter().map(|(_, o)| o).collect(),
+    )
 }
 
 /// Client side: rebuilds the world.
@@ -445,6 +569,36 @@ mod tests {
         let c = WorldView::new("me".into());
         Mirror::default().delta(&c, Tracker::new(false).step(&w, now).0.unwrap());
         assert!(!c.objects.contains_key("truck"));
+    }
+
+    #[test]
+    fn structures_are_sent_once_with_their_footprint() {
+        let w = world();
+        let place = |id: &str, kind: &str, scene: &str, x: f64| {
+            let mut o = ObjectState::new(id.into(), kind.into());
+            o.parent_id = Some("house".into());
+            o.position = at(x);
+            o.scenename = Some(scene.into());
+            o.props.insert("scenename".into(), json!(scene));
+            o.props.insert(
+                "terrain_settled".into(),
+                json!({"pads": {"prop:x": {"hx": 4.3, "hy": 9.5, "yaw": -1.5, "lat": 1.0}}, "relief": "r"}),
+            );
+            o.props.insert("pnj_zones".into(), json!({"Reception": {}}));
+            w.objects.insert(id.into(), o);
+        };
+        place("hall", "simple_building", "scenes/_universe/structures/buildings/civic/town_hall.tscn", 100.0);
+        place("bollard", "simple_building", "scenes/_universe/structures/urban/streets/bollard_row_6m.tscn", 10.0);
+        place("away", "simple_building", "scenes/_universe/structures/buildings/commerce/bar.tscn", 5_000.0);
+        let (c, mut m, mut t) = (WorldView::new("me".into()), Mirror::default(), Tracker::default());
+        let now = Instant::now();
+        m.delta(&c, t.step(&w, now).0.unwrap());
+        let hall = c.objects.get("hall").expect("a building in range");
+        assert_eq!(hall.scenename.as_deref(), Some("scenes/_universe/structures/buildings/civic/town_hall.tscn"));
+        assert_eq!(hall.props.get("footprint"), Some(&json!({"hx": 4.3, "hy": 9.5, "yaw": -1.5})));
+        assert!(hall.props.get("pnj_zones").is_none() && hall.props.get("terrain_settled").is_none());
+        assert!(!c.objects.contains_key("bollard") && !c.objects.contains_key("away"));
+        assert_eq!(t.step(&w, now + SETTLE), (None, None), "static: sent once");
     }
 
     #[test]

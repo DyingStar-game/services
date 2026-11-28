@@ -250,6 +250,13 @@ impl WorldView {
                             ObjectState::new(frame.object_id.clone(), frame.object_type.clone())
                         });
                     apply_object_data(&mut o, frame);
+                    tracing::debug!(
+                        id = %frame.object_id,
+                        kind = %frame.object_type,
+                        channel = frame.channel,
+                        data = %frame.data,
+                        "object entered"
+                    );
                     Some(WorldEvent::ObjectEntered(frame.object_id.clone()))
                 }
             }

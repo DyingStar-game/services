@@ -228,6 +228,7 @@ async fn handshake_and_split(
             match msg {
                 Ok(Message::Text(t)) => match serde_json::from_str::<RawFrame>(&t) {
                     Ok(raw) => {
+                        tracing::trace!(target: "npc::horizon::raw", payload = %t, "frame");
                         let f = gorc::standardize(raw);
                         if in_tx_for_reader.send(f).await.is_err() {
                             break;

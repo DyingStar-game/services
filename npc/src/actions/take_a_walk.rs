@@ -118,21 +118,29 @@ impl TakeAWalk {
     /// Rejection-samples a few draws so the point keeps a natural spread, and
     /// falls back to pulling the last candidate back onto the boundary circle —
     /// which also walks an NPC that somehow ended up outside the leash back in.
-    fn draw_point<R: Rng>(&self, here: Vec3, anchor: Option<Vec3>, rng: &mut R) -> Vec3 {
-        /// Draws before giving up on landing inside the leash by chance.
-        const MAX_TRIES: usize = 8;
+    ///
+    /// `ground` is the local vertical and the buildings to keep out of: a point
+    /// inside one is drawn again.
+    fn draw_point<R: Rng>(&self, here: Vec3, anchor: Option<Vec3>, ground: &Ground, rng: &mut R) -> Vec3 {
+        /// Draws before giving up on landing inside the leash, out of buildings, by chance.
+        const MAX_TRIES: usize = 16;
 
-        let (Some(max), Some(anchor)) = (self.max_distance_m, anchor) else {
-            return random_point_around(here, self.radius_m, rng);
+        let up = ground.up;
+        let leashed = |p: Vec3| match (self.max_distance_m, anchor) {
+            (Some(max), Some(a)) => flat_distance(p, a, up) <= max,
+            _ => true,
         };
-        let mut candidate = random_point_around(here, self.radius_m, rng);
+        let mut candidate = random_point_around(here, self.radius_m, up, rng);
         for _ in 0..MAX_TRIES {
-            if flat_distance(candidate, anchor) <= max {
+            if leashed(candidate) && ground.is_free(candidate) {
                 return candidate;
             }
-            candidate = random_point_around(here, self.radius_m, rng);
+            candidate = random_point_around(here, self.radius_m, up, rng);
         }
-        clamp_to(candidate, anchor, max)
+        match (self.max_distance_m, anchor) {
+            (Some(max), Some(a)) => clamp_to(candidate, a, max, up),
+            _ => candidate,
+        }
     }
 
     /// Backdate the pause deadline so a test can reach it without sleeping.
@@ -220,7 +228,8 @@ impl Action for TakeAWalk {
                 );
             }
         }
-        let target = self.draw_point(here, anchor, &mut ctx.rng);
+        let ground = Ground::around(&ctx.world, here, self.radius_m);
+        let target = self.draw_point(here, anchor, &ground, &mut ctx.rng);
         let uuid = ctx.world.my_parent().unwrap_or_default();
         info!(
             npc = %ctx.npc_name,
@@ -233,39 +242,123 @@ impl Action for TakeAWalk {
     }
 }
 
+/// A point to stroll to within `radius_m`, on the ground and out of the
+/// buildings, in the NPC's own frame: `(frame, point)`.
+pub fn stroll_point<R: Rng>(world: &crate::world::view::WorldView, radius_m: f64, rng: &mut R) -> Option<(String, Vec3)> {
+    let here = world.my_position()?;
+    let ground = Ground::around(world, here, radius_m);
+    let walk = TakeAWalk { radius_m, max_distance_m: None, ..TakeAWalk::new(None) };
+    Some((world.my_parent().unwrap_or_default(), walk.draw_point(here, None, &ground, rng)))
+}
+
+/// The frame's Y axis: "up" inside a scene.
+const Y_UP: Vec3 = Vec3 { x: 0.0, y: 1.0, z: 0.0 };
+/// Kept between a walk point and a building's footprint.
+const WALL_MARGIN_M: f64 = 1.0;
+
+/// The ground the NPC walks on: which way is up, and the buildings standing on
+/// it (centre in the NPC's frame, radius kept out of).
+struct Ground {
+    up: Vec3,
+    buildings: Vec<(Vec3, f64)>,
+}
+
+impl Ground {
+    /// In the planet's frame, coordinates are from its centre: up is away from
+    /// it, and the frame's own axes are not horizontal. Buildings are those the
+    /// game gave a footprint for (`footprint`: half sizes of their pad).
+    fn around(world: &crate::world::view::WorldView, here: Vec3, radius_m: f64) -> Self {
+        let parent = world.my_parent();
+        let on_planet = parent
+            .as_deref()
+            .and_then(|p| world.objects.get(p).map(|o| o.object_type == "planet"))
+            .unwrap_or(false);
+        let up = if on_planet { normalize(here).unwrap_or(Y_UP) } else { Y_UP };
+        let mut buildings = Vec::new();
+        if let Some(here_global) = world.resolve_global(here, parent.as_deref()) {
+            for o in world.objects.iter() {
+                let Some(f) = o.props.get("footprint") else { continue };
+                let (Some(hx), Some(hy)) = (f.get("hx").and_then(|v| v.as_f64()), f.get("hy").and_then(|v| v.as_f64()))
+                else {
+                    continue;
+                };
+                let Some(g) = world.resolve_global(o.position, o.parent_id.as_deref()) else { continue };
+                let centre = add(here, sub(g, here_global));
+                let keep_out = (hx * hx + hy * hy).sqrt() + WALL_MARGIN_M;
+                if flat_distance(centre, here, up) <= radius_m + keep_out {
+                    buildings.push((centre, keep_out));
+                }
+            }
+        }
+        Self { up, buildings }
+    }
+
+    fn is_free(&self, p: Vec3) -> bool {
+        self.buildings.iter().all(|(c, r)| flat_distance(p, *c, self.up) >= *r)
+    }
+}
+
+fn add(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }
+}
+
+fn sub(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }
+}
+
+fn scale(a: Vec3, k: f64) -> Vec3 {
+    Vec3 { x: a.x * k, y: a.y * k, z: a.z * k }
+}
+
+fn dot(a: Vec3, b: Vec3) -> f64 {
+    a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x }
+}
+
+fn normalize(a: Vec3) -> Option<Vec3> {
+    let len = dot(a, a).sqrt();
+    (len > f64::EPSILON).then(|| scale(a, 1.0 / len))
+}
+
+/// `v` without its vertical part.
+fn horizontal(v: Vec3, up: Vec3) -> Vec3 {
+    sub(v, scale(up, dot(v, up)))
+}
+
 /// A point drawn uniformly from the horizontal disc of radius `radius_m`
-/// centred on `center`. The altitude is left untouched: the NPC walks the
+/// centred on `center`. Its height is left untouched: the NPC walks the
 /// ground it already stands on.
-fn random_point_around<R: Rng>(center: Vec3, radius_m: f64, rng: &mut R) -> Vec3 {
+fn random_point_around<R: Rng>(center: Vec3, radius_m: f64, up: Vec3, rng: &mut R) -> Vec3 {
     let theta = rng.gen_range(0.0..std::f64::consts::TAU);
     // sqrt of a uniform draw, or points would bunch up around the centre.
     let r = radius_m * rng.gen_range(0.0f64..1.0).sqrt();
-    Vec3 {
-        x: center.x + r * theta.cos(),
-        y: center.y,
-        z: center.z + r * theta.sin(),
-    }
+    // Two horizontal axes; with Y up they are X and Z, as before.
+    let reference = if up.x.abs() < 0.9 { Vec3 { x: 1.0, y: 0.0, z: 0.0 } } else { Vec3 { x: 0.0, y: 0.0, z: 1.0 } };
+    let e1 = normalize(horizontal(reference, up)).unwrap_or(reference);
+    let e2 = cross(e1, up);
+    add(center, add(scale(e1, r * theta.cos()), scale(e2, r * theta.sin())))
 }
 
-/// Horizontal distance between two points; the leash ignores altitude, like the
+/// Horizontal distance between two points; the leash ignores height, like the
 /// draw itself.
-fn flat_distance(a: Vec3, b: Vec3) -> f64 {
-    ((a.x - b.x).powi(2) + (a.z - b.z).powi(2)).sqrt()
+fn flat_distance(a: Vec3, b: Vec3, up: Vec3) -> f64 {
+    let h = horizontal(sub(a, b), up);
+    dot(h, h).sqrt()
 }
 
 /// `p` pulled back onto the circle of radius `max` around `anchor`, keeping its
-/// bearing. Returns `anchor` itself when `p` sits exactly on it.
-fn clamp_to(p: Vec3, anchor: Vec3, max: f64) -> Vec3 {
-    let d = flat_distance(p, anchor);
+/// bearing and its height. Returns `p` itself when it sits exactly on `anchor`.
+fn clamp_to(p: Vec3, anchor: Vec3, max: f64, up: Vec3) -> Vec3 {
+    let d = flat_distance(p, anchor, up);
     if d <= max || d == 0.0 {
         return p;
     }
-    let k = max / d;
-    Vec3 {
-        x: anchor.x + (p.x - anchor.x) * k,
-        y: p.y,
-        z: anchor.z + (p.z - anchor.z) * k,
-    }
+    let offset = sub(p, anchor);
+    let rise = scale(up, dot(offset, up));
+    add(anchor, add(scale(horizontal(offset, up), max / d), rise))
 }
 
 /// The NPC's spawn position — remembered by the runtime under
@@ -373,6 +466,43 @@ mod tests {
         TakeAWalk::new(None)
     }
 
+    /// Open ground in a scene.
+    fn flat() -> Ground {
+        Ground { up: Y_UP, buildings: Vec::new() }
+    }
+
+    #[test]
+    fn on_the_planet_points_stay_on_the_ground_plane() {
+        let mut rng = StdRng::seed_from_u64(3);
+        let here = Vec3 { x: 4_450_536.9, y: 2_673_904.4, z: 3_676_038.6 };
+        let up = normalize(here).unwrap();
+        let radius = dot(here, here).sqrt();
+        for _ in 0..500 {
+            let p = random_point_around(here, 15.0, up, &mut rng);
+            assert!(flat_distance(p, here, up) <= 15.0 + 1e-6);
+            // Same height above the centre, to the curvature (~2 cm at 15 m).
+            assert!((dot(p, p).sqrt() - radius).abs() < 0.05, "off the ground");
+        }
+    }
+
+    #[test]
+    fn a_walk_point_is_never_inside_a_building() {
+        let (c, _rx) = ctx();
+        stand_at(&c, 0.0, 0.0, 0.0, "");
+        let mut hall = crate::world::state::ObjectState::new("hall".into(), "simple_building".into());
+        hall.position = Vec3 { x: 6.0, y: 0.0, z: 0.0 };
+        hall.props.insert("footprint".into(), json!({"hx": 4.0, "hy": 3.0, "yaw": 0.0}));
+        c.world.objects.insert("hall".into(), hall);
+        let ground = Ground::around(&c.world, Vec3::default(), DEFAULT_RADIUS_M);
+        assert_eq!(ground.buildings.len(), 1);
+        let mut rng = StdRng::seed_from_u64(11);
+        let here = Vec3::default();
+        for _ in 0..300 {
+            let p = walk().draw_point(here, None, &ground, &mut rng);
+            assert!(flat_distance(p, Vec3 { x: 6.0, y: 0.0, z: 0.0 }, Y_UP) >= 6.0, "{p:?} is in the hall");
+        }
+    }
+
     #[test]
     fn it_does_not_wander_off_while_someone_is_talking_to_the_npc() {
         let (c, _rx) = ctx();
@@ -403,7 +533,7 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(7);
         let center = Vec3 { x: 100.0, y: 3.5, z: -50.0 };
         for _ in 0..1_000 {
-            let p = random_point_around(center, DEFAULT_RADIUS_M, &mut rng);
+            let p = random_point_around(center, DEFAULT_RADIUS_M, Y_UP, &mut rng);
             let d = ((p.x - center.x).powi(2) + (p.z - center.z).powi(2)).sqrt();
             assert!(d <= DEFAULT_RADIUS_M, "drew a point {d} m away");
             assert_eq!(p.y, center.y, "altitude must be left alone");
@@ -497,11 +627,11 @@ mod tests {
         // both the rejection sampling and the clamp fallback are exercised.
         let here = Vec3 { x: 150.0, y: 0.0, z: 0.0 };
         for _ in 0..1_000 {
-            let p = a.draw_point(here, Some(spawn), &mut rng);
+            let p = a.draw_point(here, Some(spawn), &flat(), &mut rng);
             assert!(
-                flat_distance(p, spawn) <= 150.0 + 1e-9,
+                flat_distance(p, spawn, Y_UP) <= 150.0 + 1e-9,
                 "drew a point {} m from spawn",
-                flat_distance(p, spawn)
+                flat_distance(p, spawn, Y_UP)
             );
         }
     }
@@ -514,8 +644,8 @@ mod tests {
         // 400 m out with a 100 m stride: no draw can land inside, so the clamp
         // must pull the point back onto the boundary rather than let it drift.
         let here = Vec3 { x: 400.0, y: 0.0, z: 0.0 };
-        let p = a.draw_point(here, Some(spawn), &mut rng);
-        assert!((flat_distance(p, spawn) - 50.0).abs() < 1e-9);
+        let p = a.draw_point(here, Some(spawn), &flat(), &mut rng);
+        assert!((flat_distance(p, spawn, Y_UP) - 50.0).abs() < 1e-9);
     }
 
     #[test]
@@ -523,9 +653,9 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(5);
         let spawn = Vec3 { x: 0.0, y: 0.0, z: 0.0 };
         let here = Vec3 { x: 1_000.0, y: 0.0, z: 0.0 };
-        let p = walk().draw_point(here, Some(spawn), &mut rng);
-        assert!(flat_distance(p, here) <= DEFAULT_RADIUS_M);
-        assert!(flat_distance(p, spawn) > 800.0, "unleashed: no pull home");
+        let p = walk().draw_point(here, Some(spawn), &flat(), &mut rng);
+        assert!(flat_distance(p, here, Y_UP) <= DEFAULT_RADIUS_M);
+        assert!(flat_distance(p, spawn, Y_UP) > 800.0, "unleashed: no pull home");
     }
 
     #[tokio::test]

@@ -356,6 +356,9 @@ impl Action for DriveToFactory {
 /// gave up (logged).
 async fn trip(ctx: &mut ActionContext, plan: &Plan, lock: GarageLock) -> Result<bool> {
     let npc = ctx.npc_name.clone();
+    if ctx.send.desk().is_some() {
+        return trip_by_skills(ctx, plan, lock).await;
+    }
 
     // ── 1. A truck at the garage ──
     DriveToFactory::set_phase(ctx, "get_truck", json!({}));
@@ -390,6 +393,42 @@ async fn trip(ctx: &mut ActionContext, plan: &Plan, lock: GarageLock) -> Result<
         warn!(npc = %npc, %truck, "could not get out of the truck");
     }
     Ok(arrived)
+}
+
+/// The same trip for an NPC played through the gateway: the kiosk and the walk
+/// are its own acts, boarding and driving are skills the gateway carries out
+/// (the drive ends parked, the NPC out).
+async fn trip_by_skills(ctx: &mut ActionContext, plan: &Plan, lock: GarageLock) -> Result<bool> {
+    use super::vehicle_access::{self, SeatPref};
+    let npc = ctx.npc_name.clone();
+    DriveToFactory::set_phase(ctx, "get_truck", json!({}));
+    let Some(truck) = get_truck(ctx, plan).await? else {
+        warn!(npc = %npc, garage = %plan.garage, "no truck from the kiosk; giving up for now");
+        return Ok(false);
+    };
+    DriveToFactory::set_phase(ctx, "walk_to_door", json!({"truck": truck}));
+    if !walk_to(ctx, &truck, plan.door.approach(), plan.radius).await? {
+        warn!(npc = %npc, %truck, "could not reach the truck's door");
+        return Ok(false);
+    }
+    DriveToFactory::set_phase(ctx, "board", json!({}));
+    if vehicle_access::enter(ctx, &truck, SeatPref::Driver).await?.is_none_or(|s| !s.driver) {
+        warn!(npc = %npc, %truck, "could not take the driver's seat");
+        return Ok(false);
+    }
+    // Out of the kiosk's way: another may take a truck.
+    drop(lock);
+    if !vehicle_access::set_engine(ctx, true).await? {
+        warn!(npc = %npc, %truck, "the engine would not start");
+    }
+    DriveToFactory::set_phase(ctx, "drive", json!({"destination": plan.dest.name}));
+    match drive_truck_to(ctx, &truck, &plan.dest.name).await? {
+        DriveEnd::Arrived => Ok(true),
+        DriveEnd::Failed(why) => {
+            warn!(npc = %npc, %truck, %why, "the drive did not get there");
+            Ok(false)
+        }
+    }
 }
 
 /// The truck the kiosk handed out (or one already waiting free on its spawn

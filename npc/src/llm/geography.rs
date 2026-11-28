@@ -36,6 +36,80 @@ const LANDMARKS: [(&str, &str, &str); 5] = [
     ("poi_village", "village", "le centre du village"),
 ];
 
+/// Bâtiments en vue proposés dans ce rayon, au plus ce nombre (les plus proches).
+pub const BUILDING_RANGE_M: f64 = 500.0;
+const BUILDING_PLACES: usize = 6;
+
+/// `(fragment de la scène, identifiant, nom)` : les bâtiments où un PNJ a une
+/// raison d'aller. Les autres structures (conteneurs, éoliennes…) ne sont pas des
+/// destinations.
+const BUILDINGS: [(&str, &str, &str); 22] = [
+    ("/civic/town_hall.", "mairie", "la mairie"),
+    ("/commerce/canteen.", "cantine", "la cantine"),
+    ("/commerce/bar.", "bar", "le bar"),
+    ("/commerce/retail_shop.", "boutique", "la boutique"),
+    ("/civic/infirmary.", "infirmerie", "l'infirmerie"),
+    ("/civic/school.", "ecole", "l'école"),
+    ("/civic/cemetery.", "cimetiere", "le cimetière"),
+    ("/civic/security_fire_station.", "caserne", "la caserne (sécurité et pompiers)"),
+    ("/civic/guard_post.", "poste_de_garde", "le poste de garde"),
+    ("/civic/municipal_services.", "services_municipaux", "les services municipaux"),
+    ("/civic/geology_department.", "geologie", "le service de géologie"),
+    ("/civic/server_room.", "salle_serveurs", "la salle des serveurs"),
+    ("/houses/dormitory.", "dortoir", "le dortoir"),
+    ("/houses/worker_houses.", "logements", "les logements ouvriers"),
+    ("/buildings/spawn_building.", "immeuble", "l'immeuble d'habitation"),
+    ("/teleporter/teleporter.", "teleporteur", "le téléporteur"),
+    ("/dispenser/food_dispenser.", "distributeur", "un distributeur de nourriture"),
+    ("/storage/imports_warehouse.", "entrepot", "l'entrepôt des importations"),
+    ("/mines/mine_administration.", "administration_mine", "l'administration de la mine"),
+    ("/mines/changing_rooms.", "vestiaires", "les vestiaires de la mine"),
+    ("/mines/mine_portal.", "entree_mine", "l'entrée de la mine"),
+    ("/mines/mine_maintenance.", "atelier_mine", "l'atelier de maintenance de la mine"),
+];
+
+/// Ce qu'est un bâtiment d'après sa scène : `(identifiant, nom)`.
+pub fn building_kind(scenename: &str) -> Option<(&'static str, &'static str)> {
+    BUILDINGS.iter().find(|(frag, _, _)| scenename.contains(frag)).map(|(_, id, label)| (*id, *label))
+}
+
+/// Les noms de lieux qu'une définition peut donner (repères et bâtiments).
+pub fn place_names() -> impl Iterator<Item = &'static str> {
+    LANDMARKS.iter().map(|l| l.1).chain(BUILDINGS.iter().map(|b| b.1))
+}
+
+/// Le lieu `id` (un de [`place_names`]) le plus proche que le PNJ voit, devant sa
+/// façade et dans le repère de la planète. `None` tant qu'il n'en voit aucun.
+pub fn place_named(world: &WorldView, wd: &WorldData, id: &str) -> Option<Place> {
+    let radius = wd.radius_m();
+    let (me, frame) = (my_planet_position(world, radius)?, planet_frame(world)?);
+    let landmark = LANDMARKS.iter().find(|l| l.1 == id);
+    let building = BUILDINGS.iter().find(|b| b.1 == id);
+    let label = landmark.map(|l| l.2).or(building.map(|b| b.2))?;
+    let (uuid, at, _) = world
+        .objects
+        .iter()
+        .filter(|o| match landmark {
+            Some(l) => o.object_type == l.0,
+            None => o.scenename.as_deref().and_then(building_kind).is_some_and(|(b, _)| b == id),
+        })
+        .filter_map(|o| {
+            let at = object_planet_position(world, &o.uuid, radius)?;
+            Some((o.uuid.clone(), at, geo::arc_m(me, at, radius)))
+        })
+        .min_by(|a, b| a.2.total_cmp(&b.2))?;
+    let gap = half_extent(world, &uuid).map_or(STAND_OFF_M, |h| h + 2.0);
+    Some(Place { id: id.to_string(), desc: describe(label, me, at, radius), frame, position: stand_off_by(me, at, gap) })
+}
+
+/// Demi-diagonale de l'empreinte au sol d'un objet, si le jeu l'a donnée.
+fn half_extent(world: &WorldView, id: &str) -> Option<f64> {
+    let o = world.objects.get(id)?;
+    let f = o.props.get("footprint")?;
+    let (hx, hy) = (f.get("hx")?.as_f64()?, f.get("hy")?.as_f64()?);
+    Some((hx * hx + hy * hy).sqrt())
+}
+
 /// Direction (8 points) pour aller de `from` à `to`, en `(lon, lat)` degrés.
 pub fn compass(from: (f64, f64), to: (f64, f64)) -> &'static str {
     let (l1, p1, l2, p2) = (from.0.to_radians(), from.1.to_radians(), to.0.to_radians(), to.1.to_radians());
@@ -94,12 +168,17 @@ fn planet_frame(world: &WorldView) -> Option<String> {
 
 /// Un point à `STAND_OFF_M` de `target`, côté `me`.
 fn stand_off(me: Vec3, target: Vec3) -> Vec3 {
+    stand_off_by(me, target, STAND_OFF_M)
+}
+
+/// Un point à `gap` mètres de `target`, côté `me`.
+fn stand_off_by(me: Vec3, target: Vec3, gap: f64) -> Vec3 {
     let d = geo::sub(target, me);
     let len = (d.x * d.x + d.y * d.y + d.z * d.z).sqrt();
-    if len <= STAND_OFF_M {
+    if len <= gap {
         return me;
     }
-    geo::sub(target, geo::scale(d, STAND_OFF_M / len))
+    geo::sub(target, geo::scale(d, gap / len))
 }
 
 fn describe(label: &str, me: Vec3, at: Vec3, radius: f64) -> String {
@@ -206,6 +285,31 @@ pub fn map_places(world: &WorldView, wd: &WorldData) -> Vec<Place> {
                 position: stand_off(me, at),
             });
         }
+    }
+
+    // Les bâtiments en vue, un par sorte (le plus proche), devant leur façade.
+    let mut buildings: Vec<(&str, &str, Vec3, f64, Option<f64>)> = Vec::new();
+    for o in world.objects.iter() {
+        let Some((id, label)) = o.scenename.as_deref().and_then(building_kind) else { continue };
+        let Some(at) = object_planet_position(world, &o.uuid, radius) else { continue };
+        let d = geo::arc_m(me, at, radius);
+        if d > BUILDING_RANGE_M {
+            continue;
+        }
+        match buildings.iter_mut().find(|b| b.0 == id) {
+            Some(b) if b.3 <= d => {}
+            Some(b) => *b = (id, label, at, d, half_extent(world, &o.uuid)),
+            None => buildings.push((id, label, at, d, half_extent(world, &o.uuid))),
+        }
+    }
+    buildings.sort_by(|a, b| a.3.total_cmp(&b.3));
+    for (id, label, at, _, half) in buildings.into_iter().take(BUILDING_PLACES) {
+        out.push(Place {
+            id: id.to_string(),
+            desc: describe(label, me, at, radius),
+            frame: frame.clone(),
+            position: stand_off_by(me, at, half.map_or(STAND_OFF_M, |h| h + 2.0)),
+        });
     }
 
     let first_poi = out.len();
@@ -374,6 +478,37 @@ mod tests {
         assert!(garage.desc.contains("garage") && garage.desc.contains("à l'est"), "{}", garage.desc);
         let to_lift = geo::arc_m(garage.position, lift, wd.radius_m());
         assert!((to_lift - STAND_OFF_M).abs() < 0.5, "à {STAND_OFF_M} m du repère, pas dessus : {to_lift}");
+    }
+
+    #[test]
+    fn buildings_in_view_are_named_by_their_scene_and_reached_at_their_door() {
+        let wd = wd();
+        let name = wd.villages.of_kind(VillageKind::Mining).next().unwrap().name.clone();
+        let w = world_at(near_village(&name, 0.0));
+        let building = |id: &str, scene: &str, east: f64, footprint: Option<(f64, f64)>| {
+            enter(&w, "simple_building", id, Some("pl"), near_village(&name, east));
+            let mut o = w.objects.get_mut(id).unwrap();
+            o.scenename = Some(format!("scenes/_universe/structures/{scene}.tscn"));
+            if let Some((hx, hy)) = footprint {
+                o.props.insert("footprint".into(), json!({"hx": hx, "hy": hy, "yaw": 0.0}));
+            }
+        };
+        building("hall", "buildings/civic/town_hall", 80.0, Some((6.0, 8.0)));
+        building("canteen_far", "buildings/commerce/canteen", 300.0, None);
+        building("canteen", "buildings/commerce/canteen", 120.0, None);
+        building("box", "props/containers/container_standard_a_1200x240x240", 20.0, None);
+        building("bar_away", "buildings/commerce/bar", BUILDING_RANGE_M + 200.0, None);
+        let places = map_places(&w, &wd);
+        let ids: Vec<&str> = places.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids.iter().filter(|i| **i == "cantine").count(), 1, "{ids:?}");
+        assert!(!ids.contains(&"bar"), "trop loin : {ids:?}");
+        let hall = places.iter().find(|p| p.id == "mairie").expect("mairie");
+        assert!(hall.desc.starts_with("la mairie, à 80 m à l'est"), "{}", hall.desc);
+        // Devant la façade : demi-diagonale (10 m) + 2 m, pas au centre.
+        let to_hall = geo::arc_m(hall.position, near_village(&name, 80.0), wd.radius_m());
+        assert!((to_hall - 12.0).abs() < 0.5, "{to_hall}");
+        let canteen = places.iter().find(|p| p.id == "cantine").unwrap();
+        assert!(canteen.desc.contains("120 m"), "la plus proche : {}", canteen.desc);
     }
 
     #[test]

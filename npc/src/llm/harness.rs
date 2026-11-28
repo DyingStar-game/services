@@ -154,6 +154,9 @@ pub async fn decide(
         schema: response_schema(ctx),
     };
 
+    if let Some(user) = req.messages.last() {
+        tracing::trace!(prompt = %user.content, "situation envoyée au modèle");
+    }
     let started = Instant::now();
     let deadline = tokio::time::Instant::now() + settings.timeout;
     let mut last: Option<Rejection> = None;

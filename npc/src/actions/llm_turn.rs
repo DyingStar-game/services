@@ -1051,6 +1051,7 @@ impl LlmTurn {
         } else {
             known_places(&self.spec, &ctx.state, &ctx.world, map.as_deref())
         };
+        tracing::trace!(npc = %ctx.npc_name, places = ?places.iter().map(|p| &p.desc).collect::<Vec<_>>(), "lieux connus");
         let drive_vehicle = aboard.clone().or_else(|| perception.vehicles.first().map(|v| v.uuid.clone()));
         let drive_places = match (map.as_deref(), drive_vehicle.as_deref()) {
             (Some(wd), Some(v)) if !cfg.gate_actions || asked.drive => {

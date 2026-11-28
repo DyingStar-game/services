@@ -69,6 +69,9 @@ impl Gate {
         if !act.is_speech() && now.busy {
             return Err("busy");
         }
+        if act.needs_vehicles() && !now.vehicles {
+            return Err("vehicles not granted");
+        }
         act.check(world, bounds)
     }
 
