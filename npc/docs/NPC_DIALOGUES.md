@@ -1,6 +1,6 @@
 # Dialogues des PNJ : arbres écrits par les maîtres du jeu (conception)
 
-Statut : **cœur fait** (2026-11-28) : format, lecture et validation, déroulé sur le texte
+Statut : **cœur fait, avec et sans modèle** (2026-11-28) : format, lecture et validation, déroulé sur le texte
 libre des joueurs, branchement dans `llm_turn`, effets lus par l'esprit. Code :
 `src/dialogue/` ; exemple : `config/dialogues/cantine_menu.yaml`.
 
@@ -9,7 +9,13 @@ libre des joueurs, branchement dans `llm_turn`, effets lus par l'esprit. Code :
 - Le joueur **écrit librement** dans le chat, comme aujourd'hui : rien à faire côté Godot.
 - Chaque nœud est **mixte** : `say` est dit mot pour mot (scénario), `llm` est une
   **consigne** que le modèle formule avec la persona du PNJ, en ne donnant que les
-  `facts` du nœud.
+  `facts` du nœud. Les deux ensemble : avec un modèle, la consigne est formulée (le
+  `say` lui sert d'exemple) ; sans modèle, ou s'il échoue, le `say` est dit.
+- **Sans modèle**, les arbres se jouent quand même (action `dialogue`, ajoutée d'office
+  à un PNJ qui a des dialogues) : les mots choisissent les branches, les répliques
+  écrites sont dites, une consigne sans `say` laisse le PNJ muet mais l'arbre avance.
+  Avec un modèle actif, c'est `llm_turn` qui les joue ; l'état est partagé, rien ne se
+  perd si l'admin coupe le modèle en pleine conversation.
 - Le **style** d'un dialogue (ton, exemples d'échanges) nourrit le modèle **en tout
   temps**, dans l'arbre et en dehors : c'est la façon de parler du PNJ.
 - Un nœud peut poser des faits `has.*` dans l'esprit du PNJ (`docs/NPC_CERVEAU.md`) :
@@ -65,7 +71,6 @@ nodes:
 
 | Sujet | Idée |
 |---|---|
-| Sans LLM | aujourd'hui l'arbre passe par `llm_turn` : un PNJ sans modèle ne joue pas ses arbres ; jouer les nœuds `say` sans modèle |
 | MJ en direct | un ordre de contrôle relayé par la gateway (`scenario`) : ouvrir un dialogue d'un PNJ pour un joueur, ou lui pousser un arbre le temps d'une session |
 | Rechargement à chaud | relire `config/dialogues` sans redémarrer le client |
 | Conditions | `when:` sur un nœud ou un choix (faits `has.*`, besoins, heure, relation au joueur) |

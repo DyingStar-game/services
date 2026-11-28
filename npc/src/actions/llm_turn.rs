@@ -93,8 +93,9 @@ pub struct LlmTurn {
     replied: Mutex<HashMap<String, Instant>>,
     /// Fil de conversation par joueur (mémoire courte).
     threads: Threads,
-    /// Ses arbres de dialogue, et où en est chaque joueur.
-    dialogues: Mutex<crate::dialogue::Dialogues>,
+    /// Ses arbres de dialogue, et où en est chaque joueur (partagé avec l'action
+    /// `dialogue`, qui les joue sans modèle).
+    dialogues: Arc<Mutex<crate::dialogue::Dialogues>>,
     /// Délai minimal entre deux réponses au même joueur (`REPLY_GAP`).
     reply_gap: Duration,
     /// Dernière réplique interprétée par le modèle, par joueur : `(instant de la réplique,
@@ -211,7 +212,7 @@ impl LlmTurn {
             approached: Mutex::default(),
             replied: Mutex::default(),
             threads: Threads::new(THREAD_LINES, THREAD_IDLE),
-            dialogues: Mutex::new(crate::dialogue::Dialogues::new(spec.dialogues.as_ref().clone())),
+            dialogues: Arc::new(Mutex::new(crate::dialogue::Dialogues::new(spec.dialogues.as_ref().clone()))),
             reply_gap: REPLY_GAP,
             interpreted: Mutex::default(),
             last_said: Mutex::default(),
@@ -220,6 +221,12 @@ impl LlmTurn {
             last_chat: Mutex::default(),
             npc_chat: Mutex::default(),
         }
+    }
+
+    /// Partage l'état des dialogues avec l'action `dialogue`.
+    pub fn with_dialogues(mut self, d: Arc<Mutex<crate::dialogue::Dialogues>>) -> Self {
+        self.dialogues = d;
+        self
     }
 
     async fn speak(&self, ctx: &ActionContext, to: &str, text: String) -> Result<()> {
@@ -505,7 +512,7 @@ impl LlmTurn {
             "\nÀ l'instant : {fact}. Dis-le au joueur en une courte phrase avec tes mots, sans rien \
              inventer : aucune raison, excuse ni promesse qui ne soit pas dans ce fait."
         );
-        self.formulate(ctx, interlocutor, brief, json!({ "fact": fact }), "llm_report").await
+        self.formulate(ctx, interlocutor, brief, json!({ "fact": fact }), "llm_report").await.map(|_| ())
     }
 
     /// Un joueur a parlé : si l'un de ses arbres de dialogue s'en occupe, le PNJ
@@ -540,13 +547,22 @@ impl LlmTurn {
                 self.trace("info", "dialogue", text.clone(), data);
                 self.speak(ctx, &h.uuid, text).await?;
             }
-            Line::Brief { brief, facts } => {
+            Line::Brief { brief, facts, fallback } => {
                 let mut b = format!("\nTu suis un dialogue écrit. Consigne pour ta réplique : {brief}.");
                 if !facts.is_empty() {
                     b.push_str(&format!(" Faits que tu peux donner, et aucun autre : {}.", facts.join(" ; ")));
                 }
+                if let Some(f) = &fallback {
+                    b.push_str(&format!(" Exemple de réplique, à dire avec tes mots : « {f} »."));
+                }
                 b.push_str(" Réponds en une ou deux phrases, avec ta façon de parler.");
-                self.formulate(ctx, &h.uuid, b, data, "dialogue").await?;
+                // Le modèle se tait : la réplique écrite, s'il y en a une.
+                if !self.formulate(ctx, &h.uuid, b, data.clone(), "dialogue").await? {
+                    if let Some(f) = fallback {
+                        self.trace("info", "dialogue", f.clone(), data);
+                        self.speak(ctx, &h.uuid, f).await?;
+                    }
+                }
             }
         }
         Ok(true)
@@ -564,13 +580,14 @@ impl LlmTurn {
 
     /// Une réplique que le modèle formule d'après `brief`, avec sa persona, pour
     /// `interlocutor`. Sans modèle, ou s'il ne répond pas, le PNJ se tait.
-    async fn formulate(&self, ctx: &ActionContext, interlocutor: &str, brief: String, data: Value, kind: &str) -> Result<()> {
+    /// `true` : il a parlé.
+    async fn formulate(&self, ctx: &ActionContext, interlocutor: &str, brief: String, data: Value, kind: &str) -> Result<bool> {
         let Some((cfg, rt)) = self.active() else {
-            return Ok(());
+            return Ok(false);
         };
         let perception = perceive(&ctx.world, Instant::now());
         if perception.nearby.is_empty() || !cfg.tool_kinds().contains(&ToolKind::Say) {
-            return Ok(());
+            return Ok(false);
         }
         let mut situation = render_situation(&ctx.npc_name, ctx.state.status(), &perception, &[]);
         if let Some(p) = perception.player(interlocutor) {
@@ -605,15 +622,17 @@ impl LlmTurn {
                     data["latency_ms"] = json!(d.latency.as_millis() as u64);
                     self.trace("info", kind, text.clone(), data);
                     self.speak(ctx, interlocutor, text).await?;
+                    return Ok(true);
                 }
+                Ok(false)
             }
             Err(e) => {
                 rt.stats.record_err(&e);
                 warn!(npc = %ctx.npc_name, error = %e, "réplique non formulée : le PNJ se tait");
                 self.trace("warn", &format!("{kind}_failed"), e.to_string(), data);
+                Ok(false)
             }
         }
-        Ok(())
     }
 
     /// Outils Social / Économie : appelle les API **joueur** avec le token du PNJ, puis fait
@@ -1732,6 +1751,34 @@ mod tests {
         assert!(user.contains("dix minerais") && user.contains("5 crédits"), "brief and its facts: {user}");
         assert!(system.contains("bourru") || user.contains("bourru"), "its way of speaking");
         assert_eq!(c.state.get("fact:has.quete_minerai"), Some(json!(true)), "for the mind");
+    }
+
+    #[tokio::test]
+    async fn when_the_model_fails_on_a_brief_the_written_line_is_said() {
+        let fake = Arc::new(FakeBackend::new(vec![Err(crate::llm::LlmError::Http("down".into()))]).with_oracle());
+        let rt = Arc::new(LlmRuntime::new(
+            LlmSettings { enabled: true, default_model: "m".into(), ..Default::default() },
+            fake,
+            None,
+            EventSink::disabled(),
+        ));
+        let tree = crate::dialogue::tests::FORGE.replace(
+            "    llm: Propose d'aller chercher dix minerais à la mine ; insiste sur le danger",
+            "    llm: Propose d'aller chercher dix minerais à la mine ; insiste sur le danger\n    say: \"Dix minerais. Gare aux éboulis.\"",
+        );
+        let mut s = spec(Some(json!({})));
+        s.dialogues = Arc::new(vec![crate::dialogue::Dialogue::parse(&tree).unwrap()]);
+        let mut a = LlmTurn::new(&s, Some(rt));
+        a.reply_gap = Duration::ZERO;
+        let w = world_with_alice(1002.0);
+        say(&w, ALICE, "du travail ?");
+        let (mut c, mut rx) = ctx(Arc::clone(&w));
+        a.run(&mut c).await.unwrap();
+        rx.try_recv().unwrap();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        say(&w, ALICE, "oui");
+        a.run(&mut c).await.unwrap();
+        assert_eq!(rx.try_recv().unwrap()["data"]["text"], "Dix minerais. Gare aux éboulis.");
     }
 
     fn runtime_with_memory(

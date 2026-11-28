@@ -79,7 +79,7 @@ pub struct Start {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NodeDef {
-    /// Said word for word.
+    /// Said word for word; with `llm` too, said only without a model.
     #[serde(default)]
     pub say: Option<String>,
     /// A brief the model phrases (what to say, not how).
@@ -131,8 +131,9 @@ pub struct OtherwiseDef {
 pub enum Line {
     /// Word for word.
     Exact(String),
-    /// For the model to phrase, with only these facts.
-    Brief { brief: String, facts: Vec<String> },
+    /// For the model to phrase, with only these facts; `fallback` (the node's
+    /// `say`) is said when there is no model, and shown to it as an example.
+    Brief { brief: String, facts: Vec<String>, fallback: Option<String> },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -199,11 +200,11 @@ impl Dialogue {
         let to = |from: &str, n: &str| index.get(n).copied().ok_or_else(|| bad(format!("node '{from}': no node '{n}'")));
         let line_of = |from: &str, say: &Option<String>, llm: &Option<String>, facts: &[String]| -> Result<Option<Line>> {
             Ok(match (say, llm) {
-                (Some(_), Some(_)) => return Err(bad(format!("node '{from}': `say` or `llm`, not both"))),
                 (Some(s), None) => Some(Line::Exact(bounded(from, s, MAX_LINE)?)),
-                (None, Some(b)) => Some(Line::Brief {
+                (s, Some(b)) => Some(Line::Brief {
                     brief: bounded(from, b, MAX_BRIEF)?,
                     facts: facts.iter().map(|x| bounded(from, x, MAX_BRIEF)).collect::<Result<_>>()?,
+                    fallback: s.as_ref().map(|s| bounded(from, s, MAX_LINE)).transpose()?,
                 }),
                 (None, None) => None,
             })

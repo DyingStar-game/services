@@ -9,6 +9,7 @@ pub mod depot_reception_coordinator;
 pub mod depot_store_item;
 pub mod depot_store_reception_to_temp_area;
 pub mod detect_player_and_greet;
+pub mod dialogue_turn;
 pub mod drive_to_factory;
 pub mod follow_player;
 pub mod go_to_place;
