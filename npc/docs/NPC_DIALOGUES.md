@@ -2,7 +2,7 @@
 
 Statut : **fait, avec et sans modèle, conditions et envoi en direct** (2026-11-28) : format, lecture et validation, déroulé sur le texte
 libre des joueurs, branchement dans `llm_turn`, effets lus par l'esprit. Code :
-`src/dialogue/` ; exemple : `config/dialogues/cantine_menu.yaml`.
+`src/dialogue/` ; exemple : `config/dialogues/canteen_menu.yaml`.
 
 ## 1. Principe (choix du 2026-11-28)
 
@@ -26,7 +26,7 @@ libre des joueurs, branchement dans `llm_turn`, effets lus par l'esprit. Code :
 
 ```yaml
 format_version: 1
-id: cantine_menu                 # unique parmi les dialogues
+id: canteen_menu                 # unique parmi les dialogues
 style:
   tone: chaleureuse, un peu bavarde
   examples:
@@ -36,16 +36,16 @@ start:
   intent: le joueur demande ce qu'il y a à manger   # pour le modèle, si aucun mot
   node: menu
   once: false                    # une seule fois par joueur
-  when: ["need.faim < 80", "!done.cantine_menu"]   # conditions (toutes)
+  when: ["need.hunger < 80", "!done.canteen_menu"]   # conditions (toutes)
 nodes:
   menu:
     llm: Annonce le plat du jour  # ou `say: "…"` (l'un ou l'autre)
     facts: ["Plat du jour : ragoût de racines"]
     choices:
-      - { match: [oui], intent: il accepte, to: servir }
+      - { match: [oui], intent: il accepte, to: serve }
       - { match: [credit], intent: il veut payer plus tard, to: ardoise, when: [has.client_fidele] }
     otherwise: { llm: "Repose la question" }   # sinon : reste ici ; sans : sort de l'arbre
-  servir:
+  serve:
     say: "Installe-toi."
     effects: { has.repas_servi: true }
     end: true
@@ -66,7 +66,7 @@ nodes:
 **Conditions** (`when:` de l'ouverture et des choix, toutes requises) : les entrées de
 l'esprit (`need.*`, `shift.*`, `want.*`, `at.*`, `role.*`, `hour`, `invited`), les faits
 posés par les dialogues (`has.*`), et `done.<dialogue>` (ce joueur a mené ce dialogue à
-son terme). Syntaxe : `has.x`, `!has.x`, `need.faim > 60`. Un choix dont les conditions
+son terme). Syntaxe : `has.x`, `!has.x`, `need.hunger > 60`. Un choix dont les conditions
 ne tiennent pas n'existe pas pour ce joueur (ni par ses mots, ni pour le modèle).
 
 **Maître du jeu en direct** : `POST /api/admin/npcs/{id}/remote/dialogue` (rôle
@@ -80,13 +80,13 @@ Pour une ouverture en direct, donner un `say` au premier nœud.
 d'ids ; vide = tous les PNJ distants connectés). La réponse dit à qui il est parti
 (`sent`, avec le résultat de chaque ordre) et qui n'était pas là (`absent`). Pour viser un
 rôle ou un lieu, le dialogue le dit lui-même : `when: [role.storekeeper]`,
-`when: [at.cantine]` dans `start` ; chaque client le pèse, la gateway n'en sait rien.
+`when: [at.canteen]` dans `start` ; chaque client le pèse, la gateway n'en sait rien.
 
 ## 4. Où sont les dialogues
 
 - `config/dialogues/*.yaml` (`NPC_DIALOGUES`), chargés et vérifiés au démarrage du
   client : un dialogue nommé et absent empêche de démarrer.
-- Un PNJ les reçoit par sa définition (`dialogues: [cantine_menu]`) et par son esprit
+- Un PNJ les reçoit par sa définition (`dialogues: [canteen_menu]`) et par son esprit
   (`dialogues:` dans `config/minds/<rôle>.yaml`, donc par rôle pour les PNJ que le client garde pour ses rôles).
 
 ## 5. Reste à faire

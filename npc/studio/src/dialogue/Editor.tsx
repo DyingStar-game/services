@@ -282,8 +282,8 @@ function StartPanel({ d, onChange, issues }: { d: DialogueFile; onChange: (d: Di
         <summary>{t('Avancé')}</summary>
         <label>
           {t('Conditions d’ouverture')}
-          <input value={(s.when ?? []).join(', ')} placeholder={t('need.faim > 60, !done.accueil')} onChange={(e) => set({ when: words(e.target.value) })} />
-          <small>{t('Toutes doivent tenir. Ex. : has.quete, need.faim > 60, !done.accueil.')}</small>
+          <input value={(s.when ?? []).join(', ')} placeholder={t('need.hunger > 60, !done.welcome')} onChange={(e) => set({ when: words(e.target.value) })} />
+          <small>{t('Toutes doivent tenir. Ex. : has.quest, need.hunger > 60, !done.welcome.')}</small>
         </label>
       </details>
     </div>
@@ -382,7 +382,7 @@ function LinePanel(props: { d: DialogueFile; id: string; onChange: (d: DialogueF
             <summary>{t('Avancé')}</summary>
             <label>
               {t('Réponse possible seulement si')}
-              <input value={(c.when ?? []).join(', ')} placeholder="has.client_fidele" onChange={(e) => setChoice(i, { when: words(e.target.value) })} />
+              <input value={(c.when ?? []).join(', ')} placeholder="has.loyal_customer" onChange={(e) => setChoice(i, { when: words(e.target.value) })} />
             </label>
           </details>
           <button className="danger small" onClick={() => set({ choices: (n.choices ?? []).filter((_, j) => j !== i) })}>
@@ -443,7 +443,7 @@ function LinePanel(props: { d: DialogueFile; id: string; onChange: (d: DialogueF
             value={Object.entries(n.effects ?? {})
               .map(([k, v]) => `${k} = ${JSON.stringify(v)}`)
               .join('\n')}
-            placeholder={t('has.quete = true')}
+            placeholder={t('has.quest = true')}
             onChange={(e) => {
               const effects: Record<string, unknown> = {};
               for (const line of e.target.value.split('\n')) {
@@ -459,7 +459,7 @@ function LinePanel(props: { d: DialogueFile; id: string; onChange: (d: DialogueF
               set({ effects });
             }}
           />
-          <small>{t('Un fait par ligne (has.quete = true) : l’esprit du PNJ peut s’en servir pour décider.')}</small>
+          <small>{t('Un fait par ligne (has.quest = true) : l’esprit du PNJ peut s’en servir pour décider.')}</small>
         </label>
       </details>
       <button

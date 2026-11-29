@@ -415,29 +415,29 @@ mod tests {
 
     #[test]
     fn a_promise_is_to_the_speaker_on_what_the_mind_offers() {
-        let c = ValidationContext { promises: vec!["rejoindre".into()], default_target: Some(ALICE.into()), ..ctx() };
+        let c = ValidationContext { promises: vec!["join".into()], default_target: Some(ALICE.into()), ..ctx() };
         let p = |goal: Option<&str>, place: Option<&str>| {
             validate(&RawTurn { goal: goal.map(Into::into), place_id: place.map(Into::into), ..turn("promise") }, &c)
         };
         assert_eq!(
-            p(Some("rejoindre"), Some("reception")),
+            p(Some("join"), Some("reception")),
             Ok(Intent::Promise {
                 to: ALICE.into(),
-                goal: "rejoindre".into(),
+                goal: "join".into(),
                 place_id: Some("reception".into()),
                 say: None
             })
         );
         assert!(p(None, None).is_err(), "a goal");
         assert!(p(Some("voler"), None).is_err(), "only what the mind offers");
-        assert!(p(Some("rejoindre"), Some("lune")).is_err(), "a known place");
-        let r = ValidationContext { pending: vec!["rejoindre".into()], ..ctx() };
+        assert!(p(Some("join"), Some("lune")).is_err(), "a known place");
+        let r = ValidationContext { pending: vec!["join".into()], ..ctx() };
         let renounce = |goal: &str| validate(&RawTurn { goal: Some(goal.into()), ..turn("renounce") }, &r);
-        assert_eq!(renounce("rejoindre"), Ok(Intent::Renounce { goal: "rejoindre".into(), say: None }));
-        assert!(renounce("aller_voir").is_err(), "only a promise under way");
+        assert_eq!(renounce("join"), Ok(Intent::Renounce { goal: "join".into(), say: None }));
+        assert!(renounce("visit").is_err(), "only a promise under way");
         let alone = ValidationContext { default_target: Some("parti".into()), ..c.clone() };
         assert!(
-            validate(&RawTurn { goal: Some("rejoindre".into()), ..turn("promise") }, &alone).is_err(),
+            validate(&RawTurn { goal: Some("join".into()), ..turn("promise") }, &alone).is_err(),
             "to someone here"
         );
     }

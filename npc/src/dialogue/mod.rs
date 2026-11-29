@@ -74,7 +74,7 @@ pub struct Start {
     pub intent: Option<String>,
     /// The first node.
     pub node: String,
-    /// It opens only when these hold (`has.quete`, `need.faim > 60`, `!done.accueil`).
+    /// It opens only when these hold (`has.quest`, `need.hunger > 60`, `!done.welcome`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<String>,
     /// Once per player (a quest given once).
@@ -157,9 +157,9 @@ pub struct Choice {
 /// conversations set (`dialogue_facts`). Absent = 0.
 pub type Facts = HashMap<String, f64>;
 
-/// A condition: `has.x`, `!has.x`, `need.faim > 60`; `done.<dialogue>` is
+/// A condition: `has.x`, `!has.x`, `need.hunger > 60`; `done.<dialogue>` is
 /// whether this player went through that dialogue to its end.
-/// A condition on facts: `has.x`, `!has.x`, `need.faim > 60`.
+/// A condition on facts: `has.x`, `!has.x`, `need.hunger > 60`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cond {
     name: String,
@@ -750,11 +750,11 @@ nodes:
         let tree = FORGE
             .replace(
                 "  node: accueil\n  once: true",
-                "  node: accueil\n  when: [\"need.faim < 80\", \"!done.forgeron_minerai\"]",
+                "  node: accueil\n  when: [\"need.hunger < 80\", \"!done.forgeron_minerai\"]",
             )
             .replace("to: refus }", "to: refus, when: [has.diplome] }");
         let mut d = Dialogues::new(vec![Dialogue::parse(&tree).unwrap()]);
-        let starving = Facts::from([("need.faim".to_string(), 95.0)]);
+        let starving = Facts::from([("need.hunger".to_string(), 95.0)]);
         assert!(!matches!(d.heard("p", "travail", t(), &starving), Outcome::Reply { .. }), "too hungry to talk work");
         d.resolve("p", None, t());
         assert!(matches!(d.heard("p", "travail", t(), &Facts::new()), Outcome::Reply { .. }));
@@ -801,9 +801,9 @@ mod shipped {
     #[test]
     fn the_shipped_dialogues_load() {
         let d = crate::client::load_dialogues(std::path::Path::new("config/dialogues")).unwrap();
-        assert!(d.contains_key("cantine_menu"));
+        assert!(d.contains_key("canteen_menu"));
         crate::client::definition::Definition::parse(
-            &std::fs::read_to_string("config/client/cantiniere.yaml").unwrap(),
+            &std::fs::read_to_string("config/client/canteen_keeper.yaml").unwrap(),
         )
         .unwrap();
     }

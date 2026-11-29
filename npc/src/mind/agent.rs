@@ -230,16 +230,16 @@ mod tests {
         a.done(&step, true, now);
         // Ten hours later, starving: the canteen.
         let Next::Switch(Some(step)) = a.tick(&away, 10.0, false, now) else { panic!() };
-        assert_eq!(a.goal(), Some("manger"));
-        assert_eq!(step.primitive, Primitive::WalkTo("cantine".into()));
+        assert_eq!(a.goal(), Some("eat"));
+        assert_eq!(step.primitive, Primitive::WalkTo("canteen".into()));
         a.done(&step, true, now);
-        let there = senses(&[("at.cantine", 1.0)]);
+        let there = senses(&[("at.canteen", 1.0)]);
         let Next::Run(step) = a.tick(&there, 0.0, false, now) else { panic!() };
-        assert_eq!(step.label, "manger_sur_place");
-        assert_eq!(a.done(&step, true, now).as_deref(), Some("manger"), "the meal is over");
-        assert!(a.inputs(&there)["need.faim"] < 20.0, "fed");
+        assert_eq!(step.label, "eat_on_site");
+        assert_eq!(a.done(&step, true, now).as_deref(), Some("eat"), "the meal is over");
+        assert!(a.inputs(&there)["need.hunger"] < 20.0, "fed");
         assert!(matches!(a.tick(&there, 0.0, false, now), Next::Switch(_)));
-        assert_eq!(a.goal(), Some("flaner"));
+        assert_eq!(a.goal(), Some("wander"));
     }
 
     #[test]
@@ -247,7 +247,7 @@ mod tests {
         let m = Arc::new(Mind::parse(VILLAGE).unwrap());
         let mut a = Agent::new(Arc::clone(&m));
         let now = Instant::now();
-        a.needs.0[m.needs.iter().position(|n| n.name == "faim").unwrap()] = 100.0;
+        a.needs.0[m.needs.iter().position(|n| n.name == "hunger").unwrap()] = 100.0;
         let mut seen = Vec::new();
         for _ in 0..MAX_FAILURES {
             let step = match a.tick(&senses(&[]), 0.0, false, now) {
@@ -257,11 +257,11 @@ mod tests {
             seen.push(a.goal().unwrap().to_string());
             a.done(&step, false, now);
         }
-        assert!(seen.iter().all(|g| g == "manger"));
+        assert!(seen.iter().all(|g| g == "eat"));
         a.tick(&senses(&[]), 0.0, false, now);
-        assert_eq!(a.goal(), Some("flaner"), "the meal rests");
+        assert_eq!(a.goal(), Some("wander"), "the meal rests");
         a.tick(&senses(&[]), 0.0, false, now + REST + Duration::from_secs(1));
-        assert_eq!(a.goal(), Some("manger"), "and comes back");
+        assert_eq!(a.goal(), Some("eat"), "and comes back");
     }
 
     #[test]
@@ -282,16 +282,16 @@ mod tests {
         let m = Arc::new(Mind::load("config/minds/villager.yaml").unwrap());
         let mut a = Agent::new(Arc::clone(&m));
         let now = Instant::now();
-        let faim = m.needs.iter().position(|n| n.name == "faim").unwrap();
+        let faim = m.needs.iter().position(|n| n.name == "hunger").unwrap();
         a.needs.0[faim] = 98.0;
-        let promised = senses(&[("want.rejoindre", crate::mind::promise::STRENGTH)]);
+        let promised = senses(&[("want.join", crate::mind::promise::STRENGTH)]);
         a.tick(&promised, 0.0, false, now);
-        assert_eq!(a.goal(), Some("manger"), "starving: the meal first");
+        assert_eq!(a.goal(), Some("eat"), "starving: the meal first");
         assert!(a.feelings().contains(&"tu as faim".to_string()));
         a.needs.0[faim] = 10.0;
         a.release_for_test();
         a.tick(&promised, 0.0, false, now);
-        assert_eq!(a.goal(), Some("rejoindre"), "fed: the promise");
+        assert_eq!(a.goal(), Some("join"), "fed: the promise");
     }
 
     #[test]
@@ -300,16 +300,16 @@ mod tests {
         let mut a = Agent::new(Arc::clone(&m));
         let now = Instant::now();
         let Next::Switch(Some(_)) = a.tick(&senses(&[]), 0.0, false, now) else { panic!() };
-        assert_eq!(a.goal(), Some("flaner"));
+        assert_eq!(a.goal(), Some("wander"));
         let next = a.tick(&senses(&[("invited", 1.0)]), 0.0, true, now);
-        assert_eq!(a.goal(), Some("repondre"), "urgent: the stroll is cut");
+        assert_eq!(a.goal(), Some("answer"), "urgent: the stroll is cut");
         assert!(
-            matches!(next, Next::Switch(Some(Planned { primitive: Primitive::Meet(ref w), .. })) if w == "invitant")
+            matches!(next, Next::Switch(Some(Planned { primitive: Primitive::Meet(ref w), .. })) if w == "inviter")
         );
         let mut b = Agent::new(Arc::clone(&m));
-        b.needs.0[m.needs.iter().position(|n| n.name == "faim").unwrap()] = 100.0;
+        b.needs.0[m.needs.iter().position(|n| n.name == "hunger").unwrap()] = 100.0;
         b.tick(&senses(&[("invited", 1.0)]), 0.0, false, now);
-        assert_eq!(b.goal(), Some("manger"), "starving: the meal first");
+        assert_eq!(b.goal(), Some("eat"), "starving: the meal first");
     }
 
     #[test]

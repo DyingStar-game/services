@@ -281,7 +281,7 @@ pub(crate) mod testing {
     const STOP_PHRASES: [&str; 5] = ["ne bouge", "bouge plus", "bouge pas", "reste ici", "reste la"];
 
     const VEHICLE_NOUNS: [&str; 8] =
-        ["camion", "camions", "vehicule", "vehicules", "voiture", "engin", "vaisseau", "truck"];
+        ["camion", "camions", "vehicle", "vehicules", "voiture", "engin", "vaisseau", "truck"];
     const GO_WORDS: [&str; 22] = [
         "va",
         "vas",
@@ -302,7 +302,7 @@ pub(crate) mod testing {
         "approche",
         "retourne",
         "rentre",
-        "rentrer",
+        "go_home",
         "cherche",
         "trouve",
     ];
@@ -310,7 +310,7 @@ pub(crate) mod testing {
     const ENTER_WORDS: [&str; 9] =
         ["monte", "montes", "monter", "montez", "embarque", "embarquer", "grimpe", "installe", "prends"];
     /// Ceux-ci ne veulent dire « monte » qu'avec un nom de véhicule (« rentre chez toi » est un trajet).
-    const ENTER_WITH_NOUN: [&str; 6] = ["rentre", "rentrer", "rentrez", "entre", "entrer", "entrez"];
+    const ENTER_WITH_NOUN: [&str; 6] = ["rentre", "go_home", "rentrez", "entre", "entrer", "entrez"];
     const DRIVE_WORDS: [&str; 7] = ["conduis", "conduire", "conduisez", "roule", "rouler", "roulez", "direction"];
     const EXIT_WORDS: [&str; 10] =
         ["descend", "descends", "descendre", "descendez", "sors", "sortir", "sortez", "quitte", "quittez", "dehors"];

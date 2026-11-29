@@ -82,7 +82,7 @@ export function withLayout(d: DialogueFile, nodes: Node[]): DialogueFile {
 
 /** A name for a new line: `etape_2`, `etape_3`… */
 export function freshId(d: DialogueFile): string {
-  for (let i = 2; ; i++) if (!d.nodes[`etape_${i}`]) return `etape_${i}`;
+  for (let i = 2; ; i++) if (!d.nodes[`step_${i}`]) return `step_${i}`;
 }
 
 export type Issue = { node: string | null; text: string; blocking: boolean };

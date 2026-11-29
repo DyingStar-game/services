@@ -57,7 +57,7 @@ export function makeTrigger(k: TriggerKind): Trigger {
     case 'hears':
       return { hears: ['bonjour'] };
     case 'becomes':
-      return { becomes: 'need.faim > 80' };
+      return { becomes: 'need.hunger > 80' };
     case 'meets_npc':
       return { meets: 'npc' };
     default:
@@ -84,7 +84,7 @@ export function makeEffect(k: EffectKind, m: MindForm): RuleEffect {
     case 'want':
       return { want: { goal: Object.keys(m.goals)[0] ?? '', strength: 0.7, for: 3600 } };
     case 'set':
-      return { set: { 'has.fait': true } };
+      return { set: { 'has.fact': true } };
   }
 }
 
@@ -92,15 +92,15 @@ export function makeEffect(k: EffectKind, m: MindForm): RuleEffect {
 export function blankMind(): MindForm {
   return {
     format_version: 1,
-    needs: { faim: { start: 20, per_hour: 4, high: t('tu as faim') } },
-    traits: { curieux: { min: 0.2, max: 0.9, high: t('curieux de tout'), low: t('casanier') } },
+    needs: { hunger: { start: 20, per_hour: 4, high: t('tu as faim') } },
+    traits: { curious: { min: 0.2, max: 0.9, high: t('curieux de tout'), low: t('casanier') } },
     goals: {
-      manger: { about: t('aller manger'), consider: [{ input: 'need.faim', curve: { logistic: { mid: 65, steep: 0.15 } } }], task: 'manger' },
-      flaner: { weight: 0.2, about: t('flâner'), consider: [{ input: 'trait.curieux', curve: 'linear' }], task: 'flaner' },
+      eat: { about: t('aller manger'), consider: [{ input: 'need.hunger', curve: { logistic: { mid: 65, steep: 0.15 } } }], task: 'eat' },
+      wander: { weight: 0.2, about: t('flâner'), consider: [{ input: 'trait.curious', curve: 'linear' }], task: 'wander' },
     },
     tasks: {
-      manger: [{ do: [{ walk_to: 'cantine' }, { wait: 900 }] }],
-      flaner: [{ do: [{ stroll: 40 }] }],
+      eat: [{ do: [{ walk_to: 'canteen' }, { wait: 900 }] }],
+      wander: [{ do: [{ stroll: 40 }] }],
     },
   };
 }
@@ -206,9 +206,9 @@ export function describeStep(s: Step): string {
 export function makeStep(kind: StepKind, tasks: string[]): Step {
   switch (kind) {
     case 'named':
-      return tasks[0] ?? 'flaner';
+      return tasks[0] ?? 'wander';
     case 'walk_to':
-      return { walk_to: 'cantine' };
+      return { walk_to: 'canteen' };
     case 'wait':
       return { wait: 600 };
     case 'stroll':

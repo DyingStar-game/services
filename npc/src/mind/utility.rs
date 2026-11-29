@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use super::model::{Curve, Goal, Mind, NEED_MAX};
 
-/// What the senses say, by input name (`need.faim`, `nearby.npc`…). Absent = 0.
+/// What the senses say, by input name (`need.hunger`, `nearby.npc`…). Absent = 0.
 pub type Inputs = HashMap<String, f64>;
 
 /// Another goal takes over only if it beats the current one by this much.
@@ -122,27 +122,26 @@ mod tests {
     fn curves_shape_their_input_into_zero_to_one() {
         assert_eq!(curve(Curve::Bool, 2.0, "nearby.npc"), 1.0);
         assert_eq!(curve(Curve::Not, 2.0, "nearby.npc"), 0.0);
-        assert_eq!(curve(Curve::Linear(None), 50.0, "need.faim"), 0.5, "a need's own scale");
+        assert_eq!(curve(Curve::Linear(None), 50.0, "need.hunger"), 0.5, "a need's own scale");
         assert_eq!(curve(Curve::Linear(None), 0.6, "trait.sociable"), 0.6);
         assert_eq!(curve(Curve::Inverse(Some(Span { from: 0.0, to: 100.0 })), 25.0, "need.social"), 0.75);
-        assert!((curve(Curve::Logistic { mid: 60.0, steep: 0.15 }, 60.0, "need.faim") - 0.5).abs() < 1e-9);
-        assert!(curve(Curve::Logistic { mid: 60.0, steep: 0.15 }, 95.0, "need.faim") > 0.99);
-        assert_eq!(curve(Curve::Threshold(60.0), 59.0, "need.faim"), 0.0);
+        assert!((curve(Curve::Logistic { mid: 60.0, steep: 0.15 }, 60.0, "need.hunger") - 0.5).abs() < 1e-9);
+        assert!(curve(Curve::Logistic { mid: 60.0, steep: 0.15 }, 95.0, "need.hunger") > 0.99);
+        assert_eq!(curve(Curve::Threshold(60.0), 59.0, "need.hunger"), 0.0);
     }
 
     #[test]
     fn the_most_pressing_goal_wins_and_keeps_the_hand_until_clearly_beaten() {
         let m = Mind::parse(VILLAGE).unwrap();
-        let (manger, bavarder, flaner) =
-            (m.goal("manger").unwrap(), m.goal("bavarder").unwrap(), m.goal("flaner").unwrap());
+        let (manger, bavarder, flaner) = (m.goal("eat").unwrap(), m.goal("chat").unwrap(), m.goal("wander").unwrap());
         let mut sel = Selector::default();
         // Not hungry, nobody around: a stroll.
         assert_eq!(
-            sel.choose(&m, &inputs(&[("need.faim", 20.0), ("need.social", 60.0), ("trait.sociable", 0.6)])),
+            sel.choose(&m, &inputs(&[("need.hunger", 20.0), ("need.social", 60.0), ("trait.sociable", 0.6)])),
             Some(flaner)
         );
         // Lonely with someone near: a chat.
-        let lonely = [("need.faim", 20.0), ("need.social", 10.0), ("nearby.npc", 1.0), ("trait.sociable", 0.6)];
+        let lonely = [("need.hunger", 20.0), ("need.social", 10.0), ("nearby.npc", 1.0), ("trait.sociable", 0.6)];
         assert_eq!(sel.choose(&m, &inputs(&lonely)), Some(bavarder));
         // Getting hungry, but not clearly more pressing than the chat under way.
         let s_chat = score(&m.goals[bavarder], &inputs(&lonely));
@@ -159,7 +158,7 @@ mod tests {
     #[test]
     fn many_considerations_are_not_a_handicap() {
         let m = Mind::parse(VILLAGE).unwrap();
-        let g = &m.goals[m.goal("bavarder").unwrap()];
+        let g = &m.goals[m.goal("chat").unwrap()];
         let all_half = inputs(&[("need.social", 50.0), ("nearby.npc", 1.0), ("trait.sociable", 0.5)]);
         let raw = 0.5 * 1.0 * 0.5;
         assert!(score(g, &all_half) > raw, "made up for the number of considerations");

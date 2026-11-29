@@ -202,10 +202,10 @@ mod tests {
     #[test]
     fn a_hungry_villager_goes_to_eat_and_the_bench_says_why() {
         let m = villager();
-        let b = run(&m, &[("need.faim".to_string(), 90.0)].into());
-        assert_eq!(b.winner.as_deref(), Some("manger"));
+        let b = run(&m, &[("need.hunger".to_string(), 90.0)].into());
+        assert_eq!(b.winner.as_deref(), Some("eat"));
         let manger = &b.goals[0];
-        assert_eq!(manger.considered[0].input, "need.faim");
+        assert_eq!(manger.considered[0].input, "need.hunger");
         assert!(manger.considered[0].score > 0.9, "{manger:?}");
         let plan = b.plan.expect("a way to eat");
         assert!(plan.iter().any(|s| s.text.starts_with("marcher jusqu'à")), "the walk is planned: {plan:?}");
@@ -215,25 +215,25 @@ mod tests {
     #[test]
     fn lonely_with_someone_near_it_goes_to_chat() {
         let m = villager();
-        let set: Inputs = [("need.social", 5.0), ("nearby.npc", 1.0), ("trait.sociable", 0.9), ("need.faim", 10.0)]
+        let set: Inputs = [("need.social", 5.0), ("nearby.npc", 1.0), ("trait.sociable", 0.9), ("need.hunger", 10.0)]
             .map(|(k, v)| (k.to_string(), v))
             .into();
-        assert_eq!(run(&m, &set).winner.as_deref(), Some("bavarder"));
+        assert_eq!(run(&m, &set).winner.as_deref(), Some("chat"));
         let alone: Inputs =
-            [("need.social", 5.0), ("nearby.npc", 0.0), ("need.faim", 10.0)].map(|(k, v)| (k.to_string(), v)).into();
-        assert_ne!(run(&m, &alone).winner.as_deref(), Some("bavarder"), "nobody near: no chat");
+            [("need.social", 5.0), ("nearby.npc", 0.0), ("need.hunger", 10.0)].map(|(k, v)| (k.to_string(), v)).into();
+        assert_ne!(run(&m, &alone).winner.as_deref(), Some("chat"), "nobody near: no chat");
     }
 
     #[test]
     fn a_rule_changes_the_choice_on_the_bench() {
         let yaml = std::fs::read_to_string("config/minds/villager.yaml").unwrap()
-            + "rules:\n  faim_au_mot:\n    about: un joueur parle de manger\n    on: { hears: [manger] }\n    then:\n      - want: { goal: manger, strength: 0.95 }\n      - say: \"J'ai une de ces faims !\"\n";
+            + "rules:\n  hunger_word:\n    about: un joueur parle de manger\n    on: { hears: [manger] }\n    then:\n      - want: { goal: eat, strength: 0.95 }\n      - say: \"J'ai une de ces faims !\"\n";
         let m = Mind::parse(&yaml).unwrap();
-        let calm: Inputs = [("need.faim".to_string(), 10.0)].into();
-        assert_ne!(run(&m, &calm).winner.as_deref(), Some("manger"));
+        let calm: Inputs = [("need.hunger".to_string(), 10.0)].into();
+        assert_ne!(run(&m, &calm).winner.as_deref(), Some("eat"));
         let b = run_with(&m, &calm, &Event { hears: Some("On va manger ?".into()), meets: None });
         assert_eq!(b.rules.len(), 1);
         assert_eq!(b.rules[0].effects[1], "dit « J'ai une de ces faims ! »");
-        assert_eq!(b.winner.as_deref(), Some("manger"), "the urge wins");
+        assert_eq!(b.winner.as_deref(), Some("eat"), "the urge wins");
     }
 }

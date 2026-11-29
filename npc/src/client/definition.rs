@@ -285,7 +285,7 @@ mod tests {
                 "format_version: 1\nname: Z\naction_profile: [going_to_work, go_to_meal]\nschedule: {{days: ['.T']}}\n{rest}"
             ))
         };
-        assert!(d("meal_place: cantine").is_err(), "no work_place");
+        assert!(d("meal_place: canteen").is_err(), "no work_place");
         assert!(d("work_place: depot\nmeal_place: hammam").is_err(), "unknown place");
         let ok = d("work_place: depot\nmeal_place: {uuid: f, position: {x: 1, y: 2, z: 3}}").unwrap();
         assert_eq!(ok.named_spots(), [("work_place", "depot".to_string())]);

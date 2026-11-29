@@ -58,7 +58,7 @@ fn cooldown() -> u32 {
     COOLDOWN_S
 }
 
-/// `{ hears: [bonjour, salut] }`, `{ meets: player }`, `{ becomes: "need.faim > 80" }`.
+/// `{ hears: [bonjour, salut] }`, `{ meets: player }`, `{ becomes: "need.hunger > 80" }`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields, remote = "Self")]
 pub enum TriggerDef {
@@ -364,17 +364,17 @@ accueillir:
 soir:
   on: { becomes: "hour >= 0.75" }
   then:
-    - want: { goal: manger, strength: 0.7 }
+    - want: { goal: eat, strength: 0.7 }
     - set: { has.soir: true }
-travail:
-  on: { hears: [du travail, mission] }
+work:
+  on: { hears: [du work, mission] }
   then:
     - dialogue: missions
 "#;
 
     fn rules() -> Vec<Rule> {
         let defs: BTreeMap<String, RuleDef> = serde_yaml::from_str(YAML).unwrap();
-        compile(&defs, &["manger", "flaner"], &["missions".to_string()]).unwrap()
+        compile(&defs, &["eat", "wander"], &["missions".to_string()]).unwrap()
     }
 
     #[test]
@@ -382,12 +382,12 @@ travail:
         assert_eq!(rules().len(), 3);
         let bad = |y: &str| {
             let d: BTreeMap<String, RuleDef> = serde_yaml::from_str(y).unwrap();
-            compile(&d, &["manger"], &[]).is_err()
+            compile(&d, &["eat"], &[]).is_err()
         };
         assert!(bad("r: { on: { meets: chat }, then: [ { say: x } ] }"), "player or npc");
         assert!(bad("r: { on: { meets: player }, then: [ { want: { goal: voler } } ] }"), "no such goal");
         assert!(bad("r: { on: { meets: player }, then: [ { dialogue: absent } ] }"), "not the mind's dialogue");
-        assert!(bad("r: { on: { meets: player }, then: [ { set: { need.faim: 3 } } ] }"), "only has.*");
+        assert!(bad("r: { on: { meets: player }, then: [ { set: { need.hunger: 3 } } ] }"), "only has.*");
         assert!(bad("r: { on: { meets: player }, then: [] }"), "an effect");
         assert!(serde_yaml::from_str::<BTreeMap<String, RuleDef>>("r: { on: { flies: x }, then: [] }").is_err());
     }
@@ -426,20 +426,20 @@ travail:
 
         // Words heard, plurals too.
         let f = w.look(&r, &facts, &ev(&[], &[("carl", "Vous avez des missions ?")]), t0 + Duration::from_secs(800));
-        assert_eq!((f[0].rule.as_str(), f[0].who.as_deref()), ("travail", Some("carl")));
+        assert_eq!((f[0].rule.as_str(), f[0].who.as_deref()), ("work", Some("carl")));
     }
 
     #[test]
     fn an_urge_is_weighed_like_a_promise_and_fades() {
         let mut u = Urges::default();
         let t0 = Instant::now();
-        u.give("manger", 0.7, Duration::from_secs(60), t0);
-        let mut i: Facts = [("want.manger".to_string(), 0.8)].into();
+        u.give("eat", 0.7, Duration::from_secs(60), t0);
+        let mut i: Facts = [("want.eat".to_string(), 0.8)].into();
         u.into_inputs(&mut i, t0);
-        assert_eq!(i["want.manger"], 0.8, "a stronger promise wins");
+        assert_eq!(i["want.eat"], 0.8, "a stronger promise wins");
         let mut i = Facts::new();
         u.into_inputs(&mut i, t0);
-        assert_eq!(i["want.manger"], 0.7);
+        assert_eq!(i["want.eat"], 0.7);
         let mut i = Facts::new();
         u.into_inputs(&mut i, t0 + Duration::from_secs(61));
         assert!(i.is_empty(), "faded");

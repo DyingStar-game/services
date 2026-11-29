@@ -214,7 +214,7 @@ pub struct Span {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MethodDef {
-    /// Conditions on facts: `at.cantine`, `!has.box`, `need.faim > 50`.
+    /// Conditions on facts: `at.canteen`, `!has.box`, `need.hunger > 50`.
     #[serde(default)]
     pub when: Vec<String>,
     #[serde(rename = "do")]
@@ -705,7 +705,7 @@ impl Mind {
     }
 }
 
-/// Is `name` an input the senses give (`need.faim`, `has.course`, `hour`…)?
+/// Is `name` an input the senses give (`need.hunger`, `has.errand`, `hour`…)?
 pub fn check_input(name: &str) -> Result<()> {
     Compiler::default().input(name)
 }
@@ -832,58 +832,58 @@ pub(crate) mod tests {
     pub const VILLAGE: &str = r#"
 format_version: 1
 needs:
-  faim: { start: 30, per_hour: 5 }
+  hunger: { start: 30, per_hour: 5 }
   social: { start: 50, per_hour: -4 }
 traits: { sociable: 0.6 }
 goals:
-  manger:
-    consider: [{ input: need.faim, curve: { logistic: { mid: 60, steep: 0.15 } } }]
-    task: prendre_un_repas
-  bavarder:
+  eat:
+    consider: [{ input: need.hunger, curve: { logistic: { mid: 60, steep: 0.15 } } }]
+    task: have_a_meal
+  chat:
     consider:
       - { input: need.social, curve: { inverse: { from: 0, to: 100 } } }
       - { input: nearby.npc }
       - { input: trait.sociable, curve: linear }
-    task: bavarder
-  flaner: { weight: 0.15, task: flaner }
+    task: chat
+  wander: { weight: 0.15, task: wander }
 tasks:
-  prendre_un_repas:
-    - when: [at.cantine]
-      do: [manger_sur_place]
-    - do: [{ walk_to: cantine }, manger_sur_place]
-  bavarder:
+  have_a_meal:
+    - when: [at.canteen]
+      do: [eat_on_site]
+    - do: [{ walk_to: canteen }, eat_on_site]
+  chat:
     - do: [{ meet: someone }, { chat: 60 }]
-  flaner:
+  wander:
     - do: [{ stroll: 15 }, { wait: 20 }]
 operators:
-  manger_sur_place:
+  eat_on_site:
     primitive: { wait: 600 }
-    requires: [at.cantine]
-    effects: { need.faim: -70 }
+    requires: [at.canteen]
+    effects: { need.hunger: -70 }
 "#;
 
     #[test]
     fn a_mind_is_read_and_its_names_become_numbers() {
         let m = Mind::parse(VILLAGE).unwrap();
         assert_eq!(m.goals.len(), 3);
-        let faim = m.fact("need.faim").unwrap();
-        assert_eq!(m.needs.iter().find(|n| n.name == "faim").unwrap().fact, faim);
-        assert!(m.places().contains("cantine"));
+        let faim = m.fact("need.hunger").unwrap();
+        assert_eq!(m.needs.iter().find(|n| n.name == "hunger").unwrap().fact, faim);
+        assert!(m.places().contains("canteen"));
         let eat = &m.operators[0];
         assert_eq!(eat.effects, [Effect { fact: faim, change: Change::Add(-70) }]);
-        assert_eq!(eat.requires[0], Cond { fact: m.fact("at.cantine").unwrap(), cmp: Cmp::Ne, value: 0 });
+        assert_eq!(eat.requires[0], Cond { fact: m.fact("at.canteen").unwrap(), cmp: Cmp::Ne, value: 0 });
     }
 
     #[test]
     fn mistakes_are_refused_with_a_reason() {
         for (from, to, why) in [
-            ("task: prendre_un_repas", "task: dormir", "unknown task"),
+            ("task: have_a_meal", "task: sleep", "unknown task"),
             ("{ input: nearby.npc }", "{ input: nearby.chat }", "nearby is one of"),
             ("{ input: nearby.npc }", "{ input: humeur.joie }", "unknown input"),
             ("[{ stroll: 15 }", "[{ voler: 15 }", "did not match"),
             ("[{ stroll: 15 }", "[{ stroll: 900 }", "out of 0..500"),
-            ("[manger_sur_place]", "[manger_ailleurs]", "unknown task or operator"),
-            ("{ need.faim: -70 }", "{ need.faim: true }", "effect on"),
+            ("[eat_on_site]", "[eat_elsewhere]", "unknown task or operator"),
+            ("{ need.hunger: -70 }", "{ need.hunger: true }", "effect on"),
             ("format_version: 1", "format_version: 2", "not supported"),
             ("traits: { sociable: 0.6 }", "traits: { sociable: 3 }", "within 0..1"),
             ("traits: { sociable: 0.6 }", "traits: { sociable: { min: 0.8, max: 0.2 } }", "min ≤ max"),
@@ -917,8 +917,8 @@ operators:
     #[test]
     fn tasks_calling_each_other_in_a_loop_are_refused() {
         let text = VILLAGE
-            .replace("do: [{ stroll: 15 }, { wait: 20 }]", "do: [bavarder]")
-            .replace("do: [{ meet: someone }, { chat: 60 }]", "do: [flaner]");
+            .replace("do: [{ stroll: 15 }, { wait: 20 }]", "do: [chat]")
+            .replace("do: [{ meet: someone }, { chat: 60 }]", "do: [wander]");
         let e = Mind::parse(&text).unwrap_err().to_string();
         assert!(e.contains("loop"), "{e}");
     }

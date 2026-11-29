@@ -217,7 +217,7 @@ fn tools() -> Vec<Value> {
         tool(
             "try_mind",
             "Try a mind",
-            "In a situation (inputs such as need.faim: 80, trait.sociable: 0.9, nearby.npc: 1, invited: 1, hour: 19), how each goal of a mind scores and why, which one wins, and the plan the planner finds. The mind: a saved one by `name`, or `yaml` not saved yet. Unset needs start where the mind says, traits halfway in their range.",
+            "In a situation (inputs such as need.hunger: 80, trait.sociable: 0.9, nearby.npc: 1, invited: 1, hour: 19), how each goal of a mind scores and why, which one wins, and the plan the planner finds. The mind: a saved one by `name`, or `yaml` not saved yet. Unset needs start where the mind says, traits halfway in their range.",
             json!({
                 "name": { "type": "string" },
                 "yaml": { "type": "string" },

@@ -174,7 +174,7 @@ changent. Voir `planning::tests` (propriété : tout plan rejoué atteint son bu
 Le PNJ connaît sa position sur la carte (`config/world/<planète>/poi.json`) et
 reçoit des lieux réels : repères en vue (garage = `vehicle_lift`, dépôts, mine,
 village) et lieux de la carte à moins de 4 km, avec distance et direction.
-`maison` est toujours le dernier de la liste, décrit comme un domicile. Les
+`home` est toujours le dernier de la liste, décrit comme un domicile. Les
 directions suivent la carte (nord = latitude croissante). Les déplacements sont
 des lignes droites (`npc_go_to_position`) : pas de calcul d'itinéraire à pied.
 

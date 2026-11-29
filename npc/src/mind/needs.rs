@@ -51,14 +51,14 @@ mod tests {
         let mut n = Needs::new(&m);
         let get = |n: &Needs, name: &str| n.0[m.needs.iter().position(|x| x.name == name).unwrap()];
         n.drift(&m, 2.0);
-        assert_eq!(get(&n, "faim"), 40.0);
+        assert_eq!(get(&n, "hunger"), 40.0);
         assert_eq!(get(&n, "social"), 42.0);
         n.drift(&m, 100.0);
-        assert_eq!((get(&n, "faim"), get(&n, "social")), (100.0, 0.0));
+        assert_eq!((get(&n, "hunger"), get(&n, "social")), (100.0, 0.0));
         n.apply(&m, &m.operators[0].effects);
-        assert_eq!(get(&n, "faim"), 30.0);
+        assert_eq!(get(&n, "hunger"), 30.0);
         n.drift(&m, f64::NAN);
-        assert_eq!(get(&n, "faim"), 30.0);
-        assert!(n.inputs(&m).any(|(k, v)| k == "need.faim" && v == 30.0));
+        assert_eq!(get(&n, "hunger"), 30.0);
+        assert!(n.inputs(&m).any(|(k, v)| k == "need.hunger" && v == 30.0));
     }
 }

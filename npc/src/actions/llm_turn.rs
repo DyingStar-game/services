@@ -1950,7 +1950,7 @@ mod tests {
     async fn the_model_sees_the_mind_and_may_promise_what_it_offers() {
         let (rt, fake) = runtime(
             &[
-                r#"{"tool":"promise","goal":"rejoindre","text":"Pas maintenant, j'ai trop faim. Je passe te voir après manger."}"#,
+                r#"{"tool":"promise","goal":"join","text":"Pas maintenant, j'ai trop faim. Je passe te voir après manger."}"#,
             ],
             true,
         );
@@ -1962,23 +1962,20 @@ mod tests {
         crate::mind::promise::set_summary(
             &c.state,
             &crate::mind::promise::Summary {
-                goal: Some("manger".into()),
+                goal: Some("eat".into()),
                 doing: Some("aller manger".into()),
                 feel: vec!["tu as faim".into()],
                 personality: Vec::new(),
                 shift: None,
                 offers: vec![crate::mind::promise::Offer {
-                    goal: "rejoindre".into(),
+                    goal: "join".into(),
                     about: "retrouver la personne plus tard".into(),
                 }],
             },
         );
         a.run(&mut c).await.unwrap();
         let user = fake.seen.lock().unwrap().last().unwrap().messages[1].content.clone();
-        assert!(
-            user.contains("tu as faim") && user.contains("aller manger") && user.contains("- rejoindre :"),
-            "{user}"
-        );
+        assert!(user.contains("tu as faim") && user.contains("aller manger") && user.contains("- join :"), "{user}");
         let said = loop {
             let m = rx.try_recv().unwrap();
             if m["data"]["action"] == "dialog" {
@@ -1986,7 +1983,7 @@ mod tests {
             }
         };
         assert!(said["data"]["text"].as_str().unwrap().contains("après manger"));
-        let p = crate::mind::promise::of(&c.state, "rejoindre").expect("promised");
+        let p = crate::mind::promise::of(&c.state, "join").expect("promised");
         assert_eq!(p.to, ALICE);
     }
 
@@ -2273,7 +2270,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn go_to_place_walks_waits_for_arrival_and_resets_status() {
-        let (rt, _) = runtime(&[r#"{"tool":"go_to_place","place_id":"maison"}"#], true);
+        let (rt, _) = runtime(&[r#"{"tool":"go_to_place","place_id":"home"}"#], true);
         let a = action(Some(json!({"tools": ["go_to_place", "no_op"]})), Some(rt));
         let w = world_with_alice(1002.0);
         say(&w, ALICE, "Rentre chez toi");
@@ -2298,7 +2295,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn leads_the_player_to_the_nearest_vehicle_saying_so_first() {
         let (rt, fake) = runtime(
-            &[r#"{"tool":"go_to_place","place_id":"vehicule","text":"Suivez-moi, il y en a un là-bas !"}"#],
+            &[r#"{"tool":"go_to_place","place_id":"vehicle","text":"Suivez-moi, il y en a un là-bas !"}"#],
             true,
         );
         let a = action(Some(json!({"tools": ["say", "go_to_place", "no_op"]})), Some(rt));
@@ -2338,7 +2335,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn stops_dead_when_told_to_while_walking() {
-        let (rt, fake) = runtime(&[r#"{"tool":"go_to_place","place_id":"maison","text":"Suivez-moi !"}"#], true);
+        let (rt, fake) = runtime(&[r#"{"tool":"go_to_place","place_id":"home","text":"Suivez-moi !"}"#], true);
         let a = action(Some(json!({"tools": ["say", "go_to_place"], "cooldown_ms": 60000})), Some(rt));
         let w = world_with_alice(1002.0);
         say(&w, ALICE, "Emmène-moi à la maison");
@@ -2429,7 +2426,7 @@ mod tests {
     async fn keeps_listening_while_walking_and_answers_a_new_line() {
         let (rt, fake) = runtime(
             &[
-                r#"{"tool":"go_to_place","place_id":"maison","text":"Suivez-moi !"}"#,
+                r#"{"tool":"go_to_place","place_id":"home","text":"Suivez-moi !"}"#,
                 r#"{"tool":"say","text":"On y est presque."}"#,
             ],
             true,
@@ -2476,7 +2473,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn stop_cuts_the_walk_at_once_even_before_the_reply_gap() {
-        let (rt, fake) = runtime(&[r#"{"tool":"go_to_place","place_id":"maison","text":"Suivez-moi !"}"#], true);
+        let (rt, fake) = runtime(&[r#"{"tool":"go_to_place","place_id":"home","text":"Suivez-moi !"}"#], true);
         // `reply_gap` reste à 8 s : le réflexe d'arrêt ne doit pas l'attendre.
         let a = action(Some(json!({"tools": ["say", "go_to_place"], "cooldown_ms": 0})), Some(rt));
         let w = world_with_alice(1002.0);
@@ -2754,12 +2751,8 @@ mod tests {
             vehicles: vec![crate::llm::perception::SeenVehicle { uuid: "t".into(), distance_m: 20.0 }],
             ..near.clone()
         };
-        let home = vec![Place {
-            id: "maison".into(),
-            desc: String::new(),
-            frame: String::new(),
-            position: Default::default(),
-        }];
+        let home =
+            vec![Place { id: "home".into(), desc: String::new(), frame: String::new(), position: Default::default() }];
         // Faits : véhicule en vue (et assis, ou non), comme les calculerait `facts_of`.
         let tools = |p: &Perception, aboard: bool| {
             let facts = Facts::default()
@@ -3471,7 +3464,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn he_does_not_turn_back_to_the_speaker_when_the_model_sends_him_elsewhere() {
-        let (rt, _) = runtime(&[r#"{"tool":"go_to_place","place_id":"maison","text":"Je te montre."}"#], true);
+        let (rt, _) = runtime(&[r#"{"tool":"go_to_place","place_id":"home","text":"Je te montre."}"#], true);
         let mut a = action(Some(json!({"tools": ["say", "go_to_place"]})), Some(rt));
         a.reply_gap = Duration::ZERO;
         let w = world_with_alice(1005.0);
@@ -3897,7 +3890,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_player_arriving_mid_walk_is_not_greeted() {
-        let (rt, fake) = runtime(&[r#"{"tool":"go_to_place","place_id":"maison"}"#], true);
+        let (rt, fake) = runtime(&[r#"{"tool":"go_to_place","place_id":"home"}"#], true);
         let a = action(Some(json!({"tools": ["say", "go_to_place"], "cooldown_ms": 0})), Some(rt));
         let w = world_with_alice(1002.0);
         say(&w, ALICE, "Va à la maison");
@@ -3915,7 +3908,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn go_to_place_gives_up_after_the_walk_timeout() {
-        let (rt, _) = runtime(&[r#"{"tool":"go_to_place","place_id":"maison"}"#], true);
+        let (rt, _) = runtime(&[r#"{"tool":"go_to_place","place_id":"home"}"#], true);
         let a = action(Some(json!({"tools": ["go_to_place"]})), Some(rt));
         let w = world_with_alice(1002.0);
         say(&w, ALICE, "Va à la maison");

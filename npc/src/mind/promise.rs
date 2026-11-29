@@ -20,7 +20,7 @@ pub const STRENGTH: f64 = 0.8;
 /// A promise not kept within this is let go (real seconds).
 pub const LIFETIME_S: u64 = 3600;
 /// The place and the person a promise names, for its goal's steps.
-pub const PROMISED: &str = "promesse";
+pub const PROMISED: &str = "promised";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Summary {

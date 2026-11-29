@@ -31,7 +31,7 @@ const STAND_OFF_M: f64 = 4.0;
 const LANDMARKS: [(&str, &str, &str); 5] = [
     ("vehicle_lift", "garage", "un garage (ponts élévateurs) : c'est là qu'on trouve des véhicules"),
     ("cargo_depot", "depot", "le dépôt de marchandises"),
-    ("mining_depot", "depot_minier", "le dépôt minier"),
+    ("mining_depot", "mining_depot", "le dépôt minier"),
     ("mine", "mine", "la mine"),
     ("poi_village", "village", "le centre du village"),
 ];
@@ -44,28 +44,28 @@ const BUILDING_PLACES: usize = 6;
 /// raison d'aller. Les autres structures (conteneurs, éoliennes…) ne sont pas des
 /// destinations.
 const BUILDINGS: [(&str, &str, &str); 22] = [
-    ("/civic/town_hall.", "mairie", "la mairie"),
-    ("/commerce/canteen.", "cantine", "la cantine"),
+    ("/civic/town_hall.", "town_hall", "la mairie"),
+    ("/commerce/canteen.", "canteen", "la cantine"),
     ("/commerce/bar.", "bar", "le bar"),
-    ("/commerce/retail_shop.", "boutique", "la boutique"),
-    ("/civic/infirmary.", "infirmerie", "l'infirmerie"),
-    ("/civic/school.", "ecole", "l'école"),
-    ("/civic/cemetery.", "cimetiere", "le cimetière"),
-    ("/civic/security_fire_station.", "caserne", "la caserne (sécurité et pompiers)"),
-    ("/civic/guard_post.", "poste_de_garde", "le poste de garde"),
-    ("/civic/municipal_services.", "services_municipaux", "les services municipaux"),
-    ("/civic/geology_department.", "geologie", "le service de géologie"),
-    ("/civic/server_room.", "salle_serveurs", "la salle des serveurs"),
-    ("/houses/dormitory.", "dortoir", "le dortoir"),
-    ("/houses/worker_houses.", "logements", "les logements ouvriers"),
-    ("/buildings/spawn_building.", "immeuble", "l'immeuble d'habitation"),
-    ("/teleporter/teleporter.", "teleporteur", "le téléporteur"),
-    ("/dispenser/food_dispenser.", "distributeur", "un distributeur de nourriture"),
-    ("/storage/imports_warehouse.", "entrepot", "l'entrepôt des importations"),
-    ("/mines/mine_administration.", "administration_mine", "l'administration de la mine"),
-    ("/mines/changing_rooms.", "vestiaires", "les vestiaires de la mine"),
-    ("/mines/mine_portal.", "entree_mine", "l'entrée de la mine"),
-    ("/mines/mine_maintenance.", "atelier_mine", "l'atelier de maintenance de la mine"),
+    ("/commerce/retail_shop.", "shop", "la boutique"),
+    ("/civic/infirmary.", "infirmary", "l'infirmerie"),
+    ("/civic/school.", "school", "l'école"),
+    ("/civic/cemetery.", "cemetery", "le cimetière"),
+    ("/civic/security_fire_station.", "fire_station", "la caserne (sécurité et pompiers)"),
+    ("/civic/guard_post.", "guard_post", "le poste de garde"),
+    ("/civic/municipal_services.", "municipal_services", "les services municipaux"),
+    ("/civic/geology_department.", "geology", "le service de géologie"),
+    ("/civic/server_room.", "server_room", "la salle des serveurs"),
+    ("/houses/dormitory.", "dormitory", "le dortoir"),
+    ("/houses/worker_houses.", "worker_houses", "les logements ouvriers"),
+    ("/buildings/spawn_building.", "apartment_building", "l'immeuble d'habitation"),
+    ("/teleporter/teleporter.", "teleporter", "le téléporteur"),
+    ("/dispenser/food_dispenser.", "food_dispenser", "un distributeur de nourriture"),
+    ("/storage/imports_warehouse.", "imports_warehouse", "l'entrepôt des importations"),
+    ("/mines/mine_administration.", "mine_administration", "l'administration de la mine"),
+    ("/mines/changing_rooms.", "changing_rooms", "les vestiaires de la mine"),
+    ("/mines/mine_portal.", "mine_entrance", "l'entrée de la mine"),
+    ("/mines/mine_maintenance.", "mine_workshop", "l'atelier de maintenance de la mine"),
 ];
 
 /// Ce qu'est un bâtiment d'après sa scène : `(identifiant, nom)`.
@@ -219,7 +219,7 @@ pub fn vehicle_door_place(
     };
     let door = layout.door(&door_id)?;
     let position = crate::actions::driving::object_point_to_planet(world, vehicle, door.approach(), wd.radius_m())?;
-    Some(Place { id: "vehicule".to_string(), desc: label, frame, position })
+    Some(Place { id: "vehicle".to_string(), desc: label, frame, position })
 }
 
 /// Destinations où conduire le véhicule `vehicle` : villages d'usines joignables par
@@ -492,14 +492,14 @@ mod tests {
         building("bar_away", "buildings/commerce/bar", BUILDING_RANGE_M + 200.0, None);
         let places = map_places(&w, &wd);
         let ids: Vec<&str> = places.iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(ids.iter().filter(|i| **i == "cantine").count(), 1, "{ids:?}");
+        assert_eq!(ids.iter().filter(|i| **i == "canteen").count(), 1, "{ids:?}");
         assert!(!ids.contains(&"bar"), "trop loin : {ids:?}");
-        let hall = places.iter().find(|p| p.id == "mairie").expect("mairie");
+        let hall = places.iter().find(|p| p.id == "town_hall").expect("town_hall");
         assert!(hall.desc.starts_with("la mairie, à 80 m à l'est"), "{}", hall.desc);
         // Devant la façade : demi-diagonale (10 m) + 2 m, pas au centre.
         let to_hall = geo::arc_m(hall.position, near_village(&name, 80.0), wd.radius_m());
         assert!((to_hall - 12.0).abs() < 0.5, "{to_hall}");
-        let canteen = places.iter().find(|p| p.id == "cantine").unwrap();
+        let canteen = places.iter().find(|p| p.id == "canteen").unwrap();
         assert!(canteen.desc.contains("120 m"), "la plus proche : {}", canteen.desc);
     }
 
@@ -556,7 +556,7 @@ mod tests {
         });
         let place = vehicle_door_place(&w, &wd, "truck", "x".into(), crate::actions::vehicle_access::SeatPref::Driver)
             .expect("plan de scène du camion");
-        assert_eq!((place.id.as_str(), place.frame.as_str()), ("vehicule", "pl"));
+        assert_eq!((place.id.as_str(), place.frame.as_str()), ("vehicle", "pl"));
         let (dx, dy, dz) = (place.position.x - truck.x, place.position.y - truck.y, place.position.z - truck.z);
         let d = (dx * dx + dy * dy + dz * dz).sqrt();
         // Le point d'approche de la portière conducteur du plan de scène :
@@ -565,7 +565,7 @@ mod tests {
         // Même résultat par la liste de lieux du PNJ.
         let spec: crate::npc::spec::NpcSpec = serde_json::from_value(json!({"uuid": "u"})).unwrap();
         let places = crate::llm::perception::known_places(&spec, &crate::npc::state::NpcState::new(), &w, Some(&wd));
-        let v = places.iter().find(|p| p.id == "vehicule").expect("lieu vehicule");
+        let v = places.iter().find(|p| p.id == "vehicle").expect("lieu vehicule");
         assert!(v.desc.contains("portière"), "{}", v.desc);
     }
 

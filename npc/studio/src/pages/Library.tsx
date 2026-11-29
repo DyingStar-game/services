@@ -47,7 +47,7 @@ export default function Library(props: {
   };
 
   const duplicate = async (from: string) => {
-    const name = askName(`${from}_copie`);
+    const name = askName(`${from}_copy`);
     if (!name) return;
     try {
       const src = await api.get(kind, from);

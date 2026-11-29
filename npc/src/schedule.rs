@@ -296,10 +296,10 @@ impl Activity {
 
 fn parse_activity_key(k: &str) -> Option<Activity> {
     match k.to_lowercase().as_str() {
-        "work" | "t_upper" | "travail" => Some(Activity::Work),
+        "work" | "t_upper" => Some(Activity::Work),
         "transmission" => Some(Activity::Transmission),
-        "meal" | "repas" => Some(Activity::Meal),
-        "mandatory" | "activites" => Some(Activity::Mandatory),
+        "meal" => Some(Activity::Meal),
+        "mandatory" => Some(Activity::Mandatory),
         "off" => Some(Activity::Off),
         _ => None,
     }
@@ -348,7 +348,7 @@ mod tests {
     // Day 1: hour 0-1 = r, rest off. Both lines exactly 25 chars.
     const YAML: &str = r#"
 schedules:
-  magasinier_1:
+  storekeeper_1:
     days:
       - "TTTTTaaarTTTTTaar........"
       - "rr......................."
@@ -357,12 +357,12 @@ schedules:
     #[test]
     fn parses_and_reads_activities() {
         let s = Schedule::from_yaml(YAML).unwrap();
-        assert!(s.has_pattern("magasinier_1"));
-        assert_eq!(s.activity_at("magasinier_1", pt(0, 0)), Some(Activity::Work)); // 'T'
-        assert_eq!(s.activity_at("magasinier_1", pt(0, 5)), Some(Activity::Mandatory)); // 'a'
-        assert_eq!(s.activity_at("magasinier_1", pt(0, 8)), Some(Activity::Meal)); // 'r'
-        assert_eq!(s.activity_at("magasinier_1", pt(0, 24)), Some(Activity::Off)); // '.'
-        assert_eq!(s.activity_at("magasinier_1", pt(1, 0)), Some(Activity::Meal));
+        assert!(s.has_pattern("storekeeper_1"));
+        assert_eq!(s.activity_at("storekeeper_1", pt(0, 0)), Some(Activity::Work)); // 'T'
+        assert_eq!(s.activity_at("storekeeper_1", pt(0, 5)), Some(Activity::Mandatory)); // 'a'
+        assert_eq!(s.activity_at("storekeeper_1", pt(0, 8)), Some(Activity::Meal)); // 'r'
+        assert_eq!(s.activity_at("storekeeper_1", pt(0, 24)), Some(Activity::Off)); // '.'
+        assert_eq!(s.activity_at("storekeeper_1", pt(1, 0)), Some(Activity::Meal));
         // day 2 'r'
     }
 
@@ -376,18 +376,18 @@ schedules:
     #[test]
     fn allowed_actions_include_activity_set_plus_ambient() {
         let s = Schedule::from_yaml(YAML).unwrap();
-        let work = s.allowed_actions_at("magasinier_1", pt(0, 0)).unwrap();
+        let work = s.allowed_actions_at("storekeeper_1", pt(0, 0)).unwrap();
         assert!(work.contains("depot_store_item"));
         assert!(work.contains("going_to_work"));
         assert!(work.contains("detect_player_and_greet")); // ambient
         assert!(!work.contains("go_to_meal"));
 
-        let meal = s.allowed_actions_at("magasinier_1", pt(0, 8)).unwrap();
+        let meal = s.allowed_actions_at("storekeeper_1", pt(0, 8)).unwrap();
         assert!(meal.contains("go_to_meal"));
         assert!(meal.contains("detect_player_and_greet"));
         assert!(!meal.contains("depot_store_item"));
 
-        let off = s.allowed_actions_at("magasinier_1", pt(0, 24)).unwrap();
+        let off = s.allowed_actions_at("storekeeper_1", pt(0, 24)).unwrap();
         assert!(off.contains("go_home"));
         assert!(!off.contains("depot_store_item"));
     }
@@ -424,7 +424,7 @@ schedules:
     #[test]
     fn validates_pattern_grids() {
         let ok = vec!["TTTTTaaarTTTTTaar........".to_string(); 5];
-        assert!(validate_pattern("magasinier_1", &ok).is_ok());
+        assert!(validate_pattern("storekeeper_1", &ok).is_ok());
         assert!(validate_pattern("Bad-Name", &ok).is_err());
         assert!(validate_pattern("p", &[]).is_err());
         assert!(validate_pattern("p", &["TTx".to_string()]).is_err());
@@ -435,6 +435,6 @@ schedules:
     fn day_and_hour_wrap_defensively() {
         let s = Schedule::from_yaml(YAML).unwrap();
         // day 2 wraps to day 0 (pattern has 2 days), hour 25 wraps to hour 0.
-        assert_eq!(s.activity_at("magasinier_1", pt(2, 25)), Some(Activity::Work));
+        assert_eq!(s.activity_at("storekeeper_1", pt(2, 25)), Some(Activity::Work));
     }
 }

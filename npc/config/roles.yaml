@@ -6,7 +6,7 @@
 storekeeper:
   slots: 5
   # Pattern of config/schedules.yaml (imported into the database); `{slot}` is 1..5.
-  schedule: "magasinier_{slot}"
+  schedule: "storekeeper_{slot}"
   action_profile:
     - detect_player_and_greet
     - reception_players

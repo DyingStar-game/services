@@ -57,9 +57,9 @@ housing:
 meal_building: canteen
 
 rotas:
-  crew: [equipe_1, equipe_2, equipe_3, equipe_4, equipe_5]
-  day: [jour_1, jour_2, jour_3, jour_4, jour_5]
-  evening: [soir_1, soir_2, soir_3]
+  crew: [crew_1, crew_2, crew_3, crew_4, crew_5]
+  day: [day_1, day_2, day_3, day_4, day_5]
+  evening: [evening_1, evening_2, evening_3]
 
 base_actions: [detect_player_and_greet, going_to_work, go_to_meal, mandatory_activity, go_home]
 
@@ -85,18 +85,18 @@ roles:
   - { id: farm_director,   label: "Directeur de la ferme",             count: 1,  rota: day,  work: farm_admin,        mandatory: infirmary, housing: family, diet: executive }
   - { id: agronomist,      label: "Agronome",                          count: 3,  rota: day,  work: farm_admin,        mandatory: infirmary, housing: family, diet: executive }
   - { id: cook,            label: "Cuisinier",                         count: 5,  rota: crew, work: canteen,           mandatory: infirmary, housing: dorm }
-  - { id: head_cook,       label: "Chef cuisinier",                    count: 1,  rota: day,  work: canteen,           mandatory: farm_admin, housing: family, patterns: [jour_1] }
+  - { id: head_cook,       label: "Chef cuisinier",                    count: 1,  rota: day,  work: canteen,           mandatory: farm_admin, housing: family, patterns: [day_1] }
   - { id: nurse,           label: "Infirmier",                         count: 5,  rota: crew, work: infirmary,         mandatory: farm_admin, housing: family }
   - { id: security,        label: "Agent de sécurité",                 count: 5,  rota: crew, work: security_post,     mandatory: infirmary, housing: dorm }
   - { id: civil_clerk,     label: "Agent administratif",               count: 3,  rota: day,  work: farm_admin,        mandatory: infirmary, housing: family }
   - { id: shopkeeper,      label: "Vendeur",                           count: 2,  rota: day,  work: retail,            mandatory: infirmary, housing: family }
   - { id: bartender,       label: "Barman",                            count: 2,  rota: evening, work: bar,            mandatory: infirmary, housing: family }
-  - { id: teacher,         label: "Enseignant",                        count: 2,  rota: day,  work: school,            mandatory: infirmary, housing: family, patterns: [jour_5] }
+  - { id: teacher,         label: "Enseignant",                        count: 2,  rota: day,  work: school,            mandatory: infirmary, housing: family, patterns: [day_5] }
   - { id: caretaker,       label: "Concierge",                         count: 1,  rota: day,  work: dormitories,       mandatory: farm_admin, housing: family }
   - { id: municipal,       label: "Agent municipal",                   count: 3,  rota: day,  work: water_plant,       mandatory: farm_admin, housing: family }
   # --- Not working (19) ---
-  - { id: child,           label: "Enfant (école)",                    count: 14, rota: fixed, work: school,           mandatory: infirmary, housing: family, patterns: [enfant], active: false, diet: dependant }
-  - { id: retired,         label: "Retraité",                          count: 5,  rota: fixed, work: null,             mandatory: infirmary, housing: family, patterns: [retraite], active: false, diet: dependant }
+  - { id: child,           label: "Enfant (école)",                    count: 14, rota: fixed, work: school,           mandatory: infirmary, housing: family, patterns: [child], active: false, diet: dependant }
+  - { id: retired,         label: "Retraité",                          count: 5,  rota: fixed, work: null,             mandatory: infirmary, housing: family, patterns: [retired], active: false, diet: dependant }
 
 budget:
   water:

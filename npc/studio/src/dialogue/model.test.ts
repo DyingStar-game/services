@@ -35,7 +35,7 @@ describe('a dialogue on the canvas', () => {
     const r = renameNode(d, 'accueil', 'debut');
     expect(r.start.node).toBe('debut');
     expect(Object.keys(r.nodes)).toEqual(['debut', 'suite']);
-    expect(freshId(d)).toBe('etape_2');
+    expect(freshId(d)).toBe('step_2');
     expect(clean({ ...d, nodes: { accueil: { say: ' x ', facts: [''], choices: [] } } }).nodes.accueil).toEqual({ say: 'x', facts: [] });
   });
 });

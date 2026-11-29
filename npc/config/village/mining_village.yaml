@@ -87,15 +87,15 @@ meal_building: canteen
 
 # Rota families (patterns in config/schedules.yaml).
 #   crew:        equipe_1..5, rank-robin (24/7 posts; headcount multiple of 5)
-#   magasinier:  magasinier_1..5 (the existing storekeepers)
+#   storekeeper: storekeeper_1..5 (the existing storekeepers)
 #   day:         jour_1..5, rank-robin, unless the role sets `patterns`
 #   evening:     soir_1..3
 #   fixed:       the role's single `patterns` entry for everyone
 rotas:
-  crew: [equipe_1, equipe_2, equipe_3, equipe_4, equipe_5]
-  magasinier: [magasinier_1, magasinier_2, magasinier_3, magasinier_4, magasinier_5]
-  day: [jour_1, jour_2, jour_3, jour_4, jour_5]
-  evening: [soir_1, soir_2, soir_3]
+  crew: [crew_1, crew_2, crew_3, crew_4, crew_5]
+  storekeeper: [storekeeper_1, storekeeper_2, storekeeper_3, storekeeper_4, storekeeper_5]
+  day: [day_1, day_2, day_3, day_4, day_5]
+  evening: [evening_1, evening_2, evening_3]
 
 # Actions every NPC gets on top of its role's `actions`.
 base_actions: [detect_player_and_greet, going_to_work, go_to_meal, mandatory_activity, go_home]
@@ -122,7 +122,7 @@ roles:
   # --- Transport (20) ---
   - { id: driver,              label: "Chauffeur de camion",                  count: 10, rota: crew,    work: transport_parking,  mandatory: infirmary,      housing: dorm, actions: [drive_to_factory] }
   - { id: vehicle_mechanic,    label: "Mécanicien véhicules de transport",    count: 5,  rota: crew,    work: transport_parking,  mandatory: infirmary,      housing: dorm }
-  - { id: storekeeper,         label: "Magasinier (entrepôts imports)",       count: 5,  rota: magasinier, work: imports_depot,   mandatory: infirmary,      housing: family, from_sample: true }
+  - { id: storekeeper,         label: "Magasinier (entrepôts imports)",       count: 5,  rota: storekeeper, work: imports_depot,   mandatory: infirmary,      housing: family, from_sample: true }
   # --- Energy and infrastructure (14) ---
   - { id: power_tech,          label: "Technicien énergie (transfo, batteries, éoliennes)", count: 5, rota: crew, work: transformer, mandatory: infirmary, housing: dorm }
   - { id: it_tech,             label: "Technicien serveurs et antennes",      count: 2,  rota: day,     work: server_room,        mandatory: civil_admin,    housing: family }
@@ -130,18 +130,18 @@ roles:
   - { id: cemetery_keeper,     label: "Gardien du cimetière",                 count: 1,  rota: day,     work: cemetery,           mandatory: civil_admin,    housing: family }
   # --- Services (39) ---
   - { id: cook,                label: "Cuisinier",                            count: 10, rota: crew,    work: canteen,            mandatory: infirmary,      housing: dorm }
-  - { id: head_cook,           label: "Chef cuisinier, économe",              count: 2,  rota: day,     work: canteen,            mandatory: civil_admin,    housing: family, patterns: [jour_1, jour_3] }
+  - { id: head_cook,           label: "Chef cuisinier, économe",              count: 2,  rota: day,     work: canteen,            mandatory: civil_admin,    housing: family, patterns: [day_1, day_3] }
   - { id: nurse,               label: "Infirmier, médecin",                   count: 5,  rota: crew,    work: infirmary,          mandatory: civil_admin,    housing: family }
   - { id: firefighter,         label: "Agent de sécurité, pompier",           count: 5,  rota: crew,    work: security_fire,      mandatory: infirmary,      housing: dorm }
   - { id: bartender,           label: "Barman",                               count: 3,  rota: evening, work: bar,                mandatory: infirmary,      housing: family }
   - { id: shopkeeper,          label: "Vendeur",                              count: 3,  rota: day,     work: retail,             mandatory: infirmary,      housing: family }
-  - { id: teacher,             label: "Enseignant, animateur de garderie",    count: 4,  rota: day,     work: school,             mandatory: infirmary,      housing: family, patterns: [jour_5] }
+  - { id: teacher,             label: "Enseignant, animateur de garderie",    count: 4,  rota: day,     work: school,             mandatory: infirmary,      housing: family, patterns: [day_5] }
   - { id: civil_clerk,         label: "Agent administratif (mairie, RH, comptabilité)", count: 5, rota: day, work: civil_admin, mandatory: infirmary,      housing: family }
   - { id: caretaker,           label: "Concierge des dortoirs",               count: 2,  rota: day,     work: dormitories,        mandatory: civil_admin,    housing: family }
   # --- Not working (37) ---
-  - { id: child,               label: "Enfant (école)",                       count: 25, rota: fixed,   work: school,             mandatory: infirmary,      housing: family, patterns: [enfant], active: false, diet: dependant }
-  - { id: retired,             label: "Retraité",                             count: 7,  rota: fixed,   work: null,               mandatory: infirmary,      housing: family, patterns: [retraite], active: false, diet: dependant }
-  - { id: refugee,             label: "Réfugié",                              count: 5,  rota: fixed,   work: null,               mandatory: civil_admin,    housing: refugee, patterns: [refugie], active: false, diet: dependant }
+  - { id: child,               label: "Enfant (école)",                       count: 25, rota: fixed,   work: school,             mandatory: infirmary,      housing: family, patterns: [child], active: false, diet: dependant }
+  - { id: retired,             label: "Retraité",                             count: 7,  rota: fixed,   work: null,               mandatory: infirmary,      housing: family, patterns: [retired], active: false, diet: dependant }
+  - { id: refugee,             label: "Réfugié",                              count: 5,  rota: fixed,   work: null,               mandatory: civil_admin,    housing: refugee, patterns: [refugee], active: false, diet: dependant }
 
 # Resource budget (ADR services/0004). Rates are per inhabitant or per hour on
 # duty; the generator turns them into per-day totals and universesimulator

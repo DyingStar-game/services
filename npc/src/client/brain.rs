@@ -268,8 +268,8 @@ impl MindLife {
         traits: &std::collections::BTreeMap<String, f64>,
     ) -> Self {
         let mut places: Vec<String> = mind.places().into_iter().map(str::to_string).collect();
-        if !places.iter().any(|p| p == "maison") {
-            places.push("maison".into());
+        if !places.iter().any(|p| p == "home") {
+            places.push("home".into());
         }
         places.sort();
         let mut agent = Agent::new(mind).with_traits(seed, traits);
@@ -924,7 +924,7 @@ impl Brain {
         }
         m.urges.into_inputs(&mut senses, Instant::now());
         // Off its hours and home, with nothing under way: out of the game.
-        if activity == Some(Activity::Off) && senses.get("at.maison") == Some(&1.0) && m.step.is_none() {
+        if activity == Some(Activity::Off) && senses.get("at.home") == Some(&1.0) && m.step.is_none() {
             self.keep_mind(m.agent.snapshot(), crate::mind::promise::pending(&l.state));
             return true;
         }

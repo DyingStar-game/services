@@ -207,24 +207,23 @@ mod tests {
     #[test]
     fn the_first_method_that_fits_is_used() {
         let m = Mind::parse(VILLAGE).unwrap();
-        let t = m.goals[m.goal("manger").unwrap()].task;
+        let t = m.goals[m.goal("eat").unwrap()].task;
         let mut s = m.blank();
-        assert_eq!(labels(&plan(&m, t, &s).unwrap()), ["walk_to cantine", "manger_sur_place"]);
-        s.set(m.fact("at.cantine").unwrap(), 1);
-        assert_eq!(labels(&plan(&m, t, &s).unwrap()), ["manger_sur_place"]);
+        assert_eq!(labels(&plan(&m, t, &s).unwrap()), ["walk_to canteen", "eat_on_site"]);
+        s.set(m.fact("at.canteen").unwrap(), 1);
+        assert_eq!(labels(&plan(&m, t, &s).unwrap()), ["eat_on_site"]);
     }
 
     #[test]
     fn what_an_operator_needs_and_nobody_wrote_is_found() {
         // The meal written without its walk: the search adds it.
-        let text = VILLAGE.replace("    - do: [{ walk_to: cantine }, manger_sur_place]\n", "");
-        let text =
-            text.replace("    - when: [at.cantine]\n      do: [manger_sur_place]", "    - do: [manger_sur_place]");
+        let text = VILLAGE.replace("    - do: [{ walk_to: canteen }, eat_on_site]\n", "");
+        let text = text.replace("    - when: [at.canteen]\n      do: [eat_on_site]", "    - do: [eat_on_site]");
         let m = Mind::parse(&text).unwrap();
-        let t = m.goals[m.goal("manger").unwrap()].task;
+        let t = m.goals[m.goal("eat").unwrap()].task;
         let p = plan(&m, t, &m.blank()).unwrap();
-        assert_eq!(labels(&p), ["walk_to cantine", "manger_sur_place"]);
-        let faim = m.fact("need.faim").unwrap();
+        assert_eq!(labels(&p), ["walk_to canteen", "eat_on_site"]);
+        let faim = m.fact("need.hunger").unwrap();
         assert_eq!(p[1].effects[0].fact, faim);
     }
 
@@ -241,11 +240,11 @@ mod tests {
     effects: { has.caisse: false, has.range: true }
 "#;
         let text = format!("{}{extra}", VILLAGE.trim_end()).replace(
-            "  flaner:\n    - do: [{ stroll: 15 }, { wait: 20 }]",
-            "  flaner:\n    - do: [{ achieve: [has.range] }]",
+            "  wander:\n    - do: [{ stroll: 15 }, { wait: 20 }]",
+            "  wander:\n    - do: [{ achieve: [has.range] }]",
         );
         let m = Mind::parse(&text).unwrap();
-        let t = m.goals[m.goal("flaner").unwrap()].task;
+        let t = m.goals[m.goal("wander").unwrap()].task;
         let p = plan(&m, t, &m.blank()).unwrap();
         assert_eq!(labels(&p), ["walk_to depot", "prendre_caisse", "ranger_caisse"]);
         assert!(m.actions().contains("depot_store_item"));
@@ -260,11 +259,11 @@ mod tests {
     effects: { at.ciel: true }
 "#;
         let text = format!("{}{extra}", VILLAGE.trim_end()).replace(
-            "  flaner:\n    - do: [{ stroll: 15 }, { wait: 20 }]",
-            "  flaner:\n    - do: [{ achieve: [has.ailes] }]",
+            "  wander:\n    - do: [{ stroll: 15 }, { wait: 20 }]",
+            "  wander:\n    - do: [{ achieve: [has.ailes] }]",
         );
         let m = Mind::parse(&text).unwrap();
-        let t = m.goals[m.goal("flaner").unwrap()].task;
+        let t = m.goals[m.goal("wander").unwrap()].task;
         assert!(plan(&m, t, &m.blank()).is_none());
     }
 

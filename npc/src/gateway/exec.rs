@@ -100,7 +100,7 @@ pub fn resolve(
     let place = |id: &str| live.places.iter().find(|p| p.id == id).map(|p| (p.frame.clone(), p.position));
     match kind {
         OrderKind::GoToPlace { place_id, .. } => Ok(place(place_id)),
-        OrderKind::GoHome { .. } => place("maison").map(Some).ok_or_else(|| "home position unknown yet".into()),
+        OrderKind::GoHome { .. } => place("home").map(Some).ok_or_else(|| "home position unknown yet".into()),
         OrderKind::GoToPosition { position, frame, .. } => {
             // Orders without a frame are in the NPC's own one.
             let frame = frame.clone().or_else(|| world.my_parent()).unwrap_or_default();

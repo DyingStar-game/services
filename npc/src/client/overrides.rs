@@ -106,7 +106,7 @@ mod tests {
             role: "villager",
             village: Some("M0001".into()),
             slot: None,
-            schedule: Some("equipe_1".into()),
+            schedule: Some("crew_1".into()),
             action_profile: vec!["go_home".into()],
             place_where_work: None,
             meal_place: None,

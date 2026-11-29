@@ -17,7 +17,7 @@ Le module vit dans `src/mind/`, pur (sans Horizon ni base), et tourne dans le cl
 ## 1. Les quatre étages
 
 ```
- capteurs (Rust)          faits : need.faim, shift, at.cantine, role, nearby.npc…
+ capteurs (Rust)          faits : need.hunger, shift, at.canteen, role, nearby.npc…
       │
  1. besoins               dérivent avec l'heure planétaire, changent par les effets
       │
@@ -36,42 +36,42 @@ Le module vit dans `src/mind/`, pur (sans Horizon ni base), et tourne dans le cl
 ```yaml
 format_version: 1
 needs:                                  # 0..100, dérive par heure planétaire
-  faim:     { start: 30, per_hour: 5 }
+  hunger:     { start: 30, per_hour: 5 }
   fatigue:  { start: 20, per_hour: 3 }
   social:   { start: 50, per_hour: -4 } # 100 = comblé
 traits: { sociable: 0.6, assidu: 0.8 }  # 0..1, surchargeables par PNJ
 
 goals:                                  # choisi par l'utilité
-  travailler:
+  work:
     consider:
       - { input: shift.work, curve: bool }
       - { input: trait.assidu, curve: linear }
-    task: travailler
-  manger:
+    task: work
+  eat:
     consider:
-      - { input: need.faim, curve: { logistic: { mid: 60, steep: 0.15 } } }
-    task: prendre_un_repas
-  bavarder:
+      - { input: need.hunger, curve: { logistic: { mid: 60, steep: 0.15 } } }
+    task: have_a_meal
+  chat:
     consider:
       - { input: need.social, curve: { inverse: { from: 0, to: 100 } } }
       - { input: nearby.npc, curve: bool }
       - { input: trait.sociable, curve: linear }
-    task: bavarder
-  flaner: { weight: 0.15, task: flaner }   # toujours un peu tentant : repli
+    task: chat
+  wander: { weight: 0.15, task: wander }   # toujours un peu tentant : repli
 
 tasks:                                  # HTN : méthodes essayées dans l'ordre
-  prendre_un_repas:
-    - when: [at.cantine]
-      do: [manger_sur_place]
-    - do: [{ walk_to: cantine }, manger_sur_place]
-  bavarder:
+  have_a_meal:
+    - when: [at.canteen]
+      do: [eat_on_site]
+    - do: [{ walk_to: canteen }, eat_on_site]
+  chat:
     - do: [{ meet: someone }, { chat: 60 }]
 
 operators:                              # primitives, avec leurs effets
-  manger_sur_place:
+  eat_on_site:
     primitive: { wait: 600 }
-    requires: [at.cantine]
-    effects: { need.faim: -70 }
+    requires: [at.canteen]
+    effects: { need.hunger: -70 }
 ```
 
 Les entrées (`input`) : `need.<nom>`, `trait.<nom>`, `shift.<activité>` (emploi du
@@ -112,7 +112,7 @@ rules:
     then:
       - say: "Bienvenue au village !"
       - dialogue: accueil            # un dialogue de l'esprit, ouvert pour la personne
-      - want: { goal: flaner, strength: 0.6, for: 3600 }
+      - want: { goal: wander, strength: 0.6, for: 3600 }
       - set: { has.a_vu_un_joueur: true }
     cooldown: 300                    # secondes, par personne
 ```
@@ -139,24 +139,24 @@ Le LLM donne la touche réaliste, l'esprit garde la cohérence :
   marqués `promise: true`, envers le joueur qui lui parle, avec un lieu connu s'il le
   faut. Une promesse devient une entrée `want.<but>` (force 0,8, une heure) que
   l'utilité pèse comme le reste : un PNJ affamé mange d'abord, puis tient parole.
-- Les étapes du but promis trouvent le lieu et la personne par `walk_to: promesse` et
-  `meet: promesse`. Tenue, la promesse disparaît et le PNJ s'en souvient (« tu as tenu
+- Les étapes du but promis trouvent le lieu et la personne par `walk_to: promised` et
+  `meet: promised`. Tenue, la promesse disparaît et le PNJ s'en souvient (« tu as tenu
   ta promesse ») pour ses conversations suivantes.
 - Un PNJ qui a un esprit ne fait, par le modèle, que parler, retenir et promettre : il
   ne se déplace que par son esprit.
 
 ```yaml
 needs:
-  faim: { start: 25, per_hour: 4, high: tu as faim }
+  hunger: { start: 25, per_hour: 4, high: tu as faim }
 goals:
-  rejoindre:
+  join:
     about: retrouver plus tard la personne qui te parle, pour discuter
     promise: true
-    consider: [{ input: want.rejoindre, curve: linear }]
-    task: rejoindre
+    consider: [{ input: want.join, curve: linear }]
+    task: join
 tasks:
-  rejoindre:
-    - do: [{ meet: promesse }, causer]
+  join:
+    - do: [{ meet: promised }, talk]
 ```
 
 ## 4. Phasage
@@ -172,7 +172,7 @@ tasks:
 | 7 | Besoins gardés dans le SQLite du client | fait, essai réel |
 | 8 | Pont modèle → esprit : ressentis, promesses (`mind/promise.rs`, outil `promise`) | fait, testé (un essai réel demande un joueur) |
 | 9 | Promesses gardées dans le SQLite du client, outil `renounce` | fait, testé |
-| 10 | Bavardage à deux : invitation, le partenaire s'arrête et répond (`mind/social.rs`, `invited`, `meet: invitant`) | fait, essai réel |
+| 10 | Bavardage à deux : invitation, le partenaire s'arrête et répond (`mind/social.rs`, `invited`, `meet: inviter`) | fait, essai réel |
 | 10 bis | Bavardage entre clients différents : l'invitation est un acte (`npc_invite`, PNJ en vue, à 40 m), la gateway la remet au client de l'autre (`invited`), sans rien garder | fait, essai réel |
 | 14 | Règles « quand… alors… » (déclencheur, conditions, effets : dire, ouvrir un dialogue, envie, faits), éditées dans le studio et essayées au banc ; tout but vaut au moins l'envie qu'on en a | fait, vérifié en jeu |
 | 13 | Voix des PNJ de rôle (client du cluster) : villageois et magasiniers ont `llm_turn` (persona par rôle, `config/roles.yaml`) ; quand l'esprit va bavarder, le modèle ouvre la conversation (`chat:open`, 8 s, sinon une réplique écrite) | fait, vérifié en jeu |

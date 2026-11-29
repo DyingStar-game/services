@@ -19,14 +19,14 @@ const STATUS: Record<string, string> = {
 const ROLE: Record<string, string> = { storekeeper: tx('magasinier'), villager: tx('villageois') };
 
 const GOAL: Record<string, string> = {
-  manger: tx('aller manger'),
-  dormir: tx('dormir'),
-  bavarder: tx('bavarder'),
-  flaner: tx('flâner'),
-  repondre: tx('répondre à quelqu’un'),
-  travailler: tx('travailler'),
-  rejoindre: tx('retrouver quelqu’un'),
-  aller_voir: tx('aller voir un lieu'),
+  eat: tx('aller manger'),
+  sleep: tx('dormir'),
+  chat: tx('bavarder'),
+  wander: tx('flâner'),
+  answer: tx('répondre à quelqu’un'),
+  work: tx('travailler'),
+  join: tx('retrouver quelqu’un'),
+  visit: tx('aller voir un lieu'),
 };
 
 export const status = (s: string | null) => (s ? (STATUS[s] ? t(STATUS[s]) : s.replace(/_/g, ' ')) : t('hors jeu'));

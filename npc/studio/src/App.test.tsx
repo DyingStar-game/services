@@ -25,7 +25,7 @@ const answers: Record<string, unknown> = {
   'GET /api/npcs': {
     max: 5,
     items: [
-      { id: 'a', name: 'Zoé Vernier', mayPlay: true, playing: true, paused: false, definition: null, role: { role: 'villager', village: 'M1', slot: null }, status: 'walking', goal: 'flaner', doing: null },
+      { id: 'a', name: 'Zoé Vernier', mayPlay: true, playing: true, paused: false, definition: null, role: { role: 'villager', village: 'M1', slot: null }, status: 'walking', goal: 'wander', doing: null },
       { id: 'b', name: 'Paul Roc', mayPlay: true, playing: false, paused: true, definition: 'garde', role: null, status: null, goal: null, doing: null },
     ],
   },
@@ -35,9 +35,9 @@ const answers: Record<string, unknown> = {
   'GET /api/content/dialogues/accueil/history': { items: [] },
   'GET /api/content/minds': { items: [{ name: 'villager', template: true, own: null, usedBy: ['role villager'] }] },
   'GET /api/content/minds/villager': { name: 'villager', from: 'template', version: null, template: true, yaml: '', form: blankMind() },
-  'GET /api/content/definitions': { items: [{ name: 'cantiniere', template: true, own: null, usedBy: [] }] },
-  'GET /api/content/definitions/cantiniere': {
-    name: 'cantiniere',
+  'GET /api/content/definitions': { items: [{ name: 'canteen_keeper', template: true, own: null, usedBy: [] }] },
+  'GET /api/content/definitions/canteen_keeper': {
+    name: 'canteen_keeper',
     from: 'template',
     version: null,
     template: true,
@@ -47,7 +47,7 @@ const answers: Record<string, unknown> = {
       npc: 'Maija Walter',
       name: 'Maija Walter',
       action_profile: ['llm_turn', 'going_to_work'],
-      work_place: 'cantine',
+      work_place: 'canteen',
       schedule: { days: ['......TTTTTTrTTTTTT......'] },
       dialogues: ['accueil'],
       llm: { tools: ['say'], persona: 'Cantinière du village' },
@@ -56,7 +56,7 @@ const answers: Record<string, unknown> = {
   'GET /api/definitions/catalog': {
     actions: ['llm_turn', 'going_to_work', 'take_a_walk'],
     tools: ['say', 'remember'],
-    places: ['cantine', 'depot'],
+    places: ['canteen', 'depot'],
     minds: ['villager'],
     dialogues: ['accueil'],
     model: { enabled: true, default: 'qwen', providers: ['default', 'groq'] },
@@ -66,12 +66,12 @@ const answers: Record<string, unknown> = {
   'POST /api/minds/try': {
     rules: [{ rule: 'accueillir', about: 'saluer les joueurs', effects: ['dit « Bienvenue ! »'] }],
     goals: [
-      { goal: 'manger', about: 'aller manger', weight: 1, urgent: false, score: 0.82, considered: [{ input: 'need.faim', value: 75, score: 0.82 }] },
-      { goal: 'flaner', about: 'flâner', weight: 0.2, urgent: false, score: 0.11, considered: [] },
+      { goal: 'eat', about: 'aller manger', weight: 1, urgent: false, score: 0.82, considered: [{ input: 'need.hunger', value: 75, score: 0.82 }] },
+      { goal: 'wander', about: 'flâner', weight: 0.2, urgent: false, score: 0.11, considered: [] },
     ],
-    winner: 'manger',
-    plan: [{ text: 'marcher jusqu’à cantine', label: 'walk_to' }, { text: 'attendre 15 min', label: 'wait' }],
-    inputs: { 'need.faim': 75, 'trait.curieux': 0.55 },
+    winner: 'eat',
+    plan: [{ text: 'marcher jusqu’à canteen', label: 'walk_to' }, { text: 'attendre 15 min', label: 'wait' }],
+    inputs: { 'need.hunger': 75, 'trait.curious': 0.55 },
   },
 };
 
@@ -132,7 +132,7 @@ describe('the studio', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Esprits' }));
     fireEvent.click(await screen.findByRole('button', { name: 'villager' }));
     await screen.findByText('Il choisit : aller manger');
-    expect(screen.getByText('marcher jusqu’à cantine')).toBeTruthy();
+    expect(screen.getByText('marcher jusqu’à canteen')).toBeTruthy();
     expect(screen.getByText(/Cet esprit est un modèle/)).toBeTruthy();
     // A goal's motivation, with its curve.
     expect(screen.getAllByRole('img', { name: 'courbe' }).length).toBeGreaterThan(0);
@@ -153,7 +153,7 @@ describe('the studio', () => {
   it('describes an NPC: its voice, its places, its days', async () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: 'Définitions' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'cantiniere' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'canteen_keeper' }));
     expect(await screen.findByDisplayValue('Cantinière du village')).toBeTruthy();
     expect(screen.getAllByDisplayValue('Maija Walter')).toHaveLength(2); // its name, and the NPC it is
     expect(screen.getByText('aller au travail')).toBeTruthy();

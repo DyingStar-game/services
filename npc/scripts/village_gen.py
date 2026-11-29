@@ -121,7 +121,7 @@ def spot(building, layout, index, slots):
 def build(arch, sched, sample, village_uuid, planet):
     """One NPC per inhabitant of an archetype, with its rota, workplace, home and places."""
     buildings, layout, rotas = arch["buildings"], arch["layout"], arch["rotas"]
-    storekeepers = {s["schedule"]: s for s in sample if str(s.get("schedule", "")).startswith("magasinier_")}
+    storekeepers = {s["schedule"]: s for s in sample if str(s.get("schedule", "")).startswith("storekeeper_")}
 
     # Housing units: (building, unit index) pools, players' units taken out first.
     player = arch["housing"]["player_units"]
@@ -204,7 +204,7 @@ def check(arch, sched, npcs, reserved):
     if len(npcs) != arch["population"]:
         errors.append(f"population {len(npcs)} != {arch['population']}")
     for r in arch["roles"]:
-        if r["rota"] in ("crew", "magasinier") and r["count"] % 5:
+        if r["rota"] in ("crew", "storekeeper") and r["count"] % 5:
             errors.append(f"role {r['id']}: crew headcount {r['count']} is not a multiple of 5")
         for p in r.get("patterns", []):
             if p not in sched:
@@ -222,7 +222,7 @@ def check(arch, sched, npcs, reserved):
     errors += [f"name {u} used {c} times" for u, c in names.items() if c > 1]
     # Every 24/7 role has someone on duty at every hour of the cycle.
     for r in arch["roles"]:
-        if r["rota"] not in ("crew", "magasinier"):
+        if r["rota"] not in ("crew", "storekeeper"):
             continue
         members = [cells(sched[n["pattern"]]) for n in npcs if n["role"] is r]
         for h in range(DAYS * HOURS):

@@ -268,7 +268,7 @@ position, and `traffic` (`mode`, `lead`, `lead_gap_m`, `blocked_s`,
 `config/village/mining_village.yaml` describes a mining village once: its buildings (from the
 village sketch), its roles and headcounts, a dwelling for each NPC, and the coefficients of
 its resource budget. `scripts/village_gen.py` expands it, with the rotas of
-`config/schedules.yaml` (`equipe_*`, `jour_*`, `soir_*`, `enfant`, `retraite`, `refugie`):
+`config/schedules.yaml` (`equipe_*`, `jour_*`, `soir_*`, `child`, `retired`, `refugee`):
 
 ```bash
 python3 scripts/village_gen.py --check                 # validate, write nothing

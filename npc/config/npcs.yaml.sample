@@ -47,7 +47,7 @@ npcs:
   # stack on the same spot.
   - name: Ygind Tars
     uuid: "b4a36a46-4424-4f66-bd14-caaf8be287cb"
-    schedule: magasinier_1
+    schedule: storekeeper_1
     action_profile:
       - detect_player_and_greet
       - reception_players
@@ -65,7 +65,7 @@ npcs:
     depot_store_item: { stand_distance_m: 1.0 }
   - name: Astreos
     uuid: "c495bbbe-becb-4989-9143-605036730a5e"
-    schedule: magasinier_2
+    schedule: storekeeper_2
     action_profile:
       - detect_player_and_greet
       - reception_players
@@ -83,7 +83,7 @@ npcs:
     depot_store_item: { stand_distance_m: 1.0 }
   - name: Alain Deloin
     uuid: "b9a64a0c-c1c1-455d-9c29-87ddb4bb2aac"
-    schedule: magasinier_3
+    schedule: storekeeper_3
     action_profile:
       - detect_player_and_greet
       - reception_players
@@ -101,7 +101,7 @@ npcs:
     depot_store_item: { stand_distance_m: 1.0 }
   - name: Crate Roberts
     uuid: "26fc82e7-0be2-450c-9270-377fe56241a0"
-    schedule: magasinier_4
+    schedule: storekeeper_4
     action_profile:
       - detect_player_and_greet
       - reception_players
@@ -119,7 +119,7 @@ npcs:
     depot_store_item: { stand_distance_m: 1.0 }
   - name: Jean Caisse
     uuid: "f10d7ae6-dd1e-49a1-a6d2-cf70fab4c9e8"
-    schedule: magasinier_5
+    schedule: storekeeper_5
     action_profile:
       - detect_player_and_greet
       - reception_players

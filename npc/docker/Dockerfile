@@ -46,7 +46,7 @@ USER 1001:1001
 FROM base AS client
 COPY --from=builder --chown=1001:1001 /app/target/release/npc-client ./npc-client
 ENTRYPOINT ["./npc-client"]
-CMD ["run", "config/client/villageois.yaml"]
+CMD ["run", "config/client/villager.yaml"]
 
 # ─── Default: the service ───────────────────────────────────────────────────
 FROM base AS runtime

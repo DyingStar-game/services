@@ -240,7 +240,7 @@ mod tests {
     fn shipped_templates_load() {
         let t = templates();
         assert_eq!(t.storekeeper_slots(), 5);
-        assert_eq!(t.storekeeper_schedule(3), "magasinier_3");
+        assert_eq!(t.storekeeper_schedule(3), "storekeeper_3");
     }
 
     #[test]
@@ -248,7 +248,7 @@ mod tests {
         let t = templates();
         let depot_id = Uuid::new_v4();
         let depot = Depot { id: depot_id, scenename: Some("res://x/unknown.tscn"), planet: "tarsis_3" };
-        let f = t.storekeeper("M0012", 2, &depot, Some("magasinier_2".into()));
+        let f = t.storekeeper("M0012", 2, &depot, Some("storekeeper_2".into()));
         assert_eq!((f.role, f.slot, f.village.as_deref()), ("storekeeper", Some(2), Some("M0012")));
         let spec = f.to_spec(&Uuid::new_v4().to_string(), "Jean Caisse").unwrap();
         let work = spec.place_where_work.unwrap();
@@ -256,7 +256,7 @@ mod tests {
         assert_eq!(work.planet.as_deref(), Some("tarsis_3"));
         assert_eq!(work.position.z, 6.913);
         assert_eq!(spec.meal_place.unwrap().position.z, 88.602);
-        assert_eq!(spec.schedule.as_deref(), Some("magasinier_2"));
+        assert_eq!(spec.schedule.as_deref(), Some("storekeeper_2"));
         assert!(spec.action_profile.contains(&"depot_store_item".to_string()));
         assert_eq!(spec.depot_store_reception_to_temp_area.unwrap().boxes_type_allowed, ["hauling_box.tscn"]);
     }

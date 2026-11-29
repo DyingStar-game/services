@@ -740,7 +740,7 @@ mod tests {
         let npc = Uuid::new_v4();
         assert!(m.promises(npc).await.unwrap().is_empty());
         let p = crate::mind::promise::Promise {
-            goal: "rejoindre".into(),
+            goal: "join".into(),
             to: "alice".into(),
             to_name: None,
             place: None,
@@ -758,9 +758,9 @@ mod tests {
         let m = Store::in_memory().await.unwrap();
         let npc = Uuid::new_v4();
         assert!(m.needs(npc).await.unwrap().is_none());
-        let mut n = std::collections::HashMap::from([("faim".to_string(), 80.0)]);
+        let mut n = std::collections::HashMap::from([("hunger".to_string(), 80.0)]);
         m.save_needs(npc, &n).await.unwrap();
-        n.insert("faim".into(), 10.0);
+        n.insert("hunger".into(), 10.0);
         m.save_needs(npc, &n).await.unwrap();
         assert_eq!(m.needs(npc).await.unwrap(), Some(n));
     }
@@ -796,7 +796,7 @@ mod tests {
         a.remember(npc, None, &MemoryNote { text: "le puits nord s'est effondré".into(), importance: 3 })
             .await
             .unwrap();
-        a.save_needs(npc, &[("faim".to_string(), 40.0)].into()).await.unwrap();
+        a.save_needs(npc, &[("hunger".to_string(), 40.0)].into()).await.unwrap();
         a.declare(npc, "Gardes").await.unwrap();
         a.assign(npc, Some("M0012"), 5, None).await.unwrap();
         let p = a.package(npc, "Zoé Vernier", "npcxfer_x").await.unwrap();
@@ -804,7 +804,7 @@ mod tests {
         let p: Package = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
         b.unpack(&p).await.unwrap();
         assert_eq!(b.list(npc, None, None).await.unwrap().0[0].note, "le puits nord s'est effondré");
-        assert_eq!(b.needs(npc).await.unwrap().unwrap()["faim"], 40.0);
+        assert_eq!(b.needs(npc).await.unwrap().unwrap()["hunger"], 40.0);
         assert!(b.assignment(npc).await.unwrap().is_none(), "its role is the new client's to give");
         a.drop_npc(npc).await.unwrap();
         assert!(a.declared().await.unwrap().is_empty() && a.list(npc, None, None).await.unwrap().0.is_empty());

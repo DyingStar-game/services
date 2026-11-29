@@ -4,31 +4,31 @@
 # de le découper en étapes.
 format_version: 1
 needs:
-  faim:    { start: 20, per_hour: 3, high: "tu as faim" }
+  hunger:    { start: 20, per_hour: 3, high: "tu as faim" }
   fatigue: { start: 10, per_hour: 2.5, high: "tu es fatigué" }
 traits:
-  aimable:  { min: 0.2, max: 0.9, high: "aimable avec les clients", low: "bourru" }
-  rigueur:  { min: 0.3, max: 1.0, high: "méticuleux", low: "un peu brouillon" }
+  friendly:  { min: 0.2, max: 0.9, high: "aimable avec les clients", low: "bourru" }
+  rigor:  { min: 0.3, max: 1.0, high: "méticuleux", low: "un peu brouillon" }
 
 goals:
-  travailler:
+  work:
     consider: [{ input: shift.work }]
-    task: travailler
-  passer_le_relais:
+    task: work
+  handover:
     consider: [{ input: shift.transmission }]
-    task: travailler
-  repas_d_equipe:
+    task: work
+  team_meal:
     consider: [{ input: shift.meal }]
-    task: repas
-  activites:
+    task: meal
+  activities:
     consider: [{ input: shift.mandatory }]
-    task: activites
-  rentrer:
+    task: activities
+  go_home:
     consider: [{ input: shift.off }]
-    task: rentrer
+    task: go_home
 
 tasks:
-  travailler:
+  work:
     - do:
         - routine:
             actions:
@@ -38,19 +38,19 @@ tasks:
               - depot_store_reception_to_temp_area
               - depot_store_item
             seconds: 900
-  repas:
-    - do: [manger]
-  activites:
-    - do: [{ walk_to: activite }, { wait: 600 }]
-  rentrer:
-    - do: [dormir]
+  meal:
+    - do: [eat]
+  activities:
+    - do: [{ walk_to: mandatory }, { wait: 600 }]
+  go_home:
+    - do: [sleep]
 
 operators:
-  manger:
+  eat:
     primitive: { wait: 600 }
-    requires: [at.repas]
-    effects: { need.faim: -60 }
-  dormir:
+    requires: [at.meal]
+    effects: { need.hunger: -60 }
+  sleep:
     primitive: { wait: 1800 }
-    requires: [at.maison]
+    requires: [at.home]
     effects: { need.fatigue: -80 }

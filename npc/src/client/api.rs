@@ -833,7 +833,7 @@ struct TryLine {
 struct TryBody {
     dialogue: crate::dialogue::DialogueFile,
     lines: Vec<TryLine>,
-    /// The NPC's facts the conditions read (`need.faim`, `has.quete`…).
+    /// The NPC's facts the conditions read (`need.hunger`, `has.quete`…).
     #[serde(default)]
     facts: std::collections::HashMap<String, f64>,
 }
@@ -912,7 +912,7 @@ struct MindTry {
     form: Option<Value>,
     #[serde(default)]
     yaml: Option<String>,
-    /// The situation: `need.faim`, `trait.sociable`, `nearby.npc`, `hour`…
+    /// The situation: `need.hunger`, `trait.sociable`, `nearby.npc`, `hour`…
     #[serde(default)]
     inputs: std::collections::HashMap<String, f64>,
     /// What happens, for its rules: `{ hears: "…" }`, `{ meets: player | npc }`.
@@ -985,6 +985,6 @@ async fn definition_catalog(State(api): State<Api>) -> Json<Value> {
             "default": llm.default_model,
             "providers": std::iter::once(crate::llm::DEFAULT_PROVIDER.to_string()).chain(llm.providers.keys().cloned()).collect::<Vec<_>>(),
         },
-        "scheduleLetters": { "T": "travail", "t": "relève", "r": "repas", "a": "activités obligatoires", ".": "repos", "l": "loisirs" },
+        "scheduleLetters": { "T": "work", "t": "relève", "r": "meal", "a": "activités obligatoires", ".": "repos", "l": "loisirs" },
     }))
 }

@@ -4,8 +4,8 @@ format_version: 1
 npc: Maija Walter
 name: Maija Walter
 action_profile: [llm_turn, going_to_work, go_to_meal, go_home]
-work_place: cantine
-meal_place: cantine
+work_place: canteen
+meal_place: canteen
 schedule:
   # Une ligne par jour de la rotation, une lettre par heure planétaire (25 h) :
   # T travail, r repas, . repos (rentre chez elle, puis quitte le jeu).
@@ -15,7 +15,7 @@ schedule:
     - "......TTTTTTrTTTTTT......"
     - "......TTTTTTrTTTTTT......"
     - "........................."
-dialogues: [cantine_menu]
+dialogues: [canteen_menu]
 llm:
   tools: [say, no_op, stop]
   persona: "Cantinière du village, sert les repas des mineurs. Parle peu, avec chaleur."

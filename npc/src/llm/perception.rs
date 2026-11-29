@@ -154,7 +154,7 @@ pub fn vehicle_place(
     let g = world.resolve_global(v.position, v.parent_id.as_deref())?;
     let k = (VEHICLE_STAND_M / near.distance_m.max(f64::EPSILON)).min(1.0);
     Some(Place {
-        id: "vehicule".into(),
+        id: "vehicle".into(),
         desc: format!("le véhicule le plus proche, à {:.0} m", near.distance_m),
         frame: world.my_parent().unwrap_or_default(),
         position: Vec3 {
@@ -180,7 +180,7 @@ pub fn player_place(world: &WorldView, uuid: &str, stand_m: f64) -> Option<Place
     let d = ((g.x - here.x).powi(2) + (g.y - here.y).powi(2) + (g.z - here.z).powi(2)).sqrt();
     let k = (stand_m / d.max(f64::EPSILON)).min(1.0);
     Some(Place {
-        id: "joueur".into(),
+        id: "player".into(),
         desc: format!("le joueur qui te parle, à {d:.0} m"),
         frame: world.my_parent().unwrap_or_default(),
         position: Vec3 {
@@ -211,12 +211,12 @@ pub fn known_places(
             out.push(Place { id: id.into(), desc: desc.into(), frame: p.uuid.clone(), position: p.position });
         }
     };
-    add("travail", "ton lieu de travail", &spec.place_where_work);
-    add("repas", "l'endroit où tu manges", &spec.meal_place);
-    add("activite", "ta zone d'activités", &spec.mandatory_place);
+    add("work", "ton lieu de travail", &spec.place_where_work);
+    add("meal", "l'endroit où tu manges", &spec.meal_place);
+    add("mandatory", "ta zone d'activités", &spec.mandatory_place);
     const HOME: &str = "ton domicile, où tu dors : n'y retourne que si on te demande de rentrer";
     if spec.home.is_some() {
-        add("maison", HOME, &spec.home);
+        add("home", HOME, &spec.home);
     } else if let Some(pos) = state
         .get(crate::actions::go_to_place::HOME_POSITION_KEY)
         .and_then(|v: Value| serde_json::from_value::<Vec3>(v).ok())
@@ -225,7 +225,7 @@ pub fn known_places(
             .get(crate::actions::go_to_place::HOME_PARENT_KEY)
             .and_then(|v| v.as_str().map(str::to_string))
             .unwrap_or_default();
-        out.push(Place { id: "maison".into(), desc: HOME.into(), frame, position: pos });
+        out.push(Place { id: "home".into(), desc: HOME.into(), frame, position: pos });
     }
     out
 }
@@ -395,7 +395,7 @@ mod tests {
 
         let spec: NpcSpec = serde_json::from_value(serde_json::json!({"uuid": "u"})).unwrap();
         let places = known_places(&spec, &NpcState::new(), &w, None);
-        let v = places.iter().find(|p| p.id == "vehicule").expect("lieu vehicule");
+        let v = places.iter().find(|p| p.id == "vehicle").expect("lieu vehicule");
         // Le PNJ est à x=1000, le véhicule à 1040 : il s'arrête 2 m avant lui.
         assert!((v.position.x - 1038.0).abs() < 1e-9, "{:?}", v.position);
         let text = render_situation("Karl", NpcStatus::Idle, &p, &places);
@@ -407,7 +407,7 @@ mod tests {
         let w = world();
         let p = perceive(&w, Instant::now());
         let spec: NpcSpec = serde_json::from_value(serde_json::json!({"uuid": "u"})).unwrap();
-        assert!(known_places(&spec, &NpcState::new(), &w, None).iter().all(|p| p.id != "vehicule"));
+        assert!(known_places(&spec, &NpcState::new(), &w, None).iter().all(|p| p.id != "vehicle"));
         assert!(render_situation("Karl", NpcStatus::Idle, &p, &[]).contains("aucun véhicule"));
     }
 
@@ -436,17 +436,17 @@ mod tests {
         let spec: NpcSpec = serde_json::from_value(serde_json::json!({
             "uuid": "u",
             "place_where_work": {"uuid": "depot", "position": {"x": 1.0, "y": 2.0, "z": 3.0}},
-            "meal_place": {"uuid": "cantine", "position": {"x": 4.0, "y": 0.0, "z": 0.0}}
+            "meal_place": {"uuid": "canteen", "position": {"x": 4.0, "y": 0.0, "z": 0.0}}
         }))
         .unwrap();
         let state = NpcState::new();
         let ids = |v: Vec<Place>| v.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
-        assert_eq!(ids(known_places(&spec, &state, &WorldView::new("self".into()), None)), ["travail", "repas"]);
+        assert_eq!(ids(known_places(&spec, &state, &WorldView::new("self".into()), None)), ["work", "meal"]);
 
         state.set(crate::actions::go_to_place::HOME_POSITION_KEY, serde_json::json!({"x": 9.0, "y": 0.0, "z": 9.0}));
         state.set(crate::actions::go_to_place::HOME_PARENT_KEY, serde_json::json!("hab"));
         let places = known_places(&spec, &state, &WorldView::new("self".into()), None);
-        assert_eq!(ids(places.clone()), ["travail", "repas", "maison"]);
+        assert_eq!(ids(places.clone()), ["work", "meal", "home"]);
         assert_eq!(places[2].frame, "hab");
     }
 
@@ -463,7 +463,7 @@ mod tests {
             vehicles: vec![],
         };
         let places = vec![Place {
-            id: "maison".into(),
+            id: "home".into(),
             desc: "ton domicile".into(),
             frame: String::new(),
             position: Vec3::default(),
@@ -471,7 +471,7 @@ mod tests {
         let s = render_situation("Karl", NpcStatus::AtWork, &p, &places);
         assert!(s.contains("Tu t'appelles Karl"));
         assert!(s.contains("- Al ice [u1] à 2 m"), "{s}");
-        assert!(s.contains("- maison : ton domicile"), "{s}");
+        assert!(s.contains("- home : ton domicile"), "{s}");
         let none = render_situation("Karl", NpcStatus::Idle, &Perception::default(), &[]);
         assert!(none.contains("Personne n'est près de toi."));
     }

@@ -870,12 +870,12 @@ mod tests {
         let patch = json!({
             "role": "villager",
             "villageCode": "M0001",
-            "schedulePattern": "equipe_1",
+            "schedulePattern": "crew_1",
             "actionConfig": { "take_a_walk": { "radius_m": 10 } },
         });
         let (s, v) = call(&op, "PATCH", &uri, Some(patch)).await;
         assert_eq!(s, StatusCode::OK, "{v}");
-        assert_eq!(v["effective"]["schedulePattern"], "equipe_1");
+        assert_eq!(v["effective"]["schedulePattern"], "crew_1");
         assert_eq!(v["effective"]["actionConfig"]["take_a_walk"]["radius_m"], 10);
         assert_eq!(v["assignment"]["role"], "villager");
         assert!(op.shared.board.reconfigured.lock().unwrap().remove(&npc), "its brain takes it now");
@@ -887,7 +887,7 @@ mod tests {
         op.shared.store.set_workplace("M0001", Uuid::new_v4(), None, None, None).await.unwrap();
         let (s, v) = call(&op, "PATCH", &uri, Some(keeper)).await;
         assert_eq!((s, v["assignment"]["storekeeperSlot"].as_u64()), (StatusCode::OK, Some(1)));
-        assert_eq!(v["effective"]["schedulePattern"], "equipe_1", "set by hand, over the slot's own");
+        assert_eq!(v["effective"]["schedulePattern"], "crew_1", "set by hand, over the slot's own");
 
         let (_, v) = call(&op, "PATCH", &uri, Some(json!({ "schedulePattern": null }))).await;
         assert_eq!(v["overrides"].get("schedulePattern"), None, "back to its role");

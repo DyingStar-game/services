@@ -278,8 +278,8 @@ function Needs({ m, onChange }: { m: MindForm; onChange: (m: MindForm) => void }
       <button
         onClick={() => {
           let i = 1;
-          while (needs[`besoin_${i}`]) i++;
-          onChange({ ...m, needs: { ...needs, [`besoin_${i}`]: { start: 20, per_hour: 2 } } });
+          while (needs[`need_${i}`]) i++;
+          onChange({ ...m, needs: { ...needs, [`need_${i}`]: { start: 20, per_hour: 2 } } });
         }}
       >
         {t('+ Besoin')}
@@ -508,8 +508,8 @@ function Goals({ m, onChange, catalog, tasks }: { m: MindForm; onChange: (m: Min
       <button
         onClick={() => {
           let i = 1;
-          while (goals[`but_${i}`]) i++;
-          onChange({ ...m, goals: { ...goals, [`but_${i}`]: { about: '', consider: [], task: tasks[0] ?? '' } } });
+          while (goals[`goal_${i}`]) i++;
+          onChange({ ...m, goals: { ...goals, [`goal_${i}`]: { about: '', consider: [], task: tasks[0] ?? '' } } });
         }}
       >
         {t('+ But')}
@@ -574,7 +574,7 @@ function StepEditor({ s, onChange, tasks, catalog }: { s: Step; onChange: (s: St
       {kind === 'achieve' && (
         <input
           value={(value as string[]).join(', ')}
-          placeholder={t('at.cantine, has.repas')}
+          placeholder={t('at.canteen, has.meal')}
           onChange={(e) => onChange({ achieve: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })}
         />
       )}
@@ -614,7 +614,7 @@ function Tasks({ m, onChange, catalog }: { m: MindForm; onChange: (m: MindForm) 
                   {t('Si')}
                   <input
                     value={(meth.when ?? []).join(', ')}
-                    placeholder={t('at.cantine, need.faim > 50')}
+                    placeholder={t('at.canteen, need.hunger > 50')}
                     onChange={(e) => setMethods(n, methods.map((x, j) => (j === i ? { ...x, when: e.target.value.split(',').map((w) => w.trim()).filter(Boolean) } : x)))}
                   />
                 </label>
@@ -646,8 +646,8 @@ function Tasks({ m, onChange, catalog }: { m: MindForm; onChange: (m: MindForm) 
       <button
         onClick={() => {
           let i = 1;
-          while (tasks[`tache_${i}`]) i++;
-          onChange({ ...m, tasks: { ...tasks, [`tache_${i}`]: [{ do: [{ wait: 600 }] }] } });
+          while (tasks[`task_${i}`]) i++;
+          onChange({ ...m, tasks: { ...tasks, [`task_${i}`]: [{ do: [{ wait: 600 }] }] } });
         }}
       >
         {t('+ Tâche')}
@@ -699,13 +699,13 @@ function Rules({ m, onChange }: { m: MindForm; onChange: (m: MindForm) => void }
                   <input value={r.on.hears.join(', ')} placeholder={t('du travail, une mission')} onChange={(e) => set(n, { on: { hears: list(e.target.value) } })} />
                 )}
                 {'becomes' in r.on && (
-                  <input value={r.on.becomes} placeholder={t('need.faim > 80')} onChange={(e) => set(n, { on: { becomes: e.target.value } })} />
+                  <input value={r.on.becomes} placeholder={t('need.hunger > 80')} onChange={(e) => set(n, { on: { becomes: e.target.value } })} />
                 )}
               </div>
               <div className="arrow">→</div>
               <div className="node if-node">
                 <div className="node-title">{t('Si')}</div>
-                <input value={(r.when ?? []).join(', ')} placeholder={t('toujours (ou : !shift.work, need.faim < 50)')} onChange={(e) => set(n, { when: list(e.target.value) })} />
+                <input value={(r.when ?? []).join(', ')} placeholder={t('toujours (ou : !shift.work, need.hunger < 50)')} onChange={(e) => set(n, { when: list(e.target.value) })} />
                 <small className="muted">{t('Conditions sur sa situation, séparées par des virgules.')}</small>
               </div>
               <div className="arrow">→</div>
@@ -747,8 +747,8 @@ function Rules({ m, onChange }: { m: MindForm; onChange: (m: MindForm) => void }
       <button
         onClick={() => {
           let i = 1;
-          while (rules[`regle_${i}`]) i++;
-          onChange({ ...m, rules: { ...rules, [`regle_${i}`]: { about: '', on: { meets: 'player' }, then: [{ say: t('Bonjour !') }], cooldown: 300 } } });
+          while (rules[`rule_${i}`]) i++;
+          onChange({ ...m, rules: { ...rules, [`rule_${i}`]: { about: '', on: { meets: 'player' }, then: [{ say: t('Bonjour !') }], cooldown: 300 } } });
         }}
       >
         {t('+ Règle')}
@@ -796,7 +796,7 @@ function EffectEditor({ e, m, onChange, onRemove }: { e: RuleEffect; m: MindForm
       {'set' in e && (
         <input
           value={Object.keys(e.set).join(', ')}
-          placeholder="has.a_vu_le_joueur"
+          placeholder="has.saw_player"
           onChange={(x) => onChange({ set: Object.fromEntries(list(x.target.value).map((f) => [f.startsWith('has.') ? f : `has.${f}`, true])) })}
         />
       )}
