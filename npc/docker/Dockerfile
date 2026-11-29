@@ -1,9 +1,12 @@
 # ─── Stage 0: the studio, the client's page (npc/studio) ──────────────────
 # Embedded in npc-client at compile time (`client::api`, rust-embed).
 FROM node:24-slim AS studio
-WORKDIR /studio
+# Laid out as in the repository: the build checks its API types against
+# ../client-openapi.yaml (`npm run api:check`).
+WORKDIR /npc/studio
 COPY studio/package.json studio/package-lock.json ./
 RUN npm ci --no-audit --no-fund
+COPY client-openapi.yaml /npc/
 COPY studio ./
 RUN npm run build
 
@@ -28,7 +31,7 @@ RUN cargo build --release && rm -rf src
 COPY migrations ./migrations
 COPY docs ./docs
 COPY src ./src
-COPY --from=studio /studio/dist ./studio/dist
+COPY --from=studio /npc/studio/dist ./studio/dist
 RUN touch src/lib.rs src/main.rs src/bin/npc-client.rs && cargo build --release
 
 # ─── Stage 2: minimal runtime, shared ───────────────────────────────────────
