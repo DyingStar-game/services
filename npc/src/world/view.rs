@@ -310,22 +310,6 @@ impl WorldView {
             }
         }
     }
-
-    /// Find the nearest other player to `from`. Returns `(uuid, distance²)`.
-    pub fn nearest_player(&self, from: Vec3) -> Option<(String, f64)> {
-        let mut best: Option<(String, f64)> = None;
-        for entry in self.players.iter() {
-            let p = entry.value();
-            let dx = p.position.x - from.x;
-            let dy = p.position.y - from.y;
-            let dz = p.position.z - from.z;
-            let d2 = dx * dx + dy * dy + dz * dz;
-            if best.as_ref().is_none_or(|(_, bd)| d2 < *bd) {
-                best = Some((p.uuid.clone(), d2));
-            }
-        }
-        best
-    }
 }
 
 fn apply_player_data(ps: &mut PlayerState, frame: &GorcFrame) {
@@ -615,15 +599,6 @@ mod tests {
         assert!(!v.has_other_player());
     }
 
-    #[test]
-    fn finds_nearest_player() {
-        let v = WorldView::new("self".into());
-        v.apply(&enter_player("a", (10.0, 0.0, 0.0)));
-        v.apply(&enter_player("b", (2.0, 0.0, 0.0)));
-        let (id, d2) = v.nearest_player(Vec3::default()).unwrap();
-        assert_eq!(id, "b");
-        assert!((d2 - 4.0).abs() < 1e-9);
-    }
 
     #[test]
     fn self_property_update_frame_sets_server_flags() {

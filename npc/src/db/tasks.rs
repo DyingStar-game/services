@@ -6,7 +6,6 @@ use uuid::Uuid;
 
 use crate::error::{NpcError, Result};
 
-pub const KINDS: [&str; 3] = ["go_to_position", "run_action", "wait"];
 
 /// A task given by hand from the admin panel.
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]

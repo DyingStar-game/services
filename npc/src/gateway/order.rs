@@ -59,10 +59,6 @@ impl OrderKind {
         }
     }
 
-    pub fn is_movement(&self) -> bool {
-        matches!(self.name(), "move" | "stop")
-    }
-
     pub fn is_sanction(&self) -> bool {
         matches!(self, Self::Kick | Self::Quarantine | Self::BanWorker)
     }

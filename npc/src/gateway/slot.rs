@@ -66,10 +66,6 @@ impl Moderation {
         *self.mute.write().unwrap() = MuteState::restored(mute);
     }
 
-    pub fn active_mute(&self) -> Option<Mute> {
-        self.mute.read().unwrap().active(now_s()).cloned()
-    }
-
     /// Queue a movement order; the last one wins.
     pub fn command(&self, kind: OrderKind) -> oneshot::Receiver<MoveOutcome> {
         let (done, rx) = oneshot::channel();
@@ -104,7 +100,7 @@ mod tests {
         let m = Moderation::default();
         assert!(!m.is_silenced());
         m.set_told_silent(true);
-        assert!(m.is_silenced() && m.active_mute().is_none());
+        assert!(m.is_silenced());
         m.set_told_silent(false);
         assert!(!m.is_silenced());
     }
