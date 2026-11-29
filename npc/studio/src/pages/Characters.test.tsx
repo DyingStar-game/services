@@ -24,7 +24,12 @@ const world = {
   ...answers,
   'GET /api/content/templates': { items: [{ name: 'canteen_keeper', template: true, own: null, usedBy: [] }] },
   'GET /api/content/templates/canteen_keeper': { kind: 'template', name: 'canteen_keeper', from: 'template', version: null, template: true, yaml: '', form: canteenTemplate },
-  'GET /api/content/definitions': { items: [{ name: 'lea_morel', template: false, own: { version: 1, at: '2026-11-29T08:00:00Z' }, usedBy: [] }] },
+  'GET /api/content/definitions': {
+    items: [
+      { name: 'canteen_keeper', template: true, own: null, usedBy: [] },
+      { name: 'lea_morel', template: false, own: { version: 1, at: '2026-11-29T08:00:00Z' }, usedBy: [] },
+    ],
+  },
   'GET /api/content/minds': { items: [{ name: 'villager', template: true, own: null, usedBy: ['role villager', 'definition Léa Morel'] }] },
   'GET /api/content/dialogues': { items: [] },
   'GET /api/content/definitions/lea_morel': { kind: 'definition', name: 'lea_morel', from: 'own', version: 1, template: false, yaml: '', form: lea },
@@ -95,6 +100,13 @@ describe('characters', () => {
     expect(put.call).toBe('PUT /api/content/templates/lea_morel');
     expect((put.body as { form: Record<string, unknown> }).form).toMatchObject({ format_version: 1, title: 'Léa Morel', definition: { name: 'Léa Morel' } });
     expect((put.body as { form: { mind: unknown } }).form.mind).toBeTruthy();
+  });
+
+  it("lists the owner's characters, not the shipped templates", async () => {
+    mockApi(world);
+    render(<App />);
+    expect(await screen.findByRole('link', { name: 'lea_morel' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'canteen_keeper' })).toBeNull();
   });
 
   it('refuses a name in game another character has', async () => {

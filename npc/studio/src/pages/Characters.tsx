@@ -27,7 +27,12 @@ function CharacterList() {
   const templates = useTemplates();
   const dialogs = useDialogs();
 
-  const load = () => api.content('definitions').then((r) => setItems(r.items), (e) => setMessage({ text: explain(e), bad: true }));
+  // The owner's characters only: the shipped definitions are templates (`#/templates`).
+  const load = () =>
+    api.content('definitions').then(
+      (r) => setItems(r.items.filter((i) => i.own)),
+      (e) => setMessage({ text: explain(e), bad: true }),
+    );
   useEffect(() => {
     void load();
   }, []);
@@ -74,10 +79,7 @@ function CharacterList() {
                     {i.name}
                   </a>
                 </th>
-                <td>
-                  {i.template && <span className="tag">{t('common.template')}</span>}
-                  {i.own && <span className="tag mine">{t('library.yourVersion', { version: i.own.version })}</span>}
-                </td>
+                <td>{i.own && <span className="tag mine">{t('library.yourVersion', { version: i.own.version })}</span>}</td>
                 <td className="actions">
                   {i.own && (
                     <button type="button" className="danger" aria-label={t('library.deleteOf', { name: i.name })} onClick={() => void remove(i)}>
