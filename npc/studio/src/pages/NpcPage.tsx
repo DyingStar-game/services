@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type LogLevel, type LogLine, type NewTask, type Task, type TaskKinds } from '../api';
 import { explain, goal, role, status as statusLabel } from '../labels';
 import { t, tx, type Key } from '../i18n';
-import { navigate } from '../router';
+import { href, navigate } from '../router';
 import { useDialogs } from '../ui/dialogs';
 import { Notice, type Message } from '../ui/Notice';
 import { Tabs } from '../ui/Tabs';
@@ -60,7 +60,11 @@ export default function NpcPage({ id }: { id: string }) {
         </button>
         <h1 id="npc-title">{npc.name}</h1>
         {npc.role && <span className="tag">{role(npc.role.role)}</span>}
-        {npc.definition && <span className="tag">{npc.definition}</span>}
+        {npc.definition && (
+          <a className="tag link-tag" href={href({ page: 'characters', name: npc.definition })} title={t('hub.openCharacter')}>
+            {npc.definitionName ?? npc.definition}
+          </a>
+        )}
         {npc.paused && <span className="tag warn">{t('hub.paused')}</span>}
         <div className="grow" />
         <button type="button" onClick={() => void toggle()}>

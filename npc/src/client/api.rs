@@ -326,11 +326,9 @@ fn mine(api: &Api, id: Uuid) -> Result<RosterNpc> {
 async fn view(api: &Api, npc: &RosterNpc) -> Result<Value> {
     let store = &api.shared.store;
     let declared = store.declared().await?.into_iter().find(|(id, _)| *id == npc.id).map(|(_, d)| d);
-    let named = api
-        .defs()
-        .iter()
-        .find(|d| d.npc.as_deref().is_some_and(|x| x == npc.id.to_string() || x == npc.name))
-        .map(|d| d.name.clone());
+    let defs = api.defs();
+    let declared_map: HashMap<Uuid, String> = declared.iter().map(|k| (npc.id, k.clone())).collect();
+    let played = super::definition_for(&defs, npc, &declared_map);
     let role = store.assignment(npc.id).await?.map(|a| json!({ "role": a.role, "village": a.village, "slot": a.slot }));
     let state = api.shared.board.lives.lock().unwrap().get(&npc.id).cloned();
     let summary = state.as_ref().and_then(|s| crate::mind::promise::summary(s));
@@ -340,7 +338,8 @@ async fn view(api: &Api, npc: &RosterNpc) -> Result<Value> {
         "mayPlay": npc.may_play,
         "playing": api.shared.board.playing.lock().unwrap().contains(&npc.id),
         "paused": store.paused().await?.contains(&npc.id),
-        "definition": named.or(declared),
+        "definition": played.map(|d| d.key().to_string()).or(declared),
+        "definitionName": played.map(|d| d.name.clone()),
         "role": role,
         "status": state.as_ref().map(|s| s.status()),
         "goal": summary.as_ref().and_then(|s| s.goal.clone()),
@@ -370,6 +369,7 @@ async fn definitions(State(api): State<Api>) -> Json<Value> {
         .iter()
         .map(|d| {
             json!({
+                "key": d.key(),
                 "name": d.name,
                 "npc": d.npc,
                 "count": d.npc.is_none().then(|| d.count.unwrap_or(1)),
@@ -417,21 +417,22 @@ struct DeclareBody {
     definition: Option<String>,
 }
 
-fn known_definition(api: &Api, name: Option<&str>) -> Result<()> {
-    match name {
-        Some(d) if !api.defs().iter().any(|x| x.npc.is_none() && x.name == d) => {
-            Err(NpcError::BadRequest(format!("no definition '{d}' without `npc` in this client")))
-        }
-        _ => Ok(()),
-    }
+/// The key of the definition named (by its key, or its name in game), one without `npc`.
+fn known_definition(api: &Api, name: Option<&str>) -> Result<Option<String>> {
+    let Some(d) = name else { return Ok(None) };
+    api.defs()
+        .iter()
+        .find(|x| x.npc.is_none() && (x.key() == d || x.name == d))
+        .map(|x| Some(x.key().to_string()))
+        .ok_or_else(|| NpcError::BadRequest(format!("no definition '{d}' without `npc` in this client")))
 }
 
 /// A new NPC for this client's token.
 async fn declare(State(api): State<Api>, Json(b): Json<DeclareBody>) -> Result<(StatusCode, Json<Value>)> {
-    known_definition(&api, b.definition.as_deref())?;
+    let definition = known_definition(&api, b.definition.as_deref())?;
     let mut m = manage::Manager::open(&api.cfg).await?;
     let npc = m.declare(Declaration { first_name: b.first_name, last_name: b.last_name, planet: b.planet }).await?;
-    if let Some(d) = &b.definition {
+    if let Some(d) = &definition {
         api.shared.store.declare(npc.id, d).await?;
     }
     api.shared.board.roster.lock().unwrap().0.push(npc.clone());
@@ -482,8 +483,8 @@ struct ImportBody {
 
 /// Take an NPC another client exported.
 async fn import(State(api): State<Api>, Json(b): Json<ImportBody>) -> Result<(StatusCode, Json<Value>)> {
-    known_definition(&api, b.definition.as_deref())?;
-    let npc = super::import_package(&api.cfg, &api.shared.store, &b.package, b.definition.as_deref()).await?;
+    let definition = known_definition(&api, b.definition.as_deref())?;
+    let npc = super::import_package(&api.cfg, &api.shared.store, &b.package, definition.as_deref()).await?;
     api.shared.board.roster.lock().unwrap().0.push(npc.clone());
     api.shared.board.wake.notify_one();
     Ok((StatusCode::CREATED, Json(view(&api, &npc).await?)))
@@ -727,6 +728,13 @@ async fn save(api: &Api, kind: Kind, name: &str, yaml: &str, note: Option<&str>)
     }
     content::check(kind, name, yaml)?;
     references(api, kind, yaml)?;
+    if kind == Kind::Definition {
+        // Its name in game is one NPC's name: two characters cannot share it.
+        let d = Definition::parse_as(yaml, name)?;
+        if d.npc.is_none() && api.defs().iter().any(|o| o.npc.is_none() && o.key() != name && o.name == d.name) {
+            return Err(NpcError::Conflict(format!("another character is already named '{}'", d.name)));
+        }
+    }
     let note = note.map(|n| n.chars().take(200).collect::<String>());
     let version = api.shared.store.save_version(kind.key(), name, Some(yaml), note.as_deref()).await?;
     content::apply(&api.shared, &api.cfg, kind, name, Some(yaml))?;

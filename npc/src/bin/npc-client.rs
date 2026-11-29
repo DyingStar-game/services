@@ -68,8 +68,12 @@ fn definitions(paths: &[String]) -> anyhow::Result<Vec<Definition>> {
     let mut defs: Vec<Definition> = Vec::new();
     for path in paths {
         let yaml = std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
-        let d = Definition::parse(&yaml).with_context(|| path.clone())?;
-        // Its declared NPCs are kept under its name.
+        let file = std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+        let d = Definition::parse_as(&yaml, file).with_context(|| path.clone())?;
+        // Its declared NPCs are kept under its key; its name in game is one NPC's name.
+        if defs.iter().any(|o| o.key() == d.key()) {
+            bail!("{path}: another definition has the key {}", d.key());
+        }
         if d.npc.is_none() && defs.iter().any(|o| o.npc.is_none() && o.name == d.name) {
             bail!("{path}: another definition is named {}", d.name);
         }

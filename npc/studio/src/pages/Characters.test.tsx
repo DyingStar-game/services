@@ -97,6 +97,33 @@ describe('characters', () => {
     expect((put.body as { form: { mind: unknown } }).form.mind).toBeTruthy();
   });
 
+  it('refuses a name in game another character has', async () => {
+    const api = mockApi({ ...world, 'GET /api/definitions': { items: [{ key: 'lea_morel', name: 'Léa Morel', npc: null, count: 1, mind: null, dialogues: [], actionProfile: [] }] } });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Nouveau personnage' }));
+    const form = screen.getByRole('form', { name: 'Nouveau personnage' });
+    fireEvent.change(within(form).getByLabelText('Son nom en jeu'), { target: { value: 'léa morel' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Créer' }));
+    expect((await within(form).findByRole('alert')).textContent).toMatch(/s’appelle déjà « léa morel »/);
+    expect(api.writes()).toEqual([]);
+  });
+
+  it('shows the NPCs played as the character', async () => {
+    resetRouter('#/characters/lea_morel');
+    mockApi({
+      ...world,
+      'GET /api/npcs': {
+        max: 5,
+        items: [{ id: 'l1', name: 'Léa Morel', mayPlay: true, playing: true, paused: false, definition: 'lea_morel', definitionName: 'Léa Morel', role: null, status: 'walking', goal: null, doing: null }],
+      },
+    });
+    render(<App />);
+    const its = (await screen.findByRole('heading', { name: 'Ses PNJ en jeu' })).closest('section') as HTMLElement;
+    const link = await within(its).findByRole('link', { name: 'Léa Morel' });
+    expect(link.getAttribute('href')).toBe('#/npcs/l1');
+    expect(within(its).getByText('se promène')).toBeTruthy();
+  });
+
   it('lists the templates and starts a character from one', async () => {
     resetRouter('#/templates');
     mockApi(world);

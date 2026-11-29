@@ -97,9 +97,35 @@ pub struct Definition {
     pub goap: bool,
     #[serde(default)]
     pub llm: Option<LlmConfig>,
+    /// Its key: its file's name (`config/client/<key>.yaml`) or its name in the studio.
+    /// What its declared NPCs are kept under; not written in it.
+    #[serde(skip)]
+    pub file: String,
 }
 
 impl Definition {
+    /// What its declared NPCs are kept under: its file's name, else its name in game.
+    pub fn key(&self) -> &str {
+        if self.file.is_empty() {
+            &self.name
+        } else {
+            &self.file
+        }
+    }
+
+    /// The NPCs declared under `key` are its own: under its key, or under its name in game
+    /// (as they were kept before keys).
+    pub fn owns(&self, key: &str) -> bool {
+        key == self.key() || key == self.name
+    }
+
+    /// Parsed, with its key.
+    pub fn parse_as(yaml: &str, file: &str) -> Result<Self> {
+        let mut d = Self::parse(yaml)?;
+        d.file = file.to_string();
+        Ok(d)
+    }
+
     pub fn parse(yaml: &str) -> Result<Self> {
         if yaml.len() > MAX_BYTES {
             return Err(NpcError::BadRequest(format!("definition larger than {MAX_BYTES} bytes")));

@@ -148,7 +148,7 @@ pub fn definition_for<'a>(
     let id = npc.id.to_string();
     defs.iter().find(|d| d.npc.as_deref().is_some_and(|n| n == id || n == npc.name)).or_else(|| {
         let key = declared.get(&npc.id)?;
-        defs.iter().find(|d| d.npc.is_none() && &d.name == key)
+        defs.iter().find(|d| d.npc.is_none() && d.owns(key))
     })
 }
 
@@ -167,11 +167,19 @@ async fn keep_declared(
         shared.store.drop_npc(*npc).await?;
     }
     declared.retain(|(n, _)| held.contains(n));
+    // NPCs kept under a definition's name in game (before keys): under its key now.
+    for (npc, key) in declared.iter_mut() {
+        if let Some(d) = defs.iter().find(|d| d.npc.is_none() && d.key() != key.as_str() && d.name == *key) {
+            shared.store.declare(*npc, d.key()).await?;
+            info!(%npc, definition = %d.key(), "declared NPC kept under its definition's key");
+            *key = d.key().to_string();
+        }
+    }
     let mut room = (m.max as usize).saturating_sub(m.npcs.len());
     let mut wanted: Vec<(String, crate::npc::provision::Declaration)> = Vec::new();
     for d in defs.iter().filter(|d| d.npc.is_none()) {
         let want = d.count.unwrap_or(1) as usize;
-        let have = declared.iter().filter(|(_, k)| k == &d.name).count();
+        let have = declared.iter().filter(|(_, k)| d.owns(k)).count();
         for _ in have..want {
             let declaration = if want == 1 {
                 let (first_name, last_name) = manage::split_name(&d.name);
@@ -179,7 +187,7 @@ async fn keep_declared(
             } else {
                 Default::default()
             };
-            wanted.push((d.name.clone(), declaration));
+            wanted.push((d.key().to_string(), declaration));
         }
     }
     if shared.roles.is_some() {
@@ -482,7 +490,7 @@ async fn current_definitions(base: &[Definition], shared: &brain::Shared) -> Vec
     let Ok(kept) = shared.store.latest(content::Kind::Definition.key()).await else { return defs };
     for v in kept {
         let Some(yaml) = v.yaml else { continue };
-        let Ok(d) = Definition::parse(&yaml) else {
+        let Ok(d) = Definition::parse_as(&yaml, &v.name) else {
             warn!(definition = %v.name, "kept definition no longer valid; skipped");
             continue;
         };
@@ -498,7 +506,12 @@ async fn current_definitions(base: &[Definition], shared: &brain::Shared) -> Vec
             continue;
         }
         drop((minds, dialogues));
-        defs.retain(|x| x.name != d.name);
+        // The studio's version of a file's definition takes its place.
+        defs.retain(|x| x.key() != d.key());
+        if let Some(other) = defs.iter().find(|x| x.npc.is_none() && d.npc.is_none() && x.name == d.name) {
+            warn!(definition = %d.key(), other = %other.key(), name = %d.name, "two definitions with one name in game; skipped");
+            continue;
+        }
         defs.push(d);
     }
     defs
@@ -582,5 +595,18 @@ mod tests {
         let declared = HashMap::from([(id, "Gardes".to_string())]);
         assert_eq!(definition_for(&mine, &npc, &declared).unwrap().name, "Gardes");
         assert!(Definition::parse("format_version: 1\nname: D\naction_profile: []\nnpc: X\ncount: 2").is_err());
+    }
+
+    #[test]
+    fn a_character_owns_the_npcs_kept_under_its_key_or_its_former_name_key() {
+        let d = Definition::parse_as("format_version: 1\nname: Maija Walter\naction_profile: []\n", "maija").unwrap();
+        assert_eq!(d.key(), "maija");
+        assert!(d.owns("maija") && d.owns("Maija Walter"), "kept before keys, under its name");
+        assert!(!d.owns("autre"));
+        // Renamed in game, it keeps its NPCs: they are under its key.
+        let renamed = Definition::parse_as("format_version: 1\nname: Maija Durand\naction_profile: []\n", "maija").unwrap();
+        assert!(renamed.owns("maija"));
+        let bare = Definition::parse("format_version: 1\nname: Zoé\naction_profile: []\n").unwrap();
+        assert_eq!(bare.key(), "Zoé", "without a file: its name");
     }
 }

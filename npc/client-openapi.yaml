@@ -119,7 +119,7 @@ paths:
                 firstName: { type: string }
                 lastName: { type: string }
                 planet: { type: string }
-                definition: { type: string }
+                definition: { type: string, description: 'A character without `npc`, by its key (or its name in game)' }
       responses:
         '201': { description: Declared, content: { application/json: { schema: { $ref: '#/components/schemas/Npc' } } } }
         '400': { $ref: '#/components/responses/Error' }
@@ -189,7 +189,7 @@ paths:
               additionalProperties: false
               properties:
                 package: { $ref: '#/components/schemas/Package' }
-                definition: { type: string }
+                definition: { type: string, description: 'A character without `npc`, by its key (or its name in game)' }
       responses:
         '201': { description: Taken, content: { application/json: { schema: { $ref: '#/components/schemas/Npc' } } } }
         '404': { description: Unknown or expired code, $ref: '#/components/responses/Error' }
@@ -796,9 +796,10 @@ components:
         model: { type: [string, 'null'], description: Its default model, when a model is enabled }
     DefinitionSummary:
       type: object
-      required: [name, npc, count, mind, dialogues, actionProfile]
+      required: [key, name, npc, count, mind, dialogues, actionProfile]
       properties:
-        name: { type: string }
+        key: { type: string, description: 'Its key (its file''s or its name in the studio): what its NPCs are kept under, and what `definition` names' }
+        name: { type: string, description: Its name in game (one NPC's name; two characters cannot share it) }
         npc: { type: [string, 'null'], description: The NPC it names, if any }
         count: { type: [integer, 'null'], description: NPCs it keeps (without `npc`) }
         mind: { type: [string, 'null'] }
@@ -1123,14 +1124,15 @@ components:
         version: { type: integer }
     Npc:
       type: object
-      required: [id, name, mayPlay, playing, paused, definition, role, status, goal, doing]
+      required: [id, name, mayPlay, playing, paused, definition, definitionName, role, status, goal, doing]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         mayPlay: { type: boolean, description: The gateway lets it play (global switch, moderation) }
         playing: { type: boolean }
         paused: { type: boolean }
-        definition: { type: [string, 'null'] }
+        definition: { type: [string, 'null'], description: The key of the character it is played on }
+        definitionName: { type: [string, 'null'], description: That character's name in game }
         role:
           type: [object, 'null']
           required: [role, village, slot]

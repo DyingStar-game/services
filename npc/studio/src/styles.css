@@ -267,3 +267,4 @@ fieldset.row { border: 1px solid var(--line); border-radius: 8px; padding: 8px 1
 .score-head { width: 100%; background: none; border: none; padding: 0; text-align: left; }
 .row-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
 .canvas-actions { display: flex; gap: 6px; }
+.link-tag { text-decoration: none; color: var(--accent); } .link-tag:hover { text-decoration: underline; } .its-npcs { margin: 0; padding-left: 18px; }

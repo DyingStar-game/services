@@ -48,7 +48,18 @@ export function NewCharacter({ templates, chosen, onCancel }: { templates: Templ
     setBusy(true);
     setError(null);
     try {
-      const [defs, minds, dialogues] = await Promise.all([api.content('definitions'), api.content('minds'), api.content('dialogues')]);
+      const [defs, minds, dialogues, inPlay] = await Promise.all([
+        api.content('definitions'),
+        api.content('minds'),
+        api.content('dialogues'),
+        api.definitions(),
+      ]);
+      // Its name in game is its NPC's: two characters cannot share it.
+      if (inPlay.items.some((x) => !x.npc && x.name.toLowerCase() === display.trim().toLowerCase())) {
+        setError(t('characters.nameTaken', { name: display.trim() }));
+        setBusy(false);
+        return;
+      }
       const names = (r: { items: { name: string }[] }) => r.items.map((i) => i.name);
       const made = makeCharacter(template, display, { definitions: names(defs), minds: names(minds), dialogues: names(dialogues) });
       const note = template ? t('character.madeFrom', { template: pick }) : undefined;

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { api, type ContentItem, type DefinitionCatalog, type MindCatalog } from '../api';
+import { api, type ContentItem, type DefinitionCatalog, type MindCatalog, type Npc } from '../api';
 import { checkDefinition, type DefinitionForm } from '../definition/model';
 import { Actions, FixedTraits, Places, Schedule, Voice, Who } from '../definition/Sections';
 import { blank, type DialogueFile } from '../dialogue/model';
-import { explain } from '../labels';
+import { explain, status as statusLabel } from '../labels';
 import { BenchPanel } from '../mind/Bench';
 import { Goals } from '../mind/Goals';
 import { checkMind, type MindForm } from '../mind/model';
@@ -282,6 +282,7 @@ export default function CharacterEditor({ name, onClose }: { name: string; onClo
         {tab === 'who' && (
           <div className="sheet definition">
             <Who d={d} set={set} catalog={catalog} />
+            <ItsNpcs name={name} />
             <Voice d={d} set={set} catalog={catalog} />
           </div>
         )}
@@ -394,6 +395,44 @@ export default function CharacterEditor({ name, onClose }: { name: string; onClo
           </div>
         )}
       </Tabs>
+    </section>
+  );
+}
+
+/**
+ * The NPCs played as this character (kept under its key, `name`): a character is what an
+ * NPC is made of, its NPCs are the ones in game (`Mes PNJ`).
+ */
+function ItsNpcs({ name }: { name: string }) {
+  const [npcs, setNpcs] = useState<Npc[] | null>(null);
+  useEffect(() => {
+    let stop = false;
+    const read = () => api.npcs().then((r) => !stop && setNpcs(r.items.filter((n) => n.definition === name)), () => !stop && setNpcs([]));
+    void read();
+    const every = setInterval(read, 5000);
+    return () => {
+      stop = true;
+      clearInterval(every);
+    };
+  }, [name]);
+  return (
+    <section className="card-edit" aria-labelledby="its-npcs">
+      <h2 id="its-npcs">{t('character.itsNpcs')}</h2>
+      {npcs === null ? (
+        <p className="muted small">{t('common.loading')}</p>
+      ) : npcs.length === 0 ? (
+        <p className="muted small">{t('character.noNpcYet')}</p>
+      ) : (
+        <ul className="its-npcs">
+          {npcs.map((n) => (
+            <li key={n.id}>
+              <a href={href({ page: 'npc', id: n.id })}>{n.name}</a>{' '}
+              <span className="muted small">{n.playing ? statusLabel(n.status) : n.paused ? t('hub.pausedNow') : t('hub.outGame')}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="muted small">{t('character.renameHint')}</p>
     </section>
   );
 }

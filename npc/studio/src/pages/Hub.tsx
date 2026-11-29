@@ -97,7 +97,7 @@ export default function Hub({ status }: { status: Status | null }) {
             setCreating(false);
             say(
               n.definition
-                ? t('hub.wasCreatedEntersGame', { name: n.name, definition: n.definition })
+                ? t('hub.wasCreatedEntersGame', { name: n.name, definition: n.definitionName ?? n.definition })
                 : t('hub.createdEntersGame', { name: n.name }),
             );
             api.npcs().then((r) => setNpcs(r.items));
@@ -114,7 +114,11 @@ export default function Hub({ status }: { status: Status | null }) {
             </h2>
             <div className="tags">
               {n.role && <span className="tag">{role(n.role.role)}</span>}
-              {n.definition && <span className="tag">{n.definition}</span>}
+              {n.definition && (
+                <a className="tag link-tag" href={href({ page: 'characters', name: n.definition })} title={t('hub.openCharacter')}>
+                  {n.definitionName ?? n.definition}
+                </a>
+              )}
               {n.paused && <span className="tag warn">{t('hub.paused')}</span>}
               {!n.mayPlay && <span className="tag warn">{t('hub.blockedGame')}</span>}
             </div>
@@ -198,7 +202,7 @@ function Create(props: { defs: Definition[]; onCancel: () => void; onDone: (n: N
         <select value={definition} onChange={(e) => setDefinition(e.target.value)}>
           <option value="">{t('hub.roleGivenClientVillager')}</option>
           {props.defs.map((d) => (
-            <option key={d.name} value={d.name}>
+            <option key={d.key} value={d.key}>
               {d.name}
             </option>
           ))}

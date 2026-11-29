@@ -44,6 +44,15 @@ describe('my NPCs', () => {
     expect(document.activeElement).toBe(asker);
   });
 
+  it('opens the character an NPC is played on', async () => {
+    mockApi(answers);
+    render(<App />);
+    // Paul Roc is its NPC's name and its character's: the tag leads to the character.
+    const links = await screen.findAllByRole('link', { name: 'Paul Roc' });
+    const tag = links.find((l) => l.getAttribute('href') === '#/characters/garde');
+    expect(tag?.getAttribute('title')).toBe('Ouvrir son personnage');
+  });
+
   it('opens an NPC from its name', async () => {
     mockApi(answers);
     render(<App />);

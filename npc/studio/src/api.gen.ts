@@ -730,6 +730,9 @@ export interface components {
             model: string | null;
         };
         DefinitionSummary: {
+            /** @description Its key (its file's or its name in the studio): what its NPCs are kept under, and what `definition` names */
+            key: string;
+            /** @description Its name in game (one NPC's name; two characters cannot share it) */
             name: string;
             /** @description The NPC it names */
             npc: string | null;
@@ -1039,7 +1042,10 @@ export interface components {
             mayPlay: boolean;
             playing: boolean;
             paused: boolean;
+            /** @description The key of the character it is played on */
             definition: string | null;
+            /** @description That character's name in game */
+            definitionName: string | null;
             role: {
                 role: string;
                 village: string | null;
@@ -1216,6 +1222,7 @@ export interface operations {
                     firstName?: string;
                     lastName?: string;
                     planet?: string;
+                    /** @description A character without `npc`, by its key (or its name in game) */
                     definition?: string;
                 };
             };
@@ -1365,6 +1372,7 @@ export interface operations {
             content: {
                 "application/json": {
                     package: components["schemas"]["Package"];
+                    /** @description A character without `npc`, by its key (or its name in game) */
                     definition?: string;
                 };
             };

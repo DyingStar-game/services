@@ -38,6 +38,7 @@ export const goal = (g: string | null) => (g ? (GOAL[g] ? t(GOAL[g]) : g.replace
 export function explain(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e);
   // The client's own refusals, by what they say.
+  if (/another character is already named '([^']+)'/.test(m)) return t('characters.nameTaken', { name: m.match(/named '([^']+)'/)![1] });
   if (/already named/.test(m)) return t('labels.nameAlreadyTakenAnother');
   if (/may hold \d+ NPCs/.test(m)) return t('labels.haveReachedMaximumNumber');
   if (/letters, spaces, hyphens/.test(m)) return t('labels.firstLastNamesMay');

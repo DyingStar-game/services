@@ -371,6 +371,14 @@ Troisième lot (fait) : **Règles** dans l'éditeur d'esprit, en chaîne façon 
 Si → Alors, un effet par carte), et un événement au banc d'essai (`docs/NPC_CERVEAU.md`
 §3 ter).
 
+**Personnage, modèle, PNJ** : un *modèle* sert à créer un *personnage* (une définition,
+son esprit, ses dialogues) ; le client crée et joue les *PNJ* d'un personnage (« Mes PNJ »).
+Un PNJ déclaré est gardé sous la **clé** de son personnage (nom de son fichier, ou son nom
+dans le studio), plus sous son nom en jeu : on peut le renommer sans perdre ses PNJ (ceux
+gardés sous l'ancien nom passent sous la clé au tour suivant). Deux personnages ne peuvent
+pas avoir le même nom en jeu (409). `GET /api/npcs` donne `definition` (la clé) et
+`definitionName` ; le studio relie l'un à l'autre (étiquette d'un PNJ, « Ses PNJ en jeu »).
+
 Sixième lot (fait, 2026-11-29) : **Personnages et modèles**. Les écrans Définitions et
 Esprits sont réunis : un personnage est une définition avec sa propre copie d'esprit et
 ses dialogues, édités ensemble (un esprit partagé devient sa copie au premier
