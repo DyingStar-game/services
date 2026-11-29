@@ -154,12 +154,15 @@ pub fn apply(shared: &Shared, cfg: &ClientConfig, kind: Kind, name: &str, yaml: 
             // The NPCs in game that have it take the new one; those whose
             // conversation was in it start it afresh.
             if let Some(d) = d {
+                let mut reached = 0;
                 for talks in shared.board.talks.lock().unwrap().values() {
                     let mut t = talks.lock().unwrap();
                     if t.has(name) {
                         t.add(d.clone());
+                        reached += 1;
                     }
                 }
+                tracing::info!(dialogue = %name, npcs = reached, "dialogue updated in game");
             }
         }
         Kind::Mind => {
