@@ -1,0 +1,56 @@
+// Interface language. The source text is French: a text is its own key, and
+// `en.ts` gives its English. A text missing there shows in French (a test
+// lists them). Texts with a variable are written `{name}`.
+import { useSyncExternalStore } from 'react';
+import { en } from './locales/en';
+
+export type Lang = 'fr' | 'en';
+export const LANGS: Lang[] = ['fr', 'en'];
+const STORE = 'studio.lang';
+
+function initial(): Lang {
+  try {
+    const kept = localStorage.getItem(STORE);
+    if (kept === 'fr' || kept === 'en') return kept;
+  } catch {
+    /* no storage */
+  }
+  return typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('fr') ? 'fr' : 'en';
+}
+
+let lang: Lang = initial();
+if (typeof document !== 'undefined') document.documentElement.lang = lang;
+const listeners = new Set<() => void>();
+
+export const getLang = () => lang;
+
+export function setLang(l: Lang) {
+  lang = l;
+  try {
+    localStorage.setItem(STORE, l);
+  } catch {
+    /* no storage */
+  }
+  if (typeof document !== 'undefined') document.documentElement.lang = l;
+  listeners.forEach((f) => f());
+}
+
+/** Re-renders the component when the language changes. */
+export function useLang(): Lang {
+  return useSyncExternalStore(
+    (f) => {
+      listeners.add(f);
+      return () => listeners.delete(f);
+    },
+    () => lang,
+  );
+}
+
+/** The text in the interface language; `{name}` is replaced by `vars.name`. */
+export function t(text: string, vars?: Record<string, unknown>): string {
+  const s = lang === 'en' ? (en[text] ?? text) : text;
+  return vars ? s.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? '')) : s;
+}
+
+/** Marks a text of a constant, translated where it is shown: `t(CONSTANT)`. */
+export const tx = (text: string): string => text;

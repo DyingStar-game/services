@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, download, live, type Definition, type Npc, type Status } from '../api';
 import { explain, goal, role, status as statusLabel } from '../labels';
+import { t } from '../i18n';
 
 /** The NPCs this client plays, live; declare, pause, hand over, let go. */
 export default function Hub({ status }: { status: Status | null }) {
@@ -31,7 +32,7 @@ export default function Hub({ status }: { status: Status | null }) {
     try {
       const pkg = await api.exportNpc(n.id);
       download(`pnj-${n.name.replace(/\s+/g, '-').toLowerCase()}.json`, JSON.stringify(pkg, null, 2));
-      say(`Fichier de ${n.name} téléchargé : la personne qui le reçoit a 15 minutes pour l’importer. ${n.name} reste à vous jusque-là.`);
+      say(t('Fichier de {name} téléchargé : la personne qui le reçoit a 15 minutes pour l’importer. {v2} reste à vous jusque-là.', { name: n.name, v2: n.name }));
     } catch (e) {
       say(explain(e), true);
     }
@@ -41,10 +42,10 @@ export default function Hub({ status }: { status: Status | null }) {
     try {
       const pkg = JSON.parse(await file.text());
       const n = await api.importNpc(pkg);
-      say(`${n.name} est maintenant à vous.`);
+      say(t('{name} est maintenant à vous.', { name: n.name }));
       setNpcs((await api.npcs()).items);
     } catch (e) {
-      say(e instanceof SyntaxError ? 'Ce fichier n’est pas un PNJ exporté.' : explain(e), true);
+      say(e instanceof SyntaxError ? t('Ce fichier n’est pas un PNJ exporté.') : explain(e), true);
     }
   };
 
@@ -53,12 +54,12 @@ export default function Hub({ status }: { status: Status | null }) {
   return (
     <section>
       <header className="bar">
-        <h1>Mes PNJ</h1>
+        <h1>{t('Mes PNJ')}</h1>
         <div className="grow" />
-        <button onClick={() => importInput.current?.click()}>Recevoir un PNJ…</button>
+        <button onClick={() => importInput.current?.click()}>{t('Recevoir un PNJ…')}</button>
         <input ref={importInput} type="file" accept=".json" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
-        <button className="primary" disabled={full} title={full ? 'Nombre maximum de PNJ atteint' : ''} onClick={() => setCreating(true)}>
-          Nouveau PNJ
+        <button className="primary" disabled={full} title={full ? t('Nombre maximum de PNJ atteint') : ''} onClick={() => setCreating(true)}>
+          {t('Nouveau PNJ')}
         </button>
       </header>
       {message && (
@@ -72,13 +73,17 @@ export default function Hub({ status }: { status: Status | null }) {
           onCancel={() => setCreating(false)}
           onDone={(n) => {
             setCreating(false);
-            say(`${n.name} a été créé${n.definition ? ` avec « ${n.definition} »` : ''}. Il entre en jeu dans quelques instants.`);
+            say(
+              n.definition
+                ? t('{name} a été créé avec « {definition} ». Il entre en jeu dans quelques instants.', { name: n.name, definition: n.definition })
+                : t('{name} a été créé. Il entre en jeu dans quelques instants.', { name: n.name }),
+            );
             api.npcs().then((r) => setNpcs(r.items));
           }}
           onError={(e) => say(explain(e), true)}
         />
       )}
-      {npcs.length === 0 && <p className="muted">Aucun PNJ pour l’instant. Créez-en un, ou recevez-en un d’un autre joueur.</p>}
+      {npcs.length === 0 && <p className="muted">{t('Aucun PNJ pour l’instant. Créez-en un, ou recevez-en un d’un autre joueur.')}</p>}
       <div className="cards">
         {npcs.map((n) => (
           <article key={n.id} className={`card ${n.playing ? 'live' : ''}`}>
@@ -86,28 +91,28 @@ export default function Hub({ status }: { status: Status | null }) {
             <div className="tags">
               {n.role && <span className="tag">{role(n.role.role)}</span>}
               {n.definition && <span className="tag">{n.definition}</span>}
-              {n.paused && <span className="tag warn">en pause</span>}
-              {!n.mayPlay && <span className="tag warn">bloqué par le jeu</span>}
+              {n.paused && <span className="tag warn">{t('en pause')}</span>}
+              {!n.mayPlay && <span className="tag warn">{t('bloqué par le jeu')}</span>}
             </div>
             <p className="now">
-              {n.playing ? statusLabel(n.status) : n.paused ? 'En pause' : 'Hors jeu'}
-              {n.playing && goal(n.goal) && <span className="muted"> — envie : {goal(n.goal)}</span>}
+              {n.playing ? statusLabel(n.status) : n.paused ? t('En pause') : t('Hors jeu')}
+              {n.playing && goal(n.goal) && <span className="muted"> {t('— envie :')} {goal(n.goal)}</span>}
             </p>
             <footer>
               {n.paused ? (
-                <button onClick={() => act(() => api.resume(n.id), `${n.name} reprend.`)}>Reprendre</button>
+                <button onClick={() => act(() => api.resume(n.id), t('{name} reprend.', { name: n.name }))}>{t('Reprendre')}</button>
               ) : (
-                <button onClick={() => act(() => api.pause(n.id), `${n.name} est en pause.`)}>Mettre en pause</button>
+                <button onClick={() => act(() => api.pause(n.id), t('{name} est en pause.', { name: n.name }))}>{t('Mettre en pause')}</button>
               )}
-              <button onClick={() => handOver(n)}>Donner…</button>
+              <button onClick={() => handOver(n)}>{t('Donner…')}</button>
               <button
                 className="danger"
                 onClick={() =>
-                  confirm(`Supprimer définitivement ${n.name} ? Sa mémoire sera perdue.`) &&
-                  act(() => api.release(n.id), `${n.name} a été supprimé.`)
+                  confirm(t('Supprimer définitivement {name} ? Sa mémoire sera perdue.', { name: n.name })) &&
+                  act(() => api.release(n.id), t('{name} a été supprimé.', { name: n.name }))
                 }
               >
-                Supprimer
+                {t('Supprimer')}
               </button>
             </footer>
           </article>
@@ -141,26 +146,26 @@ function Create(props: { defs: Definition[]; onCancel: () => void; onDone: (n: N
   };
   return (
     <div className="panel">
-      <h2>Nouveau PNJ</h2>
+      <h2>{t('Nouveau PNJ')}</h2>
       <label className="check">
-        <input type="checkbox" checked={random} onChange={(e) => setRandom(e.target.checked)} /> Laisser le jeu lui choisir un nom
+        <input type="checkbox" checked={random} onChange={(e) => setRandom(e.target.checked)} /> {t('Laisser le jeu lui choisir un nom')}
       </label>
       {!random && (
         <div className="row">
           <label>
-            Prénom
+            {t('Prénom')}
             <input value={first} onChange={(e) => setFirst(e.target.value)} />
           </label>
           <label>
-            Nom
+            {t('Nom')}
             <input value={last} onChange={(e) => setLast(e.target.value)} />
           </label>
         </div>
       )}
       <label>
-        Ce qu’il fait
+        {t('Ce qu’il fait')}
         <select value={definition} onChange={(e) => setDefinition(e.target.value)}>
-          <option value="">Un rôle donné par le client (villageois, magasinier…)</option>
+          <option value="">{t('Un rôle donné par le client (villageois, magasinier…)')}</option>
           {props.defs.map((d) => (
             <option key={d.name} value={d.name}>
               {d.name}
@@ -169,9 +174,9 @@ function Create(props: { defs: Definition[]; onCancel: () => void; onDone: (n: N
         </select>
       </label>
       <footer>
-        <button onClick={props.onCancel}>Annuler</button>
+        <button onClick={props.onCancel}>{t('Annuler')}</button>
         <button className="primary" disabled={busy || (!random && (!first.trim() || !last.trim()))} onClick={submit}>
-          {busy ? 'Création…' : 'Créer'}
+          {busy ? t('Création…') : t('Créer')}
         </button>
       </footer>
     </div>

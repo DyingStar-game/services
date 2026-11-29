@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, download, type ContentItem } from '../api';
 import { explain } from '../labels';
+import { t } from '../i18n';
 
 export type Kind = 'dialogues' | 'minds' | 'definitions';
 
@@ -32,14 +33,14 @@ export default function Library(props: {
   }, [kind]);
 
   const askName = (suggest: string): string | null => {
-    const name = prompt('Nom (lettres, chiffres, « _ » ou « - », sans espace ni accent) :', suggest);
+    const name = prompt(t('Nom (lettres, chiffres, « _ » ou « - », sans espace ni accent) :'), suggest);
     if (!name) return null;
     if (!NAME.test(name)) {
-      setMessage({ text: 'Ce nom contient des caractères non permis (espaces, accents…).', bad: true });
+      setMessage({ text: t('Ce nom contient des caractères non permis (espaces, accents…).'), bad: true });
       return null;
     }
     if (items.some((i) => i.name === name)) {
-      setMessage({ text: 'Ce nom est déjà pris.', bad: true });
+      setMessage({ text: t('Ce nom est déjà pris.'), bad: true });
       return null;
     }
     return name;
@@ -51,8 +52,8 @@ export default function Library(props: {
     try {
       const src = await api.get(kind, from);
       const form = props.rename ? props.rename(src.form, name) : src.form;
-      await api.save(kind, name, { form, note: `copie de ${from}` });
-      setMessage({ text: `« ${name} » créé à partir de « ${from} ».` });
+      await api.save(kind, name, { form, note: t('copie de {from}', { from: from }) });
+      setMessage({ text: t('« {name} » créé à partir de « {from} ».', { name: name, from: from }) });
       load();
     } catch (e) {
       setMessage({ text: explain(e), bad: true });
@@ -64,7 +65,7 @@ export default function Library(props: {
       const name = kind === 'dialogues' ? undefined : (askName(file.name.replace(/\.ya?ml$/, '').replace(/[^A-Za-z0-9_-]/g, '_')) ?? undefined);
       if (kind !== 'dialogues' && !name) return;
       const r = await api.importYaml(kind, await file.text(), name);
-      setMessage({ text: `« ${r.name} » importé.` });
+      setMessage({ text: t('« {name} » importé.', { name: r.name }) });
       load();
     } catch (e) {
       setMessage({ text: explain(e), bad: true });
@@ -76,7 +77,7 @@ export default function Library(props: {
       <header className="bar">
         <h1>{props.title}</h1>
         <div className="grow" />
-        <button onClick={() => importInput.current?.click()}>Importer…</button>
+        <button onClick={() => importInput.current?.click()}>{t('Importer…')}</button>
         <input ref={importInput} type="file" accept=".yaml,.yml" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
         {props.blank && (
           <button
@@ -86,7 +87,7 @@ export default function Library(props: {
               if (name) props.onOpen(name, props.blank!(name));
             }}
           >
-            Nouveau
+            {t('Nouveau')}
           </button>
         )}
       </header>
@@ -106,18 +107,18 @@ export default function Library(props: {
                 </button>
               </td>
               <td>
-                {i.template && <span className="tag">modèle</span>}
-                {i.own && <span className="tag mine">votre version {i.own.version}</span>}
+                {i.template && <span className="tag">{t('modèle')}</span>}
+                {i.own && <span className="tag mine">{t('votre version')} {i.own.version}</span>}
               </td>
-              <td className="muted">{i.usedBy.length ? `utilisé par ${i.usedBy.join(', ')}` : 'utilisé par aucun PNJ'}</td>
+              <td className="muted">{i.usedBy.length ? t('utilisé par {v1}', { v1: i.usedBy.join(', ') }) : t('utilisé par aucun PNJ')}</td>
               <td className="actions">
-                <button onClick={() => duplicate(i.name)}>Dupliquer</button>
-                <button onClick={async () => download(`${i.name}.yaml`, await api.exportYaml(kind, i.name), 'application/yaml')}>Exporter</button>
+                <button onClick={() => duplicate(i.name)}>{t('Dupliquer')}</button>
+                <button onClick={async () => download(`${i.name}.yaml`, await api.exportYaml(kind, i.name), 'application/yaml')}>{t('Exporter')}</button>
                 {i.own && (
                   <button
                     className="danger"
                     onClick={async () => {
-                      if (!confirm(i.template ? `Supprimer votre version de « ${i.name} » et revenir au modèle ?` : `Supprimer « ${i.name} » ?`)) return;
+                      if (!confirm(i.template ? t('Supprimer votre version de « {name} » et revenir au modèle ?', { name: i.name }) : t('Supprimer « {name} » ?', { name: i.name }))) return;
                       try {
                         await api.remove(kind, i.name);
                         load();
@@ -126,7 +127,7 @@ export default function Library(props: {
                       }
                     }}
                   >
-                    {i.template ? 'Revenir au modèle' : 'Supprimer'}
+                    {i.template ? t('Revenir au modèle') : t('Supprimer')}
                   </button>
                 )}
               </td>

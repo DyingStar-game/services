@@ -31,25 +31,26 @@ import {
   type StepKind,
   type TraitDef,
 } from './model';
+import { t, tx } from '../i18n';
 
 type Tab = 'needs' | 'traits' | 'goals' | 'tasks' | 'rules' | 'dialogues' | 'advanced';
 const TABS: [Tab, string][] = [
-  ['needs', 'Besoins'],
-  ['traits', 'Caractère'],
-  ['goals', 'Buts'],
-  ['tasks', 'Tâches'],
-  ['rules', 'Règles'],
-  ['dialogues', 'Dialogues'],
-  ['advanced', 'Avancé'],
+  ['needs', tx('Besoins')],
+  ['traits', tx('Caractère')],
+  ['goals', tx('Buts')],
+  ['tasks', tx('Tâches')],
+  ['rules', tx('Règles')],
+  ['dialogues', tx('Dialogues')],
+  ['advanced', tx('Avancé')],
 ];
 
 const CURVES: [CurveKind, string][] = [
-  ['bool', 'dès qu’il y en a'],
-  ['not', 'seulement quand il n’y en a pas'],
-  ['linear', 'plus il y en a, plus ça compte'],
-  ['inverse', 'moins il y en a, plus ça compte'],
-  ['logistic', 'bascule autour d’une valeur'],
-  ['threshold', 'à partir d’une valeur'],
+  ['bool', tx('dès qu’il y en a')],
+  ['not', tx('seulement quand il n’y en a pas')],
+  ['linear', tx('plus il y en a, plus ça compte')],
+  ['inverse', tx('moins il y en a, plus ça compte')],
+  ['logistic', tx('bascule autour d’une valeur')],
+  ['threshold', tx('à partir d’une valeur')],
 ];
 
 /** A mind: its needs, its character, its goals and their tasks, with a test bench. */
@@ -97,32 +98,32 @@ export default function MindEditor({ name, fresh, onClose }: { name: string; fre
       setDirty(false);
       setNote('');
       setHistory(null);
-      setMessage({ text: `Enregistré (version ${r.version}). Les PNJ qui ont cet esprit le prennent à leur prochaine entrée en jeu.` });
+      setMessage({ text: t('Enregistré (version {version}). Les PNJ qui ont cet esprit le prennent à leur prochaine entrée en jeu.', { version: r.version }) });
     } catch (e) {
       setMessage({ text: explain(e), bad: true });
     }
   };
 
-  if (!m) return <section className="muted">{message ? message.text : 'Chargement…'}</section>;
+  if (!m) return <section className="muted">{message ? message.text : t('Chargement…')}</section>;
   const tasks = Object.keys(m.tasks ?? {});
 
   return (
     <section className="editor">
       <header className="bar">
-        <button onClick={() => (!dirty || confirm('Quitter sans enregistrer vos modifications ?')) && onClose()}>← Esprits</button>
+        <button onClick={() => (!dirty || confirm(t('Quitter sans enregistrer vos modifications ?'))) && onClose()}>{t('← Esprits')}</button>
         <h1>{name}</h1>
-        {from === 'template' && <span className="tag">modèle</span>}
-        {version && <span className="tag mine">version {version}</span>}
-        {dirty && <span className="tag warn">non enregistré</span>}
+        {from === 'template' && <span className="tag">{t('modèle')}</span>}
+        {version && <span className="tag mine">{t('version')} {version}</span>}
+        {dirty && <span className="tag warn">{t('non enregistré')}</span>}
         <div className="grow" />
-        <button onClick={async () => setHistory((await api.history('minds', name)).items)}>Versions</button>
-        <input className="note" placeholder="Note pour cette version (facultatif)" value={note} onChange={(e) => setNote(e.target.value)} />
+        <button onClick={async () => setHistory((await api.history('minds', name)).items)}>{t('Versions')}</button>
+        <input className="note" placeholder={t('Note pour cette version (facultatif)')} value={note} onChange={(e) => setNote(e.target.value)} />
         <button className="primary" disabled={!dirty || blocking.length > 0} title={blocking.map((b) => `${b.where} : ${b.text}`).join('\n')} onClick={save}>
-          Enregistrer
+          {t('Enregistrer')}
         </button>
       </header>
       {from === 'template' && (
-        <div className="notice">Cet esprit est un modèle fourni avec le client. En l’enregistrant, vous créez votre version, qui le remplace pour vos PNJ.</div>
+        <div className="notice">{t('Cet esprit est un modèle fourni avec le client. En l’enregistrant, vous créez votre version, qui le remplace pour vos PNJ.')}</div>
       )}
       {message && (
         <div className={`notice ${message.bad ? 'bad' : ''}`} onClick={() => setMessage(null)}>
@@ -131,12 +132,12 @@ export default function MindEditor({ name, fresh, onClose }: { name: string; fre
       )}
       {history && (
         <div className="panel">
-          <h2>Versions</h2>
-          {history.length === 0 && <p className="muted">Pas encore de version enregistrée.</p>}
+          <h2>{t('Versions')}</h2>
+          {history.length === 0 && <p className="muted">{t('Pas encore de version enregistrée.')}</p>}
           {history.map((v) => (
             <div key={v.version} className="version">
               <div>
-                <strong>Version {v.version}</strong> <span className="muted small">{new Date(v.at).toLocaleString('fr-FR')}</span>
+                <strong>{t('Version')} {v.version}</strong> <span className="muted small">{new Date(v.at).toLocaleString('fr-FR')}</span>
                 {v.note && <div className="small">{v.note}</div>}
               </div>
               {!v.deleted && v.version !== version && (
@@ -145,25 +146,25 @@ export default function MindEditor({ name, fresh, onClose }: { name: string; fre
                     const r = await api.restore('minds', name, v.version);
                     await load(r.version);
                     setHistory(null);
-                    setMessage({ text: `Version ${v.version} rétablie.` });
+                    setMessage({ text: t('Version {version} rétablie.', { version: v.version }) });
                   }}
                 >
-                  Rétablir
+                  {t('Rétablir')}
                 </button>
               )}
             </div>
           ))}
           <footer>
-            <button onClick={() => setHistory(null)}>Fermer</button>
+            <button onClick={() => setHistory(null)}>{t('Fermer')}</button>
           </footer>
         </div>
       )}
       <div className="workspace">
         <div className="sheet">
           <div className="tabs">
-            {TABS.map(([t, label]) => (
-              <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>
-                {label}
+            {TABS.map(([key, label]) => (
+              <button key={key} className={tab === key ? 'on' : ''} onClick={() => setTab(key)}>
+                {t(label)}
               </button>
             ))}
           </div>
@@ -242,35 +243,34 @@ function Needs({ m, onChange }: { m: MindForm; onChange: (m: MindForm) => void }
   return (
     <div className="form">
       <p className="muted">
-        Un besoin monte ou descend avec le temps (0 à 100). Les buts le regardent pour décider : à 80 de faim, « manger » passe devant le
-        reste.
+        {t('Un besoin monte ou descend avec le temps (0 à 100). Les buts le regardent pour décider : à 80 de faim, « manger » passe devant le reste.')}
       </p>
       {Object.entries(needs).map(([n, d]) => (
         <div key={n} className="card-edit">
           <div className="row head">
             <NameField value={n} taken={Object.keys(needs)} onRename={(to) => onChange({ ...m, needs: rename(needs, n, to) })} />
             <button className="danger small" onClick={() => onChange({ ...m, needs: Object.fromEntries(Object.entries(needs).filter(([k]) => k !== n)) })}>
-              Retirer
+              {t('Retirer')}
             </button>
           </div>
-          <Slider label="Au départ" value={d.start ?? 0} min={0} max={100} onChange={(v) => set(n, { start: v })} />
+          <Slider label={t('Au départ')} value={d.start ?? 0} min={0} max={100} onChange={(v) => set(n, { start: v })} />
           <Slider
-            label="Par heure de jeu"
+            label={t('Par heure de jeu')}
             value={d.per_hour ?? 0}
             min={-20}
             max={20}
             step={0.5}
             onChange={(v) => set(n, { per_hour: v })}
-            hint={(d.per_hour ?? 0) >= 0 ? 'Il monte avec le temps (la faim, la fatigue).' : 'Il descend avec le temps (l’envie de compagnie se vide).'}
+            hint={(d.per_hour ?? 0) >= 0 ? t('Il monte avec le temps (la faim, la fatigue).') : t('Il descend avec le temps (l’envie de compagnie se vide).')}
           />
           <div className="row">
             <label>
-              Quand il est haut, le PNJ ressent
-              <input value={d.high ?? ''} placeholder="tu as faim" onChange={(e) => set(n, { high: e.target.value || undefined })} />
+              {t('Quand il est haut, le PNJ ressent')}
+              <input value={d.high ?? ''} placeholder={t('tu as faim')} onChange={(e) => set(n, { high: e.target.value || undefined })} />
             </label>
             <label>
-              Quand il est bas
-              <input value={d.low ?? ''} placeholder="tu te sens seul" onChange={(e) => set(n, { low: e.target.value || undefined })} />
+              {t('Quand il est bas')}
+              <input value={d.low ?? ''} placeholder={t('tu te sens seul')} onChange={(e) => set(n, { low: e.target.value || undefined })} />
             </label>
           </div>
         </div>
@@ -282,7 +282,7 @@ function Needs({ m, onChange }: { m: MindForm; onChange: (m: MindForm) => void }
           onChange({ ...m, needs: { ...needs, [`besoin_${i}`]: { start: 20, per_hour: 2 } } });
         }}
       >
-        + Besoin
+        {t('+ Besoin')}
       </button>
     </div>
   );
@@ -296,31 +296,30 @@ function Traits({ m, onChange }: { m: MindForm; onChange: (m: MindForm) => void 
   return (
     <div className="form">
       <p className="muted">
-        Chaque PNJ tire son caractère dans ces fourchettes, toujours le même pour un même PNJ. Le modèle de langage l’apprend en mots (« bavard
-        et chaleureux »), et les buts peuvent en dépendre.
+        {t('Chaque PNJ tire son caractère dans ces fourchettes, toujours le même pour un même PNJ. Le modèle de langage l’apprend en mots (« bavard et chaleureux »), et les buts peuvent en dépendre.')}
       </p>
-      {Object.entries(traits).map(([n, t]) => {
-        const r = typeof t === 'number' ? { min: t, max: t } : t;
+      {Object.entries(traits).map(([n, def]) => {
+        const r = typeof def === 'number' ? { min: def, max: def } : def;
         return (
           <div key={n} className="card-edit">
             <div className="row head">
               <NameField value={n} taken={Object.keys(traits)} onRename={(to) => onChange({ ...m, traits: rename(traits, n, to) })} />
               <button className="danger small" onClick={() => onChange({ ...m, traits: Object.fromEntries(Object.entries(traits).filter(([k]) => k !== n)) })}>
-                Retirer
+                {t('Retirer')}
               </button>
             </div>
             <div className="row">
-              <Slider label="Au moins" value={r.min ?? 0} min={0} max={1} step={0.05} onChange={(v) => set(n, { ...r, min: v })} />
-              <Slider label="Au plus" value={r.max ?? 1} min={0} max={1} step={0.05} onChange={(v) => set(n, { ...r, max: v })} />
+              <Slider label={t('Au moins')} value={r.min ?? 0} min={0} max={1} step={0.05} onChange={(v) => set(n, { ...r, min: v })} />
+              <Slider label={t('Au plus')} value={r.max ?? 1} min={0} max={1} step={0.05} onChange={(v) => set(n, { ...r, max: v })} />
             </div>
             <div className="row">
               <label>
-                Fort, il est
-                <input value={r.high ?? ''} placeholder="bavard et chaleureux" onChange={(e) => set(n, { ...r, high: e.target.value || undefined })} />
+                {t('Fort, il est')}
+                <input value={r.high ?? ''} placeholder={t('bavard et chaleureux')} onChange={(e) => set(n, { ...r, high: e.target.value || undefined })} />
               </label>
               <label>
-                Faible, il est
-                <input value={r.low ?? ''} placeholder="réservé" onChange={(e) => set(n, { ...r, low: e.target.value || undefined })} />
+                {t('Faible, il est')}
+                <input value={r.low ?? ''} placeholder={t('réservé')} onChange={(e) => set(n, { ...r, low: e.target.value || undefined })} />
               </label>
             </div>
           </div>
@@ -333,7 +332,7 @@ function Traits({ m, onChange }: { m: MindForm; onChange: (m: MindForm) => void 
           onChange({ ...m, traits: { ...traits, [`trait_${i}`]: { min: 0.2, max: 0.8 } } });
         }}
       >
-        + Trait
+        {t('+ Trait')}
       </button>
     </div>
   );
@@ -343,15 +342,15 @@ function Traits({ m, onChange }: { m: MindForm; onChange: (m: MindForm) => void 
 
 function inputChoices(m: MindForm, catalog: MindCatalog | null): { value: string; label: string }[] {
   const out: { value: string; label: string }[] = [];
-  for (const n of Object.keys(m.needs ?? {})) out.push({ value: `need.${n}`, label: `besoin : ${n}` });
-  for (const n of Object.keys(m.traits ?? {})) out.push({ value: `trait.${n}`, label: `caractère : ${n}` });
-  out.push({ value: 'nearby.npc', label: 'un autre PNJ est près' });
-  out.push({ value: 'nearby.player', label: 'un joueur est près' });
-  out.push({ value: 'invited', label: 'un PNJ vient lui parler' });
-  out.push({ value: 'hour', label: 'l’heure de sa planète' });
-  for (const s of ['work', 'meal', 'mandatory', 'off']) out.push({ value: `shift.${s}`, label: `emploi du temps : ${s}` });
-  out.push({ value: 'money', label: 'son argent' });
-  for (const g of Object.keys(m.goals ?? {})) out.push({ value: `want.${g}`, label: `il a promis : ${g}` });
+  for (const n of Object.keys(m.needs ?? {})) out.push({ value: `need.${n}`, label: t('besoin : {n}', { n }) });
+  for (const n of Object.keys(m.traits ?? {})) out.push({ value: `trait.${n}`, label: t('caractère : {n}', { n: n }) });
+  out.push({ value: 'nearby.npc', label: t('un autre PNJ est près') });
+  out.push({ value: 'nearby.player', label: t('un joueur est près') });
+  out.push({ value: 'invited', label: t('un PNJ vient lui parler') });
+  out.push({ value: 'hour', label: t('l’heure de sa planète') });
+  for (const s of ['work', 'meal', 'mandatory', 'off']) out.push({ value: `shift.${s}`, label: t('emploi du temps : {s}', { s: s }) });
+  out.push({ value: 'money', label: t('son argent') });
+  for (const g of Object.keys(m.goals ?? {})) out.push({ value: `want.${g}`, label: t('il a promis : {g}', { g: g }) });
   void catalog;
   return out;
 }
@@ -366,7 +365,7 @@ function CurveGraph({ curve, input, mark }: { curve: Curve | undefined; input: s
   }).join(' ');
   const mx = mark === undefined ? null : ((Math.min(hi, Math.max(lo, mark)) - lo) / (hi - lo)) * W;
   return (
-    <svg className="curve" width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label="courbe">
+    <svg className="curve" width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={t('courbe')}>
       <line x1={0} y1={H - 2} x2={W} y2={H - 2} className="axis" />
       <polyline points={pts} className="line" />
       {mx !== null && <line x1={mx} y1={0} x2={mx} y2={H} className="mark" />}
@@ -389,31 +388,31 @@ function CurveEditor({ c, onChange }: { c: Consider; onChange: (c: Consider) => 
       <select value={kind} onChange={(e) => onChange({ ...c, curve: makeCurve(e.target.value as CurveKind, c.input) })}>
         {CURVES.map(([k, label]) => (
           <option key={k} value={k}>
-            {label}
+            {t(label)}
           </option>
         ))}
       </select>
       {typeof curve === 'object' && 'logistic' in curve && (
         <div className="row">
           <label>
-            autour de
+            {t('autour de')}
             <input type="number" value={curve.logistic.mid} onChange={(e) => onChange({ ...c, curve: { logistic: { ...curve.logistic, mid: num(e.target.value) } } })} />
           </label>
           <label>
-            netteté
+            {t('netteté')}
             <input type="number" step={0.01} value={curve.logistic.steep} onChange={(e) => onChange({ ...c, curve: { logistic: { ...curve.logistic, steep: num(e.target.value) } } })} />
           </label>
         </div>
       )}
       {typeof curve === 'object' && 'threshold' in curve && (
         <label>
-          à partir de
+          {t('à partir de')}
           <input type="number" value={curve.threshold} onChange={(e) => onChange({ ...c, curve: { threshold: num(e.target.value) } })} />
         </label>
       )}
       {(kind === 'linear' || kind === 'inverse') && (
         <details>
-          <summary>Bornes</summary>
+          <summary>{t('Bornes')}</summary>
           <div className="row">
             {(['from', 'to'] as const).map((k) => {
               const span = typeof curve === 'object' && ('linear' in curve || 'inverse' in curve) ? (curve as Record<string, { from: number; to: number }>)[kind] : null;
@@ -447,22 +446,21 @@ function Goals({ m, onChange, catalog, tasks }: { m: MindForm; onChange: (m: Min
   return (
     <div className="form">
       <p className="muted">
-        À chaque instant, le PNJ donne une note à chaque but selon ce qui le motive, et suit le meilleur. Le banc d’essai, à droite, montre qui
-        gagne et pourquoi.
+        {t('À chaque instant, le PNJ donne une note à chaque but selon ce qui le motive, et suit le meilleur. Le banc d’essai, à droite, montre qui gagne et pourquoi.')}
       </p>
       {Object.entries(goals).map(([n, g]) => (
         <div key={n} className="card-edit">
           <div className="row head">
             <NameField value={n} taken={Object.keys(goals)} onRename={(to) => onChange({ ...m, goals: rename(goals, n, to) })} />
             <button className="danger small" onClick={() => onChange({ ...m, goals: Object.fromEntries(Object.entries(goals).filter(([k]) => k !== n)) })}>
-              Retirer
+              {t('Retirer')}
             </button>
           </div>
           <label>
-            Ce que c’est, en quelques mots
-            <input value={g.about ?? ''} placeholder="aller manger" onChange={(e) => set(n, { about: e.target.value || undefined })} />
+            {t('Ce que c’est, en quelques mots')}
+            <input value={g.about ?? ''} placeholder={t('aller manger')} onChange={(e) => set(n, { about: e.target.value || undefined })} />
           </label>
-          <div className="label">Ce qui le motive</div>
+          <div className="label">{t('Ce qui le motive')}</div>
           {(g.consider ?? []).map((c, i) => (
             <div key={i} className="consider">
               <div className="consider-main">
@@ -470,27 +468,27 @@ function Goals({ m, onChange, catalog, tasks }: { m: MindForm; onChange: (m: Min
                   {!choices.some((x) => x.value === c.input) && <option value={c.input}>{c.input}</option>}
                   {choices.map((x) => (
                     <option key={x.value} value={x.value}>
-                      {x.label}
+                      {t(x.label)}
                     </option>
                   ))}
                 </select>
                 <CurveEditor c={c} onChange={(nc) => set(n, { consider: (g.consider ?? []).map((x, j) => (j === i ? nc : x)) })} />
               </div>
               <CurveGraph curve={c.curve} input={c.input} />
-              <button className="icon" title="Retirer" onClick={() => set(n, { consider: (g.consider ?? []).filter((_, j) => j !== i) })}>
-                ×
+              <button className="icon" title={t('Retirer')} onClick={() => set(n, { consider: (g.consider ?? []).filter((_, j) => j !== i) })}>
+                {t('×')}
               </button>
             </div>
           ))}
           <button className="small" onClick={() => set(n, { consider: [...(g.consider ?? []), { input: choices[0]?.value ?? 'nearby.npc', curve: 'linear' }] })}>
-            + Motivation
+            {t('+ Motivation')}
           </button>
           <div className="row">
-            <Slider label="Importance" value={g.weight ?? 1} min={0} max={2} step={0.05} onChange={(v) => set(n, { weight: v })} hint="Multiplie sa note : 0,2 pour un passe-temps." />
+            <Slider label={t('Importance')} value={g.weight ?? 1} min={0} max={2} step={0.05} onChange={(v) => set(n, { weight: v })} hint={t('Multiplie sa note : 0,2 pour un passe-temps.')} />
             <label>
-              Pour cela, il fait
+              {t('Pour cela, il fait')}
               <select value={g.task} onChange={(e) => set(n, { task: e.target.value })}>
-                {!tasks.includes(g.task) && <option value={g.task}>{g.task} (introuvable)</option>}
+                {!tasks.includes(g.task) && <option value={g.task}>{g.task} {t('(introuvable)')}</option>}
                 {tasks.map((t) => (
                   <option key={t} value={t}>
                     {t.replace(/_/g, ' ')}
@@ -500,12 +498,10 @@ function Goals({ m, onChange, catalog, tasks }: { m: MindForm; onChange: (m: Min
             </label>
           </div>
           <label className="check">
-            <input type="checkbox" checked={!!g.urgent} onChange={(e) => set(n, { urgent: e.target.checked || undefined })} /> Urgent : interrompt ce qu’il
-            fait dès qu’il passe devant
+            <input type="checkbox" checked={!!g.urgent} onChange={(e) => set(n, { urgent: e.target.checked || undefined })} /> {t('Urgent : interrompt ce qu’il fait dès qu’il passe devant')}
           </label>
           <label className="check">
-            <input type="checkbox" checked={!!g.promise} onChange={(e) => set(n, { promise: e.target.checked || undefined })} /> Le modèle de langage peut le
-            lui faire promettre à quelqu’un
+            <input type="checkbox" checked={!!g.promise} onChange={(e) => set(n, { promise: e.target.checked || undefined })} /> {t('Le modèle de langage peut le lui faire promettre à quelqu’un')}
           </label>
         </div>
       ))}
@@ -516,7 +512,7 @@ function Goals({ m, onChange, catalog, tasks }: { m: MindForm; onChange: (m: Min
           onChange({ ...m, goals: { ...goals, [`but_${i}`]: { about: '', consider: [], task: tasks[0] ?? '' } } });
         }}
       >
-        + But
+        {t('+ But')}
       </button>
     </div>
   );
@@ -533,7 +529,7 @@ function StepEditor({ s, onChange, tasks, catalog }: { s: Step; onChange: (s: St
       <select value={kind} onChange={(e) => onChange(makeStep(e.target.value as StepKind, tasks))}>
         {(Object.keys(STEP_LABELS) as StepKind[]).map((k) => (
           <option key={k} value={k}>
-            {STEP_LABELS[k]}
+            {t(STEP_LABELS[k])}
           </option>
         ))}
       </select>
@@ -564,7 +560,7 @@ function StepEditor({ s, onChange, tasks, catalog }: { s: Step; onChange: (s: St
         <>
           <input
             value={((value as { actions?: string[] }).actions ?? []).join(', ')}
-            placeholder="actions, séparées par des virgules"
+            placeholder={t('actions, séparées par des virgules')}
             onChange={(e) => onChange({ routine: { ...(value as object), actions: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) } })}
           />
           <input
@@ -578,7 +574,7 @@ function StepEditor({ s, onChange, tasks, catalog }: { s: Step; onChange: (s: St
       {kind === 'achieve' && (
         <input
           value={(value as string[]).join(', ')}
-          placeholder="at.cantine, has.repas"
+          placeholder={t('at.cantine, has.repas')}
           onChange={(e) => onChange({ achieve: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })}
         />
       )}
@@ -593,33 +589,32 @@ function Tasks({ m, onChange, catalog }: { m: MindForm; onChange: (m: MindForm) 
   return (
     <div className="form">
       <p className="muted">
-        Une tâche dit comment atteindre un but, étape par étape. Elle peut avoir plusieurs façons de se faire : la première dont les conditions
-        tiennent est suivie. Les trajets oubliés sont ajoutés tout seuls : « manger » à la cantine y fait d’abord marcher le PNJ.
+        {t('Une tâche dit comment atteindre un but, étape par étape. Elle peut avoir plusieurs façons de se faire : la première dont les conditions tiennent est suivie. Les trajets oubliés sont ajoutés tout seuls : « manger » à la cantine y fait d’abord marcher le PNJ.')}
       </p>
       {Object.entries(tasks).map(([n, methods]) => (
         <div key={n} className="card-edit">
           <div className="row head">
             <NameField value={n} taken={names} onRename={(to) => onChange({ ...m, tasks: rename(tasks, n, to), goals: Object.fromEntries(Object.entries(m.goals).map(([k, g]) => [k, g.task === n ? { ...g, task: to } : g])) })} />
             <button className="danger small" onClick={() => onChange({ ...m, tasks: Object.fromEntries(Object.entries(tasks).filter(([k]) => k !== n)) })}>
-              Retirer
+              {t('Retirer')}
             </button>
           </div>
           {methods.map((meth, i) => (
             <div key={i} className="method">
               <div className="label">
-                {methods.length > 1 ? `Façon n° ${i + 1}` : 'Étapes'}
+                {methods.length > 1 ? t('Façon n° {v1}', { v1: i + 1 }) : t('Étapes')}
                 {methods.length > 1 && (
-                  <button className="icon" title="Retirer cette façon" onClick={() => setMethods(n, methods.filter((_, j) => j !== i))}>
-                    ×
+                  <button className="icon" title={t('Retirer cette façon')} onClick={() => setMethods(n, methods.filter((_, j) => j !== i))}>
+                    {t('×')}
                   </button>
                 )}
               </div>
               {(methods.length > 1 || (meth.when ?? []).length > 0) && (
                 <label>
-                  Si
+                  {t('Si')}
                   <input
                     value={(meth.when ?? []).join(', ')}
-                    placeholder="at.cantine, need.faim > 50"
+                    placeholder={t('at.cantine, need.faim > 50')}
                     onChange={(e) => setMethods(n, methods.map((x, j) => (j === i ? { ...x, when: e.target.value.split(',').map((w) => w.trim()).filter(Boolean) } : x)))}
                   />
                 </label>
@@ -633,18 +628,18 @@ function Tasks({ m, onChange, catalog }: { m: MindForm; onChange: (m: MindForm) 
                     catalog={catalog}
                     onChange={(ns) => setMethods(n, methods.map((x, j) => (j === i ? { ...x, do: x.do.map((y, q) => (q === k ? ns : y)) } : x)))}
                   />
-                  <button className="icon" title="Retirer" onClick={() => setMethods(n, methods.map((x, j) => (j === i ? { ...x, do: x.do.filter((_, q) => q !== k) } : x)))}>
-                    ×
+                  <button className="icon" title={t('Retirer')} onClick={() => setMethods(n, methods.map((x, j) => (j === i ? { ...x, do: x.do.filter((_, q) => q !== k) } : x)))}>
+                    {t('×')}
                   </button>
                 </div>
               ))}
               <button className="small" onClick={() => setMethods(n, methods.map((x, j) => (j === i ? { ...x, do: [...x.do, { wait: 600 }] } : x)))}>
-                + Étape
+                {t('+ Étape')}
               </button>
             </div>
           ))}
           <button className="small" onClick={() => setMethods(n, [...methods, { when: [], do: [{ wait: 600 }] }])}>
-            + Une autre façon de faire
+            {t('+ Une autre façon de faire')}
           </button>
         </div>
       ))}
@@ -655,7 +650,7 @@ function Tasks({ m, onChange, catalog }: { m: MindForm; onChange: (m: MindForm) 
           onChange({ ...m, tasks: { ...tasks, [`tache_${i}`]: [{ do: [{ wait: 600 }] }] } });
         }}
       >
-        + Tâche
+        {t('+ Tâche')}
       </button>
     </div>
   );
@@ -676,9 +671,8 @@ function Rules({ m, onChange }: { m: MindForm; onChange: (m: MindForm) => void }
   return (
     <div className="form">
       <p className="muted">
-        Une règle ajoute un réflexe : <strong>quand</strong> quelque chose arrive, <strong>si</strong> la situation s’y prête,{' '}
-        <strong>alors</strong> le PNJ dit quelque chose, ouvre un dialogue, a envie d’un de ses buts ou retient un fait. Une envie ne le
-        commande pas : son esprit la pèse avec sa faim, sa fatigue, son travail.
+        {t('Une règle ajoute un réflexe :')} <strong>{t('quand')}</strong> {t('quelque chose arrive,')} <strong>{t('si')}</strong> {t('la situation s’y prête,')}{' '}
+        <strong>{t('alors')}</strong> {t('le PNJ dit quelque chose, ouvre un dialogue, a envie d’un de ses buts ou retient un fait. Une envie ne le commande pas : son esprit la pèse avec sa faim, sa fatigue, son travail.')}
       </p>
       {Object.entries(rules).map(([n, r]) => {
         const tk = triggerKind(r.on);
@@ -687,36 +681,36 @@ function Rules({ m, onChange }: { m: MindForm; onChange: (m: MindForm) => void }
             <div className="row head">
               <NameField value={n} taken={Object.keys(rules)} onRename={(to) => onChange({ ...m, rules: rename(rules, n, to) })} />
               <button className="danger small" onClick={() => onChange({ ...m, rules: Object.fromEntries(Object.entries(rules).filter(([k]) => k !== n)) })}>
-                Retirer
+                {t('Retirer')}
               </button>
             </div>
-            <input value={r.about ?? ''} placeholder="ce que fait cette règle, en quelques mots" onChange={(e) => set(n, { about: e.target.value || undefined })} />
+            <input value={r.about ?? ''} placeholder={t('ce que fait cette règle, en quelques mots')} onChange={(e) => set(n, { about: e.target.value || undefined })} />
             <div className="chain">
               <div className="node when-node">
-                <div className="node-title">Quand</div>
+                <div className="node-title">{t('Quand')}</div>
                 <select value={tk} onChange={(e) => set(n, { on: makeTrigger(e.target.value as TriggerKind) })}>
                   {TRIGGERS.map(([k, label]) => (
                     <option key={k} value={k}>
-                      {label}
+                      {t(label)}
                     </option>
                   ))}
                 </select>
                 {'hears' in r.on && (
-                  <input value={r.on.hears.join(', ')} placeholder="du travail, une mission" onChange={(e) => set(n, { on: { hears: list(e.target.value) } })} />
+                  <input value={r.on.hears.join(', ')} placeholder={t('du travail, une mission')} onChange={(e) => set(n, { on: { hears: list(e.target.value) } })} />
                 )}
                 {'becomes' in r.on && (
-                  <input value={r.on.becomes} placeholder="need.faim > 80" onChange={(e) => set(n, { on: { becomes: e.target.value } })} />
+                  <input value={r.on.becomes} placeholder={t('need.faim > 80')} onChange={(e) => set(n, { on: { becomes: e.target.value } })} />
                 )}
               </div>
               <div className="arrow">→</div>
               <div className="node if-node">
-                <div className="node-title">Si</div>
-                <input value={(r.when ?? []).join(', ')} placeholder="toujours (ou : !shift.work, need.faim < 50)" onChange={(e) => set(n, { when: list(e.target.value) })} />
-                <small className="muted">Conditions sur sa situation, séparées par des virgules.</small>
+                <div className="node-title">{t('Si')}</div>
+                <input value={(r.when ?? []).join(', ')} placeholder={t('toujours (ou : !shift.work, need.faim < 50)')} onChange={(e) => set(n, { when: list(e.target.value) })} />
+                <small className="muted">{t('Conditions sur sa situation, séparées par des virgules.')}</small>
               </div>
               <div className="arrow">→</div>
               <div className="node then-node">
-                <div className="node-title">Alors</div>
+                <div className="node-title">{t('Alors')}</div>
                 {r.then.map((e, i) => (
                   <EffectEditor
                     key={i}
@@ -730,22 +724,22 @@ function Rules({ m, onChange }: { m: MindForm; onChange: (m: MindForm) => void }
                   value=""
                   onChange={(e) => e.target.value && set(n, { then: [...r.then, makeEffect(e.target.value as EffectKind, m)] })}
                 >
-                  <option value="">+ ajouter un effet…</option>
+                  <option value="">{t('+ ajouter un effet…')}</option>
                   {EFFECTS.map(([k, label]) => (
                     <option key={k} value={k}>
-                      {label}
+                      {t(label)}
                     </option>
                   ))}
                 </select>
               </div>
             </div>
             <Slider
-              label="Pas plus d’une fois toutes les (minutes)"
+              label={t('Pas plus d’une fois toutes les (minutes)')}
               value={Math.round((r.cooldown ?? 60) / 60)}
               min={0}
               max={240}
               onChange={(v) => set(n, { cooldown: v * 60 })}
-              hint={tk === 'meets_player' || tk === 'hears' ? 'Compté pour chaque joueur.' : undefined}
+              hint={tk === 'meets_player' || tk === 'hears' ? t('Compté pour chaque joueur.') : undefined}
             />
           </div>
         );
@@ -754,10 +748,10 @@ function Rules({ m, onChange }: { m: MindForm; onChange: (m: MindForm) => void }
         onClick={() => {
           let i = 1;
           while (rules[`regle_${i}`]) i++;
-          onChange({ ...m, rules: { ...rules, [`regle_${i}`]: { about: '', on: { meets: 'player' }, then: [{ say: 'Bonjour !' }], cooldown: 300 } } });
+          onChange({ ...m, rules: { ...rules, [`regle_${i}`]: { about: '', on: { meets: 'player' }, then: [{ say: t('Bonjour !') }], cooldown: 300 } } });
         }}
       >
-        + Règle
+        {t('+ Règle')}
       </button>
     </div>
   );
@@ -767,11 +761,11 @@ function EffectEditor({ e, m, onChange, onRemove }: { e: RuleEffect; m: MindForm
   const k = effectKind(e);
   return (
     <div className="effect">
-      <span className="effect-kind">{EFFECTS.find(([x]) => x === k)?.[1]}</span>
-      {'say' in e && <input value={e.say} placeholder="Bienvenue au village !" onChange={(x) => onChange({ say: x.target.value })} />}
+      <span className="effect-kind">{t(EFFECTS.find(([x]) => x === k)?.[1] ?? '')}</span>
+      {'say' in e && <input value={e.say} placeholder={t('Bienvenue au village !')} onChange={(x) => onChange({ say: x.target.value })} />}
       {'dialogue' in e && (
         <select value={e.dialogue} onChange={(x) => onChange({ dialogue: x.target.value })}>
-          {(m.dialogues ?? []).length === 0 && <option value="">cochez d’abord un dialogue (onglet Dialogues)</option>}
+          {(m.dialogues ?? []).length === 0 && <option value="">{t('cochez d’abord un dialogue (onglet Dialogues)')}</option>}
           {(m.dialogues ?? []).map((d) => (
             <option key={d} value={d}>
               {d}
@@ -792,7 +786,7 @@ function EffectEditor({ e, m, onChange, onRemove }: { e: RuleEffect; m: MindForm
             type="number"
             min={0}
             max={100}
-            title="force de l’envie (%)"
+            title={t('force de l’envie (%)')}
             value={Math.round((e.want.strength ?? 0.6) * 100)}
             onChange={(x) => onChange({ want: { ...e.want, strength: Number(x.target.value) / 100 } })}
           />
@@ -806,8 +800,8 @@ function EffectEditor({ e, m, onChange, onRemove }: { e: RuleEffect; m: MindForm
           onChange={(x) => onChange({ set: Object.fromEntries(list(x.target.value).map((f) => [f.startsWith('has.') ? f : `has.${f}`, true])) })}
         />
       )}
-      <button className="icon" title="Retirer" onClick={onRemove}>
-        ×
+      <button className="icon" title={t('Retirer')} onClick={onRemove}>
+        {t('×')}
       </button>
     </div>
   );
@@ -819,7 +813,7 @@ function Dialogues({ m, onChange, catalog }: { m: MindForm; onChange: (m: MindFo
   const has = new Set(m.dialogues ?? []);
   return (
     <div className="form">
-      <p className="muted">Les dialogues que savent mener les PNJ qui ont cet esprit.</p>
+      <p className="muted">{t('Les dialogues que savent mener les PNJ qui ont cet esprit.')}</p>
       {(catalog?.dialogues ?? []).map((d) => (
         <label key={d} className="check">
           <input
@@ -830,7 +824,7 @@ function Dialogues({ m, onChange, catalog }: { m: MindForm; onChange: (m: MindFo
           {d}
         </label>
       ))}
-      {catalog && catalog.dialogues.length === 0 && <p className="muted">Aucun dialogue pour l’instant.</p>}
+      {catalog && catalog.dialogues.length === 0 && <p className="muted">{t('Aucun dialogue pour l’instant.')}</p>}
     </div>
   );
 }
@@ -841,8 +835,7 @@ function Advanced({ m, onChange }: { m: MindForm; onChange: (m: MindForm) => voi
   return (
     <div className="form">
       <p className="muted">
-        Les opérations sont des étapes que le planificateur peut enchaîner tout seul pour remplir une condition (« obtenir ») : ce qu’il faut
-        avant, ce que ça change, ce que ça coûte. Réservé aux auteurs avertis.
+        {t('Les opérations sont des étapes que le planificateur peut enchaîner tout seul pour remplir une condition (« obtenir ») : ce qu’il faut avant, ce que ça change, ce que ça coûte. Réservé aux auteurs avertis.')}
       </p>
       <textarea
         rows={16}
@@ -858,7 +851,7 @@ function Advanced({ m, onChange }: { m: MindForm; onChange: (m: MindForm) => voi
           }
         }}
       />
-      {bad && <div className="issue">Ce texte n’est pas encore du JSON valide.</div>}
+      {bad && <div className="issue">{t('Ce texte n’est pas encore du JSON valide.')}</div>}
     </div>
   );
 }
@@ -895,8 +888,8 @@ function BenchPanel({ m, broken }: { m: MindForm; broken: boolean }) {
 
   return (
     <div className="form">
-      <h2>Banc d’essai</h2>
-      <p className="muted small">Réglez une situation : le PNJ choisit comme en jeu.</p>
+      <h2>{t('Banc d’essai')}</h2>
+      <p className="muted small">{t('Réglez une situation : le PNJ choisit comme en jeu.')}</p>
       {Object.keys(m.needs ?? {}).map((n) => (
         <Slider key={n} label={n} value={value(`need.${n}`, 0)} min={0} max={100} onChange={(v) => put(`need.${n}`, v)} />
       ))}
@@ -904,33 +897,33 @@ function BenchPanel({ m, broken }: { m: MindForm; broken: boolean }) {
         <Slider key={n} label={n} value={value(`trait.${n}`, 0.5)} min={0} max={1} step={0.05} onChange={(v) => put(`trait.${n}`, v)} />
       ))}
       <label className="check">
-        <input type="checkbox" checked={value('nearby.npc', 0) > 0} onChange={(e) => put('nearby.npc', e.target.checked ? 1 : 0)} /> un autre PNJ près de lui
+        <input type="checkbox" checked={value('nearby.npc', 0) > 0} onChange={(e) => put('nearby.npc', e.target.checked ? 1 : 0)} /> {t('un autre PNJ près de lui')}
       </label>
       <label className="check">
-        <input type="checkbox" checked={value('nearby.player', 0) > 0} onChange={(e) => put('nearby.player', e.target.checked ? 1 : 0)} /> un joueur près de lui
+        <input type="checkbox" checked={value('nearby.player', 0) > 0} onChange={(e) => put('nearby.player', e.target.checked ? 1 : 0)} /> {t('un joueur près de lui')}
       </label>
       <label className="check">
-        <input type="checkbox" checked={value('invited', 0) > 0} onChange={(e) => put('invited', e.target.checked ? 1 : 0)} /> un PNJ vient lui parler
+        <input type="checkbox" checked={value('invited', 0) > 0} onChange={(e) => put('invited', e.target.checked ? 1 : 0)} /> {t('un PNJ vient lui parler')}
       </label>
-      <Slider label="heure" value={value('hour', 12)} min={0} max={25} step={0.5} onChange={(v) => put('hour', v)} />
+      <Slider label={t('heure')} value={value('hour', 12)} min={0} max={25} step={0.5} onChange={(v) => put('hour', v)} />
       {Object.keys(m.rules ?? {}).length > 0 && (
         <label>
-          Il se passe
+          {t('Il se passe')}
           <select value={event.kind} onChange={(e) => setEvent({ ...event, kind: e.target.value as typeof event.kind })}>
-            <option value="">rien de particulier</option>
-            <option value="player">un joueur arrive</option>
-            <option value="npc">un autre PNJ arrive</option>
-            <option value="hears">un joueur dit…</option>
+            <option value="">{t('rien de particulier')}</option>
+            <option value="player">{t('un joueur arrive')}</option>
+            <option value="npc">{t('un autre PNJ arrive')}</option>
+            <option value="hears">{t('un joueur dit…')}</option>
           </select>
           {event.kind === 'hears' && <input value={event.text} onChange={(e) => setEvent({ ...event, text: e.target.value })} />}
         </label>
       )}
       {Object.keys(set).length > 0 && (
         <button className="small" onClick={() => setSet({})}>
-          Remettre la situation de départ
+          {t('Remettre la situation de départ')}
         </button>
       )}
-      {broken && <div className="issue">Corrigez les erreurs de l’esprit pour l’essayer.</div>}
+      {broken && <div className="issue">{t('Corrigez les erreurs de l’esprit pour l’essayer.')}</div>}
       {error && <div className="issue">{error}</div>}
       {bench && !broken && (
         <>
@@ -938,12 +931,12 @@ function BenchPanel({ m, broken }: { m: MindForm; broken: boolean }) {
             <div className="fired">
               {bench.rules.map((r) => (
                 <div key={r.rule}>
-                  <strong>Règle « {r.about || r.rule} »</strong> : il {r.effects.join(', ')}
+                  {t('Règle « {rule} » : il {effects}', { rule: r.about || r.rule, effects: r.effects.join(', ') })}
                 </div>
               ))}
             </div>
           )}
-          <h2>{bench.winner ? `Il choisit : ${goalLabel(bench.winner)}` : 'Il n’a envie de rien'}</h2>
+          <h2>{bench.winner ? t('Il choisit : {v1}', { v1: goalLabel(bench.winner) }) : t('Il n’a envie de rien')}</h2>
           <div className="scores">
             {bench.goals.map((g) => (
               <div key={g.goal} className={`score ${g.goal === bench.winner ? 'win' : ''}`} onClick={() => setOpen(open === g.goal ? null : g.goal)}>
@@ -956,14 +949,14 @@ function BenchPanel({ m, broken }: { m: MindForm; broken: boolean }) {
                 </div>
                 {open === g.goal && (
                   <div className="why small">
-                    {g.considered.length === 0 && <div>Rien ne le motive : il vaut son importance ({g.weight}).</div>}
+                    {g.considered.length === 0 && <div>{t('Rien ne le motive : il vaut son importance ({weight}).', { weight: g.weight })}</div>}
                     {g.considered.map((c) => (
                       <div key={c.input}>
                         {c.input} = {Number.isInteger(c.value) ? c.value : c.value.toFixed(2)} → {c.score.toFixed(2)}
                       </div>
                     ))}
-                    {g.weight !== 1 && <div>× importance {g.weight}</div>}
-                    {g.urgent && <div>urgent</div>}
+                    {g.weight !== 1 && <div>{t('× importance')} {g.weight}</div>}
+                    {g.urgent && <div>{t('urgent')}</div>}
                   </div>
                 )}
               </div>
@@ -971,7 +964,7 @@ function BenchPanel({ m, broken }: { m: MindForm; broken: boolean }) {
           </div>
           {bench.winner && (
             <>
-              <h2>Son plan</h2>
+              <h2>{t('Son plan')}</h2>
               {bench.plan ? (
                 <ol className="plan">
                   {bench.plan.map((s, i) => (
@@ -979,7 +972,7 @@ function BenchPanel({ m, broken }: { m: MindForm; broken: boolean }) {
                   ))}
                 </ol>
               ) : (
-                <div className="issue">Aucune façon de faire ne marche dans cette situation : il laissera ce but de côté.</div>
+                <div className="issue">{t('Aucune façon de faire ne marche dans cette situation : il laissera ce but de côté.')}</div>
               )}
             </>
           )}

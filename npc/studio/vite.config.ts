@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
@@ -7,4 +8,5 @@ export default defineConfig({
   base: '/',
   server: { proxy: { '/api': 'http://127.0.0.1:9500' } },
   build: { outDir: 'dist', emptyOutDir: true, chunkSizeWarningLimit: 1200 },
+  test: { setupFiles: ['src/test-setup.ts'] },
 });

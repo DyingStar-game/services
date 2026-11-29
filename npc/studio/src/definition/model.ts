@@ -1,3 +1,5 @@
+
+import { t, tx } from '../i18n';
 // A definition: one NPC (or several alike) as its owner describes it
 // (`config/client/*.yaml`, docs/NPC_CLIENT.md §5).
 
@@ -45,7 +47,7 @@ export const LETTERS = ['T', 't', 'r', 'a', '.', 'l'];
 export function blankDefinition(): DefinitionForm {
   return {
     format_version: 1,
-    name: 'Prénom Nom',
+    name: t('Prénom Nom'),
     action_profile: ['llm_turn', 'detect_player_and_greet'],
     llm: { tools: ['say', 'no_op', 'remember'], persona: '' },
   };
@@ -61,45 +63,45 @@ export function nextLetter(c: string): string {
 }
 
 export const ACTION_LABELS: Record<string, string> = {
-  llm_turn: 'parler avec un modèle de langage',
-  detect_player_and_greet: 'saluer les joueurs qui passent',
-  go_home: 'rentrer chez lui',
-  going_to_work: 'aller au travail',
-  go_to_meal: 'aller manger',
-  mandatory_activity: 'aller à ses activités obligatoires',
-  take_a_walk: 'se promener',
-  follow_player: 'suivre un joueur qui le demande',
+  llm_turn: tx('parler avec un modèle de langage'),
+  detect_player_and_greet: tx('saluer les joueurs qui passent'),
+  go_home: tx('rentrer chez lui'),
+  going_to_work: tx('aller au travail'),
+  go_to_meal: tx('aller manger'),
+  mandatory_activity: tx('aller à ses activités obligatoires'),
+  take_a_walk: tx('se promener'),
+  follow_player: tx('suivre un joueur qui le demande'),
 };
 
 export const TOOL_LABELS: Record<string, string> = {
-  say: 'parler',
-  no_op: 'se taire quand il n’a rien à dire',
-  stop: 's’arrêter quand on le lui demande',
-  go_to_place: 'aller à un lieu',
-  follow: 'suivre quelqu’un',
-  remember: 'se souvenir',
-  promise: 'promettre',
-  renounce: 'se dédire',
-  befriend: 'se faire des amis',
-  social_status: 'parler de sa corporation, de sa réputation',
-  wallet: 'parler de son argent',
-  pay: 'donner de l’argent',
+  say: tx('parler'),
+  no_op: tx('se taire quand il n’a rien à dire'),
+  stop: tx('s’arrêter quand on le lui demande'),
+  go_to_place: tx('aller à un lieu'),
+  follow: tx('suivre quelqu’un'),
+  remember: tx('se souvenir'),
+  promise: tx('promettre'),
+  renounce: tx('se dédire'),
+  befriend: tx('se faire des amis'),
+  social_status: tx('parler de sa corporation, de sa réputation'),
+  wallet: tx('parler de son argent'),
+  pay: tx('donner de l’argent'),
 };
 
 export type Issue = { text: string; blocking: boolean };
 
 export function checkDefinition(d: DefinitionForm): Issue[] {
   const out: Issue[] = [];
-  if (!d.name.trim() || d.name.length > 64) out.push({ text: 'Le nom : 1 à 64 caractères.', blocking: true });
-  if (!d.npc && d.count !== undefined && (d.count < 1 || d.count > 500)) out.push({ text: 'Combien : de 1 à 500.', blocking: true });
-  if (!d.action_profile.length && !d.mind) out.push({ text: 'Sans esprit ni savoir-faire, le PNJ ne fait rien.', blocking: false });
+  if (!d.name.trim() || d.name.length > 64) out.push({ text: t('Le nom : 1 à 64 caractères.'), blocking: true });
+  if (!d.npc && d.count !== undefined && (d.count < 1 || d.count > 500)) out.push({ text: t('Combien : de 1 à 500.'), blocking: true });
+  if (!d.action_profile.length && !d.mind) out.push({ text: t('Sans esprit ni savoir-faire, le PNJ ne fait rien.'), blocking: false });
   if (d.llm && !d.action_profile.includes('llm_turn'))
-    out.push({ text: 'Il a une voix mais ne sait pas parler : cochez « parler avec un modèle de langage ».', blocking: false });
-  if (d.llm?.provider && d.llm.provider !== 'default' && !d.llm.model) out.push({ text: 'Avec un autre serveur, nommez le modèle.', blocking: true });
+    out.push({ text: t('Il a une voix mais ne sait pas parler : cochez « parler avec un modèle de langage ».'), blocking: false });
+  if (d.llm?.provider && d.llm.provider !== 'default' && !d.llm.model) out.push({ text: t('Avec un autre serveur, nommez le modèle.'), blocking: true });
   for (const [i, day] of (d.schedule?.days ?? []).entries()) {
-    if (day.length !== HOURS) out.push({ text: `Le jour ${i + 1} n’a pas ${HOURS} heures.`, blocking: true });
-    if ([...day].some((c) => !LETTERS.includes(c))) out.push({ text: `Le jour ${i + 1} a une lettre inconnue.`, blocking: true });
+    if (day.length !== HOURS) out.push({ text: t('Le jour {v1} n’a pas {HOURS} heures.', { v1: i + 1, HOURS: HOURS }), blocking: true });
+    if ([...day].some((c) => !LETTERS.includes(c))) out.push({ text: t('Le jour {v1} a une lettre inconnue.', { v1: i + 1 }), blocking: true });
   }
-  if (d.schedule && !d.schedule.days.length) out.push({ text: 'Un emploi du temps a au moins un jour.', blocking: true });
+  if (d.schedule && !d.schedule.days.length) out.push({ text: t('Un emploi du temps a au moins un jour.'), blocking: true });
   return out;
 }

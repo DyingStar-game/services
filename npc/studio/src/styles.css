@@ -196,3 +196,6 @@ ol.plan { margin: 0; padding-left: 20px; }
 .react-flow__controls button svg { fill: currentColor; }
 .react-flow__edge-text { fill: var(--ink-2); }
 .react-flow__edge-textbg { fill: var(--panel); }
+.lang { margin-top: 10px; gap: 2px; }
+.lang select { padding: 3px 6px; }
+.unlock > .lang { align-self: flex-end; width: 140px; }

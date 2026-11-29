@@ -25,6 +25,7 @@ import {
   type DialogueFile,
   type NodeDef,
 } from './model';
+import { t } from '../i18n';
 
 const cards = { line: LineCard, start: StartCard };
 type Tab = 'edit' | 'try' | 'history';
@@ -52,7 +53,7 @@ function EditorInner({ name, fresh, onClose }: { name: string; fresh: DialogueFi
     async (v?: number) => {
       try {
         const r = await api.get<DialogueFile>('dialogues', name, v);
-        if (!r.form) throw new Error('dialogue illisible');
+        if (!r.form) throw new Error(t('dialogue illisible'));
         setD(r.form);
         setFrom(r.from);
         setVersion(r.version);
@@ -132,43 +133,43 @@ function EditorInner({ name, fresh, onClose }: { name: string; fresh: DialogueFi
       setFrom('own');
       setDirty(false);
       setNote('');
-      setMessage({ text: `Enregistré (version ${r.version}). Les PNJ en jeu qui l’utilisent l’ont déjà.` });
+      setMessage({ text: t('Enregistré (version {version}). Les PNJ en jeu qui l’utilisent l’ont déjà.', { version: r.version }) });
     } catch (e) {
       setMessage({ text: explain(e), bad: true });
     }
   };
 
-  if (!d) return <section className="muted">{message ? message.text : 'Chargement…'}</section>;
+  if (!d) return <section className="muted">{message ? message.text : t('Chargement…')}</section>;
 
   return (
     <section className="editor">
       <header className="bar">
         <button
           onClick={() => {
-            if (!dirty || confirm('Quitter sans enregistrer vos modifications ?')) onClose();
+            if (!dirty || confirm(t('Quitter sans enregistrer vos modifications ?'))) onClose();
           }}
         >
-          ← Dialogues
+          {t('← Dialogues')}
         </button>
         <h1>{name}</h1>
-        {from === 'template' && <span className="tag">modèle</span>}
-        {version && <span className="tag mine">version {version}</span>}
-        {dirty && <span className="tag warn">non enregistré</span>}
+        {from === 'template' && <span className="tag">{t('modèle')}</span>}
+        {version && <span className="tag mine">{t('version')} {version}</span>}
+        {dirty && <span className="tag warn">{t('non enregistré')}</span>}
         <div className="grow" />
-        <button onClick={addLine}>+ Réplique</button>
-        <input className="note" placeholder="Note pour cette version (facultatif)" value={note} onChange={(e) => setNote(e.target.value)} />
+        <button onClick={addLine}>{t('+ Réplique')}</button>
+        <input className="note" placeholder={t('Note pour cette version (facultatif)')} value={note} onChange={(e) => setNote(e.target.value)} />
         <button
           className="primary"
           disabled={!dirty || blocking.length > 0}
           title={blocking.length ? blocking.map((b) => b.text).join('\n') : ''}
           onClick={save}
         >
-          Enregistrer
+          {t('Enregistrer')}
         </button>
       </header>
       {from === 'template' && (
         <div className="notice">
-          Ce dialogue est un modèle fourni avec le client. En l’enregistrant, vous créez votre version, qui le remplace pour vos PNJ.
+          {t('Ce dialogue est un modèle fourni avec le client. En l’enregistrant, vous créez votre version, qui le remplace pour vos PNJ.')}
         </div>
       )}
       {message && (
@@ -195,19 +196,19 @@ function EditorInner({ name, fresh, onClose }: { name: string; fresh: DialogueFi
             <Controls />
           </ReactFlow>
           <div className="hint">
-            Glissez du bas d’une carte vers une autre pour ajouter une réponse du joueur. Sélectionnez une flèche et appuyez sur Suppr pour la retirer.
+            {t('Glissez du bas d’une carte vers une autre pour ajouter une réponse du joueur. Sélectionnez une flèche et appuyez sur Suppr pour la retirer.')}
           </div>
         </div>
         <aside className="inspector">
           <div className="tabs">
             <button className={tab === 'edit' ? 'on' : ''} onClick={() => setTab('edit')}>
-              Réglages
+              {t('Réglages')}
             </button>
             <button className={tab === 'try' ? 'on' : ''} onClick={() => setTab('try')}>
-              Essayer
+              {t('Essayer')}
             </button>
             <button className={tab === 'history' ? 'on' : ''} onClick={() => setTab('history')}>
-              Versions
+              {t('Versions')}
             </button>
           </div>
           {tab === 'edit' &&
@@ -225,7 +226,7 @@ function EditorInner({ name, fresh, onClose }: { name: string; fresh: DialogueFi
                 try {
                   const r = await api.restore('dialogues', name, v);
                   await load(r.version);
-                  setMessage({ text: `Version ${v} rétablie (devenue la version ${r.version}).` });
+                  setMessage({ text: t('Version {v} rétablie (devenue la version {version}).', { v: v, version: r.version }) });
                 } catch (e) {
                   setMessage({ text: explain(e), bad: true });
                 }
@@ -251,38 +252,38 @@ function StartPanel({ d, onChange, issues }: { d: DialogueFile; onChange: (d: Di
   const setStyle = (patch: Partial<NonNullable<DialogueFile['style']>>) => onChange({ ...d, style: { ...style, ...patch } });
   return (
     <div className="form">
-      <h2>Ouverture</h2>
+      <h2>{t('Ouverture')}</h2>
       {issues.map((t) => (
         <div key={t} className="issue">
           ⚠ {t}
         </div>
       ))}
       <label>
-        Le dialogue s’ouvre quand le joueur dit
-        <input value={(s.match ?? []).join(', ')} placeholder="bonjour, salut" onChange={(e) => set({ match: words(e.target.value) })} />
-        <small>Des mots ou expressions, séparés par des virgules.</small>
+        {t('Le dialogue s’ouvre quand le joueur dit')}
+        <input value={(s.match ?? []).join(', ')} placeholder={t('bonjour, salut')} onChange={(e) => set({ match: words(e.target.value) })} />
+        <small>{t('Des mots ou expressions, séparés par des virgules.')}</small>
       </label>
       <label>
-        …ou quand il demande, en ses propres mots
-        <input value={s.intent ?? ''} placeholder="il demande du travail" onChange={(e) => set({ intent: e.target.value || undefined })} />
-        <small>Le modèle de langage reconnaît ce sens quand aucun mot ne correspond.</small>
+        {t('…ou quand il demande, en ses propres mots')}
+        <input value={s.intent ?? ''} placeholder={t('il demande du travail')} onChange={(e) => set({ intent: e.target.value || undefined })} />
+        <small>{t('Le modèle de langage reconnaît ce sens quand aucun mot ne correspond.')}</small>
       </label>
       <label className="check">
-        <input type="checkbox" checked={!!s.once} onChange={(e) => set({ once: e.target.checked || undefined })} /> Une seule fois par joueur
+        <input type="checkbox" checked={!!s.once} onChange={(e) => set({ once: e.target.checked || undefined })} /> {t('Une seule fois par joueur')}
       </label>
-      <h2>Façon de parler</h2>
+      <h2>{t('Façon de parler')}</h2>
       <label>
-        Ton
-        <input value={style.tone ?? ''} placeholder="bourru mais juste" onChange={(e) => setStyle({ tone: e.target.value || undefined })} />
-        <small>Le modèle parle ainsi, dans ce dialogue et en dehors.</small>
+        {t('Ton')}
+        <input value={style.tone ?? ''} placeholder={t('bourru mais juste')} onChange={(e) => setStyle({ tone: e.target.value || undefined })} />
+        <small>{t('Le modèle parle ainsi, dans ce dialogue et en dehors.')}</small>
       </label>
       <Examples examples={style.examples ?? []} onChange={(examples) => setStyle({ examples })} />
       <details>
-        <summary>Avancé</summary>
+        <summary>{t('Avancé')}</summary>
         <label>
-          Conditions d’ouverture
-          <input value={(s.when ?? []).join(', ')} placeholder="need.faim > 60, !done.accueil" onChange={(e) => set({ when: words(e.target.value) })} />
-          <small>Toutes doivent tenir. Ex. : has.quete, need.faim &gt; 60, !done.accueil.</small>
+          {t('Conditions d’ouverture')}
+          <input value={(s.when ?? []).join(', ')} placeholder={t('need.faim > 60, !done.accueil')} onChange={(e) => set({ when: words(e.target.value) })} />
+          <small>{t('Toutes doivent tenir. Ex. : has.quete, need.faim > 60, !done.accueil.')}</small>
         </label>
       </details>
     </div>
@@ -292,17 +293,17 @@ function StartPanel({ d, onChange, issues }: { d: DialogueFile; onChange: (d: Di
 function Examples({ examples, onChange }: { examples: { player: string; npc: string }[]; onChange: (e: { player: string; npc: string }[]) => void }) {
   return (
     <div className="examples">
-      <div className="label">Exemples d’échanges</div>
+      <div className="label">{t('Exemples d’échanges')}</div>
       {examples.map((x, i) => (
         <div key={i} className="example">
-          <input value={x.player} placeholder="Le joueur dit…" onChange={(e) => onChange(examples.map((y, j) => (j === i ? { ...y, player: e.target.value } : y)))} />
-          <input value={x.npc} placeholder="Le PNJ répond…" onChange={(e) => onChange(examples.map((y, j) => (j === i ? { ...y, npc: e.target.value } : y)))} />
-          <button className="icon" onClick={() => onChange(examples.filter((_, j) => j !== i))} title="Retirer">
-            ×
+          <input value={x.player} placeholder={t('Le joueur dit…')} onChange={(e) => onChange(examples.map((y, j) => (j === i ? { ...y, player: e.target.value } : y)))} />
+          <input value={x.npc} placeholder={t('Le PNJ répond…')} onChange={(e) => onChange(examples.map((y, j) => (j === i ? { ...y, npc: e.target.value } : y)))} />
+          <button className="icon" onClick={() => onChange(examples.filter((_, j) => j !== i))} title={t('Retirer')}>
+            {t('×')}
           </button>
         </div>
       ))}
-      <button onClick={() => onChange([...examples, { player: '', npc: '' }])}>+ Exemple</button>
+      <button onClick={() => onChange([...examples, { player: '', npc: '' }])}>{t('+ Exemple')}</button>
     </div>
   );
 }
@@ -319,56 +320,56 @@ function LinePanel(props: { d: DialogueFile; id: string; onChange: (d: DialogueF
 
   return (
     <div className="form">
-      <h2>Réplique</h2>
+      <h2>{t('Réplique')}</h2>
       <div className="seg">
         <button className={!byModel ? 'on' : ''} onClick={() => set({ llm: undefined })}>
-          Texte exact
+          {t('Texte exact')}
         </button>
         <button className={byModel ? 'on' : ''} onClick={() => set({ llm: n.llm ?? '' })}>
-          Laisser le modèle formuler
+          {t('Laisser le modèle formuler')}
         </button>
       </div>
       {byModel ? (
         <>
           <label>
-            Consigne au modèle
-            <textarea value={n.llm} placeholder="Annonce le plat du jour" onChange={(e) => set({ llm: e.target.value })} />
-            <small>Ce qu’il doit dire, pas comment : il le dit avec sa voix.</small>
+            {t('Consigne au modèle')}
+            <textarea value={n.llm} placeholder={t('Annonce le plat du jour')} onChange={(e) => set({ llm: e.target.value })} />
+            <small>{t('Ce qu’il doit dire, pas comment : il le dit avec sa voix.')}</small>
           </label>
           <label>
-            Ce qu’il sait pour cela
+            {t('Ce qu’il sait pour cela')}
             <textarea
               value={(n.facts ?? []).join('\n')}
-              placeholder={'Plat du jour : ragoût de racines'}
+              placeholder={t('Plat du jour : ragoût de racines')}
               onChange={(e) => set({ facts: e.target.value.split('\n') })}
             />
-            <small>Une information par ligne ; il n’inventera rien d’autre.</small>
+            <small>{t('Une information par ligne ; il n’inventera rien d’autre.')}</small>
           </label>
           <label>
-            Sans modèle, il dit
+            {t('Sans modèle, il dit')}
             <textarea value={n.say ?? ''} onChange={(e) => set({ say: e.target.value || undefined })} />
           </label>
         </>
       ) : (
         <label>
-          Le PNJ dit
+          {t('Le PNJ dit')}
           <textarea value={n.say ?? ''} onChange={(e) => set({ say: e.target.value })} />
         </label>
       )}
 
-      <h2>Réponses du joueur</h2>
+      <h2>{t('Réponses du joueur')}</h2>
       {(n.choices ?? []).map((c, i) => (
         <div key={i} className="choice">
           <label>
-            S’il dit
-            <input value={(c.match ?? []).join(', ')} placeholder="oui, d’accord" onChange={(e) => setChoice(i, { match: words(e.target.value) })} />
+            {t('S’il dit')}
+            <input value={(c.match ?? []).join(', ')} placeholder={t('oui, d’accord')} onChange={(e) => setChoice(i, { match: words(e.target.value) })} />
           </label>
           <label>
-            ou s’il veut dire
-            <input value={c.intent ?? ''} placeholder="il accepte" onChange={(e) => setChoice(i, { intent: e.target.value || undefined })} />
+            {t('ou s’il veut dire')}
+            <input value={c.intent ?? ''} placeholder={t('il accepte')} onChange={(e) => setChoice(i, { intent: e.target.value || undefined })} />
           </label>
           <label>
-            alors aller à
+            {t('alors aller à')}
             <select value={c.to} onChange={(e) => setChoice(i, { to: e.target.value })}>
               {others.map((o) => (
                 <option key={o} value={o}>
@@ -378,20 +379,20 @@ function LinePanel(props: { d: DialogueFile; id: string; onChange: (d: DialogueF
             </select>
           </label>
           <details>
-            <summary>Avancé</summary>
+            <summary>{t('Avancé')}</summary>
             <label>
-              Réponse possible seulement si
+              {t('Réponse possible seulement si')}
               <input value={(c.when ?? []).join(', ')} placeholder="has.client_fidele" onChange={(e) => setChoice(i, { when: words(e.target.value) })} />
             </label>
           </details>
           <button className="danger small" onClick={() => set({ choices: (n.choices ?? []).filter((_, j) => j !== i) })}>
-            Retirer cette réponse ({answerLabel(c)})
+            {t('Retirer cette réponse ({answer})', { answer: answerLabel(c) })}
           </button>
         </div>
       ))}
-      <button onClick={() => set({ end: false, choices: [...(n.choices ?? []), { match: [], to: id }] })}>+ Réponse</button>
+      <button onClick={() => set({ end: false, choices: [...(n.choices ?? []), { match: [], to: id }] })}>{t('+ Réponse')}</button>
 
-      <h2>Si la réponse ne correspond à rien</h2>
+      <h2>{t('Si la réponse ne correspond à rien')}</h2>
       <select
         value={n.otherwise ? (n.otherwise.to ?? '__stay__') : '__leave__'}
         onChange={(e) => {
@@ -400,29 +401,29 @@ function LinePanel(props: { d: DialogueFile; id: string; onChange: (d: DialogueF
           else set({ otherwise: { ...(n.otherwise ?? {}), to: v === '__stay__' ? undefined : v } });
         }}
       >
-        <option value="__leave__">Le PNJ reprend une conversation normale</option>
-        <option value="__stay__">Il repose la question</option>
+        <option value="__leave__">{t('Le PNJ reprend une conversation normale')}</option>
+        <option value="__stay__">{t('Il repose la question')}</option>
         {others.map((o) => (
           <option key={o} value={o}>
-            Aller à « {o.replace(/_/g, ' ')} »
+            {t('Aller à « {line} »', { line: o.replace(/_/g, ' ') })}
           </option>
         ))}
       </select>
       {n.otherwise && (
         <label>
-          Et il dit
-          <input value={n.otherwise.say ?? ''} placeholder="Je n’ai pas compris." onChange={(e) => set({ otherwise: { ...n.otherwise, say: e.target.value || undefined } })} />
+          {t('Et il dit')}
+          <input value={n.otherwise.say ?? ''} placeholder={t('Je n’ai pas compris.')} onChange={(e) => set({ otherwise: { ...n.otherwise, say: e.target.value || undefined } })} />
         </label>
       )}
 
       <label className="check">
-        <input type="checkbox" checked={!!n.end} onChange={(e) => set({ end: e.target.checked || undefined })} /> La conversation s’arrête ici
+        <input type="checkbox" checked={!!n.end} onChange={(e) => set({ end: e.target.checked || undefined })} /> {t('La conversation s’arrête ici')}
       </label>
 
       <details>
-        <summary>Avancé</summary>
+        <summary>{t('Avancé')}</summary>
         <label>
-          Identifiant
+          {t('Identifiant')}
           <div className="row">
             <input value={newId} onChange={(e) => setNewId(e.target.value.replace(/[^A-Za-z0-9_-]/g, '_'))} />
             <button
@@ -432,17 +433,17 @@ function LinePanel(props: { d: DialogueFile; id: string; onChange: (d: DialogueF
                 props.onRename(newId);
               }}
             >
-              Renommer
+              {t('Renommer')}
             </button>
           </div>
         </label>
         <label>
-          Ce que cette réplique change chez le PNJ
+          {t('Ce que cette réplique change chez le PNJ')}
           <textarea
             value={Object.entries(n.effects ?? {})
               .map(([k, v]) => `${k} = ${JSON.stringify(v)}`)
               .join('\n')}
-            placeholder="has.quete = true"
+            placeholder={t('has.quete = true')}
             onChange={(e) => {
               const effects: Record<string, unknown> = {};
               for (const line of e.target.value.split('\n')) {
@@ -458,18 +459,18 @@ function LinePanel(props: { d: DialogueFile; id: string; onChange: (d: DialogueF
               set({ effects });
             }}
           />
-          <small>Un fait par ligne (has.quete = true) : l’esprit du PNJ peut s’en servir pour décider.</small>
+          <small>{t('Un fait par ligne (has.quete = true) : l’esprit du PNJ peut s’en servir pour décider.')}</small>
         </label>
       </details>
       <button
         className="danger"
         onClick={() => {
-          if (d.start.node === id) return alert('C’est la première réplique : faites d’abord commencer le dialogue ailleurs.');
+          if (d.start.node === id) return alert(t('C’est la première réplique : faites d’abord commencer le dialogue ailleurs.'));
           props.onChange(removeNode(d, id));
           props.onRemove();
         }}
       >
-        Supprimer cette réplique
+        {t('Supprimer cette réplique')}
       </button>
     </div>
   );
@@ -498,13 +499,13 @@ function TryPanel({ d }: { d: DialogueFile }) {
   };
   return (
     <div className="form">
-      <h2>Essayer sans lancer le jeu</h2>
+      <h2>{t('Essayer sans lancer le jeu')}</h2>
       <label>
-        Ce que dit le joueur, une phrase par ligne
+        {t('Ce que dit le joueur, une phrase par ligne')}
         <textarea rows={5} value={lines} onChange={(e) => setLines(e.target.value)} />
       </label>
       <button className="primary" onClick={run}>
-        Jouer
+        {t('Jouer')}
       </button>
       {error && <div className="issue">{error}</div>}
       {steps && (
@@ -516,17 +517,17 @@ function TryPanel({ d }: { d: DialogueFile }) {
                 <div className="bubble npc">
                   {s.npc.brief ? (
                     <>
-                      <em>Le modèle formulerait : {s.npc.brief.brief}</em>
-                      {s.npc.say && <div className="muted small">Sans modèle : « {s.npc.say} »</div>}
+                      <em>{t('Le modèle formulerait :')} {s.npc.brief.brief}</em>
+                      {s.npc.say && <div className="muted small">{t('Sans modèle : « {say} »', { say: s.npc.say })}</div>}
                     </>
                   ) : (
                     s.npc.say
                   )}
-                  {s.npc.ended && <div className="muted small">— fin de la conversation</div>}
+                  {s.npc.ended && <div className="muted small">{t('— fin de la conversation')}</div>}
                 </div>
               ) : (
                 <div className="bubble none">
-                  {s.intents ? `Aucun mot ne correspond : le modèle choisirait parmi « ${s.intents.join(' », « ')} ».` : 'Le dialogue ne réagit pas : conversation normale.'}
+                  {s.intents ? t('Aucun mot ne correspond : le modèle choisirait parmi « {v1} ».', { v1: s.intents.join(' », « ') }) : t('Le dialogue ne réagit pas : conversation normale.')}
                 </div>
               )}
             </div>
@@ -544,17 +545,17 @@ function HistoryPanel(props: { name: string; current: number | null; onRestore: 
   }, [props.name, props.current]);
   return (
     <div className="form">
-      <h2>Versions</h2>
-      {items?.length === 0 && <p className="muted">Pas encore de version enregistrée.</p>}
+      <h2>{t('Versions')}</h2>
+      {items?.length === 0 && <p className="muted">{t('Pas encore de version enregistrée.')}</p>}
       {items?.map((v) => (
         <div key={v.version} className="version">
           <div>
-            <strong>Version {v.version}</strong> <span className="muted small">{new Date(v.at).toLocaleString('fr-FR')}</span>
+            <strong>{t('Version')} {v.version}</strong> <span className="muted small">{new Date(v.at).toLocaleString('fr-FR')}</span>
             {v.note && <div className="small">{v.note}</div>}
-            {v.deleted && <div className="small warn">supprimé</div>}
+            {v.deleted && <div className="small warn">{t('supprimé')}</div>}
           </div>
-          {!v.deleted && v.version !== props.current && <button onClick={() => props.onRestore(v.version)}>Rétablir</button>}
-          {v.version === props.current && <span className="tag mine">actuelle</span>}
+          {!v.deleted && v.version !== props.current && <button onClick={() => props.onRestore(v.version)}>{t('Rétablir')}</button>}
+          {v.version === props.current && <span className="tag mine">{t('actuelle')}</span>}
         </div>
       ))}
       <button
@@ -562,7 +563,7 @@ function HistoryPanel(props: { name: string; current: number | null; onRestore: 
           download(`${props.name}.yaml`, await api.exportYaml('dialogues', props.name), 'application/yaml');
         }}
       >
-        Exporter en fichier YAML
+        {t('Exporter en fichier YAML')}
       </button>
     </div>
   );

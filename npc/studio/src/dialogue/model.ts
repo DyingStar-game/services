@@ -2,6 +2,7 @@
 // checks a non-technical author understands.
 
 import type { Edge, Node } from '@xyflow/react';
+import { t } from '../i18n';
 
 export type Choice = { match?: string[]; intent?: string; to: string; when?: string[] };
 export type Otherwise = { say?: string; llm?: string; to?: string };
@@ -31,7 +32,7 @@ export function blank(id: string): DialogueFile {
     format_version: 1,
     id,
     start: { match: ['bonjour'], node: 'accueil' },
-    nodes: { accueil: { say: 'Bonjour ! Que puis-je pour toi ?', end: true } },
+    nodes: { accueil: { say: t('Bonjour ! Que puis-je pour toi ?'), end: true } },
     layout: { [START]: [0, 0], accueil: [0, 140] },
   };
 }
@@ -55,7 +56,7 @@ export function toFlow(d: DialogueFile): { nodes: Node[]; edges: Edge[] } {
       data: { id, node, first: d.start.node === id, issues: issues.filter((x) => x.node === id).map((x) => x.text) } satisfies CardData,
     })),
   ];
-  const edges: Edge[] = [{ id: 'start', source: START, target: d.start.node, deletable: false, label: 'le joueur commence' }];
+  const edges: Edge[] = [{ id: 'start', source: START, target: d.start.node, deletable: false, label: t('le joueur commence') }];
   for (const [id, n] of Object.entries(d.nodes)) {
     (n.choices ?? []).forEach((c, i) =>
       edges.push({ id: `${id}#${i}`, source: id, target: c.to, label: answerLabel(c), data: { from: id, index: i } }),
@@ -67,9 +68,9 @@ export function toFlow(d: DialogueFile): { nodes: Node[]; edges: Edge[] } {
 }
 
 export function answerLabel(c: Choice): string {
-  if (c.match?.length) return c.match.map((w) => `« ${w} »`).join(' / ');
+  if (c.match?.length) return c.match.map((w) => t('« {w} »', { w: w })).join(' / ');
   if (c.intent) return c.intent;
-  return 'réponse à préciser';
+  return t('réponse à préciser');
 }
 
 /** Positions back into the dialogue, so it opens as it was left. */
@@ -90,19 +91,19 @@ export type Issue = { node: string | null; text: string; blocking: boolean };
 export function check(d: DialogueFile): Issue[] {
   const out: Issue[] = [];
   const ids = Object.keys(d.nodes);
-  if (!/^[A-Za-z0-9_-]{1,64}$/.test(d.id)) out.push({ node: null, text: 'Le nom du dialogue : lettres, chiffres, « _ » ou « - », sans espace.', blocking: true });
-  if (!d.nodes[d.start.node]) out.push({ node: null, text: 'Le dialogue ne commence par aucune réplique.', blocking: true });
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(d.id)) out.push({ node: null, text: t('Le nom du dialogue : lettres, chiffres, « _ » ou « - », sans espace.'), blocking: true });
+  if (!d.nodes[d.start.node]) out.push({ node: null, text: t('Le dialogue ne commence par aucune réplique.'), blocking: true });
   if (!d.start.match?.length && !d.start.intent)
-    out.push({ node: null, text: 'Rien ne l’ouvre : ajoutez un mot que dit le joueur, ou décrivez ce qu’il demande.', blocking: false });
+    out.push({ node: null, text: t('Rien ne l’ouvre : ajoutez un mot que dit le joueur, ou décrivez ce qu’il demande.'), blocking: false });
   for (const [id, n] of Object.entries(d.nodes)) {
-    if (!n.say?.trim() && !n.llm?.trim()) out.push({ node: id, text: 'Cette réplique est vide : écrivez ce que dit le PNJ.', blocking: true });
+    if (!n.say?.trim() && !n.llm?.trim()) out.push({ node: id, text: t('Cette réplique est vide : écrivez ce que dit le PNJ.'), blocking: true });
     for (const c of n.choices ?? []) {
-      if (!d.nodes[c.to]) out.push({ node: id, text: 'Une réponse mène à une réplique qui n’existe plus.', blocking: true });
-      if (!c.match?.length && !c.intent) out.push({ node: id, text: 'Une réponse n’a ni mot-clé ni sens : le PNJ ne saura pas la reconnaître.', blocking: true });
+      if (!d.nodes[c.to]) out.push({ node: id, text: t('Une réponse mène à une réplique qui n’existe plus.'), blocking: true });
+      if (!c.match?.length && !c.intent) out.push({ node: id, text: t('Une réponse n’a ni mot-clé ni sens : le PNJ ne saura pas la reconnaître.'), blocking: true });
     }
-    if (n.otherwise?.to && !d.nodes[n.otherwise.to]) out.push({ node: id, text: '« Sinon » mène à une réplique qui n’existe plus.', blocking: true });
+    if (n.otherwise?.to && !d.nodes[n.otherwise.to]) out.push({ node: id, text: t('« Sinon » mène à une réplique qui n’existe plus.'), blocking: true });
     if (!n.end && !(n.choices ?? []).length && !n.otherwise)
-      out.push({ node: id, text: 'Après cette réplique, rien n’est prévu : ajoutez une réponse ou marquez-la comme la fin.', blocking: false });
+      out.push({ node: id, text: t('Après cette réplique, rien n’est prévu : ajoutez une réponse ou marquez-la comme la fin.'), blocking: false });
   }
   // Lines nobody reaches.
   const seen = new Set<string>();
@@ -114,7 +115,7 @@ export function check(d: DialogueFile): Issue[] {
     if (n.otherwise?.to) walk(n.otherwise.to);
   };
   walk(d.start.node);
-  for (const id of ids) if (!seen.has(id)) out.push({ node: id, text: 'Aucune réponse ne mène à cette réplique.', blocking: false });
+  for (const id of ids) if (!seen.has(id)) out.push({ node: id, text: t('Aucune réponse ne mène à cette réplique.'), blocking: false });
   return out;
 }
 

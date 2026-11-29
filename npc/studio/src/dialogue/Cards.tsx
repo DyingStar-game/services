@@ -1,5 +1,6 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { CardData, StartData } from './model';
+import { t } from '../i18n';
 
 /** The card of one line of the NPC's. */
 export function LineCard({ data, selected }: NodeProps) {
@@ -9,12 +10,12 @@ export function LineCard({ data, selected }: NodeProps) {
     <div className={`line-card ${selected ? 'sel' : ''} ${issues.length ? 'warn' : ''}`}>
       <Handle type="target" position={Position.Top} />
       <div className="title">
-        {first && <span className="badge">début</span>}
+        {first && <span className="badge">{t('début')}</span>}
         {id.replace(/_/g, ' ')}
-        {node.end && <span className="badge end">fin</span>}
+        {node.end && <span className="badge end">{t('fin')}</span>}
       </div>
       {brief ? (
-        <div className="text brief" title="Le modèle formule cette consigne avec la voix du PNJ">
+        <div className="text brief" title={t('Le modèle formule cette consigne avec la voix du PNJ')}>
           ✎ {brief}
         </div>
       ) : (
@@ -29,12 +30,12 @@ export function LineCard({ data, selected }: NodeProps) {
 /** What opens the dialogue. */
 export function StartCard({ data, selected }: NodeProps) {
   const { start } = data as StartData;
-  const words = start.match?.length ? start.match.map((w) => `« ${w} »`).join(', ') : null;
+  const words = start.match?.length ? start.match.map((w) => t('« {w} »', { w: w })).join(', ') : null;
   return (
     <div className={`start-card ${selected ? 'sel' : ''}`}>
-      <div className="title">Quand le joueur…</div>
-      <div className="text">{words ? `dit ${words}` : start.intent ? start.intent : 'à préciser'}</div>
-      {start.once && <div className="muted small">une seule fois par joueur</div>}
+      <div className="title">{t('Quand le joueur…')}</div>
+      <div className="text">{words ? t('dit {words}', { words }) : start.intent ? start.intent : t('à préciser')}</div>
+      {start.once && <div className="muted small">{t('une seule fois par joueur')}</div>}
       <Handle type="source" position={Position.Bottom} />
     </div>
   );

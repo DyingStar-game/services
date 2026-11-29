@@ -2,6 +2,7 @@ import { useState } from 'react';
 import DefinitionEditor from '../definition/Editor';
 import { blankDefinition, type DefinitionForm } from '../definition/model';
 import Library from './Library';
+import { t } from '../i18n';
 
 /** The definitions: NPCs described one by one (their name, voice, mind, places, days). */
 export default function Definitions() {
@@ -10,8 +11,8 @@ export default function Definitions() {
   return (
     <Library
       kind="definitions"
-      title="Définitions"
-      intro="Une définition décrit un PNJ en particulier (ou plusieurs semblables) : son nom, sa façon de parler, son esprit, ses lieux et ses horaires. Enregistrée, le client crée ses PNJ et les fait jouer."
+      title={t('Définitions')}
+      intro={t('Une définition décrit un PNJ en particulier (ou plusieurs semblables) : son nom, sa façon de parler, son esprit, ses lieux et ses horaires. Enregistrée, le client crée ses PNJ et les fait jouer.')}
       blank={() => blankDefinition()}
       onOpen={(name, fresh) => setOpen({ name, fresh: fresh as DefinitionForm | null })}
     />
