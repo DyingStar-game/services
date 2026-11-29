@@ -129,7 +129,7 @@ fn build_messages(turn: &Turn, ctx: &ValidationContext) -> Vec<ChatMessage> {
 /// - `settings.enabled == false` ou liste d'outils vide → `Err(Disabled)`, sans appel réseau.
 /// - Une sortie illisible ou rejetée par le validateur donne **un** nouvel essai
 ///   (le modèle reçoit la raison du rejet) ; un échec réseau ou un timeout non.
-/// - Le total ne dépasse jamais `settings.timeout`.
+/// - Le total ne dépasse jamais le budget du fournisseur (`LLM_TIMEOUT_MS` sinon).
 pub async fn decide(
     backend: &dyn ModelBackend,
     settings: &LlmSettings,
@@ -147,6 +147,7 @@ pub async fn decide(
 
     let mut req = ModelRequest {
         model: model.to_string(),
+        provider: cfg.provider.clone(),
         messages: build_messages(turn, ctx),
         max_tokens: cfg.max_tokens,
         temperature: cfg.temperature,
@@ -158,7 +159,7 @@ pub async fn decide(
         tracing::trace!(prompt = %user.content, "situation envoyée au modèle");
     }
     let started = Instant::now();
-    let deadline = tokio::time::Instant::now() + settings.timeout;
+    let deadline = tokio::time::Instant::now() + settings.timeout_for(cfg.provider.as_deref());
     let mut last: Option<Rejection> = None;
 
     for attempt in 1..=2u8 {

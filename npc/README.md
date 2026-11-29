@@ -74,6 +74,8 @@ Environment (see `.env.example`):
 | `LLM_ENABLED` | `false` | Global kill switch of the LLM harness (`src/llm`); NPCs stay scripted unless `true` **and** their spec has an `llm:` block |
 | `LLM_BASE_URL` | `http://localhost:11434/v1` | OpenAI-compatible API, `/v1` included (Ollama `:11434`, LM Studio `:1234`) |
 | `LLM_MODEL` | _(empty)_ | Default model; overridden by `llm.model` per NPC |
+| `LLM_PROVIDERS` | _(unset)_ | YAML file of other named model servers (`config/llm-providers.example.yaml`); an NPC picks one with `llm.provider` |
+| `NPC_MODELS` (client) | `config/models.yaml` | A model (and server) of its own for some NPCs, by id or name; wins over role and definition |
 | `LLM_API_KEY` | _(unset)_ | Bearer token, only for a remote backend |
 | `SOCIAL_URL` / `ECONOMIE_URL` | _(empty)_ | Player APIs (no `/api`) the LLM NPCs call with their own token for `social_status`, `wallet`, `pay` |
 | `LLM_MAX_CONCURRENCY` | `1` | Simultaneous requests to the model server; extra calls queue (a local model is ~25x slower when two overlap) |

@@ -32,6 +32,8 @@ impl ChatMessage {
 #[derive(Debug, Clone)]
 pub struct ModelRequest {
     pub model: String,
+    /// Le fournisseur qui sert ce modèle (`LLM_PROVIDERS`) ; `None` = `LLM_BASE_URL`.
+    pub provider: Option<String>,
     pub messages: Vec<ChatMessage>,
     pub max_tokens: u32,
     pub temperature: f32,
@@ -66,18 +68,21 @@ pub struct OpenAiBackend {
 
 impl OpenAiBackend {
     pub fn new(settings: &LlmSettings) -> Result<Self, LlmError> {
-        if settings.base_url.trim().is_empty() {
-            return Err(LlmError::Config("LLM_BASE_URL est vide".into()));
+        Self::endpoint(&settings.base_url, settings.api_key.clone(), settings.timeout, settings.max_concurrency)
+    }
+
+    /// Un serveur compatible OpenAI : local (LM Studio, Ollama) ou en ligne (OpenRouter, Groq…).
+    pub fn endpoint(base_url: &str, api_key: Option<String>, timeout: Duration, max_concurrency: usize) -> Result<Self, LlmError> {
+        if base_url.trim().is_empty() {
+            return Err(LlmError::Config("adresse du serveur de modèle vide".into()));
         }
-        let client = Client::builder()
-            .timeout(settings.timeout)
-            .build()
-            .map_err(|e| LlmError::Config(format!("client HTTP : {e}")))?;
+        let client =
+            Client::builder().timeout(timeout).build().map_err(|e| LlmError::Config(format!("client HTTP : {e}")))?;
         Ok(Self {
             client,
-            url: format!("{}/chat/completions", settings.base_url.trim_end_matches('/')),
-            api_key: settings.api_key.clone(),
-            gate: tokio::sync::Semaphore::new(settings.max_concurrency.max(1)),
+            url: format!("{}/chat/completions", base_url.trim_end_matches('/')),
+            api_key,
+            gate: tokio::sync::Semaphore::new(max_concurrency.max(1)),
         })
     }
 
@@ -102,6 +107,27 @@ impl OpenAiBackend {
             body["reasoning_effort"] = json!(effort);
         }
         body
+    }
+}
+
+/// Chaque requête va au fournisseur qu'elle nomme ; sans nom, au serveur par défaut.
+/// Chaque fournisseur a sa propre file (`max_concurrency`) : un PNJ servi en ligne
+/// n'attend pas derrière les PNJ servis en local.
+pub struct Router {
+    pub default: std::sync::Arc<dyn ModelBackend>,
+    pub named: std::collections::HashMap<String, std::sync::Arc<dyn ModelBackend>>,
+}
+
+#[async_trait]
+impl ModelBackend for Router {
+    async fn complete(&self, req: &ModelRequest) -> Result<ModelOutput, LlmError> {
+        match req.provider.as_deref() {
+            None | Some(super::DEFAULT_PROVIDER) => self.default.complete(req).await,
+            Some(p) => match self.named.get(p) {
+                Some(b) => b.complete(req).await,
+                None => Err(LlmError::Config(format!("fournisseur de modèle inconnu : {p}"))),
+            },
+        }
     }
 }
 
@@ -403,6 +429,7 @@ mod tests {
     fn request() -> ModelRequest {
         ModelRequest {
             model: "qwen2.5:3b".into(),
+            provider: None,
             messages: vec![ChatMessage::system("sys"), ChatMessage::user("usr")],
             max_tokens: 64,
             temperature: 0.3,

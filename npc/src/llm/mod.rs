@@ -79,7 +79,7 @@ impl LlmRuntime {
         if !settings.enabled {
             return None;
         }
-        match OpenAiBackend::new(settings) {
+        match Self::router(settings) {
             Ok(b) => Some(std::sync::Arc::new(
                 Self::new(settings.clone(), std::sync::Arc::new(b), memory, events).with_api(api),
             )),
@@ -88,6 +88,23 @@ impl LlmRuntime {
                 None
             }
         }
+    }
+
+    /// Le serveur par défaut et les fournisseurs nommés. Une clé absente de
+    /// l'environnement n'empêche pas de démarrer : le serveur répondra 401, dit au journal.
+    fn router(settings: &LlmSettings) -> Result<backend::Router, LlmError> {
+        let mut named: std::collections::HashMap<String, std::sync::Arc<dyn ModelBackend>> = Default::default();
+        for (name, p) in &settings.providers {
+            let key = p.api_key_env.as_deref().and_then(|v| env::var(v).ok()).filter(|k| !k.trim().is_empty());
+            if p.api_key_env.is_some() && key.is_none() {
+                tracing::warn!(provider = %name, var = ?p.api_key_env, "clé d'API absente de l'environnement");
+            }
+            let timeout = p.timeout_ms.map_or(settings.timeout, Duration::from_millis);
+            let b = OpenAiBackend::endpoint(&p.base_url, key, timeout, p.max_concurrency)?;
+            tracing::info!(provider = %name, url = %p.base_url, "fournisseur de modèles");
+            named.insert(name.clone(), std::sync::Arc::new(b));
+        }
+        Ok(backend::Router { default: std::sync::Arc::new(OpenAiBackend::new(settings)?), named })
     }
 
     pub fn with_api(mut self, api: Option<std::sync::Arc<crate::player_api::PlayerApi>>) -> Self {
@@ -145,6 +162,68 @@ pub struct LlmSettings {
     /// local ralentit de plus d'un ordre de grandeur dès que deux requêtes se chevauchent
     /// (0,2 s seule, 5,5 s à deux) : le service met les appels en file plutôt que de les superposer.
     pub max_concurrency: usize,
+    /// Autres serveurs, par nom (`LLM_PROVIDERS`, fichier YAML) : un PNJ en choisit un
+    /// avec `llm.provider`.
+    pub providers: std::collections::BTreeMap<String, ProviderSettings>,
+}
+
+/// Le nom du serveur `LLM_BASE_URL`, quand on veut le nommer.
+pub const DEFAULT_PROVIDER: &str = "default";
+
+/// Un serveur de modèles compatible OpenAI, déclaré dans `LLM_PROVIDERS`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderSettings {
+    /// Racine de l'API, `/v1` inclus.
+    pub base_url: String,
+    /// La **variable d'environnement** qui porte la clé (jamais la clé elle-même ici).
+    #[serde(default)]
+    pub api_key_env: Option<String>,
+    #[serde(default = "default_concurrency")]
+    pub max_concurrency: usize,
+    /// Budget d'un tour pour ce serveur ; absent = `LLM_TIMEOUT_MS`. Un serveur en
+    /// ligne répond moins vite qu'un modèle local.
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+}
+
+fn default_concurrency() -> usize {
+    4
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProvidersFile {
+    providers: std::collections::BTreeMap<String, ProviderSettings>,
+}
+
+/// Lit un fichier de fournisseurs (`LLM_PROVIDERS`).
+pub fn load_providers(path: &str) -> Result<std::collections::BTreeMap<String, ProviderSettings>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path} : {e}"))?;
+    let f: ProvidersFile = serde_yaml::from_str(&text).map_err(|e| format!("{path} : {e}"))?;
+    if f.providers.contains_key(DEFAULT_PROVIDER) {
+        return Err(format!("{path} : « {DEFAULT_PROVIDER} » désigne LLM_BASE_URL, choisir un autre nom"));
+    }
+    Ok(f.providers)
+}
+
+impl LlmSettings {
+    /// Ce nom de fournisseur existe-t-il ?
+    pub fn check_provider(&self, name: Option<&str>) -> Result<(), String> {
+        match name {
+            None | Some(DEFAULT_PROVIDER) => Ok(()),
+            Some(p) if self.providers.contains_key(p) => Ok(()),
+            Some(p) => Err(format!(
+                "fournisseur de modèle inconnu : {p} (connus : {DEFAULT_PROVIDER}{})",
+                self.providers.keys().map(|k| format!(", {k}")).collect::<String>()
+            )),
+        }
+    }
+
+    /// Le budget d'un tour sur ce fournisseur.
+    pub fn timeout_for(&self, provider: Option<&str>) -> Duration {
+        provider.and_then(|p| self.providers.get(p)).and_then(|p| p.timeout_ms).map_or(self.timeout, Duration::from_millis)
+    }
 }
 
 impl Default for LlmSettings {
@@ -156,6 +235,7 @@ impl Default for LlmSettings {
             default_model: String::new(),
             timeout: Duration::from_millis(6_000),
             max_concurrency: 1,
+            providers: Default::default(),
         }
     }
 }
@@ -179,6 +259,10 @@ impl LlmSettings {
                 .and_then(|v| v.parse().ok())
                 .filter(|n| *n >= 1)
                 .unwrap_or(d.max_concurrency),
+            // Une erreur ici est une erreur de configuration : on refuse de démarrer.
+            providers: non_empty("LLM_PROVIDERS")
+                .map(|p| load_providers(&p).unwrap_or_else(|e| panic!("LLM_PROVIDERS : {e}")))
+                .unwrap_or_default(),
         }
     }
 }
@@ -194,6 +278,11 @@ pub struct LlmConfig {
     /// Modèle de ce PNJ ; `None` = `LLM_MODEL`.
     #[serde(default)]
     pub model: Option<String>,
+
+    /// Le serveur qui sert ce modèle, parmi `LLM_PROVIDERS` ; `None` = `LLM_BASE_URL`.
+    /// Avec un fournisseur, nommer aussi `model` (`LLM_MODEL` est celui du serveur local).
+    #[serde(default)]
+    pub provider: Option<String>,
 
     /// Plafond de tokens générés par tour (JSON compris).
     #[serde(default = "default_max_tokens")]
@@ -275,6 +364,7 @@ impl Default for LlmConfig {
         Self {
             enabled: true,
             model: None,
+            provider: None,
             max_tokens: default_max_tokens(),
             temperature: default_temperature(),
             cooldown_ms: default_cooldown_ms(),
@@ -304,6 +394,12 @@ impl LlmConfig {
         }
         if self.tools.is_empty() {
             return bad("tools est vide : aucun outil à proposer au modèle".into());
+        }
+        // Le modèle par défaut (`LLM_MODEL`) est celui du serveur local, pas d'un autre.
+        if self.provider.as_deref().is_some_and(|p| p != DEFAULT_PROVIDER)
+            && self.model.as_deref().is_none_or(|m| m.trim().is_empty())
+        {
+            return bad("provider sans model : nommer le modèle de ce fournisseur".into());
         }
         for t in &self.tools {
             if ToolKind::parse(t).is_none() {
@@ -345,6 +441,45 @@ impl LlmConfig {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn each_npc_is_sent_to_its_own_server() {
+        use backend::{ChatMessage, ModelBackend, ModelOutput, ModelRequest, Router};
+        struct Named(&'static str);
+        #[async_trait::async_trait]
+        impl ModelBackend for Named {
+            async fn complete(&self, _: &ModelRequest) -> Result<ModelOutput, LlmError> {
+                Ok(ModelOutput { content: self.0.into(), prompt_tokens: None, completion_tokens: None, latency: Duration::ZERO })
+            }
+        }
+        let r = Router {
+            default: std::sync::Arc::new(Named("local")),
+            named: [("groq".to_string(), std::sync::Arc::new(Named("groq")) as std::sync::Arc<dyn ModelBackend>)].into(),
+        };
+        let req = |p: Option<&str>| ModelRequest {
+            model: "m".into(),
+            provider: p.map(str::to_string),
+            messages: vec![ChatMessage::user("x")],
+            max_tokens: 1,
+            temperature: 0.0,
+            reasoning_effort: None,
+            schema: serde_json::json!({}),
+        };
+        assert_eq!(r.complete(&req(None)).await.unwrap().content, "local");
+        assert_eq!(r.complete(&req(Some("default"))).await.unwrap().content, "local");
+        assert_eq!(r.complete(&req(Some("groq"))).await.unwrap().content, "groq");
+        assert!(r.complete(&req(Some("autre"))).await.is_err());
+        let mut s = LlmSettings::default();
+        s.providers.insert(
+            "groq".into(),
+            ProviderSettings { base_url: "https://x/v1".into(), api_key_env: None, max_concurrency: 1, timeout_ms: Some(20_000) },
+        );
+        assert!(s.check_provider(Some("groq")).is_ok() && s.check_provider(Some("autre")).is_err());
+        assert_eq!(s.timeout_for(Some("groq")), Duration::from_secs(20));
+        assert_eq!(s.timeout_for(None), s.timeout);
+        let lone = LlmConfig { provider: Some("groq".into()), ..Default::default() };
+        assert!(lone.validate().is_err(), "a provider goes with its model");
+    }
+
     use super::*;
 
     #[test]

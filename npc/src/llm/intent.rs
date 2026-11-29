@@ -188,13 +188,14 @@ pub async fn interpret(
     }
     let req = ModelRequest {
         model: model.to_string(),
+        provider: cfg.provider.clone(),
         messages: messages(text, s),
         max_tokens: 60,
         temperature: 0.0,
         reasoning_effort: cfg.reasoning_effort.clone(),
         schema: schema(),
     };
-    let budget = settings.timeout.min(INTERPRET_TIMEOUT);
+    let budget = settings.timeout_for(cfg.provider.as_deref()).min(INTERPRET_TIMEOUT);
     let out = tokio::time::timeout(budget, backend.complete(&req))
         .await
         .map_err(|_| LlmError::Timeout)??;

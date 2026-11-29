@@ -41,6 +41,7 @@ pub async fn classify(
     let user = format!("Sens possibles :\n{list}Phrase du joueur, entre <<JOUEUR>> et <<FIN>> :\n<<JOUEUR>>\n{}\n<<FIN>>", clean(text));
     let req = ModelRequest {
         model: model.to_string(),
+        provider: cfg.provider.clone(),
         messages: vec![ChatMessage::system(SYSTEM), ChatMessage::user(user)],
         max_tokens: 20,
         temperature: 0.0,
@@ -52,7 +53,7 @@ pub async fn classify(
             "additionalProperties": false,
         }),
     };
-    let budget = settings.timeout.min(INTERPRET_TIMEOUT);
+    let budget = settings.timeout_for(cfg.provider.as_deref()).min(INTERPRET_TIMEOUT);
     let out = tokio::time::timeout(budget, backend.complete(&req)).await.map_err(|_| LlmError::Timeout)??;
     let json = extract_json(&out.content).ok_or_else(|| LlmError::BadResponse("classement sans objet JSON".into()))?;
     let r: Reply = serde_json::from_str(json).map_err(|e| LlmError::BadResponse(format!("classement non conforme : {e}")))?;

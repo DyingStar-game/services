@@ -302,6 +302,28 @@ ou vLLM expose cette interface), ce qui permet de basculer vers un distant
 sans changer le harnais. Le cluster est déjà en Kubernetes : le backend local
 peut être un déploiement séparé avec GPU, joignable par service interne.
 
+### Un modèle par PNJ, sur le serveur de son choix (fait, 2026-11-29)
+
+Le serveur par défaut est `LLM_BASE_URL` + `LLM_MODEL`. D'autres serveurs, **nommés**,
+se déclarent dans un fichier (`LLM_PROVIDERS`, exemple :
+`config/llm-providers.example.yaml`) : adresse, **nom de la variable** qui porte la clé
+(jamais la clé), appels simultanés, budget d'un tour. Chaque serveur a sa propre file
+d'attente : un PNJ servi en ligne n'attend pas derrière les PNJ servis en local.
+
+Un PNJ choisit son modèle à trois endroits, du plus général au plus précis :
+
+1. son rôle (`config/roles.yaml`, `action_config.llm`) ou sa définition (`llm:`) :
+   `provider` et `model` ;
+2. pour le client, `config/models.yaml` (`NPC_MODELS`), **par PNJ** (id ou nom) : c'est
+   ainsi qu'on donne un autre modèle à un seul PNJ du client maison ;
+3. sans rien : le serveur et le modèle par défaut.
+
+Un `provider` va toujours avec son `model` (`LLM_MODEL` est celui du serveur par
+défaut). Un nom de fournisseur inconnu empêche le client de démarrer ; le service ne
+vérifie que la cohérence, car il garde aussi les fiches de PNJ joués par des clients
+dont il ne connaît pas les serveurs. Un serveur qui échoue fait retomber ce PNJ, et lui
+seul, sur son comportement écrit.
+
 Budget à fixer avant tout test : nombre de PNJ simultanément « actifs »
 (joueur à portée), tokens par tour (cible : prompt < 1 500 tokens, sortie
 < 100 tokens), tours par minute et par PNJ, plafond global.

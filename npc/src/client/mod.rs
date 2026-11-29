@@ -6,6 +6,7 @@
 pub mod brain;
 pub mod connect;
 pub mod definition;
+pub mod models;
 pub mod routine;
 pub mod store;
 
@@ -54,6 +55,8 @@ pub struct ClientConfig {
     pub minds: PathBuf,
     /// Dialogue trees (`config/dialogues/*.yaml`), by their id.
     pub dialogues: PathBuf,
+    /// A model of its own for some NPCs (`config/models.yaml`); absent = none.
+    pub models: PathBuf,
 }
 
 /// Every dialogue of `dir`, by its id.
@@ -136,6 +139,22 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
         }
     }
     info!(minds = minds.len(), dialogues = dialogues.len(), "minds and dialogues loaded");
+    // Every model server named must exist: a typo would leave an NPC silent.
+    for d in &defs {
+        cfg.llm
+            .check_provider(d.llm.as_ref().and_then(|l| l.provider.as_deref()))
+            .map_err(|e| NpcError::Config(format!("{}: {e}", d.name)))?;
+    }
+    if let Some(r) = &roles {
+        for (role, config) in [("storekeeper", &r.storekeeper.action_config), ("villager", &r.villager.action_config)] {
+            let p = config.pointer("/llm/provider").and_then(|v| v.as_str());
+            cfg.llm.check_provider(p).map_err(|e| NpcError::Config(format!("role {role}: {e}")))?;
+        }
+    }
+    let models = models::Models::load(&cfg.models, &cfg.llm)?;
+    if !models.is_empty() {
+        info!(npcs = models.len(), "models of their own");
+    }
     let shared = Arc::new(brain::Shared {
         store: Arc::clone(&store),
         roles,
@@ -144,6 +163,7 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
         minds,
         dialogues,
         social: Default::default(),
+        models,
     });
     let llm = LlmRuntime::from_settings(
         &cfg.llm,

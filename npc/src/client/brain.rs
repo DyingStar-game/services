@@ -91,6 +91,8 @@ pub struct Shared {
     pub dialogues: HashMap<String, Arc<crate::dialogue::Dialogue>>,
     /// Who invited whom to talk, among its NPCs.
     pub social: Arc<crate::mind::social::Social>,
+    /// A model of its own for some NPCs (`config/models.yaml`).
+    pub models: super::models::Models,
 }
 
 impl Shared {
@@ -650,6 +652,7 @@ impl Brain {
             },
         };
         let mut spec = spec;
+        self.shared.models.apply(player_id, &self.name, spec.llm.as_mut());
         let mind = self.mind_for(fields);
         self.give_dialogues(&mut spec, mind.as_ref().map(|(m, _)| m.as_ref()));
         let mut l = Life {
