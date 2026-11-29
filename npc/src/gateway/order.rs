@@ -12,13 +12,27 @@ pub const MAX_HOLD_S: u64 = 3600;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum OrderKind {
-    Quiet { duration_s: Option<u64> },
+    Quiet {
+        duration_s: Option<u64>,
+    },
     Unquiet,
-    GoToPlace { place_id: String, hold_s: Option<u64> },
-    GoToPosition { position: Vec3, #[serde(default)] frame: Option<String>, hold_s: Option<u64> },
-    GoHome { hold_s: Option<u64> },
+    GoToPlace {
+        place_id: String,
+        hold_s: Option<u64>,
+    },
+    GoToPosition {
+        position: Vec3,
+        #[serde(default)]
+        frame: Option<String>,
+        hold_s: Option<u64>,
+    },
+    GoHome {
+        hold_s: Option<u64>,
+    },
     Stop,
-    Forget { memory_id: Option<String> },
+    Forget {
+        memory_id: Option<String>,
+    },
     Kick,
     Quarantine,
     BanWorker,
@@ -170,10 +184,7 @@ mod tests {
 
     #[test]
     fn sanctions_need_a_reason_and_the_right_role() {
-        assert_eq!(
-            validate(&order(OrderKind::Kick, None), Role::Moderator, &W),
-            Err(OrderError::ReasonRequired)
-        );
+        assert_eq!(validate(&order(OrderKind::Kick, None), Role::Moderator, &W), Err(OrderError::ReasonRequired));
         assert_eq!(validate(&order(OrderKind::Kick, Some("abus")), Role::Moderator, &W), Ok(()));
         assert_eq!(
             validate(&order(OrderKind::BanWorker, Some("abus")), Role::Moderator, &W),

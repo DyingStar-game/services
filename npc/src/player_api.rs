@@ -10,7 +10,7 @@
 //! formuler par le modèle ; le JSON des services n'atteint jamais le prompt.
 
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::gateway::{services::ServiceCall, skill::Desk};
@@ -102,7 +102,12 @@ fn cut(v: &Value) -> String {
     v.to_string().chars().take(BODY_CHARS).collect()
 }
 
-async fn get<T: for<'de> Deserialize<'de>>(desk: &Desk, service: &str, path: &str, query: &[(&str, &str)]) -> Result<T, String> {
+async fn get<T: for<'de> Deserialize<'de>>(
+    desk: &Desk,
+    service: &str,
+    path: &str,
+    query: &[(&str, &str)],
+) -> Result<T, String> {
     match desk.ask(call(service, "GET", path, query, None)).await? {
         (200, body) => serde_json::from_value(body).map_err(|e| format!("{service} {path} : {e}")),
         (status, body) => Err(format!("{service} {path} : {status} {}", cut(&body))),
@@ -156,7 +161,11 @@ pub async fn transfer(desk: &Desk, to: Uuid, amount: u64, memo: &str) -> Result<
 /// Montant lisible. Les montants sont des unités mineures entières : on les donne tels
 /// quels, sans inventer de conversion que le jeu ne définit pas.
 fn amount(n: i64, currency: &str) -> String {
-    if currency == "credits" { format!("{n} crédits") } else { format!("{n} {currency}") }
+    if currency == "credits" {
+        format!("{n} crédits")
+    } else {
+        format!("{n} {currency}")
+    }
 }
 
 /// Fait à faire dire par le modèle : ce que Social sait du PNJ.
@@ -194,7 +203,9 @@ pub fn describe_wallet(w: &Wallet) -> String {
 pub fn describe_transfer(outcome: &Transfer, to: &str, paid: u64) -> String {
     match outcome {
         Transfer::Done => format!("tu viens de donner {} à {to}", amount(paid as i64, "credits")),
-        Transfer::Insufficient => format!("tu n'as pas assez d'argent pour donner {} à {to}", amount(paid as i64, "credits")),
+        Transfer::Insufficient => {
+            format!("tu n'as pas assez d'argent pour donner {} à {to}", amount(paid as i64, "credits"))
+        }
         Transfer::UnknownRecipient => format!("tu ne peux pas envoyer d'argent à {to} : son compte est introuvable"),
         Transfer::Refused => format!("le virement vers {to} a été refusé par les règles du jeu"),
     }
@@ -242,12 +253,16 @@ mod tests {
             while let Some(a) = asks.recv().await {
                 let c = &a.call;
                 let answer = match (c.service.as_str(), c.method.as_str(), c.path.as_str()) {
-                    ("social", "GET", "/api/me") => (200, json!({ "corporations": [{ "name": "Mineurs Unis", "ticker": "MU" }] })),
+                    ("social", "GET", "/api/me") => {
+                        (200, json!({ "corporations": [{ "name": "Mineurs Unis", "ticker": "MU" }] }))
+                    }
                     ("social", "GET", "/api/me/reputation") => {
                         assert_eq!(c.query.get("limit").map(String::as_str), Some("1"));
                         (200, json!({ "reputation": 4, "activeSanctions": [] }))
                     }
-                    ("economie", "GET", "/api/me/wallet") => (200, json!({ "accounts": [{ "currency": "credits", "balance": 12 }] })),
+                    ("economie", "GET", "/api/me/wallet") => {
+                        (200, json!({ "accounts": [{ "currency": "credits", "balance": 12 }] }))
+                    }
                     ("economie", "POST", "/api/transfers") => (409, json!({ "error": "INSUFFICIENT_FUNDS" })),
                     other => panic!("unexpected {other:?}"),
                 };

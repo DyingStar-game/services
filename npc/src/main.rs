@@ -3,7 +3,7 @@ use std::{sync::Arc, time::Duration};
 use anyhow::Context;
 use tokio::net::TcpListener;
 use tracing::{info, warn};
-use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 use npc::{
     admin,
@@ -32,10 +32,7 @@ async fn main() -> anyhow::Result<()> {
     let config = Arc::new(Config::from_env());
 
     tracing_subscriber::registry()
-        .with(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "npc=info,tower_http=info".parse().unwrap()),
-        )
+        .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| "npc=info,tower_http=info".parse().unwrap()))
         .with(tracing_subscriber::fmt::layer())
         .init();
 
@@ -57,10 +54,7 @@ async fn main() -> anyhow::Result<()> {
     // Planet catalogue from resourcesDynamic (per-planet rotation period), with
     // a periodic refresh. Non-fatal if the service is unreachable.
     let planets = PlanetCatalogHandle::bootstrap(&config.resources_dynamic_http).await;
-    planets.spawn_refresh(
-        config.resources_dynamic_http.clone(),
-        Duration::from_secs(config.clock_refresh_secs.max(1)),
-    );
+    planets.spawn_refresh(config.resources_dynamic_http.clone(), Duration::from_secs(config.clock_refresh_secs.max(1)));
 
     // Static world data the gateway checks acts against (buildings, roads,
     // scene layouts exported from Godot). Loaded now so a missing or broken
@@ -82,12 +76,8 @@ async fn main() -> anyhow::Result<()> {
     if !service_token.configured() {
         warn!("SERVICE_CLIENT_SECRET is not set: NPC accounts cannot be created or repaired");
     }
-    let kc = Arc::new(KcAdmin::new(
-        http.clone(),
-        &config.keycloak_url,
-        &config.keycloak_realm,
-        Arc::clone(&service_token),
-    ));
+    let kc =
+        Arc::new(KcAdmin::new(http.clone(), &config.keycloak_url, &config.keycloak_realm, Arc::clone(&service_token)));
     let events = EventSink::spawn(pool.clone());
     events::spawn_retention(pool.clone(), config.events_retention_days);
 
@@ -102,14 +92,8 @@ async fn main() -> anyhow::Result<()> {
         events.clone(),
     ));
 
-    let svc = Arc::new(Services {
-        config: Arc::clone(&config),
-        pool: pool.clone(),
-        clock_params,
-        planets,
-        tokens,
-        events,
-    });
+    let svc =
+        Arc::new(Services { config: Arc::clone(&config), pool: pool.clone(), clock_params, planets, tokens, events });
     let manager = NpcManager::new(svc, kc, names, passwords);
 
     let relay = npc::gateway::services::Relay::new(
@@ -137,12 +121,7 @@ async fn main() -> anyhow::Result<()> {
         let endpoint = webtransport_endpoint(&config, bind).await?;
         info!(%bind, "gateway listening on WebTransport");
         let endpoint = Arc::new(endpoint);
-        tokio::spawn(reload_certificate(
-            Arc::clone(&config),
-            bind,
-            Arc::clone(&endpoint),
-            CERTIFICATE_CHECK,
-        ));
+        tokio::spawn(reload_certificate(Arc::clone(&config), bind, Arc::clone(&endpoint), CERTIFICATE_CHECK));
         tokio::spawn(npc::gateway::remote::listen_webtransport(st.clone(), endpoint));
     }
     let app = admin::router::build_router(st);
@@ -152,9 +131,7 @@ async fn main() -> anyhow::Result<()> {
     info!("Admin API listening on http://{}", config.admin_bind);
 
     // The gateway's bodies end with their channels: every game session closes.
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    axum::serve(listener, app).with_graceful_shutdown(shutdown_signal()).await?;
     Ok(())
 }
 
@@ -164,7 +141,9 @@ async fn webtransport_endpoint(
 ) -> anyhow::Result<wtransport::Endpoint<wtransport::endpoint::endpoint_side::Server>> {
     let identity = match (&config.gateway_wt_cert, &config.gateway_wt_key) {
         (Some(c), Some(k)) => wtransport::Identity::load_pemfiles(c, k).await.context("gateway certificate")?,
-        _ if config.is_production() => anyhow::bail!("GATEWAY_WT_BIND needs GATEWAY_WT_CERT and GATEWAY_WT_KEY in production"),
+        _ if config.is_production() => {
+            anyhow::bail!("GATEWAY_WT_BIND needs GATEWAY_WT_CERT and GATEWAY_WT_KEY in production")
+        }
         _ => {
             warn!("gateway WebTransport on a self-signed certificate (development)");
             wtransport::Identity::self_signed(["localhost"]).context("self-signed certificate")?

@@ -20,11 +20,7 @@ pub struct GoToPoint {
 
 impl Default for GoToPoint {
     fn default() -> Self {
-        Self {
-            target: Vec3 { x: 0.0, y: 0.0, z: 0.0 },
-            epsilon: 0.5,
-            tick: Duration::from_millis(100),
-        }
+        Self { target: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, epsilon: 0.5, tick: Duration::from_millis(100) }
     }
 }
 
@@ -87,11 +83,7 @@ impl Action for GoToPoint {
 }
 
 fn current_position(ctx: &ActionContext) -> Vec3 {
-    ctx.world
-        .objects
-        .get(&ctx.world.my_uuid)
-        .map(|o| o.position)
-        .unwrap_or_default()
+    ctx.world.objects.get(&ctx.world.my_uuid).map(|o| o.position).unwrap_or_default()
 }
 
 async fn send_stop(ctx: &ActionContext) -> Result<()> {

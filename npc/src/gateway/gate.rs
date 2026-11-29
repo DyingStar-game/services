@@ -55,7 +55,13 @@ impl Default for Gate {
 }
 
 impl Gate {
-    pub fn act(&mut self, act: &Act, world: &WorldView, bounds: &dyn WorldCheck, now: &Situation) -> Result<(), &'static str> {
+    pub fn act(
+        &mut self,
+        act: &Act,
+        world: &WorldView,
+        bounds: &dyn WorldCheck,
+        now: &Situation,
+    ) -> Result<(), &'static str> {
         let bucket = if act.is_speech() { &mut self.say } else { &mut self.other };
         if !bucket.take(Instant::now()) {
             return Err("too many acts");

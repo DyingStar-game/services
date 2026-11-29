@@ -3,16 +3,16 @@
 //! under its author's name.
 
 use std::{
-    sync::{Arc, atomic::Ordering},
+    sync::{atomic::Ordering, Arc},
     time::Duration,
 };
 
 use axum::{
-    Extension, Json,
     extract::{Path, Query, State},
+    Extension, Json,
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::{
@@ -20,13 +20,13 @@ use crate::{
     db,
     error::{NpcError, Result},
     gateway::{
-        Role,
         audit::{self, Outcome},
         control::{AckResult, QueryKind},
-        mute::{MODERATOR_MAX_MUTE_S, Mute, MuteState},
+        mute::{Mute, MuteState, MODERATOR_MAX_MUTE_S},
         now_s,
-        order::{MAX_HOLD_S, Order, OrderKind},
+        order::{Order, OrderKind, MAX_HOLD_S},
         slot::{Moderation, MoveOutcome},
+        Role,
     },
     state::AppState,
 };
@@ -139,7 +139,14 @@ fn make(caller: &Caller, kind: OrderKind, reason: Option<String>) -> Result<Orde
 }
 
 /// Record an intervention: durable audit, and the NPC's own event feed.
-async fn record(st: &AppState, caller: &Caller, id: Uuid, order: &Order, out: Outcome, detail: Option<String>) -> Result<()> {
+async fn record(
+    st: &AppState,
+    caller: &Caller,
+    id: Uuid,
+    order: &Order,
+    out: Outcome,
+    detail: Option<String>,
+) -> Result<()> {
     let (kind, mut data) = audit::record(order, out);
     if let Some(d) = detail {
         data["detail"] = json!(d);
@@ -216,7 +223,14 @@ pub async fn quiet(
     require(&st, id).await?;
     let mut order = make(&caller, OrderKind::Quiet { duration_s: b.duration_s }, b.reason)?;
     let mute = MuteState::default()
-        .quiet(now_s(), caller.gateway_role(), &order.moderator, order.reason.as_deref(), b.duration_s, MODERATOR_MAX_MUTE_S)
+        .quiet(
+            now_s(),
+            caller.gateway_role(),
+            &order.moderator,
+            order.reason.as_deref(),
+            b.duration_s,
+            MODERATOR_MAX_MUTE_S,
+        )
         .map_err(|_| NpcError::BadRequest("a moderator must give durationS".into()))?;
     // What is relayed and audited is the silence in force, not the one asked for.
     order.kind = OrderKind::Quiet { duration_s: mute.until_s.map(|u| u.saturating_sub(now_s())) };
@@ -233,7 +247,13 @@ pub async fn unquiet(
     apply_mute(&st, &caller, id, &order, None).await
 }
 
-async fn apply_mute(st: &AppState, caller: &Caller, id: Uuid, order: &Order, mute: Option<Mute>) -> Result<Json<Value>> {
+async fn apply_mute(
+    st: &AppState,
+    caller: &Caller,
+    id: Uuid,
+    order: &Order,
+    mute: Option<Mute>,
+) -> Result<Json<Value>> {
     // Stored first: it survives a restart and reaches an NPC that is offline.
     db::moderation::set_mute(st.mgr.pool(), id, mute.as_ref()).await?;
     if let Some((slot, _)) = slot_of(st, id).await {
@@ -264,7 +284,13 @@ pub async fn stop(
     movement(st, caller, id, OrderKind::Stop, b.reason).await
 }
 
-async fn movement(st: AppState, caller: Caller, id: Uuid, kind: OrderKind, reason: Option<String>) -> Result<Json<Value>> {
+async fn movement(
+    st: AppState,
+    caller: Caller,
+    id: Uuid,
+    kind: OrderKind,
+    reason: Option<String>,
+) -> Result<Json<Value>> {
     require(&st, id).await?;
     let order = make(&caller, kind, reason)?;
     let Some((slot, true)) = slot_of(&st, id).await else {
@@ -360,7 +386,14 @@ pub async fn unban(
 }
 
 async fn lifted(st: &AppState, caller: &Caller, id: Uuid, kind: &str) -> Result<Json<Value>> {
-    db::moderation::audit(st.mgr.pool(), id, caller.id, kind, &json!({ "moderator": caller.label(), "outcome": "done" })).await?;
+    db::moderation::audit(
+        st.mgr.pool(),
+        id,
+        caller.id,
+        kind,
+        &json!({ "moderator": caller.label(), "outcome": "done" }),
+    )
+    .await?;
     Ok(Json(json!({ "outcome": "done" })))
 }
 
@@ -431,7 +464,8 @@ pub async fn dialogue_to_many(
     Json(b): Json<DialogueToMany>,
 ) -> Result<Json<Value>> {
     crate::dialogue::Dialogue::parse(&b.yaml)?;
-    let targets: Vec<Uuid> = if b.npcs.is_empty() { st.remotes.list().into_iter().map(|(id, _)| id).collect() } else { b.npcs };
+    let targets: Vec<Uuid> =
+        if b.npcs.is_empty() { st.remotes.list().into_iter().map(|(id, _)| id).collect() } else { b.npcs };
     if targets.len() > MAX_BROADCAST {
         return Err(NpcError::BadRequest(format!("at most {MAX_BROADCAST} NPCs at once")));
     }

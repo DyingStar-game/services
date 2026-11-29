@@ -7,8 +7,8 @@
 use std::{
     collections::VecDeque,
     sync::{
-        Mutex,
         atomic::{AtomicU64, Ordering::Relaxed},
+        Mutex,
     },
 };
 
@@ -98,9 +98,7 @@ impl LlmStats {
     pub fn snapshot(&self) -> StatsSnapshot {
         let mut sorted: Vec<u32> = self.latencies_ms.lock().unwrap().iter().copied().collect();
         sorted.sort_unstable();
-        let pct = |p: f64| {
-            (!sorted.is_empty()).then(|| sorted[(((sorted.len() - 1) as f64) * p).round() as usize])
-        };
+        let pct = |p: f64| (!sorted.is_empty()).then(|| sorted[(((sorted.len() - 1) as f64) * p).round() as usize]);
         let fb = Fallbacks {
             timeout: self.timeouts.load(Relaxed),
             backend: self.backend_errors.load(Relaxed),
@@ -129,7 +127,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::llm::{Intent, validate::Rejection};
+    use crate::llm::{validate::Rejection, Intent};
 
     fn ok(ms: u64, attempts: u8) -> Decision {
         Decision {
@@ -162,10 +160,7 @@ mod tests {
         st.record_err(&LlmError::Disabled);
         let s = st.snapshot();
         assert_eq!((s.turns, s.ok, s.retried), (7, 2, 1));
-        assert_eq!(
-            s.fallbacks,
-            Fallbacks { timeout: 1, backend: 2, rejected: 1, other: 1, total: 5 }
-        );
+        assert_eq!(s.fallbacks, Fallbacks { timeout: 1, backend: 2, rejected: 1, other: 1, total: 5 });
         assert!((s.fallback_rate - 5.0 / 7.0).abs() < 1e-9);
         assert_eq!((s.tokens_in, s.tokens_out), (600, 40));
     }

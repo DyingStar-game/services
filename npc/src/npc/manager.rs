@@ -107,7 +107,11 @@ impl NpcManager {
         self.kc.delete_user(id).await?;
         db::npcs::delete(self.pool(), id).await?;
         info!(login = %row.login, "deleted NPC");
-        self.events().global("npc_deleted", format!("{} ({}) deleted", row.display_name, row.login), Some(json!({ "id": id })));
+        self.events().global(
+            "npc_deleted",
+            format!("{} ({}) deleted", row.display_name, row.login),
+            Some(json!({ "id": id })),
+        );
         Ok(())
     }
 }

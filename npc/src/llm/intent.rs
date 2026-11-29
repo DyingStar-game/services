@@ -15,13 +15,13 @@
 use std::time::Duration;
 
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::{
-    LlmConfig, LlmError, LlmSettings,
     backend::{ChatMessage, ModelBackend, ModelRequest},
     tools::extract_json,
     validate::sanitize_text,
+    LlmConfig, LlmError, LlmSettings,
 };
 
 /// Les intentions reconnues (liste fermée, imposée au modèle par le schéma).
@@ -142,12 +142,7 @@ pub fn schema() -> Value {
 
 /// Texte joueur sûr : blancs réduits, borné, sans les marques de l'encadré.
 pub(crate) fn clean(text: &str) -> String {
-    sanitize_text(text)
-        .replace("<<", "« ")
-        .replace(">>", " »")
-        .chars()
-        .take(240)
-        .collect()
+    sanitize_text(text).replace("<<", "« ").replace(">>", " »").chars().take(240).collect()
 }
 
 pub fn messages(text: &str, s: &Situation) -> Vec<ChatMessage> {
@@ -196,13 +191,11 @@ pub async fn interpret(
         schema: schema(),
     };
     let budget = settings.timeout_for(cfg.provider.as_deref()).min(INTERPRET_TIMEOUT);
-    let out = tokio::time::timeout(budget, backend.complete(&req))
-        .await
-        .map_err(|_| LlmError::Timeout)??;
-    let json = extract_json(&out.content)
-        .ok_or_else(|| LlmError::BadResponse("interprétation sans objet JSON".into()))?;
-    let reply: Reply = serde_json::from_str(json)
-        .map_err(|e| LlmError::BadResponse(format!("interprétation non conforme : {e}")))?;
+    let out = tokio::time::timeout(budget, backend.complete(&req)).await.map_err(|_| LlmError::Timeout)??;
+    let json =
+        extract_json(&out.content).ok_or_else(|| LlmError::BadResponse("interprétation sans objet JSON".into()))?;
+    let reply: Reply =
+        serde_json::from_str(json).map_err(|e| LlmError::BadResponse(format!("interprétation non conforme : {e}")))?;
     Ok(Asks::from_names(&reply.intents))
 }
 
@@ -223,7 +216,10 @@ mod tests {
     #[tokio::test]
     async fn the_model_decides_what_the_sentence_asks() {
         // Aucune phrase n'est comparée à une liste : seul le modèle répond.
-        assert_eq!(run(r#"{"intents":["stop"]}"#, "ne bouge plus").await.unwrap(), Asks { stop: true, ..Default::default() });
+        assert_eq!(
+            run(r#"{"intents":["stop"]}"#, "ne bouge plus").await.unwrap(),
+            Asks { stop: true, ..Default::default() }
+        );
         assert_eq!(
             run(r#"{"intents":["enter","start_engine"]}"#, "monte et démarre").await.unwrap(),
             Asks { enter: true, start_engine: true, ..Default::default() }
@@ -280,7 +276,16 @@ mod tests {
     #[test]
     fn asks_maps_every_intent_and_only_those() {
         let all = Asks::from_names(&INTENTS);
-        assert!(all.stop && all.go && all.follow && all.enter && all.exit && all.start_engine && all.stop_engine && all.drive);
+        assert!(
+            all.stop
+                && all.go
+                && all.follow
+                && all.enter
+                && all.exit
+                && all.start_engine
+                && all.stop_engine
+                && all.drive
+        );
         assert!(Asks::from_names::<&str>(&[]).is_chat());
     }
 
@@ -362,17 +367,19 @@ mod tests {
                 Ok(a) => INTENTS
                     .iter()
                     .copied()
-                    .filter(|n| Asks::from_names(&[*n]).stop && a.stop
-                        || Asks::from_names(&[*n]).go && a.go
-                        || Asks::from_names(&[*n]).follow && a.follow
-                        || Asks::from_names(&[*n]).enter && a.enter
-                        || Asks::from_names(&[*n]).exit && a.exit
-                        || Asks::from_names(&[*n]).start_engine && a.start_engine
-                        || Asks::from_names(&[*n]).stop_engine && a.stop_engine
-                        || Asks::from_names(&[*n]).drive && a.drive
-                        || Asks::from_names(&[*n]).status && a.status
-                        || Asks::from_names(&[*n]).wallet && a.wallet
-                        || Asks::from_names(&[*n]).pay && a.pay)
+                    .filter(|n| {
+                        Asks::from_names(&[*n]).stop && a.stop
+                            || Asks::from_names(&[*n]).go && a.go
+                            || Asks::from_names(&[*n]).follow && a.follow
+                            || Asks::from_names(&[*n]).enter && a.enter
+                            || Asks::from_names(&[*n]).exit && a.exit
+                            || Asks::from_names(&[*n]).start_engine && a.start_engine
+                            || Asks::from_names(&[*n]).stop_engine && a.stop_engine
+                            || Asks::from_names(&[*n]).drive && a.drive
+                            || Asks::from_names(&[*n]).status && a.status
+                            || Asks::from_names(&[*n]).wallet && a.wallet
+                            || Asks::from_names(&[*n]).pay && a.pay
+                    })
                     .collect(),
                 Err(_) => vec![],
             };
@@ -383,7 +390,11 @@ mod tests {
                     expect.iter().all(|group| group.iter().any(|g| names.contains(g)))
                 };
             ok += usize::from(good);
-            println!("{} {ms:4} ms  {text:<42} → {names:?}{}", if good { "✓" } else { "✗" }, if got.is_err() { "  (ERREUR)" } else { "" });
+            println!(
+                "{} {ms:4} ms  {text:<42} → {names:?}{}",
+                if good { "✓" } else { "✗" },
+                if got.is_err() { "  (ERREUR)" } else { "" }
+            );
         }
         println!("\n{ok}/{} compris, latence moyenne {} ms", cases.len(), total_ms / cases.len() as u128);
     }

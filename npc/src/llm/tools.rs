@@ -6,7 +6,7 @@
 //! outil ↔ champs est vérifiée ensuite par `validate`.
 
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::validate::ValidationContext;
 
@@ -161,10 +161,18 @@ fn lenient_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>,
 /// Intention validée : seule forme que le reste du service accepte du modèle.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Intent {
-    Say { to: String, text: String },
+    Say {
+        to: String,
+        text: String,
+    },
     /// `say` : phrase dite en partant (validée comme une réplique), si le modèle en a donné une.
-    GoToPlace { place_id: String, say: Option<String> },
-    Wait { seconds: u32 },
+    GoToPlace {
+        place_id: String,
+        say: Option<String>,
+    },
+    Wait {
+        seconds: u32,
+    },
     NoOp,
     /// Rien à faire sur le moment : la note du tour est l'effet.
     Remember,
@@ -173,27 +181,54 @@ pub enum Intent {
     /// Suivre l'interlocuteur.
     Follow,
     /// Monter dans le véhicule en vue ; `say` : phrase dite en même temps.
-    EnterVehicle { say: Option<String>, passenger: bool },
+    EnterVehicle {
+        say: Option<String>,
+        passenger: bool,
+    },
     /// Descendre du véhicule ; `say` : phrase dite en même temps.
-    ExitVehicle { say: Option<String> },
+    ExitVehicle {
+        say: Option<String>,
+    },
     /// Allumer le moteur du véhicule conduit.
-    StartEngine { say: Option<String> },
+    StartEngine {
+        say: Option<String>,
+    },
     /// Couper le moteur du véhicule conduit.
-    StopEngine { say: Option<String> },
+    StopEngine {
+        say: Option<String>,
+    },
     /// Conduire jusqu'à la destination `place_id` (village d'usines).
-    DriveTo { place_id: String, say: Option<String> },
+    DriveTo {
+        place_id: String,
+        say: Option<String>,
+    },
     /// Consulter Social puis le dire.
     SocialStatus,
     /// Consulter son solde puis le dire.
     Wallet,
     /// Donner `amount` au joueur `to` (déjà validé : proche, montant plafonné).
-    Pay { to: String, amount: u64, say: Option<String> },
+    Pay {
+        to: String,
+        amount: u64,
+        say: Option<String>,
+    },
     /// S'engager envers `to` sur le but `goal` de l'esprit, au lieu `place_id` s'il y en a un.
-    Promise { to: String, goal: String, place_id: Option<String>, say: Option<String> },
+    Promise {
+        to: String,
+        goal: String,
+        place_id: Option<String>,
+        say: Option<String>,
+    },
     /// Se dédire de la promesse portant sur `goal`.
-    Renounce { goal: String, say: Option<String> },
+    Renounce {
+        goal: String,
+        say: Option<String>,
+    },
     /// Devenir ami avec `to`.
-    Befriend { to: String, say: Option<String> },
+    Befriend {
+        to: String,
+        say: Option<String>,
+    },
 }
 
 impl Intent {
@@ -294,10 +329,11 @@ pub fn response_schema(ctx: &ValidationContext) -> Value {
     if ctx.allowed_tools.contains(&ToolKind::Pay) {
         schema["properties"]["amount"] = json!({ "type": "integer", "minimum": 1, "maximum": ctx.max_pay.max(1) });
     }
-    let goals: Vec<&String> = match (ctx.allowed_tools.contains(&ToolKind::Promise), ctx.allowed_tools.contains(&ToolKind::Renounce)) {
-        (false, false) => Vec::new(),
-        (p, r) => ctx.promises.iter().filter(|_| p).chain(ctx.pending.iter().filter(|_| r)).collect(),
-    };
+    let goals: Vec<&String> =
+        match (ctx.allowed_tools.contains(&ToolKind::Promise), ctx.allowed_tools.contains(&ToolKind::Renounce)) {
+            (false, false) => Vec::new(),
+            (p, r) => ctx.promises.iter().filter(|_| p).chain(ctx.pending.iter().filter(|_| r)).collect(),
+        };
     if !goals.is_empty() {
         schema["properties"]["goal"] = json!({ "type": "string", "enum": goals });
     }

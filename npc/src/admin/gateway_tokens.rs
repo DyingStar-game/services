@@ -3,12 +3,12 @@
 //! writes `admin`.
 
 use axum::{
-    Extension, Json,
     extract::{Path, State},
     http::StatusCode,
+    Extension, Json,
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::{auth::Caller, db::gateway_tokens as tokens, error::Result, state::AppState};
@@ -76,7 +76,8 @@ pub async fn create(
 ) -> Result<(StatusCode, Json<Value>)> {
     caller.require_admin()?;
     check_services(&b.services)?;
-    let (t, key) = tokens::create(st.mgr.pool(), &b.label, b.max_npcs, b.vehicles, &b.services, &caller.label()).await?;
+    let (t, key) =
+        tokens::create(st.mgr.pool(), &b.label, b.max_npcs, b.vehicles, &b.services, &caller.label()).await?;
     trace(
         &st,
         &caller,

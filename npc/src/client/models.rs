@@ -41,7 +41,8 @@ impl Models {
             .map_err(|e| NpcError::Config(format!("{}: {e}", path.display())))?
             .unwrap_or_default();
         for (who, c) in &all {
-            llm.check_provider(c.provider.as_deref()).map_err(|e| NpcError::Config(format!("{}: {who}: {e}", path.display())))?;
+            llm.check_provider(c.provider.as_deref())
+                .map_err(|e| NpcError::Config(format!("{}: {who}: {e}", path.display())))?;
             if c.provider.is_some() && c.model.is_none() {
                 return Err(NpcError::Config(format!("{}: {who}: a provider goes with its model", path.display())));
             }
@@ -88,7 +89,12 @@ mod tests {
         assert!(Models::load(&p, &llm).is_err(), "unknown provider");
         llm.providers.insert(
             "groq".into(),
-            crate::llm::ProviderSettings { base_url: "https://x/v1".into(), api_key_env: None, max_concurrency: 1, timeout_ms: None },
+            crate::llm::ProviderSettings {
+                base_url: "https://x/v1".into(),
+                api_key_env: None,
+                max_concurrency: 1,
+                timeout_ms: None,
+            },
         );
         let m = Models::load(&p, &llm).unwrap();
         let mut cfg = LlmConfig::default();

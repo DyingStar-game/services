@@ -97,10 +97,7 @@ pub struct Villages {
 
 impl Villages {
     pub fn from_file(f: &PoiFile) -> Self {
-        Self {
-            radius_m: f.planet_radius,
-            all: f.pois.iter().map(Village::from_raw).collect(),
-        }
+        Self { radius_m: f.planet_radius, all: f.pois.iter().map(Village::from_raw).collect() }
     }
 
     pub fn by_name(&self, name: &str) -> Option<&Village> {
@@ -114,9 +111,7 @@ impl Villages {
     /// The village of `kind` whose centre is closest (great circle) to `pos`
     /// (planet frame; only its direction matters), with that distance.
     pub fn nearest(&self, kind: VillageKind, pos: Vec3) -> Option<(&Village, f64)> {
-        self.of_kind(kind)
-            .map(|v| (v, geo::arc_m(v.unit, pos, self.radius_m)))
-            .min_by(|a, b| a.1.total_cmp(&b.1))
+        self.of_kind(kind).map(|v| (v, geo::arc_m(v.unit, pos, self.radius_m))).min_by(|a, b| a.1.total_cmp(&b.1))
     }
 }
 

@@ -4,10 +4,10 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::routine::{PLACE_ACTIONS, Timetable};
+use super::routine::{Timetable, PLACE_ACTIONS};
 use crate::{
     error::{NpcError, Result},
-    llm::{LlmConfig, ToolKind, geography},
+    llm::{geography, LlmConfig, ToolKind},
     npc::spec::{NpcSpec, PlaceWhereWork, TakeAWalkConfig, TimingOverride},
 };
 
@@ -273,7 +273,8 @@ mod tests {
         }
         assert!(Definition::parse("format_version: 1\nname: Z\naction_profile: [llm_turn]").is_err());
         assert!(Definition::parse("format_version: 1\nname: Z\naction_profile: [go_home]").is_err());
-        assert!(Definition::parse("format_version: 1\nname: Z\naction_profile: [go_home]\nschedule: {days: ['.T']}").is_ok());
+        assert!(Definition::parse("format_version: 1\nname: Z\naction_profile: [go_home]\nschedule: {days: ['.T']}")
+            .is_ok());
         assert!(Definition::parse(&format!("{OK}#{}", "x".repeat(MAX_BYTES))).is_err());
     }
 

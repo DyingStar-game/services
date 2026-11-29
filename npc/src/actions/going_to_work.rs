@@ -1,8 +1,8 @@
 use async_trait::async_trait;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tracing::{info, warn};
 
-use super::{Action, ActionContext, trip::TripWatch};
+use super::{trip::TripWatch, Action, ActionContext};
 use crate::{error::Result, npc::spec::PlaceWhereWork, npc::state::NpcStatus};
 
 /// Walks an NPC from its habitation to its `place_where_work` and completes the
@@ -32,10 +32,7 @@ pub struct GoingToWork {
 
 impl GoingToWork {
     pub fn new(place: Option<PlaceWhereWork>) -> Self {
-        Self {
-            place,
-            trip: TripWatch::new(),
-        }
+        Self { place, trip: TripWatch::new() }
     }
 
     /// Send the NPC to `place` and start the arrival watchdog.
@@ -45,13 +42,9 @@ impl GoingToWork {
         // instantly, leaving the NPC standing at home while believing
         // it is at work. Reset it on the server (the ack clears and
         // re-replicates it) and locally before walking.
-        ctx.send
-            .send("player", "client_action", arrived_ack_data(place))
-            .await?;
+        ctx.send.send("player", "client_action", arrived_ack_data(place)).await?;
         ctx.world.clear_arrived();
-        ctx.send
-            .send("player", "client_action", go_to_work_data(place))
-            .await?;
+        ctx.send.send("player", "client_action", go_to_work_data(place)).await?;
         self.trip.dispatched();
         // Now travelling; `whereami` is effectively "travel to work".
         ctx.state.set_status(NpcStatus::GoingToWork);
@@ -100,9 +93,7 @@ impl Action for GoingToWork {
             NpcStatus::GoingToWork => {
                 if ctx.world.npc_arrived() {
                     info!(npc = %ctx.npc_name, place = %place.uuid, "arrived at work");
-                    ctx.send
-                        .send("player", "client_action", arrived_ack_data(place))
-                        .await?;
+                    ctx.send.send("player", "client_action", arrived_ack_data(place)).await?;
                     // Drop the local flag so a stale echo cannot re-ack, and
                     // settle into the workplace.
                     ctx.world.clear_arrived();
@@ -152,7 +143,7 @@ fn arrived_ack_data(place: &PlaceWhereWork) -> Value {
 mod tests {
     use std::sync::Arc;
 
-    use rand::{SeedableRng, rngs::StdRng};
+    use rand::{rngs::StdRng, SeedableRng};
 
     use super::*;
     use crate::{
@@ -166,11 +157,7 @@ mod tests {
         PlaceWhereWork {
             uuid: "ed20bda3-f6f3-4053-b9de-968f73ebc44c".into(),
             planet: None,
-            position: Vec3 {
-                x: 50.858,
-                y: 1.0,
-                z: -37.942,
-            },
+            position: Vec3 { x: 50.858, y: 1.0, z: -37.942 },
         }
     }
 
@@ -278,10 +265,7 @@ mod tests {
         a.run(&mut ctx).await.unwrap();
 
         // The dispatch first resets any stale server-side arrival flag…
-        assert_eq!(
-            rx.try_recv().unwrap()["data"]["action"],
-            json!("npc_arrived_ack")
-        );
+        assert_eq!(rx.try_recv().unwrap()["data"]["action"], json!("npc_arrived_ack"));
         // …then orders the walk.
         assert_eq!(
             rx.try_recv().unwrap(),
@@ -309,10 +293,7 @@ mod tests {
         a.run(&mut ctx).await.unwrap();
 
         assert_eq!(ctx.state.status(), NpcStatus::GoingToWork);
-        assert!(
-            !ctx.world.npc_arrived(),
-            "stale flag must be cleared by the dispatch"
-        );
+        assert!(!ctx.world.npc_arrived(), "stale flag must be cleared by the dispatch");
         assert!(!a.can_run(&ctx), "must actually travel, not arrive instantly");
     }
 

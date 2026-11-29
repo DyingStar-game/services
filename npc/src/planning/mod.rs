@@ -12,7 +12,10 @@
 //! `actions::llm_turn`. Prototype sur la chaîne « véhicule » ; d'autres chaînes
 //! (dépôt de marchandises…) s'y ajouteraient en déclarant leurs compétences.
 
-use std::{cmp::Reverse, collections::{BinaryHeap, HashMap}};
+use std::{
+    cmp::Reverse,
+    collections::{BinaryHeap, HashMap},
+};
 
 /// Une proposition vraie ou fausse sur le monde du PNJ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -179,20 +182,12 @@ impl Skill {
                 removes: &[NearVehicle],
                 cost: 2,
             },
-            Self::StartEngine => SkillDef {
-                requires: &[Driver],
-                forbids: &[EngineOn],
-                adds: &[EngineOn],
-                removes: &[],
-                cost: 1,
-            },
-            Self::StopEngine => SkillDef {
-                requires: &[Driver, EngineOn],
-                forbids: &[],
-                adds: &[],
-                removes: &[EngineOn],
-                cost: 1,
-            },
+            Self::StartEngine => {
+                SkillDef { requires: &[Driver], forbids: &[EngineOn], adds: &[EngineOn], removes: &[], cost: 1 }
+            }
+            Self::StopEngine => {
+                SkillDef { requires: &[Driver, EngineOn], forbids: &[], adds: &[], removes: &[EngineOn], cost: 1 }
+            }
             Self::Exit => SkillDef {
                 requires: &[Aboard],
                 forbids: &[],
@@ -361,10 +356,7 @@ mod tests {
         assert_eq!(p(&[VehicleVisible, NearVehicle], Goal::Passenger), Some(vec![BoardPassenger]));
         assert_eq!(p(&[Aboard], Goal::Passenger), Some(vec![]), "déjà passager");
         // Au volant, devenir passager veut dire descendre puis remonter de l'autre côté.
-        assert_eq!(
-            p(&[VehicleVisible, Aboard, Driver], Goal::Passenger),
-            Some(vec![Exit, BoardPassenger])
-        );
+        assert_eq!(p(&[VehicleVisible, Aboard, Driver], Goal::Passenger), Some(vec![Exit, BoardPassenger]));
         // Un passager ne peut ni démarrer ni conduire sans changer de place.
         assert!(plan(Facts::of(&[VehicleVisible, Aboard]), Goal::EngineOn).unwrap().contains(&Exit));
     }
@@ -378,10 +370,7 @@ mod tests {
     #[test]
     fn one_goal_replaces_the_hand_written_chain_to_the_factory() {
         // « Emmène-moi à l'usine » depuis la rue : approcher, monter, démarrer, conduire.
-        assert_eq!(
-            p(&[VehicleVisible], Goal::Arrived),
-            Some(vec![Approach, Board, StartEngine, DriveTo])
-        );
+        assert_eq!(p(&[VehicleVisible], Goal::Arrived), Some(vec![Approach, Board, StartEngine, DriveTo]));
         // Déjà au volant moteur allumé : conduire seulement.
         assert_eq!(p(&[VehicleVisible, Aboard, Driver, EngineOn], Goal::Arrived), Some(vec![DriveTo]));
         // Au volant mais moteur éteint.
@@ -391,7 +380,11 @@ mod tests {
     #[test]
     fn a_passenger_must_get_out_and_take_the_wheel() {
         let plan = p(&[VehicleVisible, Aboard], Goal::Arrived).unwrap();
-        assert_eq!(plan, vec![Exit, Board, StartEngine, DriveTo], "assis passager : on descend et on reprend le volant");
+        assert_eq!(
+            plan,
+            vec![Exit, Board, StartEngine, DriveTo],
+            "assis passager : on descend et on reprend le volant"
+        );
     }
 
     #[test]
@@ -457,10 +450,7 @@ mod tests {
         assert_eq!(p(&[WorkplaceKnown], Goal::Working), Some(vec![WalkToWork]));
         assert_eq!(p(&[], Goal::Working), None, "pas de lieu de travail");
         assert_eq!(p(&[WorkplaceKnown, AtWork], Goal::Working), Some(vec![]));
-        assert_eq!(
-            p(&[WorkplaceKnown, Aboard, Driver, EngineOn], Goal::Working),
-            Some(vec![Exit, WalkToWork])
-        );
+        assert_eq!(p(&[WorkplaceKnown, Aboard, Driver, EngineOn], Goal::Working), Some(vec![Exit, WalkToWork]));
     }
 
     #[test]

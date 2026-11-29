@@ -25,7 +25,7 @@ use std::{
 use serde::Deserialize;
 
 use crate::{
-    dialogue::{Cond, Facts, matches, normalize, words},
+    dialogue::{matches, normalize, words, Cond, Facts},
     error::{NpcError, Result},
 };
 
@@ -206,7 +206,11 @@ pub fn compile(defs: &BTreeMap<String, RuleDef>, goals: &[&str], dialogues: &[St
                             if !(0.0..=1.0).contains(&w.strength) {
                                 return Err(bad("want: strength within 0..1".into()));
                             }
-                            Effect::Want { goal: w.goal.clone(), strength: w.strength, duration: Duration::from_secs(u64::from(w.duration.clamp(1, 86_400))) }
+                            Effect::Want {
+                                goal: w.goal.clone(),
+                                strength: w.strength,
+                                duration: Duration::from_secs(u64::from(w.duration.clamp(1, 86_400))),
+                            }
                         }
                         EffectDef::Set(facts) => Effect::Set(
                             facts
@@ -216,7 +220,10 @@ pub fn compile(defs: &BTreeMap<String, RuleDef>, goals: &[&str], dialogues: &[St
                                         return Err(bad(format!("set: '{k}' (only has.* facts)")));
                                     }
                                     crate::mind::model::check_input(k).map_err(|e| bad(e.to_string()))?;
-                                    let n = v.as_f64().or_else(|| v.as_bool().map(|b| f64::from(u8::from(b)))).ok_or_else(|| bad(format!("set: '{k}' is a number or true/false")))?;
+                                    let n = v
+                                        .as_f64()
+                                        .or_else(|| v.as_bool().map(|b| f64::from(u8::from(b))))
+                                        .ok_or_else(|| bad(format!("set: '{k}' is a number or true/false")))?;
                                     Ok((k.clone(), n))
                                 })
                                 .collect::<Result<_>>()?,
@@ -403,7 +410,11 @@ travail:
         assert!(w.look(&r, &facts, &ev(&[], &[]), t0).is_empty());
         assert!(w.look(&r, &facts, &ev(&["alice"], &[]), t0 + Duration::from_secs(10)).is_empty(), "back too soon");
         assert_eq!(w.look(&r, &facts, &ev(&[], &[]), t0 + Duration::from_secs(400)).len(), 0);
-        assert_eq!(w.look(&r, &facts, &ev(&["alice"], &[]), t0 + Duration::from_secs(400)).len(), 1, "after its cooldown");
+        assert_eq!(
+            w.look(&r, &facts, &ev(&["alice"], &[]), t0 + Duration::from_secs(400)).len(),
+            1,
+            "after its cooldown"
+        );
         let working: Facts = [("shift.work".to_string(), 1.0)].into();
         assert!(w.look(&r, &working, &ev(&["bob"], &[]), t0 + Duration::from_secs(500)).is_empty(), "at work: not now");
 

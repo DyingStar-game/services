@@ -14,7 +14,11 @@ pub const MARGIN: f64 = 0.15;
 
 /// The natural scale of an input, for the curves written without one.
 fn scale(input: &str) -> f64 {
-    if input.starts_with("need.") { NEED_MAX } else { 1.0 }
+    if input.starts_with("need.") {
+        NEED_MAX
+    } else {
+        1.0
+    }
 }
 
 pub fn curve(c: Curve, x: f64, input: &str) -> f64 {
@@ -27,7 +31,11 @@ pub fn curve(c: Curve, x: f64, input: &str) -> f64 {
         Curve::Logistic { mid, steep } => 1.0 / (1.0 + (-steep * (x - mid)).exp()),
         Curve::Threshold(t) => f64::from(u8::from(x >= t)),
     };
-    if y.is_finite() { y.clamp(0.0, 1.0) } else { 0.0 }
+    if y.is_finite() {
+        y.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
 }
 
 /// A goal's score: the product of its considerations, made up for their number
@@ -74,7 +82,8 @@ impl Selector {
     pub fn choose_among(&mut self, mind: &Mind, inputs: &Inputs, open: impl Fn(usize) -> bool) -> Option<usize> {
         let scores: Vec<f64> =
             mind.goals.iter().enumerate().map(|(i, g)| if open(i) { score(g, inputs) } else { 0.0 }).collect();
-        let Some(best) = (0..scores.len()).filter(|i| scores[*i] > 0.0).max_by(|a, b| scores[*a].total_cmp(&scores[*b]))
+        let Some(best) =
+            (0..scores.len()).filter(|i| scores[*i] > 0.0).max_by(|a, b| scores[*a].total_cmp(&scores[*b]))
         else {
             self.current = None;
             return None;
@@ -103,7 +112,7 @@ impl Selector {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mind::model::{Mind, Span, tests::VILLAGE};
+    use crate::mind::model::{tests::VILLAGE, Mind, Span};
 
     fn inputs(pairs: &[(&str, f64)]) -> Inputs {
         pairs.iter().map(|(k, v)| (k.to_string(), *v)).collect()
@@ -124,10 +133,14 @@ mod tests {
     #[test]
     fn the_most_pressing_goal_wins_and_keeps_the_hand_until_clearly_beaten() {
         let m = Mind::parse(VILLAGE).unwrap();
-        let (manger, bavarder, flaner) = (m.goal("manger").unwrap(), m.goal("bavarder").unwrap(), m.goal("flaner").unwrap());
+        let (manger, bavarder, flaner) =
+            (m.goal("manger").unwrap(), m.goal("bavarder").unwrap(), m.goal("flaner").unwrap());
         let mut sel = Selector::default();
         // Not hungry, nobody around: a stroll.
-        assert_eq!(sel.choose(&m, &inputs(&[("need.faim", 20.0), ("need.social", 60.0), ("trait.sociable", 0.6)])), Some(flaner));
+        assert_eq!(
+            sel.choose(&m, &inputs(&[("need.faim", 20.0), ("need.social", 60.0), ("trait.sociable", 0.6)])),
+            Some(flaner)
+        );
         // Lonely with someone near: a chat.
         let lonely = [("need.faim", 20.0), ("need.social", 10.0), ("nearby.npc", 1.0), ("trait.sociable", 0.6)];
         assert_eq!(sel.choose(&m, &inputs(&lonely)), Some(bavarder));

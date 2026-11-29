@@ -10,9 +10,8 @@ use tracing::{info, warn};
 use super::{model::Primitive, utility::Inputs};
 use crate::{
     actions::{
-        ActionContext,
         go_to_place::{HOME_PARENT_KEY, HOME_POSITION_KEY},
-        manual,
+        manual, ActionContext,
     },
     error::Result,
     horizon::messages::Vec3,
@@ -39,7 +38,8 @@ const OPEN_WAIT: Duration = Duration::from_secs(8);
 /// What is said, met, by a mind without a model.
 const SMALL_TALK: [&str; 4] = ["Salut !", "Ça va ?", "Belle journée, hein.", "Quoi de neuf ?"];
 /// … and what is answered.
-const SMALL_TALK_BACK: [&str; 4] = ["Salut, ça va bien.", "Tranquille, et toi ?", "Pas mal, pas mal.", "Toujours la même routine."];
+const SMALL_TALK_BACK: [&str; 4] =
+    ["Salut, ça va bien.", "Tranquille, et toi ?", "Pas mal, pas mal.", "Toujours la même routine."];
 
 fn dist(a: Vec3, b: Vec3) -> f64 {
     ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt()
@@ -48,7 +48,12 @@ fn dist(a: Vec3, b: Vec3) -> f64 {
 /// A place by name: the NPC's own (`travail`, `maison`, `repas`, `activite`, or
 /// their English names), else the nearest building of that kind it sees.
 /// `(frame, position in it)`.
-pub fn place(name: &str, spec: &NpcSpec, world: &WorldView, state: &crate::npc::state::NpcState) -> Option<(String, Vec3)> {
+pub fn place(
+    name: &str,
+    spec: &NpcSpec,
+    world: &WorldView,
+    state: &crate::npc::state::NpcState,
+) -> Option<(String, Vec3)> {
     let own = |p: &Option<crate::npc::spec::PlaceWhereWork>| p.as_ref().map(|p| (p.uuid.clone(), p.position));
     match name {
         // The place of the promise behind the goal under way.
@@ -93,7 +98,8 @@ pub fn senses(
     });
     i.insert("invited".into(), f64::from(u8::from(invited)));
     for p in places {
-        let here = place(p, spec, world, state).and_then(|(f, at)| distance_to(world, &f, at)).is_some_and(|d| d <= AT_M);
+        let here =
+            place(p, spec, world, state).and_then(|(f, at)| distance_to(world, &f, at)).is_some_and(|d| d <= AT_M);
         i.insert(format!("at.{p}"), f64::from(u8::from(here)));
     }
     // What it knows from the game's services (money, goods).
@@ -114,7 +120,8 @@ pub fn senses(
     if let Some(me) = world.my_global_position() {
         let (mut npcs, mut players) = (0.0, 0.0);
         for p in world.players.iter() {
-            let near = world.resolve_global(p.position, p.parent_id.as_deref()).is_some_and(|g| dist(g, me) <= NEARBY_M);
+            let near =
+                world.resolve_global(p.position, p.parent_id.as_deref()).is_some_and(|g| dist(g, me) <= NEARBY_M);
             match (near, p.is_npc) {
                 (true, true) => npcs += 1.0,
                 (true, false) => players += 1.0,
@@ -150,7 +157,9 @@ pub async fn walk(ctx: &mut ActionContext, frame: &str, at: Vec3) -> Result<bool
 }
 
 async fn face(ctx: &ActionContext, frame: &str, at: Vec3) -> Result<()> {
-    ctx.send.send("player", "client_action", json!({ "action": "npc_face_position", "uuid": frame, "position": at })).await
+    ctx.send
+        .send("player", "client_action", json!({ "action": "npc_face_position", "uuid": frame, "position": at }))
+        .await
 }
 
 /// Carry out one primitive. `Ok(false)`: it did not get there (unknown place,
@@ -247,7 +256,11 @@ pub async fn run(
                 let lines = if spoken_to { &SMALL_TALK_BACK } else { &SMALL_TALK };
                 let line = lines[ctx.rng.gen_range(0..lines.len())];
                 ctx.send
-                    .send("player", "client_action", json!({ "action": "dialog", "to": who, "text": line, "uuid": ctx.world.my_uuid }))
+                    .send(
+                        "player",
+                        "client_action",
+                        json!({ "action": "dialog", "to": who, "text": line, "uuid": ctx.world.my_uuid }),
+                    )
                     .await?;
             }
             ctx.state.talk_for(Duration::from_secs(u64::from(*s)));
@@ -311,7 +324,8 @@ fn someone_to_meet(world: &WorldView, state: &crate::npc::state::NpcState) -> Op
         .filter_map(|p| {
             let d = dist(world.resolve_global(p.position, p.parent_id.as_deref())?, me);
             let bonus = if super::knowledge::is_friend(state, &p.uuid) { FRIEND_BONUS_M } else { 0.0 };
-            (d <= MEET_RANGE_M).then(|| (d - bonus, p.uuid.clone(), p.parent_id.clone().unwrap_or_default(), p.position))
+            (d <= MEET_RANGE_M)
+                .then(|| (d - bonus, p.uuid.clone(), p.parent_id.clone().unwrap_or_default(), p.position))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, u, f, at)| (u, f, at))

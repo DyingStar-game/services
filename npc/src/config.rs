@@ -90,7 +90,6 @@ pub struct Config {
     /// Key of the token of the client the project runs in the cluster, set at
     /// start (`GATEWAY_CLUSTER_KEY`); a token like any other otherwise.
     pub gateway_cluster_key: Option<String>,
-
 }
 
 /// See [`Config::horizon_transport`].
@@ -121,57 +120,48 @@ fn codec_from_env_value(value: &str) -> Option<horizon_protocol::Codec> {
 
 impl Config {
     pub fn from_env() -> Self {
-        let horizon_url = env::var("HORIZON_URL")
-            .unwrap_or_else(|_| "ws://server.dyingstar-game.space:7040".to_string());
+        let horizon_url =
+            env::var("HORIZON_URL").unwrap_or_else(|_| "ws://server.dyingstar-game.space:7040".to_string());
 
         let horizon_transport = env::var("HORIZON_TRANSPORT")
             .ok()
             .and_then(|v| HorizonTransport::from_env_value(&v))
             .unwrap_or(HorizonTransport::WebSocketJson);
-        let horizon_wt_url = env::var("HORIZON_WT_URL")
-            .unwrap_or_else(|_| "https://server.dyingstar-game.space:30001".to_string());
+        let horizon_wt_url =
+            env::var("HORIZON_WT_URL").unwrap_or_else(|_| "https://server.dyingstar-game.space:30001".to_string());
         let horizon_compression = env::var("HORIZON_COMPRESSION")
             .ok()
             .and_then(|v| codec_from_env_value(&v))
             .unwrap_or(horizon_protocol::Codec::Zstd);
         let horizon_wt_insecure = env::var("HORIZON_WT_INSECURE").is_ok_and(|v| v == "true" || v == "1");
 
-        let admin_bind =
-            env::var("ADMIN_BIND").unwrap_or_else(|_| "0.0.0.0:9400".to_string());
+        let admin_bind = env::var("ADMIN_BIND").unwrap_or_else(|_| "0.0.0.0:9400".to_string());
 
-        let database_url = env::var("DATABASE_URL")
-            .unwrap_or_else(|_| "postgres://npc:npc@localhost:5432/npc".to_string());
+        let database_url =
+            env::var("DATABASE_URL").unwrap_or_else(|_| "postgres://npc:npc@localhost:5432/npc".to_string());
 
-        let reconnect_backoff_initial_ms = env::var("RECONNECT_BACKOFF_INITIAL_MS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(1_000);
+        let reconnect_backoff_initial_ms =
+            env::var("RECONNECT_BACKOFF_INITIAL_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(1_000);
 
-        let reconnect_backoff_max_ms = env::var("RECONNECT_BACKOFF_MAX_MS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(30_000);
+        let reconnect_backoff_max_ms =
+            env::var("RECONNECT_BACKOFF_MAX_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(30_000);
 
         let keycloak_url = env::var("KEYCLOAK_URL")
             .unwrap_or_else(|_| "http://keycloak:8080".to_string())
             .trim_end_matches('/')
             .to_string();
         let keycloak_realm = env::var("KEYCLOAK_REALM").unwrap_or_else(|_| "dyingstar".to_string());
-        let npc_login_client_id =
-            env::var("NPC_LOGIN_CLIENT_ID").unwrap_or_else(|_| "npc-login".to_string());
+        let npc_login_client_id = env::var("NPC_LOGIN_CLIENT_ID").unwrap_or_else(|_| "npc-login".to_string());
         let npc_login_client_secret = env::var("NPC_LOGIN_CLIENT_SECRET").unwrap_or_default();
-        let service_client_id =
-            env::var("SERVICE_CLIENT_ID").unwrap_or_else(|_| "svc-npc".to_string());
+        let service_client_id = env::var("SERVICE_CLIENT_ID").unwrap_or_else(|_| "svc-npc".to_string());
         let service_client_secret = env::var("SERVICE_CLIENT_SECRET").unwrap_or_default();
         let npc_password_key = env::var("NPC_PASSWORD_KEY").unwrap_or_default();
 
         // An empty variable (a Helm value left blank) counts as unset.
         let non_empty = |name: &str| env::var(name).ok().filter(|v| !v.trim().is_empty());
-        let oidc_issuer = non_empty("OIDC_ISSUER")
-            .unwrap_or_else(|| format!("{keycloak_url}/realms/{keycloak_realm}"));
-        let oidc_jwks_url = non_empty("OIDC_JWKS_URL").unwrap_or_else(|| {
-            format!("{keycloak_url}/realms/{keycloak_realm}/protocol/openid-connect/certs")
-        });
+        let oidc_issuer = non_empty("OIDC_ISSUER").unwrap_or_else(|| format!("{keycloak_url}/realms/{keycloak_realm}"));
+        let oidc_jwks_url = non_empty("OIDC_JWKS_URL")
+            .unwrap_or_else(|| format!("{keycloak_url}/realms/{keycloak_realm}/protocol/openid-connect/certs"));
         let oidc_audience = env::var("OIDC_AUDIENCE").ok().filter(|s| !s.is_empty());
         let auth_dev_bypass = env::var("AUTH_DEV_BYPASS").is_ok_and(|v| v == "true" || v == "1");
         let app_env = env::var("APP_ENV").unwrap_or_else(|_| "development".to_string());
@@ -181,44 +171,24 @@ impl Config {
         let url = |n: &str| env::var(n).unwrap_or_default().trim_end_matches('/').to_string();
         let (inventory_url, market_url, mission_url) = (url("INVENTORY_URL"), url("MARKET_URL"), url("MISSION_URL"));
 
-        let events_retention_days = env::var("NPC_EVENTS_RETENTION_DAYS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(7);
-        let resources_dynamic_http = env::var("RESOURCES_DYNAMIC_HTTP")
-            .unwrap_or_else(|_| "http://localhost:3001".to_string());
+        let events_retention_days =
+            env::var("NPC_EVENTS_RETENTION_DAYS").ok().and_then(|v| v.parse().ok()).unwrap_or(7);
+        let resources_dynamic_http =
+            env::var("RESOURCES_DYNAMIC_HTTP").unwrap_or_else(|_| "http://localhost:3001".to_string());
 
-        let planet_internal_name =
-            env::var("PLANET_INTERNAL_NAME").unwrap_or_else(|_| "tarsis_4".to_string());
+        let planet_internal_name = env::var("PLANET_INTERNAL_NAME").unwrap_or_else(|_| "tarsis_4".to_string());
 
-        let rotation_h_fallback = env::var("ROTATION_H_FALLBACK")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(25.0);
+        let rotation_h_fallback = env::var("ROTATION_H_FALLBACK").ok().and_then(|v| v.parse().ok()).unwrap_or(25.0);
 
-        let clock_refresh_secs = env::var("CLOCK_REFRESH_SECS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(3_600);
+        let clock_refresh_secs = env::var("CLOCK_REFRESH_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(3_600);
 
-        let rota_days = env::var("ROTA_DAYS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(5);
+        let rota_days = env::var("ROTA_DAYS").ok().and_then(|v| v.parse().ok()).unwrap_or(5);
 
-        let rota_epoch_offset_days = env::var("ROTA_EPOCH_OFFSET_DAYS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0);
+        let rota_epoch_offset_days = env::var("ROTA_EPOCH_OFFSET_DAYS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
 
-        let clock_override_unix = env::var("CLOCK_OVERRIDE_UNIX")
-            .ok()
-            .and_then(|v| v.parse().ok());
+        let clock_override_unix = env::var("CLOCK_OVERRIDE_UNIX").ok().and_then(|v| v.parse().ok());
 
-        let clock_time_scale = env::var("CLOCK_TIME_SCALE")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(1.0);
+        let clock_time_scale = env::var("CLOCK_TIME_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
 
         Self {
             horizon_url,
@@ -256,8 +226,7 @@ impl Config {
             rota_epoch_offset_days,
             clock_override_unix,
             clock_time_scale,
-            gateway_wt_bind: non_empty("GATEWAY_WT_BIND")
-                .map(|v| v.parse().expect("GATEWAY_WT_BIND must be ip:port")),
+            gateway_wt_bind: non_empty("GATEWAY_WT_BIND").map(|v| v.parse().expect("GATEWAY_WT_BIND must be ip:port")),
             gateway_wt_cert: non_empty("GATEWAY_WT_CERT"),
             gateway_wt_key: non_empty("GATEWAY_WT_KEY"),
             gateway_cluster_key: non_empty("GATEWAY_CLUSTER_KEY"),
@@ -272,10 +241,7 @@ impl Config {
 
     /// Keycloak token endpoint of the realm.
     pub fn token_url(&self) -> String {
-        format!(
-            "{}/realms/{}/protocol/openid-connect/token",
-            self.keycloak_url, self.keycloak_realm
-        )
+        format!("{}/realms/{}/protocol/openid-connect/token", self.keycloak_url, self.keycloak_realm)
     }
 }
 

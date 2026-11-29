@@ -54,10 +54,7 @@ impl PlanetCatalog {
     fn from_rows(rows: Vec<PlanetRow>) -> Self {
         let mut by_key = HashMap::new();
         for r in rows {
-            let info = PlanetInfo {
-                uuid: r.uuid.clone(),
-                rotation_h: r.rotation_h,
-            };
+            let info = PlanetInfo { uuid: r.uuid.clone(), rotation_h: r.rotation_h };
             by_key.insert(r.name.to_lowercase(), info.clone());
             by_key.insert(r.internal_name.to_lowercase(), info);
         }
@@ -118,17 +115,13 @@ impl PlanetCatalogHandle {
                 PlanetCatalog::default()
             }
         };
-        Self {
-            inner: Arc::new(RwLock::new(catalog)),
-        }
+        Self { inner: Arc::new(RwLock::new(catalog)) }
     }
 
     /// An empty catalogue (every lookup falls back), without any fetch.
     #[cfg(test)]
     pub fn empty() -> Self {
-        Self {
-            inner: Arc::new(RwLock::new(PlanetCatalog::default())),
-        }
+        Self { inner: Arc::new(RwLock::new(PlanetCatalog::default())) }
     }
 
     /// Rotation period for `planet_key`, or `fallback` when unknown.

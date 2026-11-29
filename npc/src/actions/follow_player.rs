@@ -10,10 +10,13 @@
 //! donc `llm_turn` (couche `Goal`) peut la couper pour parler et elle reprend ensuite. Les
 //! autres PNJ du monde sont vus comme des joueurs (Horizon ne les distingue pas ici).
 
-use std::{sync::Mutex, time::{Duration, Instant}};
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 use async_trait::async_trait;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tracing::debug;
 
 use super::{Action, ActionContext, ActionTiming};
@@ -152,11 +155,14 @@ fn ack(frame: &str) -> Value {
 mod tests {
     use std::sync::Arc;
 
-    use rand::{SeedableRng, rngs::StdRng};
+    use rand::{rngs::StdRng, SeedableRng};
 
     use super::*;
     use crate::{
-        horizon::{client::HorizonSender, messages::{GorcFrame, GorcKind}},
+        horizon::{
+            client::HorizonSender,
+            messages::{GorcFrame, GorcKind},
+        },
         npc::state::NpcState,
         world::view::WorldView,
     };

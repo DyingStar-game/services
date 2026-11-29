@@ -3,13 +3,13 @@
 
 use std::{
     sync::{
-        Arc, RwLock,
         atomic::{AtomicBool, Ordering},
+        Arc, RwLock,
     },
     time::{Duration, Instant},
 };
 
-use rand::{SeedableRng, rngs::StdRng};
+use rand::{rngs::StdRng, SeedableRng};
 use tokio::{sync::mpsc, task::JoinHandle, time};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
@@ -24,7 +24,10 @@ use super::{
     view::Tracker,
 };
 use crate::{
-    actions::{ActionContext, go_to_place::{HOME_PARENT_KEY, HOME_POSITION_KEY}},
+    actions::{
+        go_to_place::{HOME_PARENT_KEY, HOME_POSITION_KEY},
+        ActionContext,
+    },
     depot::DepotRole,
     horizon::{
         client::{HorizonClient, HorizonReceiver, HorizonSender},
@@ -97,7 +100,9 @@ impl Body {
                         return "client too slow";
                     }
                 }
-                Err(e) => warn!(npc = %self.login, error = %e, backoff_ms = backoff, "remote NPC cannot enter the game"),
+                Err(e) => {
+                    warn!(npc = %self.login, error = %e, backoff_ms = backoff, "remote NPC cannot enter the game")
+                }
             }
             // Nothing done while out of game counts.
             let pause = time::sleep(Duration::from_millis(backoff));

@@ -14,7 +14,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tracing::debug;
 
-use super::{Action, ActionContext, ActionTiming, Layer, vehicle_access};
+use super::{vehicle_access, Action, ActionContext, ActionTiming, Layer};
 use crate::{
     error::Result,
     npc::state::NpcStatus,
@@ -125,13 +125,16 @@ fn observe_work_without_place(ctx: &ActionContext) -> Facts {
 mod tests {
     use std::sync::Arc;
 
-    use rand::{SeedableRng, rngs::StdRng};
+    use rand::{rngs::StdRng, SeedableRng};
     use serde_json::json;
 
     use super::*;
     use crate::{
         actions::{going_to_work::GoingToWork, take_a_walk::TakeAWalk},
-        horizon::{client::HorizonSender, messages::{GorcFrame, GorcKind, Vec3}},
+        horizon::{
+            client::HorizonSender,
+            messages::{GorcFrame, GorcKind, Vec3},
+        },
         npc::{spec::PlaceWhereWork, state::NpcState},
         world::view::WorldView,
     };

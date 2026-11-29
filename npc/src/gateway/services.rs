@@ -119,9 +119,18 @@ impl Relay {
     }
 
     /// Call the service as NPC `id`: `(status, body)`.
-    pub async fn call(&self, id: Uuid, login: &str, call: &ServiceCall, grants: &Grants) -> Result<(u16, Value), String> {
+    pub async fn call(
+        &self,
+        id: Uuid,
+        login: &str,
+        call: &ServiceCall,
+        grants: &Grants,
+    ) -> Result<(u16, Value), String> {
         route(call, grants)?;
-        let base = self.bases.get(&call.service).ok_or_else(|| format!("{} is not reachable from the gateway", call.service))?;
+        let base = self
+            .bases
+            .get(&call.service)
+            .ok_or_else(|| format!("{} is not reachable from the gateway", call.service))?;
         if call.query.len() > 8 || call.query.iter().any(|(k, v)| k.len() > 32 || v.len() > 200) {
             return Err("query too large".into());
         }
@@ -129,7 +138,8 @@ impl Relay {
             return Err("body too large".into());
         }
         let token = self.tokens.token_for(id, login).await.map_err(|e| e.to_string())?;
-        let method = reqwest::Method::from_bytes(call.method.to_ascii_uppercase().as_bytes()).map_err(|e| e.to_string())?;
+        let method =
+            reqwest::Method::from_bytes(call.method.to_ascii_uppercase().as_bytes()).map_err(|e| e.to_string())?;
         let mut req = self.http.request(method, format!("{base}{}", call.path)).bearer_auth(token).query(&call.query);
         if let Some(b) = &call.body {
             req = req.json(b);
@@ -140,7 +150,8 @@ impl Relay {
         if bytes.len() > MAX_BODY {
             return Err(format!("{} answered more than {MAX_BODY} bytes", call.service));
         }
-        let body = serde_json::from_slice(&bytes).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into()));
+        let body =
+            serde_json::from_slice(&bytes).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into()));
         Ok((status, body))
     }
 }
@@ -150,7 +161,13 @@ mod tests {
     use super::*;
 
     fn call(service: &str, method: &str, path: &str) -> ServiceCall {
-        ServiceCall { service: service.into(), method: method.into(), path: path.into(), query: Default::default(), body: None }
+        ServiceCall {
+            service: service.into(),
+            method: method.into(),
+            path: path.into(),
+            query: Default::default(),
+            body: None,
+        }
     }
 
     #[test]
@@ -160,7 +177,10 @@ mod tests {
         assert_eq!(route(&call("social", "get", "/api/friends"), &read), Ok(false));
         assert!(route(&call("social", "POST", "/api/friends/requests/ab-12/accept"), &read).is_err(), "read only");
         assert_eq!(route(&call("social", "POST", "/api/friends/requests/ab-12/accept"), &write), Ok(true));
-        assert!(route(&call("social", "POST", "/api/friends/requests/../../admin/accept"), &write).is_err(), "one clean segment");
+        assert!(
+            route(&call("social", "POST", "/api/friends/requests/../../admin/accept"), &write).is_err(),
+            "one clean segment"
+        );
         assert!(route(&call("social", "GET", "/api/internal/players"), &write).is_err(), "not a player route");
         assert!(route(&call("economie", "GET", "/api/me/wallet"), &write).is_err(), "not granted");
         assert_eq!(route(&call("economie", "GET", "/api/me/wallet"), &all()), Ok(false));

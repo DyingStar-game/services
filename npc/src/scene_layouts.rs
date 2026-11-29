@@ -247,8 +247,7 @@ impl SceneLayouts {
     pub fn shared() -> Arc<SceneLayouts> {
         static SHARED: OnceLock<Arc<SceneLayouts>> = OnceLock::new();
         Arc::clone(SHARED.get_or_init(|| {
-            let dir = std::env::var("SCENE_LAYOUTS_DIR")
-                .unwrap_or_else(|_| "config/scene_layouts".to_string());
+            let dir = std::env::var("SCENE_LAYOUTS_DIR").unwrap_or_else(|_| "config/scene_layouts".to_string());
             Arc::new(SceneLayouts::load(Path::new(&dir)))
         }))
     }
@@ -284,10 +283,8 @@ impl SceneLayouts {
             if path.extension().is_none_or(|e| e != "json") {
                 continue;
             }
-            let Some(key) = path
-                .strip_prefix(root)
-                .ok()
-                .map(|rel| rel.with_extension("tscn").to_string_lossy().replace('\\', "/"))
+            let Some(key) =
+                path.strip_prefix(root).ok().map(|rel| rel.with_extension("tscn").to_string_lossy().replace('\\', "/"))
             else {
                 continue;
             };

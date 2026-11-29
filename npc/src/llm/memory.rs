@@ -73,10 +73,7 @@ pub fn age_label(then: OffsetDateTime, now: OffsetDateTime) -> String {
 
 /// Lignes de souvenirs prêtes pour le prompt.
 pub fn render_memories(memories: &[Memory], now: OffsetDateTime) -> Vec<String> {
-    memories
-        .iter()
-        .map(|m| format!("({}) {}", age_label(m.at, now), super::validate::sanitize_text(&m.note)))
-        .collect()
+    memories.iter().map(|m| format!("({}) {}", age_label(m.at, now), super::validate::sanitize_text(&m.note))).collect()
 }
 
 /// Une ligne du fil de conversation.
@@ -123,9 +120,7 @@ impl Threads {
 
     pub fn push(&self, player: &str, line: HistoryLine, now: Instant) {
         let mut map = self.by_player.lock().unwrap();
-        let t = map
-            .entry(player.to_string())
-            .or_insert_with(|| Thread { lines: VecDeque::new(), last: now });
+        let t = map.entry(player.to_string()).or_insert_with(|| Thread { lines: VecDeque::new(), last: now });
         if now.duration_since(t.last) > self.idle {
             t.lines.clear();
         }
@@ -224,7 +219,10 @@ mod tests {
         }
         t.push("b", HistoryLine::Npc("autre".into()), now);
         let h = t.history("a", now);
-        assert_eq!(h, vec![HistoryLine::Player("l2".into()), HistoryLine::Player("l3".into()), HistoryLine::Player("l4".into())]);
+        assert_eq!(
+            h,
+            vec![HistoryLine::Player("l2".into()), HistoryLine::Player("l3".into()), HistoryLine::Player("l4".into())]
+        );
         assert_eq!(t.history("b", now).len(), 1);
         assert!(t.history("nobody", now).is_empty());
     }

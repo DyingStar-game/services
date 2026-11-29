@@ -12,7 +12,7 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use jsonwebtoken::{Algorithm, Validation, decode, decode_header};
+use jsonwebtoken::{decode, decode_header, Algorithm, Validation};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -95,8 +95,8 @@ impl Auth {
     async fn caller(&self, headers: &HeaderMap) -> Result<Caller> {
         if self.bypass {
             if let Some(id) = header(headers, "x-player-id") {
-                let id = Uuid::parse_str(id)
-                    .map_err(|_| NpcError::Unauthorized("X-Player-Id must be a UUID".into()))?;
+                let id =
+                    Uuid::parse_str(id).map_err(|_| NpcError::Unauthorized("X-Player-Id must be a UUID".into()))?;
                 let roles = header(headers, "x-player-roles")
                     .map(|r| r.split(',').map(|s| s.trim().to_string()).collect())
                     .unwrap_or_default();
@@ -121,11 +121,7 @@ impl Auth {
             .as_deref()
             .and_then(|s| Uuid::parse_str(s).ok())
             .ok_or_else(|| NpcError::Unauthorized("sub must be a UUID".into()))?;
-        Ok(Caller {
-            id,
-            username: claims.preferred_username,
-            roles: claims.realm_access.roles.into_iter().collect(),
-        })
+        Ok(Caller { id, username: claims.preferred_username, roles: claims.realm_access.roles.into_iter().collect() })
     }
 }
 

@@ -8,13 +8,13 @@
 //! valid YAML; a behaviour it saves is checked, and refused with the reason.
 
 use axum::{
-    Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::post,
+    Json, Router,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::{Api, MemoryQuery, VersionQuery};
@@ -91,9 +91,12 @@ async fn rpc(State(api): State<Api>, Json(req): Json<Value>) -> Response {
             };
             ok(&id, result)
         }
-        "resources/list" => ok(&id, json!({ "resources": RESOURCES.iter().map(|r| json!({
+        "resources/list" => ok(
+            &id,
+            json!({ "resources": RESOURCES.iter().map(|r| json!({
             "uri": r.0, "name": r.1, "title": r.2, "mimeType": "text/markdown",
-        })).collect::<Vec<_>>() })),
+        })).collect::<Vec<_>>() }),
+        ),
         "resources/read" => {
             let uri = params.get("uri").and_then(Value::as_str).unwrap_or_default();
             match RESOURCES.iter().find(|r| r.0 == uri) {
@@ -107,9 +110,24 @@ async fn rpc(State(api): State<Api>, Json(req): Json<Value>) -> Response {
 
 /// `(uri, name, title, text)`: how its behaviours are written.
 const RESOURCES: [(&str, &str, &str, &str); 3] = [
-    ("npc://docs/dialogues", "dialogues", "Dialogue trees: format and rules", include_str!("../../../docs/NPC_DIALOGUES.md")),
-    ("npc://docs/minds", "minds", "Minds: needs, character, goals, tasks", include_str!("../../../docs/NPC_CERVEAU.md")),
-    ("npc://docs/client", "client", "The NPC client: definitions, roles, models", include_str!("../../../docs/NPC_CLIENT.md")),
+    (
+        "npc://docs/dialogues",
+        "dialogues",
+        "Dialogue trees: format and rules",
+        include_str!("../../../docs/NPC_DIALOGUES.md"),
+    ),
+    (
+        "npc://docs/minds",
+        "minds",
+        "Minds: needs, character, goals, tasks",
+        include_str!("../../../docs/NPC_CERVEAU.md"),
+    ),
+    (
+        "npc://docs/client",
+        "client",
+        "The NPC client: definitions, roles, models",
+        include_str!("../../../docs/NPC_CLIENT.md"),
+    ),
 ];
 
 fn tool(name: &str, title: &str, description: &str, properties: Value, required: &[&str], annotations: Value) -> Value {
@@ -242,7 +260,7 @@ async fn call(api: &Api, name: &str, args: Value) -> Result<Value, String> {
                 "definition": text(&args, "definition"),
             }))
             .map_err(|x| x.to_string())?;
-            super::declare(st(), Json(body)).await.map_err(e)?.1.0
+            super::declare(st(), Json(body)).await.map_err(e)?.1 .0
         }
         "pause_npc" => super::pause(st(), Path(npc_id(&args)?)).await.map_err(e)?.0,
         "resume_npc" => super::resume(st(), Path(npc_id(&args)?)).await.map_err(e)?.0,
@@ -258,7 +276,10 @@ async fn call(api: &Api, name: &str, args: Value) -> Result<Value, String> {
         "list_behaviours" => super::content_list(st(), Path(need(&args, "kind")?)).await.map_err(e)?.0,
         "get_behaviour" => {
             let q = VersionQuery { version: args.get("version").and_then(Value::as_i64) };
-            let mut v = super::content_get(st(), Path((need(&args, "kind")?, need(&args, "name")?)), Query(q)).await.map_err(e)?.0;
+            let mut v = super::content_get(st(), Path((need(&args, "kind")?, need(&args, "name")?)), Query(q))
+                .await
+                .map_err(e)?
+                .0;
             // The YAML says it all; the canvas's form would only repeat it.
             if let Some(o) = v.as_object_mut() {
                 o.remove("form");
@@ -266,25 +287,38 @@ async fn call(api: &Api, name: &str, args: Value) -> Result<Value, String> {
             v
         }
         "save_behaviour" => {
-            let body = serde_json::from_value(json!({ "yaml": need(&args, "yaml")?, "note": text(&args, "note") })).map_err(|x| x.to_string())?;
-            super::content_save(st(), Path((need(&args, "kind")?, need(&args, "name")?)), Json(body)).await.map_err(e)?.0
+            let body = serde_json::from_value(json!({ "yaml": need(&args, "yaml")?, "note": text(&args, "note") }))
+                .map_err(|x| x.to_string())?;
+            super::content_save(st(), Path((need(&args, "kind")?, need(&args, "name")?)), Json(body))
+                .await
+                .map_err(e)?
+                .0
         }
-        "behaviour_history" => super::content_history(st(), Path((need(&args, "kind")?, need(&args, "name")?))).await.map_err(e)?.0,
+        "behaviour_history" => {
+            super::content_history(st(), Path((need(&args, "kind")?, need(&args, "name")?))).await.map_err(e)?.0
+        }
         "restore_behaviour" => {
             let version = args.get("version").and_then(Value::as_i64).ok_or("`version` is required")?;
             let body = serde_json::from_value(json!({ "version": version })).map_err(|x| x.to_string())?;
-            super::content_restore(st(), Path((need(&args, "kind")?, need(&args, "name")?)), Json(body)).await.map_err(e)?.0
+            super::content_restore(st(), Path((need(&args, "kind")?, need(&args, "name")?)), Json(body))
+                .await
+                .map_err(e)?
+                .0
         }
         "try_dialogue" => {
             let yaml = match (text(&args, "yaml"), text(&args, "name")) {
                 (Some(y), _) => y,
                 (None, Some(n)) => {
-                    let v = super::content_get(st(), Path(("dialogues".into(), n)), Query(VersionQuery::default())).await.map_err(e)?.0;
+                    let v = super::content_get(st(), Path(("dialogues".into(), n)), Query(VersionQuery::default()))
+                        .await
+                        .map_err(e)?
+                        .0;
                     v["yaml"].as_str().unwrap_or_default().to_string()
                 }
                 (None, None) => return Err("`name` or `yaml` is required".into()),
             };
-            let dialogue: crate::dialogue::DialogueFile = serde_yaml::from_str(&yaml).map_err(|x| format!("not a dialogue: {x}"))?;
+            let dialogue: crate::dialogue::DialogueFile =
+                serde_yaml::from_str(&yaml).map_err(|x| format!("not a dialogue: {x}"))?;
             let lines: Vec<Value> = args
                 .get("lines")
                 .and_then(Value::as_array)
@@ -293,7 +327,8 @@ async fn call(api: &Api, name: &str, args: Value) -> Result<Value, String> {
                 .filter_map(Value::as_str)
                 .map(|t| json!({ "text": t }))
                 .collect();
-            let body = serde_json::from_value(json!({ "dialogue": dialogue, "lines": lines })).map_err(|x| x.to_string())?;
+            let body =
+                serde_json::from_value(json!({ "dialogue": dialogue, "lines": lines })).map_err(|x| x.to_string())?;
             super::dialogue_try(Json(body)).await.map_err(e)?.0
         }
         "try_mind" => {

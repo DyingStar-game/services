@@ -8,7 +8,10 @@ use serde_json::Value;
 
 use crate::{
     horizon::messages::Vec3,
-    npc::{spec::NpcSpec, state::{NpcState, NpcStatus}},
+    npc::{
+        spec::NpcSpec,
+        state::{NpcState, NpcStatus},
+    },
     world::view::WorldView,
 };
 
@@ -84,7 +87,13 @@ pub fn perceive(world: &WorldView, now: Instant) -> Perception {
         nearby.push(NearbyPlayer { uuid: p.uuid.clone(), name: p.name.clone(), distance_m: d, is_npc: p.is_npc });
         if let (Some(text), Some(at)) = (&p.conversation, p.conversation_since) {
             if now.saturating_duration_since(at) <= HEARD_MAX_AGE && !text.trim().is_empty() {
-                heard.push(Heard { uuid: p.uuid.clone(), name: p.name.clone(), text: text.clone(), at, is_npc: p.is_npc });
+                heard.push(Heard {
+                    uuid: p.uuid.clone(),
+                    name: p.name.clone(),
+                    text: text.clone(),
+                    at,
+                    is_npc: p.is_npc,
+                });
             }
         }
     }
@@ -296,11 +305,7 @@ mod tests {
     }
 
     fn at(world: &WorldView, id: &str, x: f64) {
-        world.apply(&frame(
-            GorcKind::ZoneEnter,
-            id,
-            serde_json::json!({"position": {"x": x, "y": 0.0, "z": 1000.0}}),
-        ));
+        world.apply(&frame(GorcKind::ZoneEnter, id, serde_json::json!({"position": {"x": x, "y": 0.0, "z": 1000.0}})));
     }
 
     fn say(world: &WorldView, id: &str, text: &str) {
@@ -448,11 +453,21 @@ mod tests {
     #[test]
     fn situation_text_has_players_places_and_no_raw_control_chars() {
         let p = Perception {
-            nearby: vec![NearbyPlayer { uuid: "u1".into(), name: Some("Al\nice\u{7}".into()), distance_m: 2.4, is_npc: false }],
+            nearby: vec![NearbyPlayer {
+                uuid: "u1".into(),
+                name: Some("Al\nice\u{7}".into()),
+                distance_m: 2.4,
+                is_npc: false,
+            }],
             heard: vec![],
             vehicles: vec![],
         };
-        let places = vec![Place { id: "maison".into(), desc: "ton domicile".into(), frame: String::new(), position: Vec3::default() }];
+        let places = vec![Place {
+            id: "maison".into(),
+            desc: "ton domicile".into(),
+            frame: String::new(),
+            position: Vec3::default(),
+        }];
         let s = render_situation("Karl", NpcStatus::AtWork, &p, &places);
         assert!(s.contains("Tu t'appelles Karl"));
         assert!(s.contains("- Al ice [u1] à 2 m"), "{s}");

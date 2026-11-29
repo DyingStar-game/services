@@ -11,7 +11,7 @@ use std::{
 use super::{
     model::{Change, FactId, Mind, State},
     needs::Needs,
-    plan::{Planned, plan},
+    plan::{plan, Planned},
     utility::{Inputs, Selector},
 };
 
@@ -303,7 +303,9 @@ mod tests {
         assert_eq!(a.goal(), Some("flaner"));
         let next = a.tick(&senses(&[("invited", 1.0)]), 0.0, true, now);
         assert_eq!(a.goal(), Some("repondre"), "urgent: the stroll is cut");
-        assert!(matches!(next, Next::Switch(Some(Planned { primitive: Primitive::Meet(ref w), .. })) if w == "invitant"));
+        assert!(
+            matches!(next, Next::Switch(Some(Planned { primitive: Primitive::Meet(ref w), .. })) if w == "invitant")
+        );
         let mut b = Agent::new(Arc::clone(&m));
         b.needs.0[m.needs.iter().position(|n| n.name == "faim").unwrap()] = 100.0;
         b.tick(&senses(&[("invited", 1.0)]), 0.0, false, now);

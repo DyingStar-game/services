@@ -255,12 +255,8 @@ npcs:
 
     #[test]
     fn override_applies_over_defaults_and_clears_on_zero() {
-        let base = ActionTiming {
-            once: false,
-            cooldown: Some(Duration::from_secs(60)),
-            min_interval: None,
-            timeout: None,
-        };
+        let base =
+            ActionTiming { once: false, cooldown: Some(Duration::from_secs(60)), min_interval: None, timeout: None };
         let ov = TimingOverride {
             once: Some(true),
             cooldown_ms: Some(0), // clears the 60s default
@@ -288,10 +284,7 @@ npcs:
 "#,
         )
         .unwrap();
-        let cfg = roster.npcs[0]
-            .depot_store_reception_to_temp_area
-            .as_ref()
-            .unwrap();
+        let cfg = roster.npcs[0].depot_store_reception_to_temp_area.as_ref().unwrap();
         assert_eq!(cfg.boxes_type_allowed, vec!["hauling_box.tscn"]);
     }
 

@@ -192,7 +192,9 @@ impl TryFrom<CurveDef> for Curve {
                 "not" => Self::Not,
                 "linear" => Self::Linear(None),
                 "inverse" => Self::Inverse(None),
-                other => return Err(format!("unknown curve '{other}' (bool, not, linear, inverse, logistic, threshold)")),
+                other => {
+                    return Err(format!("unknown curve '{other}' (bool, not, linear, inverse, logistic, threshold)"))
+                }
             },
             CurveDef::Full(CurveFull::Linear(s)) => Self::Linear(Some(s)),
             CurveDef::Full(CurveFull::Inverse(s)) => Self::Inverse(Some(s)),
@@ -471,7 +473,10 @@ impl Mind {
         }
         let v: Version = serde_yaml::from_str(yaml)?;
         if v.format_version != FORMAT_VERSION {
-            return Err(bad(format!("format_version {} is not supported (this reads {FORMAT_VERSION})", v.format_version)));
+            return Err(bad(format!(
+                "format_version {} is not supported (this reads {FORMAT_VERSION})",
+                v.format_version
+            )));
         }
         Self::compile(serde_yaml::from_str(yaml)?)
     }
@@ -580,7 +585,9 @@ impl Mind {
 
         let mut operators = Vec::new();
         for (name, d) in &file.operators {
-            let primitive = c.primitive(&d.primitive)?.ok_or_else(|| bad(format!("operator '{name}': `achieve` is a step, not an operator")))?;
+            let primitive = c
+                .primitive(&d.primitive)?
+                .ok_or_else(|| bad(format!("operator '{name}': `achieve` is a step, not an operator")))?;
             let requires = d.requires.iter().map(|w| c.cond(w)).collect::<Result<_>>()?;
             let mut effects = Vec::new();
             for (k, v) in &d.effects {
@@ -621,7 +628,9 @@ impl Mind {
 
         let mut goals = Vec::new();
         for (name, g) in &file.goals {
-            let task = *task_ix.get(g.task.as_str()).ok_or_else(|| bad(format!("goal '{name}': unknown task '{}'", g.task)))?;
+            let task = *task_ix
+                .get(g.task.as_str())
+                .ok_or_else(|| bad(format!("goal '{name}': unknown task '{}'", g.task)))?;
             if !(g.weight.is_finite() && g.weight >= 0.0) {
                 return Err(bad(format!("goal '{name}': weight must be a positive number")));
             }
@@ -650,7 +659,17 @@ impl Mind {
 
         let names: Vec<&str> = goals.iter().map(|g| g.name.as_str()).collect();
         let rules = super::rules::compile(&file.rules, &names, &file.dialogues)?;
-        let mind = Mind { facts: c.facts, index: c.index, needs, traits, goals, tasks, operators, dialogues: file.dialogues, rules };
+        let mind = Mind {
+            facts: c.facts,
+            index: c.index,
+            needs,
+            traits,
+            goals,
+            tasks,
+            operators,
+            dialogues: file.dialogues,
+            rules,
+        };
         mind.check_cycles()?;
         Ok(mind)
     }
@@ -699,7 +718,11 @@ fn check_curve(c: &Curve) -> std::result::Result<(), String> {
         Curve::Threshold(t) => finite(*t),
         _ => true,
     };
-    if ok { Ok(()) } else { Err(format!("invalid curve {c:?}")) }
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("invalid curve {c:?}"))
+    }
 }
 
 fn bad(m: String) -> NpcError {
@@ -753,7 +776,9 @@ impl Compiler {
         if let Some(f) = t.strip_prefix('!') {
             return Ok(Cond { fact: self.fact(f.trim())?, cmp: Cmp::Eq, value: 0 });
         }
-        for (op, cmp) in [(">=", Cmp::Ge), ("<=", Cmp::Le), ("!=", Cmp::Ne), ("==", Cmp::Eq), (">", Cmp::Gt), ("<", Cmp::Lt)] {
+        for (op, cmp) in
+            [(">=", Cmp::Ge), ("<=", Cmp::Le), ("!=", Cmp::Ne), ("==", Cmp::Eq), (">", Cmp::Gt), ("<", Cmp::Lt)]
+        {
             if let Some((f, v)) = t.split_once(op) {
                 let value: i32 = v.trim().parse().map_err(|_| bad(format!("'{text}': a whole number after {op}")))?;
                 return Ok(Cond { fact: self.fact(f.trim())?, cmp, value });
@@ -792,7 +817,9 @@ impl Compiler {
             PrimitiveDef::Routine { actions, .. } if actions.is_empty() => {
                 return Err(bad("routine: at least one action".into()));
             }
-            PrimitiveDef::Routine { actions, seconds } => Primitive::Routine(actions.clone(), (*seconds).clamp(1, 24 * 3600)),
+            PrimitiveDef::Routine { actions, seconds } => {
+                Primitive::Routine(actions.clone(), (*seconds).clamp(1, 24 * 3600))
+            }
             PrimitiveDef::Achieve(_) => return Ok(None),
         }))
     }
@@ -889,10 +916,9 @@ operators:
 
     #[test]
     fn tasks_calling_each_other_in_a_loop_are_refused() {
-        let text = VILLAGE.replace("do: [{ stroll: 15 }, { wait: 20 }]", "do: [bavarder]").replace(
-            "do: [{ meet: someone }, { chat: 60 }]",
-            "do: [flaner]",
-        );
+        let text = VILLAGE
+            .replace("do: [{ stroll: 15 }, { wait: 20 }]", "do: [bavarder]")
+            .replace("do: [{ meet: someone }, { chat: 60 }]", "do: [flaner]");
         let e = Mind::parse(&text).unwrap_err().to_string();
         assert!(e.contains("loop"), "{e}");
     }

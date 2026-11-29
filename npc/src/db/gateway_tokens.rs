@@ -1,8 +1,8 @@
 //! `gateway_tokens`: what opens the gateway, and the NPCs each token's client
 //! declared (`gateway_token_npcs`), within its limit.
 
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use rand::{RngCore, rngs::OsRng};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use rand::{rngs::OsRng, RngCore};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -111,17 +111,19 @@ pub async fn update(
     let max = checked(max_npcs.unwrap_or(t.max_npcs))?;
     let attached = count(&mut tx, id).await?;
     if attached > i64::from(max) {
-        return Err(NpcError::Conflict(format!("this token's client declared {attached} NPCs; it releases some first")));
+        return Err(NpcError::Conflict(format!(
+            "this token's client declared {attached} NPCs; it releases some first"
+        )));
     }
     let t = sqlx::query_as(&format!(
         "UPDATE gateway_tokens SET max_npcs = $2, vehicles = $3, services = $4 WHERE id = $1 RETURNING {COLS}"
     ))
-        .bind(id)
-        .bind(max)
-        .bind(vehicles.unwrap_or(t.vehicles))
-        .bind(sqlx::types::Json(services.cloned().unwrap_or(t.services.0)))
-        .fetch_one(&mut *tx)
-        .await?;
+    .bind(id)
+    .bind(max)
+    .bind(vehicles.unwrap_or(t.vehicles))
+    .bind(sqlx::types::Json(services.cloned().unwrap_or(t.services.0)))
+    .fetch_one(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(t)
 }
@@ -203,10 +205,7 @@ async fn lock(tx: &mut sqlx::PgConnection, id: Uuid) -> Result<Token> {
 }
 
 async fn count(tx: &mut sqlx::PgConnection, id: Uuid) -> Result<i64> {
-    Ok(sqlx::query_scalar("SELECT count(*) FROM gateway_token_npcs WHERE token_id = $1")
-        .bind(id)
-        .fetch_one(tx)
-        .await?)
+    Ok(sqlx::query_scalar("SELECT count(*) FROM gateway_token_npcs WHERE token_id = $1").bind(id).fetch_one(tx).await?)
 }
 
 pub async fn by_key(pool: &PgPool, key: &str) -> Result<Option<Token>> {

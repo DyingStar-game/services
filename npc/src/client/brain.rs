@@ -10,24 +10,32 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, atomic::Ordering},
+    sync::{atomic::Ordering, Arc},
     time::{Duration, Instant},
 };
 
-use rand::{SeedableRng, rngs::StdRng};
-use serde_json::{Value, json};
-use tokio::{sync::{mpsc, oneshot}, task::JoinHandle, time};
-use tracing::{Instrument, debug, info, warn};
+use rand::{rngs::StdRng, SeedableRng};
+use serde_json::{json, Value};
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::JoinHandle,
+    time,
+};
+use tracing::{debug, info, warn, Instrument};
 use uuid::Uuid;
 
-use super::{definition::Definition, routine::{Clock, Routine}, store::{Assignment, Store}};
+use super::{
+    definition::Definition,
+    routine::{Clock, Routine},
+    store::{Assignment, Store},
+};
 use crate::{
     actions::{ActionContext, ActionRegistry},
     depot::{DepotRole, DepotWorkforce},
     gateway::{
         act::Act,
         body::remember_home,
-        control::{AckResult, ClientMessage, PROTOCOL_VERSION, QueryKind, ServerMessage},
+        control::{AckResult, ClientMessage, QueryKind, ServerMessage, PROTOCOL_VERSION},
         exec,
         gate::{Gate, Perceived, Situation},
         link::Link,
@@ -39,8 +47,15 @@ use crate::{
     },
     horizon::client::HorizonSender,
     llm::LlmRuntime,
-    npc::{spec::{NpcSpec, PlaceWhereWork}, state::{NpcState, NpcStatus}},
-    mind::{Mind, agent::{Agent, Next}, plan::Planned},
+    mind::{
+        agent::{Agent, Next},
+        plan::Planned,
+        Mind,
+    },
+    npc::{
+        spec::{NpcSpec, PlaceWhereWork},
+        state::{NpcState, NpcStatus},
+    },
     roles::{Depot, RoleFields, RoleTemplates},
     schedule::{Activity, Schedule},
     world::view::WorldView,
@@ -136,7 +151,13 @@ impl Shared {
             .map(|(d, _)| (d.uuid.to_string(), d.scenename.clone()));
         if village.is_some() && depot.is_none() {
             // Its warehouse is not seen yet: a villager this time, asked again next session.
-            return Ok(Some(Assignment { role: "villager".into(), village, slot: None, depot: None, depot_scene: None }));
+            return Ok(Some(Assignment {
+                role: "villager".into(),
+                village,
+                slot: None,
+                depot: None,
+                depot_scene: None,
+            }));
         }
         let depot = depot.as_ref().map(|(d, s)| (d.as_str(), s.as_deref()));
         Ok(Some(self.store.assign(npc, village.as_deref(), roles.storekeeper_slots(), depot).await?))
@@ -743,7 +764,8 @@ impl Brain {
         };
         let ids = own.iter().chain(mind.map_or(&[][..], |m| m.dialogues.as_slice()));
         let all = self.shared.dialogues.read().unwrap();
-        let list: Vec<crate::dialogue::Dialogue> = ids.filter_map(|id| all.get(id)).map(|d| d.as_ref().clone()).collect();
+        let list: Vec<crate::dialogue::Dialogue> =
+            ids.filter_map(|id| all.get(id)).map(|d| d.as_ref().clone()).collect();
         drop(all);
         spec.dialogues = Arc::new(std::sync::Mutex::new(crate::dialogue::Dialogues::new(list)));
         // The studio updates them while it plays (`client::content::apply`).
@@ -834,7 +856,9 @@ impl Brain {
                                 senses.insert(k, v);
                             }
                         }
-                        crate::mind::rules::Effect::Want { goal, strength, duration } => m.urges.give(&goal, strength, duration, now),
+                        crate::mind::rules::Effect::Want { goal, strength, duration } => {
+                            m.urges.give(&goal, strength, duration, now)
+                        }
                         other => m.to_say.push((f.who.clone(), other)),
                     }
                 }
@@ -861,7 +885,10 @@ impl Brain {
                 .goals
                 .iter()
                 .filter(|g| g.promise)
-                .map(|g| crate::mind::promise::Offer { goal: g.name.clone(), about: g.about.clone().unwrap_or_default() })
+                .map(|g| crate::mind::promise::Offer {
+                    goal: g.name.clone(),
+                    about: g.about.clone().unwrap_or_default(),
+                })
                 .collect(),
         };
         crate::mind::promise::set_summary(&l.state, &summary);
@@ -935,7 +962,13 @@ impl Brain {
         m.step = Some((p, h));
     }
 
-    fn context(&self, l: &Life, sender: &HorizonSender, allowed: Option<HashSet<String>>, role: DepotRole) -> ActionContext {
+    fn context(
+        &self,
+        l: &Life,
+        sender: &HorizonSender,
+        allowed: Option<HashSet<String>>,
+        role: DepotRole,
+    ) -> ActionContext {
         ActionContext {
             npc_name: self.name.clone(),
             world: Arc::clone(&l.world),
@@ -955,11 +988,14 @@ impl Brain {
         }
         let mut ctx = self.context(l, sender, allowed, DepotRole::Uncoordinated);
         if let Some(a) = l.registry.chat_candidate(&ctx) {
-            l.chat = Some(tokio::spawn(async move {
-                if let Err(e) = a.run_chat(&mut ctx).await {
-                    warn!(error = %e, "spoken answer failed");
+            l.chat = Some(tokio::spawn(
+                async move {
+                    if let Err(e) = a.run_chat(&mut ctx).await {
+                        warn!(error = %e, "spoken answer failed");
+                    }
                 }
-            }.in_current_span()));
+                .in_current_span(),
+            ));
         }
     }
 
@@ -991,14 +1027,17 @@ impl Brain {
         l.registry.mark_started(name);
         let timeout = l.registry.timing_of(name).and_then(|t| t.timeout);
         let reg = Arc::clone(&l.registry);
-        let handle = tokio::spawn(async move {
-            match time::timeout(timeout.unwrap_or(Duration::MAX), action.run(&mut ctx)).await {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => warn!(action = name, error = %e, "action failed"),
-                Err(_) => warn!(action = name, "action timed out"),
+        let handle = tokio::spawn(
+            async move {
+                match time::timeout(timeout.unwrap_or(Duration::MAX), action.run(&mut ctx)).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => warn!(action = name, error = %e, "action failed"),
+                    Err(_) => warn!(action = name, "action timed out"),
+                }
+                reg.mark_finished(name);
             }
-            reg.mark_finished(name);
-        }.in_current_span());
+            .in_current_span(),
+        );
         l.slot = Some(Running { handle, name });
     }
 
@@ -1032,9 +1071,7 @@ impl Brain {
                 Ok((notes, next)) => (json!(notes), next),
                 Err(e) => (json!({ "error": e.to_string() }), None),
             },
-            QueryKind::MemoryGet { memory_id } => {
-                (json!(store.get(self.npc, &memory_id).await.ok().flatten()), None)
-            }
+            QueryKind::MemoryGet { memory_id } => (json!(store.get(self.npc, &memory_id).await.ok().flatten()), None),
         };
         ClientMessage::QueryResult { query_id, data, next_page }
     }
@@ -1074,7 +1111,13 @@ impl Brain {
             match e {
                 crate::mind::rules::Effect::Say(text) => {
                     l.state.talk_for(Duration::from_secs(10));
-                    let _ = sender.send("player", "client_action", json!({ "action": "dialog", "to": to, "text": text, "uuid": l.me })).await;
+                    let _ = sender
+                        .send(
+                            "player",
+                            "client_action",
+                            json!({ "action": "dialog", "to": to, "text": text, "uuid": l.me }),
+                        )
+                        .await;
                 }
                 crate::mind::rules::Effect::Dialogue(id) => {
                     let opened = open_dialogue(l, sender, &to, &id).await;
@@ -1122,7 +1165,12 @@ async fn open_dialogue(l: &mut Life, sender: &HorizonSender, player: &str, id: &
         crate::dialogue::Line::Brief { fallback: None, .. } => return Some(true),
     };
     l.state.talk_for(Duration::from_secs(20));
-    Some(sender.send("player", "client_action", json!({ "action": "dialog", "to": player, "text": text, "uuid": l.me })).await.is_ok())
+    Some(
+        sender
+            .send("player", "client_action", json!({ "action": "dialog", "to": player, "text": text, "uuid": l.me }))
+            .await
+            .is_ok(),
+    )
 }
 
 /// Who is near, and what the players near said since the last look.

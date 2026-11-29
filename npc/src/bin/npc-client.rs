@@ -20,9 +20,9 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, bail};
+use anyhow::{bail, Context};
 use npc::{
-    client::{self, ClientConfig, definition::Definition},
+    client::{self, definition::Definition, ClientConfig},
     llm::LlmSettings,
 };
 use tracing_subscriber::EnvFilter;
@@ -143,7 +143,8 @@ async fn main() -> anyhow::Result<()> {
         "run" => {
             let defs = definitions(rest)?;
             let api = api_config()?;
-            let missing = ["NPC_GATEWAY_URL", "NPC_GATEWAY_KEY"].iter().any(|n| std::env::var(n).map_or(true, |v| v.is_empty()));
+            let missing =
+                ["NPC_GATEWAY_URL", "NPC_GATEWAY_KEY"].iter().any(|n| std::env::var(n).map_or(true, |v| v.is_empty()));
             if let (true, Some(a)) = (missing, &api) {
                 // First run: the studio asks for the gateway and the key.
                 a.check()?;
@@ -210,7 +211,9 @@ async fn mcp_bridge(base: &str) -> anyhow::Result<()> {
             Ok(r) if r.status() == reqwest::StatusCode::ACCEPTED => None,
             Ok(r) if r.status().is_success() => Some(r.text().await?.replace('\n', " ")),
             Ok(r) => id.map(|id| error(&id, &format!("the NPC client answered {}", r.status()))),
-            Err(e) => id.map(|id| error(&id, &format!("the NPC client does not answer at {url} ({e}): is `npc-client run` started?"))),
+            Err(e) => id.map(|id| {
+                error(&id, &format!("the NPC client does not answer at {url} ({e}): is `npc-client run` started?"))
+            }),
         };
         if let Some(a) = answer {
             out.write_all(a.as_bytes()).await?;

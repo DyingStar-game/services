@@ -81,10 +81,7 @@ mod tests {
     #[test]
     fn moderator_needs_a_duration_and_is_capped() {
         let mut s = MuteState::default();
-        assert_eq!(
-            s.quiet(100, Role::Moderator, "m", None, None, 600),
-            Err(MuteError::DurationRequired)
-        );
+        assert_eq!(s.quiet(100, Role::Moderator, "m", None, None, 600), Err(MuteError::DurationRequired));
         let m = s.quiet(100, Role::Moderator, "m", None, Some(99_999), 600).unwrap();
         assert_eq!(m.until_s, Some(700));
     }

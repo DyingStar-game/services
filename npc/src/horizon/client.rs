@@ -10,15 +10,12 @@
 use std::{sync::Arc, time::Duration};
 
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{Value, json};
-use tokio::{
-    net::TcpStream,
-    sync::mpsc,
-    time,
-};
+use serde_json::{json, Value};
+use tokio::{net::TcpStream, sync::mpsc, time};
 use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream, connect_async,
-    tungstenite::{Message, protocol::CloseFrame, protocol::frame::coding::CloseCode},
+    connect_async,
+    tungstenite::{protocol::frame::coding::CloseCode, protocol::CloseFrame, Message},
+    MaybeTlsStream, WebSocketStream,
 };
 use tracing::{debug, info, warn};
 
@@ -76,10 +73,7 @@ impl HorizonSender {
         }
         let env = OutboundEnvelope { namespace, event, data };
         let v = serde_json::to_value(&env)?;
-        self.tx
-            .send(v)
-            .await
-            .map_err(|e| NpcError::WebSocket(format!("send channel closed: {e}")))
+        self.tx.send(v).await.map_err(|e| NpcError::WebSocket(format!("send channel closed: {e}")))
     }
 
     /// Test-only constructor.
@@ -102,10 +96,7 @@ pub struct HorizonClient;
 impl HorizonClient {
     /// Connect the way `cfg.horizon_transport` says: WebSocket + JSON to
     /// `horizon_url`, or WebTransport + bitcode to `horizon_wt_url`.
-    pub async fn connect_with_config(
-        cfg: &Config,
-        token: &str,
-    ) -> Result<(HorizonSender, HorizonReceiver, String)> {
+    pub async fn connect_with_config(cfg: &Config, token: &str) -> Result<(HorizonSender, HorizonReceiver, String)> {
         match cfg.horizon_transport {
             HorizonTransport::WebSocketJson => Self::connect(&cfg.horizon_url, token).await,
             HorizonTransport::WebTransportBitcode => super::webtransport::connect(cfg, token).await,
@@ -115,14 +106,9 @@ impl HorizonClient {
     /// Connect, send `player/init { token }`, await `init_ack`, then start
     /// reader & writer tasks. Returns a sender, a receiver and the assigned
     /// player UUID.
-    pub async fn connect(
-        url: &str,
-        token: &str,
-    ) -> Result<(HorizonSender, HorizonReceiver, String)> {
+    pub async fn connect(url: &str, token: &str) -> Result<(HorizonSender, HorizonReceiver, String)> {
         info!(%url, "connecting to Horizon");
-        let (ws, _resp) = connect_async(url)
-            .await
-            .map_err(|e| NpcError::WebSocket(format!("dial {url}: {e}")))?;
+        let (ws, _resp) = connect_async(url).await.map_err(|e| NpcError::WebSocket(format!("dial {url}: {e}")))?;
 
         let (sender, receiver, my_uuid) = handshake_and_split(ws, token).await?;
         Ok((sender, receiver, my_uuid))
@@ -130,11 +116,7 @@ impl HorizonClient {
 
     /// Like `connect`, but keeps retrying with exponential backoff. Yields
     /// when a connection is established successfully.
-    pub async fn connect_with_retry(
-        cfg: &Config,
-        url: &str,
-        token: &str,
-    ) -> (HorizonSender, HorizonReceiver, String) {
+    pub async fn connect_with_retry(cfg: &Config, url: &str, token: &str) -> (HorizonSender, HorizonReceiver, String) {
         let mut backoff = cfg.reconnect_backoff_initial_ms;
         loop {
             let attempt = if cfg.horizon_transport == HorizonTransport::WebSocketJson {
@@ -154,26 +136,21 @@ impl HorizonClient {
     }
 }
 
-async fn handshake_and_split(
-    mut ws: WsStream,
-    token: &str,
-) -> Result<(HorizonSender, HorizonReceiver, String)> {
+async fn handshake_and_split(mut ws: WsStream, token: &str) -> Result<(HorizonSender, HorizonReceiver, String)> {
     // 1. Send player/init.
     let init = json!({
         "namespace": "player",
         "event": "init",
         "data": { "token": token, "is_npc": true },
     });
-    ws.send(Message::Text(init.to_string()))
-        .await
-        .map_err(|e| NpcError::WebSocket(format!("send init: {e}")))?;
+    ws.send(Message::Text(init.to_string())).await.map_err(|e| NpcError::WebSocket(format!("send init: {e}")))?;
 
     // 2. Await init_ack (skip pings / non-text frames).
     let my_uuid = loop {
         match ws.next().await {
             Some(Ok(Message::Text(t))) => {
-                let raw: RawFrame = serde_json::from_str(&t)
-                    .map_err(|e| NpcError::Protocol(format!("init reply parse: {e}")))?;
+                let raw: RawFrame =
+                    serde_json::from_str(&t).map_err(|e| NpcError::Protocol(format!("init reply parse: {e}")))?;
                 match gorc::standardize(raw) {
                     StandardizedFrame::InitAck { player_id } => break player_id,
                     StandardizedFrame::Error { message } => {
@@ -213,10 +190,7 @@ async fn handshake_and_split(
             }
         }
         let _ = sink
-            .send(Message::Close(Some(CloseFrame {
-                code: CloseCode::Normal,
-                reason: "client closing".into(),
-            })))
+            .send(Message::Close(Some(CloseFrame { code: CloseCode::Normal, reason: "client closing".into() })))
             .await;
         debug!("Horizon writer task ended");
     });

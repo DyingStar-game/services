@@ -173,7 +173,9 @@ impl Cond {
         let t = text.trim();
         let (name, cmp, value) = if let Some(n) = t.strip_prefix('!') {
             (n.trim(), Cmp::Eq, 0.0)
-        } else if let Some((n, op, v)) = [">=", "<=", "!=", "==", ">", "<"].iter().find_map(|op| t.split_once(op).map(|(n, v)| (n, *op, v))) {
+        } else if let Some((n, op, v)) =
+            [">=", "<=", "!=", "==", ">", "<"].iter().find_map(|op| t.split_once(op).map(|(n, v)| (n, *op, v)))
+        {
             let value: f64 = v.trim().parse().map_err(|_| bad(format!("'{text}': a number after {op}")))?;
             let cmp = match op {
                 ">=" => Cmp::Ge,
@@ -215,13 +217,14 @@ impl Cond {
 /// The facts conditions read, from an NPC's state: its mind's inputs (when it
 /// has a mind) and what its conversations set.
 pub fn dialogue_facts(state: &crate::npc::state::NpcState) -> Facts {
-    let mut f: Facts = state
-        .get(crate::mind::promise::INPUTS_KEY)
-        .and_then(|v| serde_json::from_value(v).ok())
-        .unwrap_or_default();
+    let mut f: Facts =
+        state.get(crate::mind::promise::INPUTS_KEY).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
     for (k, v) in state.snapshot().board {
         if let Some(fact) = k.strip_prefix("fact:") {
-            f.insert(fact.to_string(), v.as_f64().or_else(|| v.as_bool().map(|b| f64::from(u8::from(b)))).unwrap_or(0.0));
+            f.insert(
+                fact.to_string(),
+                v.as_f64().or_else(|| v.as_bool().map(|b| f64::from(u8::from(b)))).unwrap_or(0.0),
+            );
         }
     }
     f
@@ -269,7 +272,10 @@ impl Dialogue {
         }
         let f: DialogueFile = serde_yaml::from_str(yaml)?;
         if f.format_version != FORMAT_VERSION {
-            return Err(bad(format!("format_version {} is not supported (this reads {FORMAT_VERSION})", f.format_version)));
+            return Err(bad(format!(
+                "format_version {} is not supported (this reads {FORMAT_VERSION})",
+                f.format_version
+            )));
         }
         Self::compile(f)
     }
@@ -282,7 +288,10 @@ impl Dialogue {
     /// The file form, as the studio edits it.
     pub fn from_file(f: DialogueFile) -> Result<Self> {
         if f.format_version != FORMAT_VERSION {
-            return Err(bad(format!("format_version {} is not supported (this reads {FORMAT_VERSION})", f.format_version)));
+            return Err(bad(format!(
+                "format_version {} is not supported (this reads {FORMAT_VERSION})",
+                f.format_version
+            )));
         }
         Self::compile(f)
     }
@@ -290,21 +299,24 @@ impl Dialogue {
     fn compile(f: DialogueFile) -> Result<Self> {
         let id = bounded("id", &f.id, 64)?;
         let index: HashMap<&str, usize> = f.nodes.keys().enumerate().map(|(i, n)| (n.as_str(), i)).collect();
-        let to = |from: &str, n: &str| index.get(n).copied().ok_or_else(|| bad(format!("node '{from}': no node '{n}'")));
-        let line_of = |from: &str, say: &Option<String>, llm: &Option<String>, facts: &[String]| -> Result<Option<Line>> {
-            Ok(match (say, llm) {
-                (Some(s), None) => Some(Line::Exact(bounded(from, s, MAX_LINE)?)),
-                (s, Some(b)) => Some(Line::Brief {
-                    brief: bounded(from, b, MAX_BRIEF)?,
-                    facts: facts.iter().map(|x| bounded(from, x, MAX_BRIEF)).collect::<Result<_>>()?,
-                    fallback: s.as_ref().map(|s| bounded(from, s, MAX_LINE)).transpose()?,
-                }),
-                (None, None) => None,
-            })
-        };
+        let to =
+            |from: &str, n: &str| index.get(n).copied().ok_or_else(|| bad(format!("node '{from}': no node '{n}'")));
+        let line_of =
+            |from: &str, say: &Option<String>, llm: &Option<String>, facts: &[String]| -> Result<Option<Line>> {
+                Ok(match (say, llm) {
+                    (Some(s), None) => Some(Line::Exact(bounded(from, s, MAX_LINE)?)),
+                    (s, Some(b)) => Some(Line::Brief {
+                        brief: bounded(from, b, MAX_BRIEF)?,
+                        facts: facts.iter().map(|x| bounded(from, x, MAX_BRIEF)).collect::<Result<_>>()?,
+                        fallback: s.as_ref().map(|s| bounded(from, s, MAX_LINE)).transpose()?,
+                    }),
+                    (None, None) => None,
+                })
+            };
         let mut nodes = Vec::new();
         for (name, n) in &f.nodes {
-            let line = line_of(name, &n.say, &n.llm, &n.facts)?.ok_or_else(|| bad(format!("node '{name}': `say` or `llm`")))?;
+            let line = line_of(name, &n.say, &n.llm, &n.facts)?
+                .ok_or_else(|| bad(format!("node '{name}': `say` or `llm`")))?;
             if n.end && !n.choices.is_empty() {
                 return Err(bad(format!("node '{name}': an end has no choices")));
             }
@@ -318,13 +330,19 @@ impl Dialogue {
                 choices.push(Choice { words, intent: c.intent.clone(), to: to(name, &c.to)?, when });
             }
             let otherwise = match &n.otherwise {
-                Some(o) => Some((line_of(name, &o.say, &o.llm, &[])?, o.to.as_deref().map(|t| to(name, t)).transpose()?)),
+                Some(o) => {
+                    Some((line_of(name, &o.say, &o.llm, &[])?, o.to.as_deref().map(|t| to(name, t)).transpose()?))
+                }
                 None => None,
             };
             for (k, v) in &n.effects {
-                let ok_name = k.strip_prefix("has.").is_some_and(|r| !r.is_empty() && r.chars().all(|c| c.is_alphanumeric() || c == '_'));
+                let ok_name = k
+                    .strip_prefix("has.")
+                    .is_some_and(|r| !r.is_empty() && r.chars().all(|c| c.is_alphanumeric() || c == '_'));
                 if !ok_name || !(v.is_bool() || v.is_i64()) {
-                    return Err(bad(format!("node '{name}': effect on '{k}': a fact `has.…` set to true, false or a number")));
+                    return Err(bad(format!(
+                        "node '{name}': effect on '{k}': a fact `has.…` set to true, false or a number"
+                    )));
                 }
             }
             nodes.push(Node {
@@ -500,7 +518,8 @@ impl Dialogues {
         if let Some(t) = self.talks.get(player).cloned() {
             let node = &self.list[t.dialogue].nodes[t.node];
             // The choices whose conditions hold, only.
-            let open: Vec<usize> = (0..node.choices.len()).filter(|i| self.holds(player, &node.choices[*i].when, facts)).collect();
+            let open: Vec<usize> =
+                (0..node.choices.len()).filter(|i| self.holds(player, &node.choices[*i].when, facts)).collect();
             if let Some(i) = open.iter().copied().find(|i| matches(&said, &node.choices[*i].words)) {
                 let to = node.choices[i].to;
                 return self.enter(player, t.dialogue, to, now);
@@ -526,7 +545,10 @@ impl Dialogues {
             return Outcome::None;
         }
         let intents = with_intent.iter().map(|d| self.list[*d].start_intent.clone().expect("filtered")).collect();
-        self.talks.insert(player.into(), Talk { dialogue: usize::MAX, node: 0, at: now, asked: Some(Asked::Start(with_intent)) });
+        self.talks.insert(
+            player.into(),
+            Talk { dialogue: usize::MAX, node: 0, at: now, asked: Some(Asked::Start(with_intent)) },
+        );
         Outcome::Ask { intents }
     }
 
@@ -571,7 +593,13 @@ impl Dialogues {
                     Some(line) => {
                         self.talks.insert(player.into(), Talk { dialogue: t.dialogue, node: to, at: now, asked: None });
                         let d = &self.list[t.dialogue];
-                        Outcome::Reply { dialogue: d.id.clone(), node: d.nodes[to].name.clone(), line, effects: Vec::new(), ended: false }
+                        Outcome::Reply {
+                            dialogue: d.id.clone(),
+                            node: d.nodes[to].name.clone(),
+                            line,
+                            effects: Vec::new(),
+                            ended: false,
+                        }
                     }
                     None => self.enter(player, t.dialogue, to, now),
                 }
@@ -593,7 +621,13 @@ impl Dialogues {
         } else {
             self.talks.insert(player.into(), Talk { dialogue: d, node, at: now, asked: None });
         }
-        Outcome::Reply { dialogue: id, node: n.name.clone(), line: n.line.clone(), effects: n.effects.clone(), ended: n.end }
+        Outcome::Reply {
+            dialogue: id,
+            node: n.name.clone(),
+            line: n.line.clone(),
+            effects: n.effects.clone(),
+            ended: n.end,
+        }
     }
 
     /// The player is in one of the NPC's dialogues.
@@ -654,25 +688,36 @@ nodes:
         assert!(matches!(d.heard("p1", "Il fait beau", t(), &Facts::new()), Outcome::Ask { .. }));
         assert_eq!(d.resolve("p1", None, t()), Outcome::None, "nothing to do with it");
         assert!(!d.in_dialogue("p1"));
-        let Outcome::Reply { line, ended, .. } = d.heard("p1", "Tu aurais du BOULOT ?", t(), &Facts::new()) else { panic!() };
+        let Outcome::Reply { line, ended, .. } = d.heard("p1", "Tu aurais du BOULOT ?", t(), &Facts::new()) else {
+            panic!()
+        };
         assert_eq!(line, Line::Exact("Du travail ? Tu sais manier une pioche ?".into()));
         assert!(!ended && d.in_dialogue("p1") && !d.in_dialogue("p2"));
-        let Outcome::Reply { line, effects, ended, .. } = d.heard("p1", "Bien sur !", t(), &Facts::new()) else { panic!() };
+        let Outcome::Reply { line, effects, ended, .. } = d.heard("p1", "Bien sur !", t(), &Facts::new()) else {
+            panic!()
+        };
         assert!(matches!(line, Line::Brief { ref facts, .. } if facts.len() == 1));
         assert_eq!(effects[0].0, "has.quete_minerai");
         assert!(ended && !d.in_dialogue("p1"));
         assert_eq!(d.heard("p1", "du travail ?", t(), &Facts::new()), Outcome::None, "once per player");
-        assert!(matches!(d.heard("p2", "du travail ?", t(), &Facts::new()), Outcome::Reply { .. }), "another player may");
+        assert!(
+            matches!(d.heard("p2", "du travail ?", t(), &Facts::new()), Outcome::Reply { .. }),
+            "another player may"
+        );
     }
 
     #[test]
     fn when_words_do_not_tell_the_model_is_asked() {
         let mut d = Dialogues::new(vec![Dialogue::parse(FORGE).unwrap()]);
-        assert_eq!(d.heard("p", "Je cherche à gagner quelques crédits", t(), &Facts::new()), Outcome::Ask { intents: vec!["le joueur cherche du travail".into()] });
+        assert_eq!(
+            d.heard("p", "Je cherche à gagner quelques crédits", t(), &Facts::new()),
+            Outcome::Ask { intents: vec!["le joueur cherche du travail".into()] }
+        );
         assert!(matches!(d.resolve("p", Some(0), t()), Outcome::Reply { .. }));
-        assert_eq!(d.heard("p", "Je me débrouille avec les outils", t(), &Facts::new()), Outcome::Ask {
-            intents: vec!["il sait miner".into(), "il ne sait pas miner".into()]
-        });
+        assert_eq!(
+            d.heard("p", "Je me débrouille avec les outils", t(), &Facts::new()),
+            Outcome::Ask { intents: vec!["il sait miner".into(), "il ne sait pas miner".into()] }
+        );
         let Outcome::Reply { node, .. } = d.resolve("p", Some(1), t()) else { panic!() };
         assert_eq!(node, "refus");
     }
@@ -703,7 +748,10 @@ nodes:
     #[test]
     fn conditions_open_and_offer_only_what_holds() {
         let tree = FORGE
-            .replace("  node: accueil\n  once: true", "  node: accueil\n  when: [\"need.faim < 80\", \"!done.forgeron_minerai\"]")
+            .replace(
+                "  node: accueil\n  once: true",
+                "  node: accueil\n  when: [\"need.faim < 80\", \"!done.forgeron_minerai\"]",
+            )
             .replace("to: refus }", "to: refus, when: [has.diplome] }");
         let mut d = Dialogues::new(vec![Dialogue::parse(&tree).unwrap()]);
         let starving = Facts::from([("need.faim".to_string(), 95.0)]);
@@ -754,7 +802,10 @@ mod shipped {
     fn the_shipped_dialogues_load() {
         let d = crate::client::load_dialogues(std::path::Path::new("config/dialogues")).unwrap();
         assert!(d.contains_key("cantine_menu"));
-        crate::client::definition::Definition::parse(&std::fs::read_to_string("config/client/cantiniere.yaml").unwrap()).unwrap();
+        crate::client::definition::Definition::parse(
+            &std::fs::read_to_string("config/client/cantiniere.yaml").unwrap(),
+        )
+        .unwrap();
     }
 
     #[test]

@@ -8,7 +8,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 
 use crate::{
     horizon::messages::{GorcFrame, GorcKind, Vec3},
@@ -187,18 +187,23 @@ impl Tracker {
                 said: p.conversation.clone().map(|c| (c, p.conversation_since)),
                 props: Map::new(),
             };
-            self.tell(&p.uuid.clone(), face, (p.position, p.rotation), settle, true, &mut delta, &mut items, || Entity {
-                id: p.uuid.clone(),
-                kind: "player".into(),
-                parent: p.parent_id.clone(),
-                position: p.position,
-                rotation: p.rotation,
-                name: p.name.clone(),
-                is_npc: p.is_npc,
-                said: p.conversation.clone(),
-                said_ms_ago: p.conversation_since.map(|t| now.saturating_duration_since(t).as_millis() as u64).unwrap_or(0),
-                said_id: 0,
-                props: Map::new(),
+            self.tell(&p.uuid.clone(), face, (p.position, p.rotation), settle, true, &mut delta, &mut items, || {
+                Entity {
+                    id: p.uuid.clone(),
+                    kind: "player".into(),
+                    parent: p.parent_id.clone(),
+                    position: p.position,
+                    rotation: p.rotation,
+                    name: p.name.clone(),
+                    is_npc: p.is_npc,
+                    said: p.conversation.clone(),
+                    said_ms_ago: p
+                        .conversation_since
+                        .map(|t| now.saturating_duration_since(t).as_millis() as u64)
+                        .unwrap_or(0),
+                    said_id: 0,
+                    props: Map::new(),
+                }
             });
             present.insert(p.uuid);
         }
@@ -210,19 +215,22 @@ impl Tracker {
             } else if is_place(&o) {
                 props = place_props(&o);
             }
-            let face = Face { parent: o.parent_id.clone(), name: None, is_npc: false, said: None, props: props.clone() };
-            self.tell(&o.uuid.clone(), face, (o.position, o.rotation), settle, vehicle, &mut delta, &mut items, || Entity {
-                id: o.uuid.clone(),
-                kind: o.object_type.clone(),
-                parent: o.parent_id.clone(),
-                position: o.position,
-                rotation: o.rotation,
-                name: None,
-                is_npc: false,
-                said: None,
-                said_ms_ago: 0,
-                said_id: 0,
-                props,
+            let face =
+                Face { parent: o.parent_id.clone(), name: None, is_npc: false, said: None, props: props.clone() };
+            self.tell(&o.uuid.clone(), face, (o.position, o.rotation), settle, vehicle, &mut delta, &mut items, || {
+                Entity {
+                    id: o.uuid.clone(),
+                    kind: o.object_type.clone(),
+                    parent: o.parent_id.clone(),
+                    position: o.position,
+                    rotation: o.rotation,
+                    name: None,
+                    is_npc: false,
+                    said: None,
+                    said_ms_ago: 0,
+                    said_id: 0,
+                    props,
+                }
             });
             present.insert(o.uuid);
         }
@@ -234,19 +242,22 @@ impl Tracker {
             if d <= RADIUS_M {
                 props.extend(near_props(&o));
             }
-            let face = Face { parent: o.parent_id.clone(), name: None, is_npc: false, said: None, props: props.clone() };
-            self.tell(&o.uuid.clone(), face, (o.position, o.rotation), settle, false, &mut delta, &mut items, || Entity {
-                id: o.uuid.clone(),
-                kind: o.object_type.clone(),
-                parent: o.parent_id.clone(),
-                position: o.position,
-                rotation: o.rotation,
-                name: None,
-                is_npc: false,
-                said: None,
-                said_ms_ago: 0,
-                said_id: 0,
-                props,
+            let face =
+                Face { parent: o.parent_id.clone(), name: None, is_npc: false, said: None, props: props.clone() };
+            self.tell(&o.uuid.clone(), face, (o.position, o.rotation), settle, false, &mut delta, &mut items, || {
+                Entity {
+                    id: o.uuid.clone(),
+                    kind: o.object_type.clone(),
+                    parent: o.parent_id.clone(),
+                    position: o.position,
+                    rotation: o.rotation,
+                    name: None,
+                    is_npc: false,
+                    said: None,
+                    said_ms_ago: 0,
+                    said_id: 0,
+                    props,
+                }
             });
             present.insert(o.uuid);
         }
@@ -405,11 +416,7 @@ fn visible(world: &WorldView, vehicles: bool) -> (Vec<PlayerState>, Vec<ObjectSt
             frames.insert(id, o);
         }
     }
-    (
-        people.into_iter().map(|(_, p)| p).collect(),
-        frames.into_values().collect(),
-        places,
-    )
+    (people.into_iter().map(|(_, p)| p).collect(), frames.into_values().collect(), places)
 }
 
 /// Client side: rebuilds the world.

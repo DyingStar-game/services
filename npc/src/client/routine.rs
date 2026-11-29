@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     clock::PlanetTime,
     gateway::control::GameClock,
-    schedule::{Activity, Schedule, validate_pattern},
+    schedule::{validate_pattern, Activity, Schedule},
 };
 
 const PATTERN: &str = "npc";
@@ -93,7 +93,11 @@ impl Clock {
 
     /// Hours in a planetary day.
     pub fn rotation_h(&self) -> f64 {
-        if self.told.rotation_h > 0.0 { self.told.rotation_h } else { 25.0 }
+        if self.told.rotation_h > 0.0 {
+            self.told.rotation_h
+        } else {
+            25.0
+        }
     }
 
     pub fn now(&self) -> PlanetTime {
@@ -166,7 +170,9 @@ mod tests {
         assert!(r.may_leave(at(0)) && !r.may_leave(at(1)));
         let worker: Vec<String> = ["llm_turn", "take_a_walk", "going_to_work"].map(String::from).to_vec();
         let r = Routine::new(&t, &worker);
-        assert!(r.allowed(at(1)).unwrap().contains("going_to_work") && !r.allowed(at(1)).unwrap().contains("take_a_walk"));
+        assert!(
+            r.allowed(at(1)).unwrap().contains("going_to_work") && !r.allowed(at(1)).unwrap().contains("take_a_walk")
+        );
         assert!(r.allowed(at(1)).unwrap().contains("llm_turn"), "always");
         let stay: Timetable = serde_yaml::from_str("days: ['.T']\nleave_when_off: false").unwrap();
         assert!(!Routine::new(&stay, &profile).may_leave(at(0)));
@@ -175,7 +181,13 @@ mod tests {
     #[test]
     fn a_bad_timetable_is_refused() {
         let profile = vec!["go_home".to_string()];
-        for bad in ["days: []", "days: ['TX']", "days: ['TT', 'T']", "days: ['T']\nactions: {nap: []}", "days: ['T']\nactions: {work: [fly]}"] {
+        for bad in [
+            "days: []",
+            "days: ['TX']",
+            "days: ['TT', 'T']",
+            "days: ['T']\nactions: {nap: []}",
+            "days: ['T']\nactions: {work: [fly]}",
+        ] {
             let t: Timetable = serde_yaml::from_str(bad).unwrap();
             assert!(t.validate(&profile).is_err(), "{bad}");
         }

@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use tokio::{
     sync::{mpsc, oneshot},
@@ -15,9 +15,9 @@ use tracing::warn;
 
 use crate::{
     actions::{
-        ActionContext,
-        drive_to_factory::{DriveEnd, brake_truck, drive_truck_to},
+        drive_to_factory::{brake_truck, drive_truck_to, DriveEnd},
         vehicle_access::{self, Seat, SeatPref},
+        ActionContext,
     },
     error::{NpcError, Result},
     world::view::WorldView,
@@ -111,7 +111,14 @@ pub struct Running {
 
 impl Running {
     /// `ctx` runs the skill once `after` is over; `spare` is kept to brake.
-    pub fn start(act_id: u64, skill: Skill, mut ctx: ActionContext, spare: ActionContext, after: Option<JoinHandle<()>>, done: mpsc::Sender<Ended>) -> Self {
+    pub fn start(
+        act_id: u64,
+        skill: Skill,
+        mut ctx: ActionContext,
+        spare: ActionContext,
+        after: Option<JoinHandle<()>>,
+        done: mpsc::Sender<Ended>,
+    ) -> Self {
         let name = skill.name();
         let drives = matches!(skill, Skill::Drive { .. });
         let handle = tokio::spawn(async move {
@@ -236,7 +243,7 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
-    use rand::{SeedableRng, rngs::StdRng};
+    use rand::{rngs::StdRng, SeedableRng};
     use serde_json::json;
 
     use super::*;
@@ -295,12 +302,7 @@ mod tests {
     async fn dropping_a_drive_brakes_the_vehicle() {
         let w = world(json!({"seat_driver": "me"}));
         let (spare, mut rx) = ctx(&w);
-        drop(Running {
-            act_id: 1,
-            name: "drive",
-            handle: tokio::spawn(std::future::pending()),
-            brake: Some(spare),
-        });
+        drop(Running { act_id: 1, name: "drive", handle: tokio::spawn(std::future::pending()), brake: Some(spare) });
         let m = time::timeout(time::Duration::from_secs(2), rx.recv()).await.unwrap().unwrap();
         assert_eq!(m["data"]["action"], "vehicle_input");
     }

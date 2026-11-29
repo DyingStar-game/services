@@ -18,10 +18,7 @@ use serde_json::Value;
 pub const CONVERSATION_UNTIL_KEY: &str = "conversation_until_ms";
 
 fn unix_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
 /// Where the NPC is in its work lifecycle. Actions gate their triggers on this
@@ -121,11 +118,7 @@ impl NpcState {
     pub fn snapshot(&self) -> NpcStateSnapshot {
         NpcStateSnapshot {
             status: self.status(),
-            board: self
-                .board
-                .iter()
-                .map(|e| (e.key().clone(), e.value().clone()))
-                .collect(),
+            board: self.board.iter().map(|e| (e.key().clone(), e.value().clone())).collect(),
         }
     }
 }

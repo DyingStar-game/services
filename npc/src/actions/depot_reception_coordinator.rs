@@ -117,8 +117,7 @@ impl DepotReceptionCoordinator {
 
         let owner = self.owner(ctx)?;
         // A changed owner is a fresh situation: the per-owner flags are stale.
-        let fresh = ctx.state.get(LAST_OWNER_KEY).and_then(|v| v.as_str().map(str::to_string))
-            != Some(owner.clone());
+        let fresh = ctx.state.get(LAST_OWNER_KEY).and_then(|v| v.as_str().map(str::to_string)) != Some(owner.clone());
         let spoken = if fresh { None } else { Self::spoken(ctx) };
         let claimed = !fresh && Self::claim_sent(ctx);
 
@@ -160,13 +159,7 @@ impl DepotReceptionCoordinator {
     }
 
     async fn send_claim(&self, ctx: &mut ActionContext, action: &str, depot: &str) -> Result<()> {
-        ctx.send
-            .send(
-                "player",
-                "client_action",
-                json!({ "action": action, "uuid": depot }),
-            )
-            .await
+        ctx.send.send("player", "client_action", json!({ "action": action, "uuid": depot })).await
     }
 }
 
@@ -184,10 +177,7 @@ impl Action for DepotReceptionCoordinator {
     }
 
     fn timing(&self) -> ActionTiming {
-        ActionTiming {
-            min_interval: Some(Duration::from_secs(1)),
-            ..Default::default()
-        }
+        ActionTiming { min_interval: Some(Duration::from_secs(1)), ..Default::default() }
     }
 
     fn can_run(&self, ctx: &ActionContext) -> bool {
@@ -252,8 +242,8 @@ impl Action for DepotReceptionCoordinator {
 mod tests {
     use std::sync::Arc;
 
-    use rand::{SeedableRng, rngs::StdRng};
-    use serde_json::{Value, json};
+    use rand::{rngs::StdRng, SeedableRng};
+    use serde_json::{json, Value};
     use tokio::sync::mpsc;
 
     use super::*;

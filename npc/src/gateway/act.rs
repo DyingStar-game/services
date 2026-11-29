@@ -2,7 +2,7 @@
 //! game message itself, a client never sends one.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::order::WorldCheck;
 use crate::{actions::vehicle_access, horizon::messages::Vec3, world::view::WorldView};
@@ -18,20 +18,40 @@ pub const INVITE_RANGE_M: f64 = 40.0;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Act {
-    Say { to: String, text: String },
+    Say {
+        to: String,
+        text: String,
+    },
     /// Walk there; Godot finds the way.
-    GoTo { frame: String, position: Vec3 },
-    Face { frame: String, position: Vec3 },
-    AckArrived { frame: String },
+    GoTo {
+        frame: String,
+        position: Vec3,
+    },
+    Face {
+        frame: String,
+        position: Vec3,
+    },
+    AckArrived {
+        frame: String,
+    },
     /// Use a thing within reach: take a box, put it down (the game decides).
-    Interact { target: String },
+    Interact {
+        target: String,
+    },
     /// Tilt the head, radians (to aim at a box).
-    Look { pitch: f64 },
+    Look {
+        pitch: f64,
+    },
     /// Press a garage's truck kiosk (vehicles must be granted).
-    KioskSpawn { garage: String, kiosk: String },
+    KioskSpawn {
+        garage: String,
+        kiosk: String,
+    },
     /// Let another NPC know it comes to talk to it: not a game message, the
     /// gateway hands it to that NPC's client (`ServerMessage::Invited`).
-    Invite { to: String },
+    Invite {
+        to: String,
+    },
 }
 
 impl Act {
@@ -82,7 +102,9 @@ impl Act {
             Self::AckArrived { frame } => json!({ "action": "npc_arrived_ack", "uuid": frame }),
             Self::Interact { target } => json!({ "action": "action", "target_uuid": target }),
             Self::Look { pitch } => json!({ "action": "update_property", "head": pitch }),
-            Self::KioskSpawn { garage, kiosk } => json!({ "action": "kiosk_spawn", "target_uuid": garage, "kiosk": kiosk }),
+            Self::KioskSpawn { garage, kiosk } => {
+                json!({ "action": "kiosk_spawn", "target_uuid": garage, "kiosk": kiosk })
+            }
             // Never sent to the game.
             Self::Invite { to } => json!({ "action": "npc_invite", "to": to }),
         }

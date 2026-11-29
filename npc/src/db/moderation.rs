@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use serde::Serialize;
 use serde_json::Value;
-use sqlx::{PgPool, types::Json};
+use sqlx::{types::Json, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -46,9 +46,8 @@ pub async fn get(pool: &PgPool, npc: Uuid) -> Result<ModerationRow> {
 
 /// Store a silence, or lift it with `None`.
 pub async fn set_mute(pool: &PgPool, npc: Uuid, mute: Option<&Mute>) -> Result<()> {
-    let until = mute
-        .and_then(|m| m.until_s)
-        .and_then(|s| OffsetDateTime::from_unix_timestamp(i64::try_from(s).ok()?).ok());
+    let until =
+        mute.and_then(|m| m.until_s).and_then(|s| OffsetDateTime::from_unix_timestamp(i64::try_from(s).ok()?).ok());
     sqlx::query(
         "INSERT INTO npc_moderation (npc_id, muted, muted_until, muted_by, muted_reason)
          VALUES ($1, $2, $3, $4, $5)
@@ -90,9 +89,8 @@ pub async fn set_banned(pool: &PgPool, npc: Uuid, on: bool) -> Result<()> {
 }
 
 pub async fn quarantined(pool: &PgPool) -> Result<HashSet<Uuid>> {
-    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT npc_id FROM npc_moderation WHERE quarantined")
-        .fetch_all(pool)
-        .await?;
+    let ids: Vec<Uuid> =
+        sqlx::query_scalar("SELECT npc_id FROM npc_moderation WHERE quarantined").fetch_all(pool).await?;
     Ok(ids.into_iter().collect())
 }
 

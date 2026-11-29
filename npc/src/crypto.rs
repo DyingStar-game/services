@@ -6,11 +6,11 @@
 //! Blob layout: nonce (12 bytes) || ciphertext + tag.
 
 use aes_gcm::{
-    Aes256Gcm, KeyInit, Nonce,
     aead::{Aead, AeadCore, OsRng, Payload},
+    Aes256Gcm, KeyInit, Nonce,
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
-use rand::{Rng, distributions::Uniform};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use rand::{distributions::Uniform, Rng};
 use uuid::Uuid;
 
 use crate::error::{NpcError, Result};
@@ -33,13 +33,9 @@ impl PasswordBox {
             .decode(key_b64.trim())
             .map_err(|e| NpcError::Config(format!("NPC_PASSWORD_KEY is not base64: {e}")))?;
         if key.len() != 32 {
-            return Err(NpcError::Config(format!(
-                "NPC_PASSWORD_KEY must decode to 32 bytes, got {}",
-                key.len()
-            )));
+            return Err(NpcError::Config(format!("NPC_PASSWORD_KEY must decode to 32 bytes, got {}", key.len())));
         }
-        let cipher = Aes256Gcm::new_from_slice(&key)
-            .map_err(|e| NpcError::Config(format!("NPC_PASSWORD_KEY: {e}")))?;
+        let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| NpcError::Config(format!("NPC_PASSWORD_KEY: {e}")))?;
         Ok(Self { cipher })
     }
 
@@ -70,8 +66,7 @@ impl PasswordBox {
 /// A fresh NPC password: 32 characters from letters, digits and a few symbols,
 /// so it passes the realm policy (length, not the username, not the email).
 pub fn random_password() -> String {
-    const CHARSET: &[u8] =
-        b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789-_.!@#%+=";
+    const CHARSET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789-_.!@#%+=";
     let mut rng = rand::thread_rng();
     let dist = Uniform::from(0..CHARSET.len());
     (0..32).map(|_| CHARSET[rng.sample(dist)] as char).collect()

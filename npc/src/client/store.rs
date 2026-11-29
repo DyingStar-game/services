@@ -9,8 +9,8 @@ use std::{path::Path, str::FromStr};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use sqlx::{
-    Row, SqlitePool,
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
+    Row, SqlitePool,
 };
 use time::OffsetDateTime;
 use tokio::sync::Mutex;
@@ -20,8 +20,8 @@ use uuid::Uuid;
 use crate::{
     error::{NpcError, Result},
     llm::{
+        memory::{Memory, MemoryNote, MemoryStore, KEEP_PER_NPC, MAX_NOTE_CHARS},
         LlmError,
-        memory::{KEEP_PER_NPC, MAX_NOTE_CHARS, Memory, MemoryNote, MemoryStore},
     },
 };
 
@@ -164,13 +164,14 @@ impl Store {
             let path = e.path();
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
             let Some(npc) = name.strip_suffix(".memory.json").and_then(|n| Uuid::parse_str(n).ok()) else { continue };
-            let notes: Vec<Note> = match std::fs::read(&path).map_err(NpcError::from).and_then(|b| Ok(serde_json::from_slice(&b)?)) {
-                Ok(n) => n,
-                Err(err) => {
-                    warn!(file = %path.display(), error = %err, "cannot read an old memory file; left as is");
-                    continue;
-                }
-            };
+            let notes: Vec<Note> =
+                match std::fs::read(&path).map_err(NpcError::from).and_then(|b| Ok(serde_json::from_slice(&b)?)) {
+                    Ok(n) => n,
+                    Err(err) => {
+                        warn!(file = %path.display(), error = %err, "cannot read an old memory file; left as is");
+                        continue;
+                    }
+                };
             for n in &notes {
                 self.insert(npc, n.at, n.subject.as_deref(), n.subject_name.as_deref(), &n.note, n.importance).await?;
             }
@@ -229,7 +230,12 @@ impl Store {
 
     /// One page of an NPC's notes, newest first, and the next page if any.
     /// `filter`: a word of the note, or the subject's id.
-    pub async fn list(&self, npc: Uuid, filter: Option<&str>, page: Option<&str>) -> Result<(Vec<Note>, Option<String>)> {
+    pub async fn list(
+        &self,
+        npc: Uuid,
+        filter: Option<&str>,
+        page: Option<&str>,
+    ) -> Result<(Vec<Note>, Option<String>)> {
         let start: i64 = page.and_then(|p| p.parse().ok()).unwrap_or(0).max(0);
         let like = filter.map(|f| format!("%{}%", f.to_lowercase()));
         let rows = sqlx::query(
@@ -404,23 +410,24 @@ impl Store {
             "SELECT name, version, CASE WHEN yaml IS NULL THEN NULL ELSE '' END AS yaml, note, at
              FROM content WHERE kind = ? AND name = ? ORDER BY version DESC",
         )
-            .bind(kind)
-            .bind(name)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_err)?;
+        .bind(kind)
+        .bind(name)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_err)?;
         Ok(rows.iter().map(version_of).collect())
     }
 
     /// A new version (`yaml: None` deletes it); the caller checked it. Returns its number.
     pub async fn save_version(&self, kind: &str, name: &str, yaml: Option<&str>, note: Option<&str>) -> Result<i64> {
         let mut tx = self.pool.begin().await.map_err(db_err)?;
-        let next: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) + 1 FROM content WHERE kind = ? AND name = ?")
-            .bind(kind)
-            .bind(name)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(db_err)?;
+        let next: i64 =
+            sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) + 1 FROM content WHERE kind = ? AND name = ?")
+                .bind(kind)
+                .bind(name)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(db_err)?;
         sqlx::query("INSERT INTO content (kind, name, version, yaml, note, at) VALUES (?, ?, ?, ?, ?, ?)")
             .bind(kind)
             .bind(name)
@@ -481,16 +488,18 @@ impl Store {
     /// Take in what another client kept of an NPC (its memory, needs, promises).
     pub async fn unpack(&self, p: &Package) -> Result<()> {
         for m in &p.memories {
-            sqlx::query("INSERT INTO memories (npc_id, at, subject, subject_name, note, importance) VALUES (?, ?, ?, ?, ?, ?)")
-                .bind(p.npc.to_string())
-                .bind(m.at.format(&time::format_description::well_known::Rfc3339).unwrap_or_default())
-                .bind(&m.subject)
-                .bind(&m.subject_name)
-                .bind(&m.note)
-                .bind(i64::from(m.importance))
-                .execute(&self.pool)
-                .await
-                .map_err(db_err)?;
+            sqlx::query(
+                "INSERT INTO memories (npc_id, at, subject, subject_name, note, importance) VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            .bind(p.npc.to_string())
+            .bind(m.at.format(&time::format_description::well_known::Rfc3339).unwrap_or_default())
+            .bind(&m.subject)
+            .bind(&m.subject_name)
+            .bind(&m.note)
+            .bind(i64::from(m.importance))
+            .execute(&self.pool)
+            .await
+            .map_err(db_err)?;
         }
         if let Some(n) = &p.needs {
             self.save_needs(p.npc, n).await?;
@@ -500,7 +509,8 @@ impl Store {
 
     /// The NPCs its owner keeps out of game for now.
     pub async fn paused(&self) -> Result<HashSet<Uuid>> {
-        let rows: Vec<String> = sqlx::query_scalar("SELECT npc_id FROM paused").fetch_all(&self.pool).await.map_err(db_err)?;
+        let rows: Vec<String> =
+            sqlx::query_scalar("SELECT npc_id FROM paused").fetch_all(&self.pool).await.map_err(db_err)?;
         Ok(rows.iter().filter_map(|r| r.parse().ok()).collect())
     }
 
@@ -590,7 +600,12 @@ fn store_err(e: NpcError) -> LlmError {
 
 #[async_trait]
 impl MemoryStore for Store {
-    async fn recall(&self, npc: Uuid, subject: Option<&str>, limit: usize) -> std::result::Result<Vec<Memory>, LlmError> {
+    async fn recall(
+        &self,
+        npc: Uuid,
+        subject: Option<&str>,
+        limit: usize,
+    ) -> std::result::Result<Vec<Memory>, LlmError> {
         let rows = sqlx::query(
             "SELECT * FROM memories WHERE npc_id = ? AND (subject IS NULL OR subject = ?)
              ORDER BY importance DESC, at DESC LIMIT ?",
@@ -748,7 +763,9 @@ mod tests {
     async fn an_npc_goes_from_one_client_to_another_with_its_memory() {
         let (a, b) = (Store::in_memory().await.unwrap(), Store::in_memory().await.unwrap());
         let npc = Uuid::new_v4();
-        a.remember(npc, None, &MemoryNote { text: "le puits nord s'est effondré".into(), importance: 3 }).await.unwrap();
+        a.remember(npc, None, &MemoryNote { text: "le puits nord s'est effondré".into(), importance: 3 })
+            .await
+            .unwrap();
         a.save_needs(npc, &[("faim".to_string(), 40.0)].into()).await.unwrap();
         a.declare(npc, "Gardes").await.unwrap();
         a.assign(npc, Some("M0012"), 5, None).await.unwrap();

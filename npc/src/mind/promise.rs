@@ -186,7 +186,14 @@ mod tests {
     use super::*;
 
     fn promise(goal: &str) -> Promise {
-        Promise { goal: goal.into(), to: "alice".into(), to_name: Some("Alice".into()), place: None, strength: 3.0, until: 0 }
+        Promise {
+            goal: goal.into(),
+            to: "alice".into(),
+            to_name: Some("Alice".into()),
+            place: None,
+            strength: 3.0,
+            until: 0,
+        }
     }
 
     #[test]
@@ -208,7 +215,9 @@ mod tests {
         assert_eq!(pending(&st)[0].strength, 1.0, "bounded");
         assert_eq!(current(&st).unwrap().to, "alice");
         let told = render(&st).unwrap();
-        for part in ["Ton caractère : bavard", "tu as faim", "à ton service", "à Alice : aider quelqu'un à porter", "- aider :"] {
+        for part in
+            ["Ton caractère : bavard", "tu as faim", "à ton service", "à Alice : aider quelqu'un à porter", "- aider :"]
+        {
             assert!(told.contains(part), "{part} in {told}");
         }
         assert!(keep(&st, "aider").is_some());

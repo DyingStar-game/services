@@ -27,7 +27,7 @@ use std::{env, time::Duration};
 use serde::{Deserialize, Serialize};
 
 pub use backend::{ModelBackend, ModelOutput, ModelRequest, OpenAiBackend};
-pub use harness::{Decision, Turn, decide};
+pub use harness::{decide, Decision, Turn};
 pub use memory::{HistoryLine, MemoryNote, MemoryStore};
 pub use tools::{Intent, ToolKind};
 pub use validate::{Rejection, ValidationContext};
@@ -51,13 +51,7 @@ impl LlmRuntime {
         memory: Option<std::sync::Arc<dyn MemoryStore>>,
         events: crate::events::EventSink,
     ) -> Self {
-        Self {
-            settings,
-            backend,
-            memory,
-            events,
-            stats: stats::LlmStats::default(),
-        }
+        Self { settings, backend, memory, events, stats: stats::LlmStats::default() }
     }
 
     /// `None` quand le LLM est coupé ou que le backend est inutilisable (dans ce
@@ -71,9 +65,7 @@ impl LlmRuntime {
             return None;
         }
         match Self::router(settings) {
-            Ok(b) => Some(std::sync::Arc::new(
-                Self::new(settings.clone(), std::sync::Arc::new(b), memory, events),
-            )),
+            Ok(b) => Some(std::sync::Arc::new(Self::new(settings.clone(), std::sync::Arc::new(b), memory, events))),
             Err(e) => {
                 tracing::warn!(error = %e, "LLM_ENABLED mais backend inutilisable : PNJ scriptés");
                 None
@@ -97,7 +89,6 @@ impl LlmRuntime {
         }
         Ok(backend::Router { default: std::sync::Arc::new(OpenAiBackend::new(settings)?), named })
     }
-
 }
 
 /// Erreurs du harnais. Aucune n'est fatale : l'appelant se replie sur le
@@ -201,7 +192,10 @@ impl LlmSettings {
 
     /// Le budget d'un tour sur ce fournisseur.
     pub fn timeout_for(&self, provider: Option<&str>) -> Duration {
-        provider.and_then(|p| self.providers.get(p)).and_then(|p| p.timeout_ms).map_or(self.timeout, Duration::from_millis)
+        provider
+            .and_then(|p| self.providers.get(p))
+            .and_then(|p| p.timeout_ms)
+            .map_or(self.timeout, Duration::from_millis)
     }
 }
 
@@ -225,9 +219,7 @@ impl LlmSettings {
         let non_empty = |name: &str| env::var(name).ok().filter(|v| !v.trim().is_empty());
         Self {
             enabled: env::var("LLM_ENABLED").is_ok_and(|v| v == "true" || v == "1"),
-            base_url: non_empty("LLM_BASE_URL")
-                .map(|u| u.trim_end_matches('/').to_string())
-                .unwrap_or(d.base_url),
+            base_url: non_empty("LLM_BASE_URL").map(|u| u.trim_end_matches('/').to_string()).unwrap_or(d.base_url),
             api_key: non_empty("LLM_API_KEY"),
             default_model: non_empty("LLM_MODEL").unwrap_or(d.default_model),
             timeout: non_empty("LLM_TIMEOUT_MS")
@@ -411,10 +403,7 @@ impl LlmConfig {
 
     /// Modèle effectif : celui du PNJ, sinon celui du service.
     pub fn effective_model<'a>(&'a self, settings: &'a LlmSettings) -> &'a str {
-        self.model
-            .as_deref()
-            .filter(|m| !m.trim().is_empty())
-            .unwrap_or(&settings.default_model)
+        self.model.as_deref().filter(|m| !m.trim().is_empty()).unwrap_or(&settings.default_model)
     }
 }
 
@@ -427,12 +416,18 @@ mod tests {
         #[async_trait::async_trait]
         impl ModelBackend for Named {
             async fn complete(&self, _: &ModelRequest) -> Result<ModelOutput, LlmError> {
-                Ok(ModelOutput { content: self.0.into(), prompt_tokens: None, completion_tokens: None, latency: Duration::ZERO })
+                Ok(ModelOutput {
+                    content: self.0.into(),
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    latency: Duration::ZERO,
+                })
             }
         }
         let r = Router {
             default: std::sync::Arc::new(Named("local")),
-            named: [("groq".to_string(), std::sync::Arc::new(Named("groq")) as std::sync::Arc<dyn ModelBackend>)].into(),
+            named: [("groq".to_string(), std::sync::Arc::new(Named("groq")) as std::sync::Arc<dyn ModelBackend>)]
+                .into(),
         };
         let req = |p: Option<&str>| ModelRequest {
             model: "m".into(),
@@ -450,7 +445,12 @@ mod tests {
         let mut s = LlmSettings::default();
         s.providers.insert(
             "groq".into(),
-            ProviderSettings { base_url: "https://x/v1".into(), api_key_env: None, max_concurrency: 1, timeout_ms: Some(20_000) },
+            ProviderSettings {
+                base_url: "https://x/v1".into(),
+                api_key_env: None,
+                max_concurrency: 1,
+                timeout_ms: Some(20_000),
+            },
         );
         assert!(s.check_provider(Some("groq")).is_ok() && s.check_provider(Some("autre")).is_err());
         assert_eq!(s.timeout_for(Some("groq")), Duration::from_secs(20));
@@ -579,11 +579,9 @@ mod optional_tests {
     /// Un spec sérialisé sans LLM ne change pas : `llm: null` est relu comme `None`.
     #[test]
     fn spec_round_trips_without_llm() {
-        let spec: crate::npc::spec::NpcSpec =
-            serde_json::from_value(serde_json::json!({ "uuid": "u" })).unwrap();
+        let spec: crate::npc::spec::NpcSpec = serde_json::from_value(serde_json::json!({ "uuid": "u" })).unwrap();
         assert!(spec.llm.is_none());
-        let back: crate::npc::spec::NpcSpec =
-            serde_json::from_value(serde_json::to_value(&spec).unwrap()).unwrap();
+        let back: crate::npc::spec::NpcSpec = serde_json::from_value(serde_json::to_value(&spec).unwrap()).unwrap();
         assert!(back.llm.is_none());
     }
 }

@@ -34,17 +34,13 @@ pub struct ActionRegistry {
 impl ActionRegistry {
     /// Build the catalogue of every known action for one NPC. Actions that are
     /// configured per NPC read what they need from `spec`.
-    pub fn catalogue(
-        spec: &NpcSpec,
-        llm: Option<&Arc<crate::llm::LlmRuntime>>,
-    ) -> Vec<Arc<dyn Action>> {
+    pub fn catalogue(spec: &NpcSpec, llm: Option<&Arc<crate::llm::LlmRuntime>>) -> Vec<Arc<dyn Action>> {
         // Drapeau `goap` : promenade et trajet au travail passent sous le contrôle du
         // planificateur (`planned`) ; sans lui, les actions sont enregistrées telles quelles.
         let goap = spec.goap;
         let going_to_work: Arc<dyn Action> =
             Arc::new(super::going_to_work::GoingToWork::new(spec.place_where_work.clone()));
-        let take_a_walk: Arc<dyn Action> =
-            Arc::new(super::take_a_walk::TakeAWalk::new(spec.take_a_walk.clone()));
+        let take_a_walk: Arc<dyn Action> = Arc::new(super::take_a_walk::TakeAWalk::new(spec.take_a_walk.clone()));
         let (going_to_work, take_a_walk): (Arc<dyn Action>, Arc<dyn Action>) = if goap {
             (
                 Arc::new(super::planned::Planned::work(going_to_work, spec.place_where_work.is_some())),
@@ -67,13 +63,11 @@ impl ActionRegistry {
                 spec.place_where_work.as_ref().map(|p| p.uuid.clone()),
             )),
             going_to_work,
-            Arc::new(
-                super::depot_store_reception_to_temp_area::DepotStoreReceptionToTempArea::new(
-                    spec.place_where_work.as_ref().map(|p| p.uuid.clone()),
-                    spec.place_where_work.as_ref().map(|p| p.position),
-                    spec.depot_store_reception_to_temp_area.clone(),
-                ),
-            ),
+            Arc::new(super::depot_store_reception_to_temp_area::DepotStoreReceptionToTempArea::new(
+                spec.place_where_work.as_ref().map(|p| p.uuid.clone()),
+                spec.place_where_work.as_ref().map(|p| p.position),
+                spec.depot_store_reception_to_temp_area.clone(),
+            )),
             Arc::new(super::depot_store_item::DepotStoreItem::new(
                 spec.place_where_work.as_ref().map(|p| p.uuid.clone()),
                 spec.depot_store_item.clone(),
@@ -118,9 +112,7 @@ impl ActionRegistry {
             // Ambient strolling: hop to a random point nearby, pause, repeat.
             take_a_walk,
             // Mining village → garage kiosk → truck → by road → Factory village.
-            Arc::new(super::drive_to_factory::DriveToFactory::new(
-                spec.drive_to_factory.clone(),
-            )),
+            Arc::new(super::drive_to_factory::DriveToFactory::new(spec.drive_to_factory.clone())),
             Arc::new(super::check_vehicle_components::CheckVehicleComponents),
             Arc::new(super::go_sell_object::GoSellObject),
         ]
@@ -140,11 +132,7 @@ impl ActionRegistry {
                     Some(ov) => ov.apply(action.timing()),
                     None => action.timing(),
                 };
-                Entry {
-                    action,
-                    timing,
-                    sched: Mutex::new(SchedState::default()),
-                }
+                Entry { action, timing, sched: Mutex::new(SchedState::default()) }
             })
             .collect();
         Self { entries }
@@ -206,10 +194,7 @@ impl ActionRegistry {
     /// Effective timing for an action, e.g. so the scheduler can apply its run
     /// timeout. `None` if the name is unknown to this registry.
     pub fn timing_of(&self, name: &str) -> Option<ActionTiming> {
-        self.entries
-            .iter()
-            .find(|e| e.action.name() == name)
-            .map(|e| e.timing.clone())
+        self.entries.iter().find(|e| e.action.name() == name).map(|e| e.timing.clone())
     }
 
     /// Record that an action's run has started: stamps `last_started` and bumps
@@ -236,13 +221,10 @@ mod tests {
     use std::{sync::Arc, time::Duration};
 
     use async_trait::async_trait;
-    use rand::{SeedableRng, rngs::StdRng};
+    use rand::{rngs::StdRng, SeedableRng};
 
     use super::{super::Layer, *};
-    use crate::{
-        error::Result, horizon::client::HorizonSender, npc::state::NpcState,
-        world::view::WorldView,
-    };
+    use crate::{error::Result, horizon::client::HorizonSender, npc::state::NpcState, world::view::WorldView};
 
     /// Always-eligible action with configurable name/priority/timing.
     struct Dummy {
@@ -374,10 +356,8 @@ mod tests {
 
     #[test]
     fn the_chat_candidate_is_an_action_that_can_talk_while_busy() {
-        let r = registry_of_chatty(vec![
-            Chatty { name: "mute", chatty: false },
-            Chatty { name: "talker", chatty: true },
-        ]);
+        let r =
+            registry_of_chatty(vec![Chatty { name: "mute", chatty: false }, Chatty { name: "talker", chatty: true }]);
         assert_eq!(r.chat_candidate(&dummy_ctx()).unwrap().name(), "talker");
         let none = registry_of_chatty(vec![Chatty { name: "mute", chatty: false }]);
         assert!(none.chat_candidate(&dummy_ctx()).is_none());
@@ -419,13 +399,7 @@ mod tests {
 
     #[test]
     fn once_action_is_picked_only_before_it_has_run() {
-        let reg = registry_with(Dummy {
-            name: "once",
-            timing: ActionTiming {
-                once: true,
-                ..Default::default()
-            },
-        });
+        let reg = registry_with(Dummy { name: "once", timing: ActionTiming { once: true, ..Default::default() } });
         let ctx = dummy_ctx();
         assert!(reg.pick(&ctx).is_some());
         reg.mark_started("once");
@@ -436,27 +410,18 @@ mod tests {
     fn cooldown_blocks_until_elapsed() {
         let reg = registry_with(Dummy {
             name: "cd",
-            timing: ActionTiming {
-                cooldown: Some(Duration::from_secs(3600)),
-                ..Default::default()
-            },
+            timing: ActionTiming { cooldown: Some(Duration::from_secs(3600)), ..Default::default() },
         });
         let ctx = dummy_ctx();
         reg.mark_started("cd");
         reg.mark_finished("cd");
-        assert!(
-            reg.pick(&ctx).is_none(),
-            "still within cooldown of last finish"
-        );
+        assert!(reg.pick(&ctx).is_none(), "still within cooldown of last finish");
     }
 
     #[test]
     fn schedule_gate_filters_out_disallowed_actions() {
         use std::collections::HashSet;
-        let reg = registry_with(Dummy {
-            name: "work",
-            timing: ActionTiming::default(),
-        });
+        let reg = registry_with(Dummy { name: "work", timing: ActionTiming::default() });
         let mut ctx = dummy_ctx();
 
         // No schedule => eligible.
@@ -473,10 +438,7 @@ mod tests {
 
     #[test]
     fn unrestricted_action_is_always_eligible() {
-        let reg = registry_with(Dummy {
-            name: "free",
-            timing: ActionTiming::default(),
-        });
+        let reg = registry_with(Dummy { name: "free", timing: ActionTiming::default() });
         let ctx = dummy_ctx();
         assert!(reg.pick(&ctx).is_some());
         reg.mark_started("free");

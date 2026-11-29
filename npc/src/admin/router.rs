@@ -1,6 +1,7 @@
 use axum::{
-    Router, middleware,
+    middleware,
     routing::{get, patch, post},
+    Router,
 };
 use tower_http::trace::TraceLayer;
 

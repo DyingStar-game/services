@@ -10,6 +10,6 @@ pub mod npcs;
 pub mod settings;
 
 #[cfg(test)]
-pub mod testdb;
-#[cfg(test)]
 mod it;
+#[cfg(test)]
+pub mod testdb;

@@ -12,7 +12,7 @@ use std::{collections::HashMap, sync::Arc};
 use serde::Serialize;
 use tracing::warn;
 
-use super::{ClientConfig, brain::Shared, store::Store};
+use super::{brain::Shared, store::Store, ClientConfig};
 use crate::{
     dialogue::Dialogue,
     error::{NpcError, Result},
@@ -33,7 +33,9 @@ impl Kind {
             "dialogues" | "dialogue" => Ok(Self::Dialogue),
             "minds" | "mind" => Ok(Self::Mind),
             "definitions" | "definition" => Ok(Self::Definition),
-            other => Err(NpcError::NotFound(format!("no behaviours of kind '{other}' (dialogues, minds, definitions)"))),
+            other => {
+                Err(NpcError::NotFound(format!("no behaviours of kind '{other}' (dialogues, minds, definitions)")))
+            }
         }
     }
 
@@ -66,7 +68,8 @@ pub fn check(kind: Kind, name: &str, yaml: &str) -> Result<()> {
         Kind::Mind => {
             let m = Mind::parse(yaml)?;
             let spec = crate::npc::spec::NpcSpec::bare("", "");
-            let known: Vec<&str> = crate::actions::ActionRegistry::catalogue(&spec, None).iter().map(|a| a.name()).collect();
+            let known: Vec<&str> =
+                crate::actions::ActionRegistry::catalogue(&spec, None).iter().map(|a| a.name()).collect();
             if let Some(a) = m.actions().into_iter().find(|a| !known.contains(a)) {
                 return Err(NpcError::BadRequest(format!("unknown action '{a}'")));
             }

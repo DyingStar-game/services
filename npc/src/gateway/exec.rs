@@ -12,20 +12,22 @@ use tokio::time::{self, Instant};
 use tracing::info;
 
 use super::{
-    order::{self, MAX_HOLD_S, Order, OrderError, OrderKind, WorldCheck},
+    order::{self, Order, OrderError, OrderKind, WorldCheck, MAX_HOLD_S},
     slot::MoveOutcome,
 };
 use crate::{
     actions::{
-        ActionContext,
         drive_to_factory::brake_truck,
         follow_player::{FOLLOW_HALTED_KEY, FOLLOW_TARGET_KEY},
-        vehicle_access,
+        vehicle_access, ActionContext,
     },
     error::{NpcError, Result},
     horizon::messages::Vec3,
-    llm::perception::{Place, known_places},
-    npc::{spec::NpcSpec, state::{NpcState, NpcStatus}},
+    llm::perception::{known_places, Place},
+    npc::{
+        spec::NpcSpec,
+        state::{NpcState, NpcStatus},
+    },
     world::view::WorldView,
     world_data::WorldData,
 };
@@ -83,13 +85,8 @@ pub fn resolve(
     world: &WorldView,
 ) -> std::result::Result<Option<(String, Vec3)>, String> {
     let live = Live::new(spec, state, world);
-    let order = Order {
-        order_id: String::new(),
-        kind: kind.clone(),
-        moderator: String::new(),
-        reason: None,
-        expires_at: None,
-    };
+    let order =
+        Order { order_id: String::new(), kind: kind.clone(), moderator: String::new(), reason: None, expires_at: None };
     order::validate(&order, super::Role::Admin, &live).map_err(|e| match e {
         OrderError::UnknownPlace(p) => format!("unknown place '{p}'"),
         other => format!("{other:?}"),
@@ -172,7 +169,7 @@ async fn walk(ctx: &ActionContext, kind: &OrderKind, frame: &str, position: Vec3
 mod tests {
     use std::sync::Arc;
 
-    use rand::{SeedableRng, rngs::StdRng};
+    use rand::{rngs::StdRng, SeedableRng};
     use serde_json::Value;
 
     use super::*;

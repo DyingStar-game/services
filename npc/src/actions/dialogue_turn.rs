@@ -17,7 +17,10 @@ use super::{Action, ActionContext, ActionTiming, Layer};
 use crate::{
     dialogue::{Dialogues, Line, Outcome},
     error::Result,
-    llm::{LlmRuntime, perception::{Heard, perceive}},
+    llm::{
+        perception::{perceive, Heard},
+        LlmRuntime,
+    },
 };
 
 /// How long a player who speaks keeps the NPC's attention.
@@ -82,7 +85,11 @@ impl DialogueTurn {
         info!(npc = %ctx.npc_name, %dialogue, %node, ended, %text, "dialogue");
         ctx.state.talk_for(HOLD);
         ctx.send
-            .send("player", "client_action", json!({ "action": "dialog", "to": h.uuid, "text": text, "uuid": ctx.world.my_uuid }))
+            .send(
+                "player",
+                "client_action",
+                json!({ "action": "dialog", "to": h.uuid, "text": text, "uuid": ctx.world.my_uuid }),
+            )
             .await
     }
 }
@@ -125,13 +132,16 @@ impl Action for DialogueTurn {
 
 #[cfg(test)]
 mod tests {
-    use rand::{SeedableRng, rngs::StdRng};
+    use rand::{rngs::StdRng, SeedableRng};
     use serde_json::Value;
 
     use super::*;
     use crate::{
-        dialogue::{Dialogue, tests::FORGE},
-        horizon::{client::HorizonSender, messages::{GorcFrame, GorcKind}},
+        dialogue::{tests::FORGE, Dialogue},
+        horizon::{
+            client::HorizonSender,
+            messages::{GorcFrame, GorcKind},
+        },
         npc::state::NpcState,
         world::view::WorldView,
     };
@@ -140,13 +150,26 @@ mod tests {
     const BOB: &str = "3f1c0000-0000-4000-8000-000000000002";
 
     fn frame(kind: GorcKind, id: &str, data: Value) -> GorcFrame {
-        GorcFrame { kind, channel: 0, object_id: id.into(), object_type: "player".into(), player_id: None, timestamp: None, sub_event: None, data }
+        GorcFrame {
+            kind,
+            channel: 0,
+            object_id: id.into(),
+            object_type: "player".into(),
+            player_id: None,
+            timestamp: None,
+            sub_event: None,
+            data,
+        }
     }
 
     fn world() -> Arc<WorldView> {
         let w = Arc::new(WorldView::new("me".into()));
         for (id, x, npc) in [("me", 1000.0, true), (ALICE, 1002.0, false), (BOB, 1003.0, true)] {
-            w.apply(&frame(GorcKind::ZoneEnter, id, json!({"position": {"x": x, "y": 0.0, "z": 1000.0}, "is_npc": npc})));
+            w.apply(&frame(
+                GorcKind::ZoneEnter,
+                id,
+                json!({"position": {"x": x, "y": 0.0, "z": 1000.0}, "is_npc": npc}),
+            ));
         }
         w
     }
@@ -194,7 +217,11 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(5)).await;
         say(&w, ALICE, "évidemment");
         a.run_chat(&mut c).await.unwrap();
-        assert_eq!(rx.try_recv().unwrap()["data"]["text"], "Ramène-moi dix minerais. Et gare aux éboulis.", "the written line of a brief");
+        assert_eq!(
+            rx.try_recv().unwrap()["data"]["text"],
+            "Ramène-moi dix minerais. Et gare aux éboulis.",
+            "the written line of a brief"
+        );
         assert_eq!(c.state.get("fact:has.quete_minerai"), Some(json!(true)));
     }
 

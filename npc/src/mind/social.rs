@@ -35,7 +35,10 @@ pub struct Social {
 impl Social {
     pub fn invite(&self, from: &str, to: &str) {
         if from != to {
-            self.invites.lock().unwrap().insert(to.to_string(), Invite { from: from.to_string(), at: Instant::now(), accepted: false });
+            self.invites
+                .lock()
+                .unwrap()
+                .insert(to.to_string(), Invite { from: from.to_string(), at: Instant::now(), accepted: false });
         }
     }
 

@@ -4,12 +4,12 @@
 //! (`docs/NPC_GATEWAY.md`); the admin acts on them by moderation.
 
 use axum::{
-    Extension, Json,
     extract::{Path, Query, State},
     http::StatusCode,
+    Extension, Json,
 };
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::{

@@ -2,17 +2,17 @@
 //! session, so a silence survives a reconnect.
 
 use std::sync::{
-    Mutex, RwLock,
     atomic::{AtomicBool, Ordering},
+    Mutex, RwLock,
 };
 
 use tokio::sync::oneshot;
 
 use super::{
-    Role,
     mute::{Mute, MuteError, MuteState},
     now_s,
     order::OrderKind,
+    Role,
 };
 
 /// How a movement order ended.

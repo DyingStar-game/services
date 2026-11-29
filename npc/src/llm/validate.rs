@@ -101,16 +101,12 @@ impl fmt::Display for Rejection {
 /// deviennent des espaces, les blancs sont réduits. Un texte affiché en bulle
 /// ne doit pas pouvoir forger de mise en forme.
 pub fn sanitize_text(text: &str) -> String {
-    text.split(|c: char| c.is_whitespace() || c.is_control())
-        .filter(|w| !w.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
+    text.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 /// Valide une sortie brute contre l'état courant.
 pub fn validate(turn: &RawTurn, ctx: &ValidationContext) -> Result<Intent, Rejection> {
-    let tool = ToolKind::parse(turn.tool.trim())
-        .ok_or_else(|| Rejection::UnknownTool(truncate(&turn.tool, 40)))?;
+    let tool = ToolKind::parse(turn.tool.trim()).ok_or_else(|| Rejection::UnknownTool(truncate(&turn.tool, 40)))?;
     if !ctx.allowed_tools.contains(&tool) {
         return Err(Rejection::ToolNotAllowed(tool));
     }
@@ -156,22 +152,48 @@ pub fn validate(turn: &RawTurn, ctx: &ValidationContext) -> Result<Intent, Rejec
         }
         ToolKind::Promise => {
             // Envers l'interlocuteur du tour, qui doit être là.
-            let to = ctx.default_target.clone().filter(|d| ctx.nearby_players.contains(d)).ok_or(Rejection::NoPlayerNearby)?;
-            let goal = turn.goal.as_deref().map(str::trim).filter(|g| !g.is_empty()).ok_or(Rejection::MissingField("goal"))?;
-            let goal = ctx.promises.iter().find(|p| p.as_str() == goal).cloned().ok_or_else(|| Rejection::UnknownTool(truncate(goal, 40)))?;
+            let to = ctx
+                .default_target
+                .clone()
+                .filter(|d| ctx.nearby_players.contains(d))
+                .ok_or(Rejection::NoPlayerNearby)?;
+            let goal =
+                turn.goal.as_deref().map(str::trim).filter(|g| !g.is_empty()).ok_or(Rejection::MissingField("goal"))?;
+            let goal = ctx
+                .promises
+                .iter()
+                .find(|p| p.as_str() == goal)
+                .cloned()
+                .ok_or_else(|| Rejection::UnknownTool(truncate(goal, 40)))?;
             let place_id = match turn.place_id.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
-                Some(id) => Some(ctx.places.iter().find(|p| p.as_str() == id).cloned().ok_or_else(|| Rejection::UnknownPlace(truncate(id, 40)))?),
+                Some(id) => Some(
+                    ctx.places
+                        .iter()
+                        .find(|p| p.as_str() == id)
+                        .cloned()
+                        .ok_or_else(|| Rejection::UnknownPlace(truncate(id, 40)))?,
+                ),
                 None => None,
             };
             Ok(Intent::Promise { to, goal, place_id, say: companion_say(turn, ctx) })
         }
         ToolKind::Befriend => {
-            let to = ctx.default_target.clone().filter(|d| ctx.nearby_players.contains(d)).ok_or(Rejection::NoPlayerNearby)?;
+            let to = ctx
+                .default_target
+                .clone()
+                .filter(|d| ctx.nearby_players.contains(d))
+                .ok_or(Rejection::NoPlayerNearby)?;
             Ok(Intent::Befriend { to, say: companion_say(turn, ctx) })
         }
         ToolKind::Renounce => {
-            let goal = turn.goal.as_deref().map(str::trim).filter(|g| !g.is_empty()).ok_or(Rejection::MissingField("goal"))?;
-            let goal = ctx.pending.iter().find(|p| p.as_str() == goal).cloned().ok_or_else(|| Rejection::UnknownTool(truncate(goal, 40)))?;
+            let goal =
+                turn.goal.as_deref().map(str::trim).filter(|g| !g.is_empty()).ok_or(Rejection::MissingField("goal"))?;
+            let goal = ctx
+                .pending
+                .iter()
+                .find(|p| p.as_str() == goal)
+                .cloned()
+                .ok_or_else(|| Rejection::UnknownTool(truncate(goal, 40)))?;
             Ok(Intent::Renounce { goal, say: companion_say(turn, ctx) })
         }
         ToolKind::StartEngine => Ok(Intent::StartEngine { say: companion_say(turn, ctx) }),
@@ -202,8 +224,7 @@ pub fn validate(turn: &RawTurn, ctx: &ValidationContext) -> Result<Intent, Rejec
             }
             // `to` omis : seul un joueur proche rend la cible non ambiguë.
             let to = match turn.to.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-                Some(to) => resolve_player(ctx, to)
-                    .ok_or_else(|| Rejection::UnknownTarget(truncate(to, 40)))?,
+                Some(to) => resolve_player(ctx, to).ok_or_else(|| Rejection::UnknownTarget(truncate(to, 40)))?,
                 None if ctx.default_target.as_ref().is_some_and(|d| ctx.nearby_players.contains(d)) => {
                     ctx.default_target.clone().unwrap_or_default()
                 }
@@ -223,10 +244,7 @@ pub fn validate(turn: &RawTurn, ctx: &ValidationContext) -> Result<Intent, Rejec
             ctx.places
                 .iter()
                 .find(|p| p.as_str() == id)
-                .map(|p| Intent::GoToPlace {
-                    place_id: p.clone(),
-                    say: companion_say(turn, ctx),
-                })
+                .map(|p| Intent::GoToPlace { place_id: p.clone(), say: companion_say(turn, ctx) })
                 .ok_or_else(|| Rejection::UnknownPlace(truncate(id, 40)))
         }
 
@@ -272,10 +290,7 @@ pub fn validate_note(turn: &RawTurn, ctx: &ValidationContext) -> Option<super::m
     if !ctx.allowed_tools.contains(&ToolKind::Remember) {
         return None;
     }
-    let text: String = sanitize_text(turn.note.as_deref()?)
-        .chars()
-        .take(super::memory::MAX_NOTE_CHARS)
-        .collect();
+    let text: String = sanitize_text(turn.note.as_deref()?).chars().take(super::memory::MAX_NOTE_CHARS).collect();
     if text.is_empty() {
         return None;
     }
@@ -322,19 +337,13 @@ mod tests {
     fn say_without_target_needs_exactly_one_player() {
         assert_eq!(validate(&say("Salut", None), &ctx()), Err(Rejection::MissingField("to")));
         let one = ValidationContext { nearby_players: vec![BOB.into()], ..ctx() };
-        assert_eq!(
-            validate(&say("Salut", None), &one),
-            Ok(Intent::Say { to: BOB.into(), text: "Salut".into() })
-        );
+        assert_eq!(validate(&say("Salut", None), &one), Ok(Intent::Say { to: BOB.into(), text: "Salut".into() }));
     }
 
     #[test]
     fn say_without_target_goes_to_the_turns_interlocutor() {
         let c = ValidationContext { default_target: Some(BOB.into()), ..ctx() };
-        assert_eq!(
-            validate(&say("Salut", None), &c),
-            Ok(Intent::Say { to: BOB.into(), text: "Salut".into() })
-        );
+        assert_eq!(validate(&say("Salut", None), &c), Ok(Intent::Say { to: BOB.into(), text: "Salut".into() }));
         // Un interlocuteur absent de la zone n'est pas une cible valide.
         let gone = ValidationContext { default_target: Some("parti".into()), ..ctx() };
         assert_eq!(validate(&say("Salut", None), &gone), Err(Rejection::MissingField("to")));
@@ -348,10 +357,7 @@ mod tests {
     #[test]
     fn rejects_tool_outside_the_closed_list() {
         let c = ValidationContext { allowed_tools: vec![ToolKind::NoOp], ..ctx() };
-        assert_eq!(
-            validate(&say("Salut", Some(ALICE)), &c),
-            Err(Rejection::ToolNotAllowed(ToolKind::Say))
-        );
+        assert_eq!(validate(&say("Salut", Some(ALICE)), &c), Err(Rejection::ToolNotAllowed(ToolKind::Say)));
     }
 
     #[test]
@@ -365,10 +371,8 @@ mod tests {
             Ok(Intent::Say { to: ALICE.into(), text: "Salut".into() })
         );
         // Deux joueurs de même nom : ambigu, donc refusé.
-        let dup = ValidationContext {
-            player_names: vec![(ALICE.into(), "Sam".into()), (BOB.into(), "sam".into())],
-            ..ctx()
-        };
+        let dup =
+            ValidationContext { player_names: vec![(ALICE.into(), "Sam".into()), (BOB.into(), "sam".into())], ..ctx() };
         assert!(matches!(validate(&say("Salut", Some("Sam")), &dup), Err(Rejection::UnknownTarget(_))));
         // Un nom inconnu reste refusé.
         assert!(matches!(validate(&say("Salut", Some("Mallory")), &c), Err(Rejection::UnknownTarget(_))));
@@ -417,7 +421,12 @@ mod tests {
         };
         assert_eq!(
             p(Some("rejoindre"), Some("reception")),
-            Ok(Intent::Promise { to: ALICE.into(), goal: "rejoindre".into(), place_id: Some("reception".into()), say: None })
+            Ok(Intent::Promise {
+                to: ALICE.into(),
+                goal: "rejoindre".into(),
+                place_id: Some("reception".into()),
+                say: None
+            })
         );
         assert!(p(None, None).is_err(), "a goal");
         assert!(p(Some("voler"), None).is_err(), "only what the mind offers");
@@ -427,16 +436,16 @@ mod tests {
         assert_eq!(renounce("rejoindre"), Ok(Intent::Renounce { goal: "rejoindre".into(), say: None }));
         assert!(renounce("aller_voir").is_err(), "only a promise under way");
         let alone = ValidationContext { default_target: Some("parti".into()), ..c.clone() };
-        assert!(validate(&RawTurn { goal: Some("rejoindre".into()), ..turn("promise") }, &alone).is_err(), "to someone here");
+        assert!(
+            validate(&RawTurn { goal: Some("rejoindre".into()), ..turn("promise") }, &alone).is_err(),
+            "to someone here"
+        );
     }
 
     #[test]
     fn go_to_place_checks_the_known_places() {
         let ok = RawTurn { place_id: Some("home".into()), ..turn("go_to_place") };
-        assert_eq!(
-            validate(&ok, &ctx()),
-            Ok(Intent::GoToPlace { place_id: "home".into(), say: None })
-        );
+        assert_eq!(validate(&ok, &ctx()), Ok(Intent::GoToPlace { place_id: "home".into(), say: None }));
         let with_say = RawTurn { text: Some("Suivez-moi !".into()), ..ok.clone() };
         assert_eq!(
             validate(&with_say, &ctx()),
@@ -450,20 +459,14 @@ mod tests {
         );
         let bad = RawTurn { place_id: Some("vault".into()), ..turn("go_to_place") };
         assert!(matches!(validate(&bad, &ctx()), Err(Rejection::UnknownPlace(_))));
-        assert_eq!(
-            validate(&turn("go_to_place"), &ctx()),
-            Err(Rejection::MissingField("place_id"))
-        );
+        assert_eq!(validate(&turn("go_to_place"), &ctx()), Err(Rejection::MissingField("place_id")));
     }
 
     #[test]
     fn drive_to_needs_a_listed_destination() {
         let c = ValidationContext { drive_places: vec!["usine".into(), "f0007".into()], ..ctx() };
         let ok = RawTurn { place_id: Some("usine".into()), text: Some("En route !".into()), ..turn("drive_to") };
-        assert_eq!(
-            validate(&ok, &c),
-            Ok(Intent::DriveTo { place_id: "usine".into(), say: Some("En route !".into()) })
-        );
+        assert_eq!(validate(&ok, &c), Ok(Intent::DriveTo { place_id: "usine".into(), say: Some("En route !".into()) }));
         let bad = RawTurn { place_id: Some("lune".into()), ..turn("drive_to") };
         assert!(matches!(validate(&bad, &c), Err(Rejection::UnknownPlace(_))));
         assert_eq!(validate(&turn("drive_to"), &c), Err(Rejection::MissingField("place_id")));
@@ -491,10 +494,7 @@ mod tests {
         assert_eq!(validate(&noted("remember", Some("  ")), &ctx()), Err(Rejection::MissingField("note")));
         assert_eq!(validate(&noted("remember", Some("Alice cherche un véhicule")), &ctx()), Ok(Intent::Remember));
         let off = ValidationContext { allowed_tools: vec![ToolKind::NoOp], ..ctx() };
-        assert_eq!(
-            validate(&noted("remember", Some("x")), &off),
-            Err(Rejection::ToolNotAllowed(ToolKind::Remember))
-        );
+        assert_eq!(validate(&noted("remember", Some("x")), &off), Err(Rejection::ToolNotAllowed(ToolKind::Remember)));
     }
 
     #[test]
@@ -537,10 +537,7 @@ mod tests {
     #[test]
     fn pay_is_bounded_by_the_cap_and_aimed_at_a_nearby_player() {
         let c = ValidationContext { max_pay: 100, default_target: Some(ALICE.into()), ..ctx() };
-        assert_eq!(
-            validate(&pay(None, Some(40.0)), &c),
-            Ok(Intent::Pay { to: ALICE.into(), amount: 40, say: None })
-        );
+        assert_eq!(validate(&pay(None, Some(40.0)), &c), Ok(Intent::Pay { to: ALICE.into(), amount: 40, say: None }));
         assert_eq!(
             validate(&pay(Some(BOB), Some(100.0)), &c),
             Ok(Intent::Pay { to: BOB.into(), amount: 100, say: None })

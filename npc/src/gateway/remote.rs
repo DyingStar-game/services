@@ -7,24 +7,24 @@
 use std::{
     collections::VecDeque,
     sync::{
-        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
     },
     time::Duration,
 };
 
 use axum::{
     extract::{
-        State,
         ws::{Message, WebSocketUpgrade},
+        State,
     },
     response::Response,
 };
 use dashmap::DashMap;
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tokio::{
-    sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot},
+    sync::{mpsc, oneshot, Notify, OwnedSemaphorePermit, Semaphore},
     time::{self, Instant},
 };
 use tracing::{info, warn};
@@ -32,7 +32,9 @@ use uuid::Uuid;
 
 use super::{
     body::{Body, Live, Request},
-    control::{AckResult, ClientMessage, GameClock, MAX_FRAME, QueryKind, RosterNpc, ServerMessage, bound_text, check_hello},
+    control::{
+        bound_text, check_hello, AckResult, ClientMessage, GameClock, QueryKind, RosterNpc, ServerMessage, MAX_FRAME,
+    },
     link::{self, Link},
     now_s,
     order::Order,
@@ -268,7 +270,10 @@ pub async fn control(State(st): State<AppState>, ws: WebSocketUpgrade) -> Result
 }
 
 /// Serve the same channel over WebTransport (HTTP/3).
-pub async fn listen_webtransport(st: AppState, endpoint: Arc<wtransport::Endpoint<wtransport::endpoint::endpoint_side::Server>>) {
+pub async fn listen_webtransport(
+    st: AppState,
+    endpoint: Arc<wtransport::Endpoint<wtransport::endpoint::endpoint_side::Server>>,
+) {
     loop {
         let incoming = endpoint.accept().await;
         let Ok(permit) = st.remotes.admit() else { continue };
@@ -375,10 +380,13 @@ async fn manage(st: &AppState, token: &db::gateway_tokens::Token, l: &mut Link<C
         let (request_id, outcome) = match msg {
             ClientMessage::Declare { request_id, declaration } => {
                 let r = crate::npc::provision::declare(&st.mgr, token.id, &declaration, &by).await;
-                (request_id, match r {
-                    Ok(row) => Ok((Some(roster_npc(st, row.id, row.display_name, true).await), None)),
-                    Err(e) => Err(e),
-                })
+                (
+                    request_id,
+                    match r {
+                        Ok(row) => Ok((Some(roster_npc(st, row.id, row.display_name, true).await), None)),
+                        Err(e) => Err(e),
+                    },
+                )
             }
             ClientMessage::Release { request_id, npc } => {
                 st.remotes.close(npc);
@@ -387,12 +395,15 @@ async fn manage(st: &AppState, token: &db::gateway_tokens::Token, l: &mut Link<C
             }
             ClientMessage::Export { request_id, npc } => {
                 let mine = matches!(db::gateway_tokens::owner(st.mgr.pool(), npc).await, Ok(Some(t)) if t == token.id);
-                (request_id, if mine {
-                    st.mgr.events().info(npc, "export", format!("handed over by {by}"), None);
-                    Ok((None, Some(st.transfers.export(npc, token.id))))
-                } else {
-                    Err(NpcError::NotFound(format!("NPC {npc} of this token")))
-                })
+                (
+                    request_id,
+                    if mine {
+                        st.mgr.events().info(npc, "export", format!("handed over by {by}"), None);
+                        Ok((None, Some(st.transfers.export(npc, token.id))))
+                    } else {
+                        Err(NpcError::NotFound(format!("NPC {npc} of this token")))
+                    },
+                )
             }
             ClientMessage::Claim { request_id, code } => (request_id, claim(st, token, &code, &by).await),
             _ => {
@@ -409,7 +420,13 @@ async fn manage(st: &AppState, token: &db::gateway_tokens::Token, l: &mut Link<C
                     NpcError::Conflict(_) => "conflict",
                     _ => "unavailable",
                 };
-                ServerMessage::Answer { request_id, npc: None, code: None, error: Some(e.to_string()), refusal: Some(refusal.into()) }
+                ServerMessage::Answer {
+                    request_id,
+                    npc: None,
+                    code: None,
+                    error: Some(e.to_string()),
+                    refusal: Some(refusal.into()),
+                }
             }
         };
         if l.tx.send(answer).await.is_err() {
@@ -453,7 +470,11 @@ async fn claim(
 
 /// May this NPC be in game now? Checked once registered, so a decision taken
 /// meanwhile either shows here or finds the connection.
-async fn allowed(st: &AppState, id: Uuid, still_plays: bool) -> Result<std::result::Result<Option<super::mute::Mute>, &'static str>> {
+async fn allowed(
+    st: &AppState,
+    id: Uuid,
+    still_plays: bool,
+) -> Result<std::result::Result<Option<super::mute::Mute>, &'static str>> {
     let pool = st.mgr.pool();
     let m = db::moderation::get(pool, id).await?;
     if m.banned || m.quarantined {
@@ -569,8 +590,14 @@ impl Calls {
             let _ = self.tx.try_send(answer(0, None, Some("too many calls under way".into())));
             return;
         };
-        let (relay, id, login, grants, tx, events) =
-            (Arc::clone(&self.relay), self.id, self.login.clone(), self.grants.clone(), self.tx.clone(), self.events.clone());
+        let (relay, id, login, grants, tx, events) = (
+            Arc::clone(&self.relay),
+            self.id,
+            self.login.clone(),
+            self.grants.clone(),
+            self.tx.clone(),
+            self.events.clone(),
+        );
         tokio::spawn(async move {
             let writes = super::services::route(&call, &grants).unwrap_or(false);
             let m = match relay.call(id, &login, &call, &grants).await {

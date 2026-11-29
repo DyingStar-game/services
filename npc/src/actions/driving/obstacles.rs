@@ -12,12 +12,7 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use super::object_point_to_planet;
-use crate::{
-    horizon::messages::Vec3,
-    scene_layouts::SceneLayouts,
-    world::view::WorldView,
-    world_data::geo,
-};
+use crate::{horizon::messages::Vec3, scene_layouts::SceneLayouts, world::view::WorldView, world_data::geo};
 
 /// What kind of thing is in the way: it decides how to deal with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -117,7 +112,6 @@ fn to_planet(world: &WorldView, parent: Option<&str>, local: Vec3, radius: f64) 
     object_point_to_planet(world, parent?, local, radius)
 }
 
-
 /// An object seen: uuid, type, parent, scene, its seats, whether it moves.
 type Seen = (String, String, Option<String>, Option<String>, Option<Value>, bool);
 /// Everything that may be in the truck's way within `range_m` of `around`:
@@ -143,7 +137,14 @@ pub fn snapshot(
         .filter(|o| o.uuid != truck && o.parent_id.as_deref() != Some(truck))
         .filter(|o| ROAD_TYPES.iter().any(|(ty, ..)| *ty == o.object_type))
         .map(|o| {
-            (o.uuid.clone(), o.object_type.clone(), o.scenename.clone(), o.parent_id.clone(), o.property("velocity_local").cloned(), occupied(&o))
+            (
+                o.uuid.clone(),
+                o.object_type.clone(),
+                o.scenename.clone(),
+                o.parent_id.clone(),
+                o.property("velocity_local").cloned(),
+                occupied(&o),
+            )
         })
         .collect();
     for (id, ty, scene, parent, vel_local, occupied) in objects {
@@ -153,7 +154,8 @@ pub fn snapshot(
         }
         let &(_, kind, w, l) = ROAD_TYPES.iter().find(|(t, ..)| *t == ty).unwrap();
         let footprint = scene.as_deref().and_then(|s| layouts.get(s)).and_then(|l| l.footprint);
-        let centre_local = footprint.map(|f| Vec3 { x: f.center[0], y: f.center[1], z: f.center[2] }).unwrap_or_default();
+        let centre_local =
+            footprint.map(|f| Vec3 { x: f.center[0], y: f.center[1], z: f.center[2] }).unwrap_or_default();
         let (half_w, half_l) = footprint.map(|f| (f.size[0] / 2.0, f.size[2] / 2.0)).unwrap_or((w / 2.0, l / 2.0));
         let Some(pos) = object_point_to_planet(world, &id, centre_local, radius) else { continue };
         if geo::arc_m(pos, around, radius) > range_m {
@@ -189,7 +191,10 @@ pub fn snapshot(
         .map(|p| (p.uuid.clone(), p.parent_id.clone(), p.position))
         .collect();
     for (id, parent, local) in people {
-        if parent.as_deref().is_some_and(|p| p == truck || world.objects.get(p).is_some_and(|o| o.object_type == "vehicle")) {
+        if parent
+            .as_deref()
+            .is_some_and(|p| p == truck || world.objects.get(p).is_some_and(|o| o.object_type == "vehicle"))
+        {
             continue;
         }
         let Some(pos) = to_planet(world, parent.as_deref(), local, radius) else { continue };
@@ -262,7 +267,12 @@ mod tests {
     fn sees_vehicles_people_and_props_but_not_its_own_truck_or_cargo() {
         let world = WorldView::new("me".into());
         enter(&world, "truck", "vehicle", json!({"position": pos(at(0.0, 0.0))}));
-        enter(&world, "parked", "vehicle", json!({"position": pos(at(30.0, 0.0)), "seats": {"seat_driver": "", "seat_passenger": "bob"}}));
+        enter(
+            &world,
+            "parked",
+            "vehicle",
+            json!({"position": pos(at(30.0, 0.0)), "seats": {"seat_driver": "", "seat_passenger": "bob"}}),
+        );
         enter(&world, "crate", "crate_container", json!({"position": pos(at(50.0, 1.0))}));
         enter(&world, "cargo", "box", json!({"parent_id": "truck", "position": {"x": 0.0, "y": 0.5, "z": 1.0}}));
         enter(&world, "depot", "cargo_depot", json!({"position": pos(at(20.0, 5.0))}));
@@ -285,7 +295,12 @@ mod tests {
     fn a_vehicle_velocity_comes_from_velocity_local() {
         let world = WorldView::new("me".into());
         // Yaw 0: the cab faces -Z, so -Z forward at 10 m/s.
-        enter(&world, "car", "vehicle", json!({"position": pos(at(30.0, 0.0)), "velocity_local": {"x": 0.0, "y": 0.0, "z": -10.0}}));
+        enter(
+            &world,
+            "car",
+            "vehicle",
+            json!({"position": pos(at(30.0, 0.0)), "velocity_local": {"x": 0.0, "y": 0.0, "z": -10.0}}),
+        );
         let mut tr = Tracker::default();
         let seen = snapshot(&world, "truck", at(0.0, 0.0), 200.0, R, &mut tr, 0.0);
         let car = &seen[0];

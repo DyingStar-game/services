@@ -57,8 +57,7 @@ impl ServiceToken {
             let body = res.text().await.unwrap_or_default();
             return Err(NpcError::upstream("keycloak", status, format!("service token refused: {body}")));
         }
-        let body: TokenResponse =
-            res.json().await.map_err(|e| NpcError::upstream("keycloak", 0, e.to_string()))?;
+        let body: TokenResponse = res.json().await.map_err(|e| NpcError::upstream("keycloak", 0, e.to_string()))?;
         let ttl = body.expires_in.unwrap_or(60).saturating_sub(30).max(30);
         *cache = Some((body.access_token.clone(), Instant::now() + Duration::from_secs(ttl)));
         Ok(body.access_token)

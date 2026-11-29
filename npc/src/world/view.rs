@@ -4,7 +4,7 @@ use dashmap::DashMap;
 
 use crate::{
     horizon::messages::{GorcFrame, GorcKind, Vec3},
-    world::state::{ObjectState, PlayerState, parse_vec3},
+    world::state::{parse_vec3, ObjectState, PlayerState},
 };
 
 /// Live view of everything Horizon is replicating into the NPC's GORC zones.
@@ -148,11 +148,7 @@ impl WorldView {
             };
             self.resolve_global(pos, pid.as_deref())?
         };
-        Some(Vec3 {
-            x: npc.x - origin.x,
-            y: npc.y - origin.y,
-            z: npc.z - origin.z,
-        })
+        Some(Vec3 { x: npc.x - origin.x, y: npc.y - origin.y, z: npc.z - origin.z })
     }
 
     /// `local` (expressed in `parent_id`'s frame) re-expressed in `frame`'s
@@ -184,11 +180,7 @@ impl WorldView {
             *self.my_position.write().unwrap() = Some(p);
         }
         if let Some(parent) = frame.data.get("parent_id").and_then(|v| v.as_str()) {
-            *self.my_parent.write().unwrap() = if parent.is_empty() {
-                None
-            } else {
-                Some(parent.to_string())
-            };
+            *self.my_parent.write().unwrap() = if parent.is_empty() { None } else { Some(parent.to_string()) };
         }
         // Keep every other replicated property (e.g. server-driven flags like
         // `npc_arrived`) so actions can react to them. Only frames that carry a
@@ -211,9 +203,7 @@ impl WorldView {
     ///
     /// [`clear_arrived`]: Self::clear_arrived
     pub fn npc_arrived(&self) -> bool {
-        self.my_property("npc_arrived")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false)
+        self.my_property("npc_arrived").and_then(|v| v.as_bool()).unwrap_or(false)
     }
 
     /// Forget a locally cached arrival flag once it has been acknowledged, so a
@@ -246,9 +236,7 @@ impl WorldView {
                     let mut o = self
                         .objects
                         .entry(frame.object_id.clone())
-                        .or_insert_with(|| {
-                            ObjectState::new(frame.object_id.clone(), frame.object_type.clone())
-                        });
+                        .or_insert_with(|| ObjectState::new(frame.object_id.clone(), frame.object_type.clone()));
                     apply_object_data(&mut o, frame);
                     tracing::debug!(
                         id = %frame.object_id,
@@ -324,11 +312,7 @@ fn apply_player_data(ps: &mut PlayerState, frame: &GorcFrame) {
         ps.is_npc = is_npc;
     }
     if let Some(parent) = frame.data.get("parent_id").and_then(|v| v.as_str()) {
-        ps.parent_id = if parent.is_empty() {
-            None
-        } else {
-            Some(parent.to_string())
-        };
+        ps.parent_id = if parent.is_empty() { None } else { Some(parent.to_string()) };
     }
     if let Some(p) = parse_vec3(&frame.data, "position") {
         ps.position = p;
@@ -360,11 +344,7 @@ fn apply_player_data(ps: &mut PlayerState, frame: &GorcFrame) {
 
 fn apply_object_data(o: &mut ObjectState, frame: &GorcFrame) {
     if let Some(parent) = frame.data.get("parent_id").and_then(|v| v.as_str()) {
-        o.parent_id = if parent.is_empty() {
-            None
-        } else {
-            Some(parent.to_string())
-        };
+        o.parent_id = if parent.is_empty() { None } else { Some(parent.to_string()) };
     }
     if let Some(p) = parse_vec3(&frame.data, "position") {
         o.position = p;
@@ -555,9 +535,7 @@ mod tests {
         v.apply(&enter_object("city", (1000.0, 0.0, 1000.0), None));
         v.apply(&enter_object("building", (10.0, 0.0, 0.0), Some("city")));
         // A player 2m inside the building resolves to 1012,0,1000.
-        let g = v
-            .resolve_global(Vec3 { x: 2.0, y: 0.0, z: 0.0 }, Some("building"))
-            .expect("chain is fully known");
+        let g = v.resolve_global(Vec3 { x: 2.0, y: 0.0, z: 0.0 }, Some("building")).expect("chain is fully known");
         assert_eq!((g.x, g.y, g.z), (1012.0, 0.0, 1000.0));
     }
 
@@ -575,10 +553,7 @@ mod tests {
         let v = WorldView::new("me".into());
         v.apply(&enter_object("building", (10.0, 0.0, 0.0), Some("city")));
         // "city" was never seen, so the sum would be wrong, not merely partial.
-        assert_eq!(
-            v.resolve_global(Vec3 { x: 2.0, y: 0.0, z: 0.0 }, Some("building")),
-            None
-        );
+        assert_eq!(v.resolve_global(Vec3 { x: 2.0, y: 0.0, z: 0.0 }, Some("building")), None);
     }
 
     #[test]
@@ -598,7 +573,6 @@ mod tests {
         // Still not a player in the view.
         assert!(!v.has_other_player());
     }
-
 
     #[test]
     fn self_property_update_frame_sets_server_flags() {

@@ -11,7 +11,7 @@ use super::ClientConfig;
 use crate::{
     error::{NpcError, Result},
     gateway::{
-        control::{ClientMessage, PROTOCOL_VERSION, RosterNpc, ServerMessage},
+        control::{ClientMessage, RosterNpc, ServerMessage, PROTOCOL_VERSION},
         link::Link,
     },
     npc::provision::Declaration,
@@ -82,7 +82,8 @@ impl Manager {
 
     /// A new NPC for this client's token.
     pub async fn declare(&mut self, declaration: Declaration) -> Result<RosterNpc> {
-        let (npc, _) = self.ask(DECLARE_TIMEOUT, |request_id| ClientMessage::Declare { request_id, declaration }).await?;
+        let (npc, _) =
+            self.ask(DECLARE_TIMEOUT, |request_id| ClientMessage::Declare { request_id, declaration }).await?;
         npc.ok_or_else(lost)
     }
 

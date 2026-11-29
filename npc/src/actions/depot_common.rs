@@ -32,8 +32,7 @@ pub(crate) const GRAB_CONFIRM_POLL: Duration = Duration::from_millis(200);
 /// number.
 pub(crate) fn zone_key(place: &str) -> Option<String> {
     let digits = place.trim_start_matches(|c: char| !c.is_ascii_digit());
-    (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()))
-        .then(|| format!("zone_{digits}"))
+    (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())).then(|| format!("zone_{digits}"))
 }
 
 /// Whether `item` currently rides in someone's hands: the server reparents a
@@ -93,11 +92,7 @@ pub(crate) fn pitch_toward(ctx: &ActionContext, target: Vec3) -> Option<(f64, f6
 /// Turns a point local to a yawed object (a shelf) into its parent's frame.
 pub(crate) fn rotate_y(v: Vec3, yaw: f64) -> Vec3 {
     let (s, c) = yaw.sin_cos();
-    Vec3 {
-        x: v.x * c + v.z * s,
-        y: v.y,
-        z: -v.x * s + v.z * c,
-    }
+    Vec3 { x: v.x * c + v.z * s, y: v.y, z: -v.x * s + v.z * c }
 }
 
 /// How a wait for the walk target ended.
@@ -121,19 +116,11 @@ pub(crate) fn ground_distance_to(ctx: &ActionContext, depot: &str, target: Vec3)
 
 /// Wait until the box replicates as parented under this NPC (grab confirmed),
 /// or `timeout` elapses.
-pub(crate) async fn wait_for_box_in_hands(
-    ctx: &ActionContext,
-    item: &str,
-    timeout: Duration,
-) -> bool {
+pub(crate) async fn wait_for_box_in_hands(ctx: &ActionContext, item: &str, timeout: Duration) -> bool {
     let deadline = time::Instant::now() + timeout;
     while time::Instant::now() < deadline {
-        let in_hands = ctx
-            .world
-            .objects
-            .get(item)
-            .and_then(|o| o.parent_id.clone())
-            .is_some_and(|p| p == ctx.world.my_uuid);
+        let in_hands =
+            ctx.world.objects.get(item).and_then(|o| o.parent_id.clone()).is_some_and(|p| p == ctx.world.my_uuid);
         if in_hands {
             return true;
         }
@@ -145,19 +132,11 @@ pub(crate) async fn wait_for_box_in_hands(
 /// Wait until the box replicates as no longer parented under this NPC (drop
 /// confirmed), or `timeout` elapses. A box gone from view also counts as
 /// released.
-pub(crate) async fn wait_for_box_released(
-    ctx: &ActionContext,
-    item: &str,
-    timeout: Duration,
-) -> bool {
+pub(crate) async fn wait_for_box_released(ctx: &ActionContext, item: &str, timeout: Duration) -> bool {
     let deadline = time::Instant::now() + timeout;
     while time::Instant::now() < deadline {
-        let held = ctx
-            .world
-            .objects
-            .get(item)
-            .and_then(|o| o.parent_id.clone())
-            .is_some_and(|p| p == ctx.world.my_uuid);
+        let held =
+            ctx.world.objects.get(item).and_then(|o| o.parent_id.clone()).is_some_and(|p| p == ctx.world.my_uuid);
         if !held {
             return true;
         }
@@ -194,26 +173,14 @@ pub(crate) async fn wait_for_arrival(
 /// through `JSON.stringify`).
 pub(crate) fn vec3_from(v: &Value) -> Option<Vec3> {
     if let Some(a) = v.as_array() {
-        return Some(Vec3 {
-            x: a.first()?.as_f64()?,
-            y: a.get(1)?.as_f64()?,
-            z: a.get(2)?.as_f64()?,
-        });
+        return Some(Vec3 { x: a.first()?.as_f64()?, y: a.get(1)?.as_f64()?, z: a.get(2)?.as_f64()? });
     }
     if v.is_object() {
-        return Some(Vec3 {
-            x: v.get("x")?.as_f64()?,
-            y: v.get("y")?.as_f64()?,
-            z: v.get("z")?.as_f64()?,
-        });
+        return Some(Vec3 { x: v.get("x")?.as_f64()?, y: v.get("y")?.as_f64()?, z: v.get("z")?.as_f64()? });
     }
     let s = v.as_str()?.trim().strip_prefix('(')?.strip_suffix(')')?;
     let mut parts = s.split(',').map(|p| p.trim().parse::<f64>());
-    Some(Vec3 {
-        x: parts.next()?.ok()?,
-        y: parts.next()?.ok()?,
-        z: parts.next()?.ok()?,
-    })
+    Some(Vec3 { x: parts.next()?.ok()?, y: parts.next()?.ok()?, z: parts.next()?.ok()? })
 }
 
 #[cfg(test)]
@@ -224,11 +191,7 @@ mod tests {
 
     #[test]
     fn vec3_accepts_array_map_and_godot_string_encodings() {
-        for v in [
-            json!([1.5, 2.5, 3.5]),
-            json!({"x": 1.5, "y": 2.5, "z": 3.5}),
-            json!("(1.5, 2.5, 3.5)"),
-        ] {
+        for v in [json!([1.5, 2.5, 3.5]), json!({"x": 1.5, "y": 2.5, "z": 3.5}), json!("(1.5, 2.5, 3.5)")] {
             let p = vec3_from(&v).unwrap_or_else(|| panic!("failed on {v}"));
             assert_eq!((p.x, p.y, p.z), (1.5, 2.5, 3.5), "encoding {v}");
         }

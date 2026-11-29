@@ -3,14 +3,14 @@
 
 use std::{
     sync::{
-        Arc,
         atomic::{AtomicU64, Ordering},
+        Arc,
     },
     time::Duration,
 };
 
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{de::DeserializeOwned, Serialize};
 use tokio::{sync::mpsc, time};
 use wtransport::{Connection, RecvStream, SendStream};
 

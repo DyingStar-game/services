@@ -10,7 +10,7 @@ use std::{
     collections::{BinaryHeap, HashMap},
 };
 
-use super::model::{Change, Cond, Effect, FactId, MAX_DEPTH, Mind, Primitive, State, Step};
+use super::model::{Change, Cond, Effect, FactId, Mind, Primitive, State, Step, MAX_DEPTH};
 
 /// States the search may visit before it gives up.
 pub const GOAP_BUDGET: usize = 2_000;
@@ -36,11 +36,7 @@ pub fn plan(mind: &Mind, task: usize, state: &State) -> Option<Vec<Planned>> {
 
 /// Every fact `at.<place>`, with its place.
 fn places(mind: &Mind) -> Vec<(FactId, String)> {
-    mind.facts
-        .iter()
-        .enumerate()
-        .filter_map(|(i, f)| Some((i as FactId, f.strip_prefix("at.")?.to_string())))
-        .collect()
+    mind.facts.iter().enumerate().filter_map(|(i, f)| Some((i as FactId, f.strip_prefix("at.")?.to_string()))).collect()
 }
 
 /// What a walk to `place` changes: there, and nowhere else.
@@ -222,7 +218,8 @@ mod tests {
     fn what_an_operator_needs_and_nobody_wrote_is_found() {
         // The meal written without its walk: the search adds it.
         let text = VILLAGE.replace("    - do: [{ walk_to: cantine }, manger_sur_place]\n", "");
-        let text = text.replace("    - when: [at.cantine]\n      do: [manger_sur_place]", "    - do: [manger_sur_place]");
+        let text =
+            text.replace("    - when: [at.cantine]\n      do: [manger_sur_place]", "    - do: [manger_sur_place]");
         let m = Mind::parse(&text).unwrap();
         let t = m.goals[m.goal("manger").unwrap()].task;
         let p = plan(&m, t, &m.blank()).unwrap();
@@ -243,8 +240,10 @@ mod tests {
     requires: [has.caisse, at.depot]
     effects: { has.caisse: false, has.range: true }
 "#;
-        let text = format!("{}{extra}", VILLAGE.trim_end())
-        .replace("  flaner:\n    - do: [{ stroll: 15 }, { wait: 20 }]", "  flaner:\n    - do: [{ achieve: [has.range] }]");
+        let text = format!("{}{extra}", VILLAGE.trim_end()).replace(
+            "  flaner:\n    - do: [{ stroll: 15 }, { wait: 20 }]",
+            "  flaner:\n    - do: [{ achieve: [has.range] }]",
+        );
         let m = Mind::parse(&text).unwrap();
         let t = m.goals[m.goal("flaner").unwrap()].task;
         let p = plan(&m, t, &m.blank()).unwrap();
@@ -260,8 +259,10 @@ mod tests {
     requires: [has.ailes]
     effects: { at.ciel: true }
 "#;
-        let text = format!("{}{extra}", VILLAGE.trim_end())
-        .replace("  flaner:\n    - do: [{ stroll: 15 }, { wait: 20 }]", "  flaner:\n    - do: [{ achieve: [has.ailes] }]");
+        let text = format!("{}{extra}", VILLAGE.trim_end()).replace(
+            "  flaner:\n    - do: [{ stroll: 15 }, { wait: 20 }]",
+            "  flaner:\n    - do: [{ achieve: [has.ailes] }]",
+        );
         let m = Mind::parse(&text).unwrap();
         let t = m.goals[m.goal("flaner").unwrap()].task;
         assert!(plan(&m, t, &m.blank()).is_none());

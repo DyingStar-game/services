@@ -47,7 +47,11 @@ impl Lanes {
     /// road too narrow), `offroad_half_m` either side of the centreline.
     pub fn centre_range(&self, vehicle_half_width: f64, margin: f64, offroad_half_m: f64) -> (f64, f64) {
         let h = self.half_width_m - vehicle_half_width - margin;
-        if self.is_road() && h > 0.0 { (-h, h) } else { (-offroad_half_m, offroad_half_m) }
+        if self.is_road() && h > 0.0 {
+            (-h, h)
+        } else {
+            (-offroad_half_m, offroad_half_m)
+        }
     }
 }
 

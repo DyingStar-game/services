@@ -12,7 +12,7 @@ use crate::{
     actions::driving::{my_planet_position, object_planet_position},
     horizon::messages::Vec3,
     world::view::WorldView,
-    world_data::{WorldData, geo, poi::VillageKind},
+    world_data::{geo, poi::VillageKind, WorldData},
 };
 
 use super::perception::Place;
@@ -99,7 +99,12 @@ pub fn place_named(world: &WorldView, wd: &WorldData, id: &str) -> Option<Place>
         })
         .min_by(|a, b| a.2.total_cmp(&b.2))?;
     let gap = half_extent(world, &uuid).map_or(STAND_OFF_M, |h| h + 2.0);
-    Some(Place { id: id.to_string(), desc: describe(label, me, at, radius), frame, position: stand_off_by(me, at, gap) })
+    Some(Place {
+        id: id.to_string(),
+        desc: describe(label, me, at, radius),
+        frame,
+        position: stand_off_by(me, at, gap),
+    })
 }
 
 /// Demi-diagonale de l'empreinte au sol d'un objet, si le jeu l'a donnée.
@@ -117,8 +122,7 @@ pub fn compass(from: (f64, f64), to: (f64, f64)) -> &'static str {
     let y = dl.sin() * p2.cos();
     let x = p1.cos() * p2.sin() - p1.sin() * p2.cos() * dl.cos();
     let deg = y.atan2(x).to_degrees().rem_euclid(360.0);
-    const NAMES: [&str; 8] =
-        ["nord", "nord-est", "est", "sud-est", "sud", "sud-ouest", "ouest", "nord-ouest"];
+    const NAMES: [&str; 8] = ["nord", "nord-est", "est", "sud-est", "sud", "sud-ouest", "ouest", "nord-ouest"];
     NAMES[((deg / 45.0).round() as usize) % 8]
 }
 
@@ -183,11 +187,7 @@ fn stand_off_by(me: Vec3, target: Vec3, gap: f64) -> Vec3 {
 
 fn describe(label: &str, me: Vec3, at: Vec3, radius: f64) -> String {
     let d = geo::arc_m(me, at, radius);
-    format!(
-        "{label}, à {} {}",
-        distance_label(d),
-        toward(compass(geo::unit_to_lonlat(me), geo::unit_to_lonlat(at)))
-    )
+    format!("{label}, à {} {}", distance_label(d), toward(compass(geo::unit_to_lonlat(me), geo::unit_to_lonlat(at))))
 }
 
 /// Le point où monter dans `vehicle` : à sa portière conducteur d'après le plan de
@@ -231,10 +231,8 @@ pub fn drive_destinations(world: &WorldView, wd: &WorldData, vehicle: &str) -> V
     let Some(here) = object_planet_position(world, vehicle, radius) else {
         return Vec::new();
     };
-    let usual = wd
-        .home_mining_village(here)
-        .and_then(|m| wd.factory_destination(&m.name, None))
-        .map(|v| v.name.clone());
+    let usual =
+        wd.home_mining_village(here).and_then(|m| wd.factory_destination(&m.name, None)).map(|v| v.name.clone());
     let mut out = Vec::new();
     for (v, crow_m) in crate::actions::drive_to_factory::factory_destinations(wd, here).into_iter().take(3) {
         let is_usual = usual.as_deref() == Some(v.name.as_str());
@@ -337,9 +335,7 @@ pub fn map_places(world: &WorldView, wd: &WorldData) -> Vec<Place> {
     // L'objet « village » en vue et le lieu de la carte sont le même endroit : on
     // garde celui qui a un nom.
     let named: Vec<Vec3> = out[first_poi..].iter().map(|p| p.position).collect();
-    out.retain(|p| {
-        p.id != "village" || named.iter().all(|n| geo::arc_m(*n, p.position, radius) > VILLAGE_DUP_M)
-    });
+    out.retain(|p| p.id != "village" || named.iter().all(|n| geo::arc_m(*n, p.position, radius) > VILLAGE_DUP_M));
     out
 }
 
@@ -351,12 +347,8 @@ const VILLAGE_DUP_M: f64 = 500.0;
 pub fn orientation_line(world: &WorldView, wd: &WorldData) -> Option<String> {
     let radius = wd.radius_m();
     let me = my_planet_position(world, radius)?;
-    let (v, d) = wd
-        .villages
-        .all
-        .iter()
-        .map(|v| (v, geo::arc_m(v.unit, me, radius)))
-        .min_by(|a, b| a.1.total_cmp(&b.1))?;
+    let (v, d) =
+        wd.villages.all.iter().map(|v| (v, geo::arc_m(v.unit, me, radius))).min_by(|a, b| a.1.total_cmp(&b.1))?;
     let at = wd.village_position(v);
     let here = geo::unit_to_lonlat(me);
     // Dans l'enceinte du lieu, ou à une distance parlante.
@@ -562,7 +554,8 @@ mod tests {
                 "scenename": "res://scenes/_universe/vehicles/ground/trucks/truck.tscn",
             }),
         });
-        let place = vehicle_door_place(&w, &wd, "truck", "x".into(), crate::actions::vehicle_access::SeatPref::Driver).expect("plan de scène du camion");
+        let place = vehicle_door_place(&w, &wd, "truck", "x".into(), crate::actions::vehicle_access::SeatPref::Driver)
+            .expect("plan de scène du camion");
         assert_eq!((place.id.as_str(), place.frame.as_str()), ("vehicule", "pl"));
         let (dx, dy, dz) = (place.position.x - truck.x, place.position.y - truck.y, place.position.z - truck.z);
         let d = (dx * dx + dy * dy + dz * dz).sqrt();

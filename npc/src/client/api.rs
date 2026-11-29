@@ -11,19 +11,19 @@ mod mcp;
 use std::{net::SocketAddr, sync::Arc};
 
 use axum::{
-    Json, Router,
     extract::{Path, Query, Request, State},
-    http::{StatusCode, header},
+    http::{header, StatusCode},
     middleware::{self, Next},
     response::Response,
     routing::{get, post},
+    Json, Router,
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tracing::{info, warn};
 use uuid::Uuid;
 
-use super::{ClientConfig, brain::Shared, definition::Definition, manage, store::Package};
+use super::{brain::Shared, definition::Definition, manage, store::Package, ClientConfig};
 use crate::{
     error::{NpcError, Result},
     gateway::control::RosterNpc,
@@ -95,17 +95,20 @@ async fn page(uri: axum::http::Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     let file = Page::get(path).map(|f| (f, path)).or_else(|| Page::get("index.html").map(|f| (f, "index.html")));
     match file {
-        Some((f, name)) => {
-            Response::builder()
-                .header(header::CONTENT_TYPE, f.metadata.mimetype())
-                .header(header::CACHE_CONTROL, if name == "index.html" { "no-cache" } else { "public, max-age=31536000, immutable" })
-                .body(axum::body::Body::from(f.data.into_owned()))
-                .unwrap_or_default()
-        }
+        Some((f, name)) => Response::builder()
+            .header(header::CONTENT_TYPE, f.metadata.mimetype())
+            .header(
+                header::CACHE_CONTROL,
+                if name == "index.html" { "no-cache" } else { "public, max-age=31536000, immutable" },
+            )
+            .body(axum::body::Body::from(f.data.into_owned()))
+            .unwrap_or_default(),
         None => Response::builder()
             .status(StatusCode::NOT_FOUND)
             .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
-            .body(axum::body::Body::from("Studio absent de ce client : `npm ci && npm run build` dans npc/studio, puis recompiler."))
+            .body(axum::body::Body::from(
+                "Studio absent de ce client : `npm ci && npm run build` dans npc/studio, puis recompiler.",
+            ))
             .unwrap_or_default(),
     }
 }
@@ -139,13 +142,17 @@ pub async fn setup(api: ApiConfig, settings: std::path::PathBuf) -> Result<()> {
                 async move {
                     let url = b.gateway_url.trim().to_string();
                     let key = b.key.trim().to_string();
-                    if !(url.starts_with("https://") || url.starts_with("wss://") || url.starts_with("ws://")) || key.is_empty() {
+                    if !(url.starts_with("https://") || url.starts_with("wss://") || url.starts_with("ws://"))
+                        || key.is_empty()
+                    {
                         return Err(NpcError::BadRequest("an address (https://…, wss://…) and a key".into()));
                     }
                     let cfg = ClientConfig::reaching(vec![url.clone()], key.clone(), b.insecure);
                     let m = manage::Manager::open(&cfg).await?;
                     let line = |k: &str, v: &str| format!("{k}={}\n", v.replace('\n', ""));
-                    let text = line("NPC_GATEWAY_URL", &url) + &line("NPC_GATEWAY_KEY", &key) + &if b.insecure { line("NPC_GATEWAY_INSECURE", "1") } else { String::new() };
+                    let text = line("NPC_GATEWAY_URL", &url)
+                        + &line("NPC_GATEWAY_KEY", &key)
+                        + &if b.insecure { line("NPC_GATEWAY_INSECURE", "1") } else { String::new() };
                     write_private(&settings, &text)?;
                     info!(npcs = m.npcs.len(), max = m.max, "gateway reached; settings kept");
                     if let Some(d) = done.lock().unwrap().take() {
@@ -162,7 +169,8 @@ pub async fn setup(api: ApiConfig, settings: std::path::PathBuf) -> Result<()> {
             }
             Ok(next.run(req).await)
         }));
-    let listener = tokio::net::TcpListener::bind(api.bind).await.map_err(|e| NpcError::Config(format!("{}: {e}", api.bind)))?;
+    let listener =
+        tokio::net::TcpListener::bind(api.bind).await.map_err(|e| NpcError::Config(format!("{}: {e}", api.bind)))?;
     info!(bind = %api.bind, "first run: waiting for the gateway's address and a key in the studio");
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
@@ -492,7 +500,8 @@ mod tests {
 
     #[test]
     fn beyond_this_machine_a_token_is_required() {
-        let at = |b: &str, t: Option<&str>| ApiConfig { bind: b.parse().unwrap(), token: t.map(str::to_string) }.check();
+        let at =
+            |b: &str, t: Option<&str>| ApiConfig { bind: b.parse().unwrap(), token: t.map(str::to_string) }.check();
         assert!(at("127.0.0.1:9500", None).is_ok());
         assert!(at("[::1]:9500", None).is_ok());
         assert!(at("0.0.0.0:9500", None).is_err());
@@ -545,13 +554,26 @@ fn used_by(api: &Api, kind: Kind, name: &str) -> Vec<String> {
     let mut by: Vec<String> = Vec::new();
     match kind {
         Kind::Dialogue => {
-            by.extend(api.defs().iter().filter(|d| d.dialogues.iter().any(|x| x == name)).map(|d| format!("definition {}", d.name)));
             by.extend(
-                api.shared.minds.read().unwrap().iter().filter(|(_, m)| m.dialogues.iter().any(|x| x == name)).map(|(n, _)| format!("mind {n}")),
+                api.defs()
+                    .iter()
+                    .filter(|d| d.dialogues.iter().any(|x| x == name))
+                    .map(|d| format!("definition {}", d.name)),
+            );
+            by.extend(
+                api.shared
+                    .minds
+                    .read()
+                    .unwrap()
+                    .iter()
+                    .filter(|(_, m)| m.dialogues.iter().any(|x| x == name))
+                    .map(|(n, _)| format!("mind {n}")),
             );
         }
         Kind::Mind => {
-            by.extend(api.defs().iter().filter(|d| d.mind.as_deref() == Some(name)).map(|d| format!("definition {}", d.name)));
+            by.extend(
+                api.defs().iter().filter(|d| d.mind.as_deref() == Some(name)).map(|d| format!("definition {}", d.name)),
+            );
             if api.shared.roles.is_some() && ["villager", "storekeeper"].contains(&name) {
                 by.push(format!("role {name}"));
             }
@@ -585,7 +607,8 @@ async fn content_list(State(api): State<Api>, Path(kind): Path<String>) -> Resul
     let kind = Kind::parse(&kind)?;
     let own = api.shared.store.latest(kind.key()).await?;
     let templates = content::templates(&api.cfg, kind);
-    let mut names: Vec<String> = templates.iter().map(|(n, _)| n.clone()).chain(own.iter().map(|v| v.name.clone())).collect();
+    let mut names: Vec<String> =
+        templates.iter().map(|(n, _)| n.clone()).chain(own.iter().map(|v| v.name.clone())).collect();
     names.sort();
     names.dedup();
     let items: Vec<Value> = names
@@ -613,7 +636,11 @@ struct VersionQuery {
 
 /// Its text (and, for a dialogue, its form for the canvas): the owner's
 /// version, else its template.
-async fn content_get(State(api): State<Api>, Path((kind, name)): Path<(String, String)>, Query(q): Query<VersionQuery>) -> Result<Json<Value>> {
+async fn content_get(
+    State(api): State<Api>,
+    Path((kind, name)): Path<(String, String)>,
+    Query(q): Query<VersionQuery>,
+) -> Result<Json<Value>> {
     let kind = Kind::parse(&kind)?;
     let own = api.shared.store.version(kind.key(), &name, q.version).await?.filter(|v| v.yaml.is_some());
     let template = content::templates(&api.cfg, kind).into_iter().find(|(n, _)| *n == name).map(|(_, y)| y);
@@ -628,7 +655,9 @@ async fn content_get(State(api): State<Api>, Path((kind, name)): Path<(String, S
         Kind::Dialogue => serde_yaml::from_str::<crate::dialogue::DialogueFile>(&yaml).ok().map(|f| json!(f)),
         _ => serde_yaml::from_str::<Value>(&yaml).ok(),
     };
-    Ok(Json(json!({ "kind": kind, "name": name, "from": from, "version": version, "template": template.is_some(), "yaml": yaml, "form": form })))
+    Ok(Json(
+        json!({ "kind": kind, "name": name, "from": from, "version": version, "template": template.is_some(), "yaml": yaml, "form": form }),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -675,7 +704,11 @@ async fn save(api: &Api, kind: Kind, name: &str, yaml: &str, note: Option<&str>)
 }
 
 /// A new version, checked first: an invalid one is never kept nor played.
-async fn content_save(State(api): State<Api>, Path((kind, name)): Path<(String, String)>, Json(b): Json<SaveBody>) -> Result<Json<Value>> {
+async fn content_save(
+    State(api): State<Api>,
+    Path((kind, name)): Path<(String, String)>,
+    Json(b): Json<SaveBody>,
+) -> Result<Json<Value>> {
     let kind = Kind::parse(&kind)?;
     let yaml = match (b.yaml, b.form) {
         (Some(y), None) => y,
@@ -723,7 +756,11 @@ struct RestoreBody {
 }
 
 /// An old version comes back, as a new one.
-async fn content_restore(State(api): State<Api>, Path((kind, name)): Path<(String, String)>, Json(b): Json<RestoreBody>) -> Result<Json<Value>> {
+async fn content_restore(
+    State(api): State<Api>,
+    Path((kind, name)): Path<(String, String)>,
+    Json(b): Json<RestoreBody>,
+) -> Result<Json<Value>> {
     let kind = Kind::parse(&kind)?;
     let old = api
         .shared
@@ -742,7 +779,10 @@ async fn content_export(State(api): State<Api>, Path((kind, name)): Path<(String
     let yaml = v["yaml"].as_str().unwrap_or_default().to_string();
     Response::builder()
         .header(header::CONTENT_TYPE, "application/yaml; charset=utf-8")
-        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}-{name}.yaml\"", Kind::parse(&kind)?.key()))
+        .header(
+            header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"{}-{name}.yaml\"", Kind::parse(&kind)?.key()),
+        )
         .body(axum::body::Body::from(yaml))
         .map_err(|e| NpcError::Config(e.to_string()))
 }
@@ -757,7 +797,11 @@ struct ImportContent {
 }
 
 /// A behaviour someone shared: kept as a new version of the owner's.
-async fn content_import(State(api): State<Api>, Path(kind): Path<String>, Json(b): Json<ImportContent>) -> Result<(StatusCode, Json<Value>)> {
+async fn content_import(
+    State(api): State<Api>,
+    Path(kind): Path<String>,
+    Json(b): Json<ImportContent>,
+) -> Result<(StatusCode, Json<Value>)> {
     let kind = Kind::parse(&kind)?;
     let name = match (kind, b.name) {
         (_, Some(n)) => n,
@@ -817,7 +861,9 @@ async fn dialogue_try(Json(b): Json<TryBody>) -> Result<Json<Value>> {
                 }
                 let (say, brief) = match line {
                     Line::Exact(s) => (Some(s), None),
-                    Line::Brief { brief, facts, fallback } => (fallback, Some(json!({ "brief": brief, "facts": facts }))),
+                    Line::Brief { brief, facts, fallback } => {
+                        (fallback, Some(json!({ "brief": brief, "facts": facts })))
+                    }
                 };
                 json!({
                     "player": l.text,
@@ -834,7 +880,11 @@ async fn dialogue_try(Json(b): Json<TryBody>) -> Result<Json<Value>> {
 }
 
 /// What the Hub shows, every second (server-sent events).
-async fn live(State(api): State<Api>) -> axum::response::sse::Sse<impl futures_util::Stream<Item = std::result::Result<axum::response::sse::Event, std::convert::Infallible>>> {
+async fn live(
+    State(api): State<Api>,
+) -> axum::response::sse::Sse<
+    impl futures_util::Stream<Item = std::result::Result<axum::response::sse::Event, std::convert::Infallible>>,
+> {
     use axum::response::sse::{Event, KeepAlive, Sse};
     let stream = futures_util::stream::unfold(api, |api| async move {
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;

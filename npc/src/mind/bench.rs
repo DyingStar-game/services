@@ -8,7 +8,7 @@ use serde::Serialize;
 use super::{
     model::{Mind, Primitive},
     plan::plan,
-    utility::{Inputs, curve, score},
+    utility::{curve, score, Inputs},
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -92,7 +92,9 @@ pub fn describe(p: &Primitive) -> String {
         Primitive::Meet(who) => format!("aller trouver {who}"),
         Primitive::Chat(s) => format!("discuter {} min", s.div_ceil(60)),
         Primitive::Action(a) => format!("faire « {a} »"),
-        Primitive::Routine(actions, seconds) => format!("travailler ({}) {} min", actions.join(", "), seconds.div_ceil(60)),
+        Primitive::Routine(actions, seconds) => {
+            format!("travailler ({}) {} min", actions.join(", "), seconds.div_ceil(60))
+        }
     }
 }
 
@@ -105,7 +107,9 @@ pub fn describe_effect(e: &super::rules::Effect) -> String {
         Effect::Want { goal, strength, duration } => {
             format!("a envie de « {goal} » ({:.0} %, {} min)", strength * 100.0, duration.as_secs().div_ceil(60))
         }
-        Effect::Set(f) => format!("retient {}", f.iter().map(|(k, v)| format!("{k} = {v}")).collect::<Vec<_>>().join(", ")),
+        Effect::Set(f) => {
+            format!("retient {}", f.iter().map(|(k, v)| format!("{k} = {v}")).collect::<Vec<_>>().join(", "))
+        }
     }
 }
 
@@ -215,7 +219,8 @@ mod tests {
             .map(|(k, v)| (k.to_string(), v))
             .into();
         assert_eq!(run(&m, &set).winner.as_deref(), Some("bavarder"));
-        let alone: Inputs = [("need.social", 5.0), ("nearby.npc", 0.0), ("need.faim", 10.0)].map(|(k, v)| (k.to_string(), v)).into();
+        let alone: Inputs =
+            [("need.social", 5.0), ("nearby.npc", 0.0), ("need.faim", 10.0)].map(|(k, v)| (k.to_string(), v)).into();
         assert_ne!(run(&m, &alone).winner.as_deref(), Some("bavarder"), "nobody near: no chat");
     }
 

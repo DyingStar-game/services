@@ -4,11 +4,11 @@
 use std::{collections::HashSet, sync::Arc};
 
 use axum::{
-    Extension, Json,
     extract::{Path, State},
+    Extension, Json,
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::{
@@ -16,7 +16,7 @@ use crate::{
     db,
     error::{NpcError, Result},
     state::AppState,
-    world_data::{WorldData, geo},
+    world_data::{geo, WorldData},
 };
 
 pub async fn healthz() -> &'static str {
@@ -27,7 +27,8 @@ pub async fn healthz() -> &'static str {
 async fn counts(st: &AppState) -> Result<Value> {
     let (total, enabled) = db::npcs::counts(st.mgr.pool()).await?;
     let remotes = st.remotes.list();
-    let in_game = remotes.iter().filter(|(id, _)| st.remotes.get(*id).is_some_and(|r| r.live_status().connected)).count();
+    let in_game =
+        remotes.iter().filter(|(id, _)| st.remotes.get(*id).is_some_and(|r| r.live_status().connected)).count();
     Ok(json!({ "total": total, "enabled": enabled, "running": remotes.len(), "connected": in_game }))
 }
 
@@ -98,10 +99,7 @@ pub async fn keycloak_health(State(st): State<AppState>) -> Result<Json<Value>> 
         .filter(|m| !row_ids.contains(&m.id))
         .map(|m| json!({ "id": m.id, "username": m.username }))
         .collect();
-    let missing: Vec<Value> = rows
-        .iter()
-        .filter(|r| !member_ids.contains(&r.0))
-        .map(|r| json!({ "id": r.0, "login": r.1 }))
-        .collect();
+    let missing: Vec<Value> =
+        rows.iter().filter(|r| !member_ids.contains(&r.0)).map(|r| json!({ "id": r.0, "login": r.1 })).collect();
     Ok(Json(json!({ "groupMembers": members.len(), "orphans": orphans, "missing": missing })))
 }

@@ -28,9 +28,9 @@ pub mod mute;
 pub mod order;
 pub mod remote;
 pub mod services;
-pub mod transfer;
 pub mod skill;
 pub mod slot;
+pub mod transfer;
 pub mod view;
 
 /// Roles allowed to intervene (Keycloak roles already used by `/api/admin`).
@@ -42,8 +42,5 @@ pub enum Role {
 }
 
 pub fn now_s() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }

@@ -65,30 +65,27 @@ pub struct NpcFilter {
 }
 
 pub async fn list(pool: &PgPool, f: &NpcFilter) -> Result<(Vec<NpcRow>, i64)> {
-    let filter = "($1::UUID IS NULL OR EXISTS (SELECT 1 FROM gateway_token_npcs g WHERE g.npc_id = npcs.id AND g.token_id = $1))
+    let filter =
+        "($1::UUID IS NULL OR EXISTS (SELECT 1 FROM gateway_token_npcs g WHERE g.npc_id = npcs.id AND g.token_id = $1))
         AND ($2::TEXT IS NULL OR display_name ILIKE '%' || $2 || '%' OR login ILIKE '%' || $2 || '%')";
     let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM npcs WHERE {filter}"))
         .bind(f.token)
         .bind(&f.q)
         .fetch_one(pool)
         .await?;
-    let rows = sqlx::query_as(&format!(
-        "SELECT {COLS} FROM npcs WHERE {filter} ORDER BY created_at, id LIMIT $3 OFFSET $4"
-    ))
-    .bind(f.token)
-    .bind(&f.q)
-    .bind(f.limit.unwrap_or(100).clamp(1, 1000))
-    .bind(f.offset.unwrap_or(0).max(0))
-    .fetch_all(pool)
-    .await?;
+    let rows =
+        sqlx::query_as(&format!("SELECT {COLS} FROM npcs WHERE {filter} ORDER BY created_at, id LIMIT $3 OFFSET $4"))
+            .bind(f.token)
+            .bind(&f.q)
+            .bind(f.limit.unwrap_or(100).clamp(1, 1000))
+            .bind(f.offset.unwrap_or(0).max(0))
+            .fetch_all(pool)
+            .await?;
     Ok((rows, total))
 }
 
 pub async fn get(pool: &PgPool, id: Uuid) -> Result<Option<NpcRow>> {
-    Ok(sqlx::query_as(&format!("SELECT {COLS} FROM npcs WHERE id = $1"))
-        .bind(id)
-        .fetch_optional(pool)
-        .await?)
+    Ok(sqlx::query_as(&format!("SELECT {COLS} FROM npcs WHERE id = $1")).bind(id).fetch_optional(pool).await?)
 }
 
 pub async fn require(pool: &PgPool, id: Uuid) -> Result<NpcRow> {

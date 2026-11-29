@@ -4,7 +4,7 @@
 //! kept in its state only; its model talks from it and its mind weighs it.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::utility::Inputs;
 use crate::{
@@ -46,7 +46,13 @@ pub struct FriendRequest {
 }
 
 pub fn get(service: &str, path: &str) -> ServiceCall {
-    ServiceCall { service: service.into(), method: "GET".into(), path: path.into(), query: Default::default(), body: None }
+    ServiceCall {
+        service: service.into(),
+        method: "GET".into(),
+        path: path.into(),
+        query: Default::default(),
+        body: None,
+    }
 }
 
 async fn read(desk: &Desk, service: &str, path: &str) -> Option<Value> {
@@ -72,7 +78,10 @@ pub async fn learn(desk: &Desk) -> Knowledge {
     let mut k = Knowledge::default();
     if let Some(me) = read(desk, "social", "/api/me").await {
         let names = |key: &str| -> Vec<String> {
-            me.get(key).and_then(Value::as_array).map(|a| a.iter().map(|x| text(x, "name")).take(MAX_LIST).collect()).unwrap_or_default()
+            me.get(key)
+                .and_then(Value::as_array)
+                .map(|a| a.iter().map(|x| text(x, "name")).take(MAX_LIST).collect())
+                .unwrap_or_default()
         };
         k.corporations = names("corporations");
         k.politics = names("politics");
@@ -104,7 +113,11 @@ pub async fn learn(desk: &Desk) -> Knowledge {
                     .take(MAX_LIST)
                     .filter_map(|x| {
                         let p = x.get("player")?;
-                        Some(FriendRequest { id: x.get("id")?.as_i64()?, from: text(p, "playerId"), name: text(p, "displayName") })
+                        Some(FriendRequest {
+                            id: x.get("id")?.as_i64()?,
+                            from: text(p, "playerId"),
+                            name: text(p, "displayName"),
+                        })
                     })
                     .collect()
             })
@@ -178,8 +191,11 @@ pub fn render(k: &Knowledge) -> String {
         out.push_str(&format!("\nTu fais partie de : {}.", k.politics.join(", ")));
     }
     if !k.friends.is_empty() {
-        let names: Vec<String> =
-            k.friends.iter().map(|f| if f.online { format!("{} (en ligne)", f.name) } else { f.name.clone() }).collect();
+        let names: Vec<String> = k
+            .friends
+            .iter()
+            .map(|f| if f.online { format!("{} (en ligne)", f.name) } else { f.name.clone() })
+            .collect();
         out.push_str(&format!("\nTes amis : {}.", names.join(", ")));
     }
     if !k.requests.is_empty() {

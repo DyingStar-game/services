@@ -2,16 +2,17 @@ use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use rand::Rng;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tokio::time;
 use tracing::{debug, info, warn};
 
 use super::{
-    Action, ActionContext, ActionTiming, depot_common::*,
+    depot_common::*,
     depot_store_reception_to_temp_area::{
-        BOX_IN_HANDS_KEY as RECEPTION_BOX_IN_HANDS_KEY,
-        RETURN_HOME_KEY as RECEPTION_RETURN_HOME_KEY, counter_box_is_fresh, reception_idle,
+        counter_box_is_fresh, reception_idle, BOX_IN_HANDS_KEY as RECEPTION_BOX_IN_HANDS_KEY,
+        RETURN_HOME_KEY as RECEPTION_RETURN_HOME_KEY,
     },
+    Action, ActionContext, ActionTiming,
 };
 use crate::{
     error::Result,
@@ -143,9 +144,7 @@ impl DepotStoreItem {
     ) -> Self {
         Self {
             work_uuid,
-            stand_distance: config
-                .and_then(|c| c.stand_distance_m)
-                .unwrap_or(DEFAULT_STAND_DISTANCE),
+            stand_distance: config.and_then(|c| c.stand_distance_m).unwrap_or(DEFAULT_STAND_DISTANCE),
             layouts,
         }
     }
@@ -183,11 +182,7 @@ impl DepotStoreItem {
         let uuid = self.work_uuid.as_ref()?;
         let (center, size) = {
             let depot = ctx.world.objects.get(uuid)?;
-            let p = depot
-                .property(PNJ_ZONES_PROP)?
-                .get(TEMP_ZONE)?
-                .get(place)?
-                .clone();
+            let p = depot.property(PNJ_ZONES_PROP)?.get(TEMP_ZONE)?.get(place)?.clone();
             (vec3_from(p.get("position")?)?, vec3_from(p.get("size")?)?)
         };
         Some(Vec3 {
@@ -237,8 +232,7 @@ impl DepotStoreItem {
                 debug!(npc = %ctx.npc_name, shelf = %shelf.uuid, "shelf skipped: the temp-zone rack");
                 continue;
             }
-            let Some(occupied) = shelf.property(SLOTS_OCCUPIED_PROP).and_then(Value::as_array)
-            else {
+            let Some(occupied) = shelf.property(SLOTS_OCCUPIED_PROP).and_then(Value::as_array) else {
                 no_occupancy += 1;
                 debug!(npc = %ctx.npc_name, shelf = %shelf.uuid, "shelf skipped: no shelf_slots_occupied array replicated");
                 continue;
@@ -305,19 +299,11 @@ impl DepotStoreItem {
         let Some(depot) = ctx.world.objects.get(uuid) else {
             return Vec::new();
         };
-        let Some(places) = depot
-            .property(PNJ_ZONES_PROP)
-            .and_then(|z| z.get(TEMP_ZONE))
-            .and_then(Value::as_object)
+        let Some(places) = depot.property(PNJ_ZONES_PROP).and_then(|z| z.get(TEMP_ZONE)).and_then(Value::as_object)
         else {
             return Vec::new();
         };
-        places
-            .values()
-            .flat_map(|p| [p.get("target"), p.get("position")])
-            .flatten()
-            .filter_map(vec3_from)
-            .collect()
+        places.values().flat_map(|p| [p.get("target"), p.get("position")]).flatten().filter_map(vec3_from).collect()
     }
 
     /// Depot-local geometry for one shelf slot: the slot point itself (to
@@ -352,10 +338,7 @@ impl DepotStoreItem {
         let Some(s) = ctx.world.objects.get(shelf) else {
             return false;
         };
-        s.property(SLOTS_OCCUPIED_PROP)
-            .and_then(Value::as_array)
-            .and_then(|a| a.get(idx))
-            .and_then(Value::as_bool)
+        s.property(SLOTS_OCCUPIED_PROP).and_then(Value::as_array).and_then(|a| a.get(idx)).and_then(Value::as_bool)
             == Some(false)
     }
 
@@ -365,12 +348,7 @@ impl DepotStoreItem {
     /// server reparents the box under the NPC — then
     /// [`SHELF_BOX_IN_HANDS_KEY`] is set; otherwise everything is left
     /// untouched and a later run retries from scratch.
-    async fn pick_up_from_temp(
-        &self,
-        ctx: &mut ActionContext,
-        item: &str,
-        stand: Vec3,
-    ) -> Result<()> {
+    async fn pick_up_from_temp(&self, ctx: &mut ActionContext, item: &str, stand: Vec3) -> Result<()> {
         let Some(depot) = self.work_uuid.clone() else {
             return Ok(());
         };
@@ -408,9 +386,8 @@ impl DepotStoreItem {
                 info!(npc = %ctx.npc_name, item = %item, "close enough to the temp-zone place (no server arrival notice)");
             }
             ArrivalOutcome::TimedOut => {
-                let dist = ground_distance_to(ctx, &depot, stand)
-                    .map(|d| format!("{d:.2}"))
-                    .unwrap_or_else(|| "?".into());
+                let dist =
+                    ground_distance_to(ctx, &depot, stand).map(|d| format!("{d:.2}")).unwrap_or_else(|| "?".into());
                 warn!(
                     npc = %ctx.npc_name,
                     item = %item,
@@ -513,12 +490,8 @@ impl DepotStoreItem {
         // The carry may have been lost on the way (e.g. the server auto-drops
         // an out-of-reach item): with nothing in hands the action key would
         // GRAB, not release, so re-arm the whole flow instead.
-        let held = ctx
-            .world
-            .objects
-            .get(item)
-            .and_then(|o| o.parent_id.clone())
-            .is_some_and(|p| p == ctx.world.my_uuid);
+        let held =
+            ctx.world.objects.get(item).and_then(|o| o.parent_id.clone()).is_some_and(|p| p == ctx.world.my_uuid);
         if !held {
             warn!(npc = %ctx.npc_name, item = %item, "box no longer in hands; abandoning the carry");
             ctx.state.remove(SHELF_BOX_IN_HANDS_KEY);
@@ -574,9 +547,8 @@ impl DepotStoreItem {
                     info!(npc = %ctx.npc_name, item = %item, shelf = %shelf, "close enough to the shelf (no server arrival notice)");
                 }
                 ArrivalOutcome::TimedOut => {
-                    let dist = ground_distance_to(ctx, &depot, stand)
-                        .map(|d| format!("{d:.2}"))
-                        .unwrap_or_else(|| "?".into());
+                    let dist =
+                        ground_distance_to(ctx, &depot, stand).map(|d| format!("{d:.2}")).unwrap_or_else(|| "?".into());
                     warn!(
                         npc = %ctx.npc_name,
                         item = %item,
@@ -683,16 +655,14 @@ fn is_temp_zone_shelf(shelf: &ObjectState, temp_points: &[Vec3]) -> bool {
         .and_then(Value::as_str)
         .is_some_and(|n| n.starts_with(TEMP_ZONE_SHELF_NAME));
     named_temp
-        || temp_points.iter().any(|t| {
-            (t.x - shelf.position.x).hypot(t.z - shelf.position.z) <= TEMP_SHELF_EXCLUSION_DIST
-        })
+        || temp_points
+            .iter()
+            .any(|t| (t.x - shelf.position.x).hypot(t.z - shelf.position.z) <= TEMP_SHELF_EXCLUSION_DIST)
 }
 
 /// UUID of the box currently in the NPC's hands, per the blackboard.
 fn box_in_hands(ctx: &ActionContext) -> Option<String> {
-    ctx.state
-        .get(SHELF_BOX_IN_HANDS_KEY)
-        .and_then(|v| v.as_str().map(str::to_string))
+    ctx.state.get(SHELF_BOX_IN_HANDS_KEY).and_then(|v| v.as_str().map(str::to_string))
 }
 
 #[async_trait]
@@ -710,10 +680,7 @@ impl Action for DepotStoreItem {
 
     fn timing(&self) -> ActionTiming {
         // Poll the temp zone at ~0.5 Hz rather than on every scheduler tick.
-        ActionTiming {
-            min_interval: Some(CHECK_INTERVAL),
-            ..Default::default()
-        }
+        ActionTiming { min_interval: Some(CHECK_INTERVAL), ..Default::default() }
     }
 
     fn can_run(&self, ctx: &ActionContext) -> bool {
@@ -796,7 +763,7 @@ impl Action for DepotStoreItem {
 mod tests {
     use std::{collections::HashMap, sync::Arc};
 
-    use rand::{SeedableRng, rngs::StdRng};
+    use rand::{rngs::StdRng, SeedableRng};
 
     use super::*;
     use crate::{
@@ -825,12 +792,7 @@ mod tests {
             scenename: Some(SCENE.into()),
             object_type: Some("shelf".into()),
             front: [0.0, 0.0, 1.0],
-            slots: vec![
-                [-0.5, 0.35, 0.4],
-                [0.5, 0.35, 0.4],
-                [-0.5, 0.8, 0.4],
-                [0.5, 0.8, 0.4],
-            ],
+            slots: vec![[-0.5, 0.35, 0.4], [0.5, 0.35, 0.4], [-0.5, 0.8, 0.4], [0.5, 0.8, 0.4]],
         };
         Arc::new(SlotLayouts::from_map(HashMap::from([(SCENE.to_string(), layout)])))
     }
@@ -1018,12 +980,7 @@ mod tests {
     fn slot_and_stand_points_follow_the_shelf_yaw() {
         let world = Arc::new(WorldView::new("me".into()));
         world.apply(&depot_frame(json!({})));
-        world.apply(&shelf_frame(
-            SHELF1,
-            (10.0, 0.0, 5.0),
-            std::f64::consts::FRAC_PI_2,
-            all_free(),
-        ));
+        world.apply(&shelf_frame(SHELF1, (10.0, 0.0, 5.0), std::f64::consts::FRAC_PI_2, all_free()));
         let (ctx, _rx) = dummy_ctx(world);
 
         // rotate_y((-0.5, 0.35, 0.4), π/2) = (0.4, 0.35, 0.5) — the front
@@ -1073,12 +1030,7 @@ mod tests {
     fn lowest_free_slot_index_is_chosen() {
         let world = Arc::new(WorldView::new("me".into()));
         world.apply(&depot_frame(json!({})));
-        world.apply(&shelf_frame(
-            SHELF1,
-            (5.0, 0.0, 0.0),
-            0.0,
-            json!([true, true, false, false]),
-        ));
+        world.apply(&shelf_frame(SHELF1, (5.0, 0.0, 0.0), 0.0, json!([true, true, false, false])));
         let (ctx, _rx) = dummy_ctx(world);
         assert_eq!(action().select_shelf(&ctx, &HashSet::new()), Some((SHELF1.into(), 2)));
     }
@@ -1219,13 +1171,9 @@ mod tests {
         assert!(action().can_run(&ctx));
 
         // But not while it still owes the walk back to its reception spot.
-        ctx.state.set(
-            crate::actions::depot_store_reception_to_temp_area::RETURN_HOME_KEY,
-            json!(true),
-        );
+        ctx.state.set(crate::actions::depot_store_reception_to_temp_area::RETURN_HOME_KEY, json!(true));
         assert!(!action().can_run(&ctx));
-        ctx.state
-            .remove(crate::actions::depot_store_reception_to_temp_area::RETURN_HOME_KEY);
+        ctx.state.remove(crate::actions::depot_store_reception_to_temp_area::RETURN_HOME_KEY);
 
         // A stocker stocks while the counter is empty.
         ctx.depot_role = DepotRole::Stocker;
@@ -1265,9 +1213,7 @@ mod tests {
         {
             let mut depot = world.objects.get_mut(DEPOT).unwrap();
             let then = std::time::Instant::now() - Duration::from_secs(30);
-            depot
-                .props_changed_at
-                .insert("pnj_reception_deposited_item".into(), then);
+            depot.props_changed_at.insert("pnj_reception_deposited_item".into(), then);
         }
         assert!(action().can_run(&ctx));
     }
@@ -1340,9 +1286,8 @@ mod tests {
         let (ctx, _rx) = dummy_ctx(world);
         assert!(ctx.world.my_global_position().is_none(), "premise: globals must fail");
 
-        let (pitch, eye_dist) =
-            aim_at_local(&ctx, DEPOT, Vec3 { x: 9.5, y: 0.35, z: 5.4 })
-                .expect("the head aim must not need the depot's ancestors");
+        let (pitch, eye_dist) = aim_at_local(&ctx, DEPOT, Vec3 { x: 9.5, y: 0.35, z: 5.4 })
+            .expect("the head aim must not need the depot's ancestors");
         // Eyes at (9.5, 1.8, 6.4) looking at (9.5, 0.35, 5.4).
         let expected = (0.35f64 - 1.8).atan2(1.0);
         assert!((pitch - expected).abs() < 1e-9);

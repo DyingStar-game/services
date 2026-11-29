@@ -2,11 +2,11 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use rand::Rng;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tokio::time;
 use tracing::{info, warn};
 
-use super::{Action, ActionContext, ActionTiming, depot_common::*};
+use super::{depot_common::*, Action, ActionContext, ActionTiming};
 use crate::{
     error::Result,
     horizon::messages::Vec3,
@@ -160,11 +160,7 @@ impl DepotStoreReceptionToTempArea {
         place_position: Option<Vec3>,
         config: Option<DepotStoreReceptionToTempAreaConfig>,
     ) -> Self {
-        Self {
-            work_uuid,
-            place_position,
-            boxes_type_allowed: config.map(|c| c.boxes_type_allowed).unwrap_or_default(),
-        }
+        Self { work_uuid, place_position, boxes_type_allowed: config.map(|c| c.boxes_type_allowed).unwrap_or_default() }
     }
 
     /// Current `pnj_reception_deposited_item` value, but only when it differs
@@ -185,10 +181,7 @@ impl DepotStoreReceptionToTempArea {
     /// array of strings or a bare string; anything else counts as no items.
     fn deposited_items(value: &Value) -> Vec<String> {
         match value {
-            Value::Array(a) => a
-                .iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect(),
+            Value::Array(a) => a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
             Value::String(s) if !s.is_empty() => vec![s.clone()],
             _ => Vec::new(),
         }
@@ -205,11 +198,7 @@ impl DepotStoreReceptionToTempArea {
     /// Accepted box types as shown to players: `.tscn` stripped, joined by
     /// commas.
     fn allowed_label(&self) -> String {
-        self.boxes_type_allowed
-            .iter()
-            .map(|s| s.strip_suffix(".tscn").unwrap_or(s))
-            .collect::<Vec<_>>()
-            .join(", ")
+        self.boxes_type_allowed.iter().map(|s| s.strip_suffix(".tscn").unwrap_or(s)).collect::<Vec<_>>().join(", ")
     }
 
     /// Random standing point inside the depot's `Reception/PNJPlace0`
@@ -220,11 +209,7 @@ impl DepotStoreReceptionToTempArea {
         let uuid = self.work_uuid.as_ref()?;
         let (center, size) = {
             let depot = ctx.world.objects.get(uuid)?;
-            let place = depot
-                .property(PNJ_ZONES_PROP)?
-                .get(RECEPTION_ZONE)?
-                .get(RECEPTION_PLACE)?
-                .clone();
+            let place = depot.property(PNJ_ZONES_PROP)?.get(RECEPTION_ZONE)?.get(RECEPTION_PLACE)?.clone();
             (vec3_from(place.get("position")?)?, vec3_from(place.get("size")?)?)
         };
         Some(Vec3 {
@@ -245,21 +230,14 @@ impl DepotStoreReceptionToTempArea {
             let depot = ctx.world.objects.get(uuid)?;
             (
                 depot.property(PNJ_ZONES_PROP)?.get(TEMP_ZONE)?.as_object()?.clone(),
-                depot
-                    .property(BOX_TEMP_ZONES_PROP)
-                    .cloned()
-                    .unwrap_or(Value::Null),
+                depot.property(BOX_TEMP_ZONES_PROP).cloned().unwrap_or(Value::Null),
             )
         };
         let vacant: Vec<(&String, &Value)> = places
             .iter()
             .filter(|(name, _)| {
-                zone_key(name).is_some_and(|k| {
-                    !occupied
-                        .get(&k)
-                        .and_then(Value::as_array)
-                        .is_some_and(|boxes| !boxes.is_empty())
-                })
+                zone_key(name)
+                    .is_some_and(|k| !occupied.get(&k).and_then(Value::as_array).is_some_and(|boxes| !boxes.is_empty()))
             })
             .collect();
         let parsed: Vec<(String, Vec3, Vec3, Vec3)> = vacant
@@ -400,9 +378,8 @@ impl DepotStoreReceptionToTempArea {
                 // Neither signal is trustworthy on its own (replicated frames
                 // have disagreed in practice): log the gap, then attempt the
                 // grab anyway — the outcome is confirmed below either way.
-                let dist = ground_distance_to(ctx, &depot, target)
-                    .map(|d| format!("{d:.2}"))
-                    .unwrap_or_else(|| "?".into());
+                let dist =
+                    ground_distance_to(ctx, &depot, target).map(|d| format!("{d:.2}")).unwrap_or_else(|| "?".into());
                 warn!(
                     npc = %ctx.npc_name,
                     item = %item,
@@ -521,12 +498,8 @@ impl DepotStoreReceptionToTempArea {
         // The carry may have been lost on the way (e.g. the server auto-drops
         // an out-of-reach item): with nothing in hands the action key would
         // GRAB, not release, so re-arm the whole reception flow instead.
-        let held = ctx
-            .world
-            .objects
-            .get(item)
-            .and_then(|o| o.parent_id.clone())
-            .is_some_and(|p| p == ctx.world.my_uuid);
+        let held =
+            ctx.world.objects.get(item).and_then(|o| o.parent_id.clone()).is_some_and(|p| p == ctx.world.my_uuid);
         if !held {
             warn!(npc = %ctx.npc_name, item = %item, "box no longer in hands; abandoning the carry");
             ctx.state.remove(BOX_IN_HANDS_KEY);
@@ -574,9 +547,8 @@ impl DepotStoreReceptionToTempArea {
                 info!(npc = %ctx.npc_name, item = %item, place = %place, "close enough to the temp-zone place (no server arrival notice)");
             }
             ArrivalOutcome::TimedOut => {
-                let dist = ground_distance_to(ctx, &depot, stand)
-                    .map(|d| format!("{d:.2}"))
-                    .unwrap_or_else(|| "?".into());
+                let dist =
+                    ground_distance_to(ctx, &depot, stand).map(|d| format!("{d:.2}")).unwrap_or_else(|| "?".into());
                 warn!(
                     npc = %ctx.npc_name,
                     item = %item,
@@ -716,9 +688,7 @@ impl DepotStoreReceptionToTempArea {
 
 /// UUID of the box currently in the NPC's hands, per the blackboard.
 fn box_in_hands(ctx: &ActionContext) -> Option<String> {
-    ctx.state
-        .get(BOX_IN_HANDS_KEY)
-        .and_then(|v| v.as_str().map(str::to_string))
+    ctx.state.get(BOX_IN_HANDS_KEY).and_then(|v| v.as_str().map(str::to_string))
 }
 
 /// Whether the depot's reception has nothing pending: no player waiting at the
@@ -729,10 +699,8 @@ pub(crate) fn reception_idle(ctx: &ActionContext, depot_uuid: &str) -> bool {
     let Some(depot) = ctx.world.objects.get(depot_uuid) else {
         return true;
     };
-    let players_waiting = depot
-        .property(RECEPTION_PLAYERS_PROP)
-        .and_then(Value::as_array)
-        .is_some_and(|a| !a.is_empty());
+    let players_waiting =
+        depot.property(RECEPTION_PLAYERS_PROP).and_then(Value::as_array).is_some_and(|a| !a.is_empty());
     if players_waiting {
         return false;
     }
@@ -780,10 +748,7 @@ impl Action for DepotStoreReceptionToTempArea {
 
     fn timing(&self) -> ActionTiming {
         // Poll the counter at ~0.5 Hz rather than on every scheduler tick.
-        ActionTiming {
-            min_interval: Some(CHECK_INTERVAL),
-            ..Default::default()
-        }
+        ActionTiming { min_interval: Some(CHECK_INTERVAL), ..Default::default() }
     }
 
     fn can_run(&self, ctx: &ActionContext) -> bool {
@@ -843,11 +808,7 @@ impl Action for DepotStoreReceptionToTempArea {
                 // Counter cleared: nothing to validate, just remember it.
             }
             [item] => {
-                let scenename = ctx
-                    .world
-                    .objects
-                    .get(item)
-                    .and_then(|o| o.scenename.clone());
+                let scenename = ctx.world.objects.get(item).and_then(|o| o.scenename.clone());
                 let Some(scenename) = scenename else {
                     // Item not replicated into view yet: leave the change
                     // unconsumed so the next tick retries the validation.
@@ -911,8 +872,8 @@ impl Action for DepotStoreReceptionToTempArea {
 mod tests {
     use std::sync::Arc;
 
-    use rand::{SeedableRng, rngs::StdRng};
-    use serde_json::{Value, json};
+    use rand::{rngs::StdRng, SeedableRng};
+    use serde_json::{json, Value};
 
     use super::*;
     use crate::{
@@ -1004,11 +965,7 @@ mod tests {
     /// rest of the depot properties).
     fn depot_frame_with_box_zones(deposited: Value, box_zones: Value) -> GorcFrame {
         let mut frame = depot_frame(deposited);
-        frame
-            .data
-            .as_object_mut()
-            .unwrap()
-            .insert("pnj_box_temp_zones".into(), box_zones);
+        frame.data.as_object_mut().unwrap().insert("pnj_box_temp_zones".into(), box_zones);
         frame
     }
 
@@ -1120,19 +1077,14 @@ mod tests {
         let (ctx, _rx) = dummy_ctx(world);
         ctx.state.set_status(NpcStatus::AtWork);
         assert!(!DepotStoreReceptionToTempArea::new(Some(DEPOT.into()), None, None).can_run(&ctx));
-        let cfg = DepotStoreReceptionToTempAreaConfig {
-            boxes_type_allowed: vec!["hauling_box.tscn".into()],
-        };
+        let cfg = DepotStoreReceptionToTempAreaConfig { boxes_type_allowed: vec!["hauling_box.tscn".into()] };
         assert!(!DepotStoreReceptionToTempArea::new(None, None, Some(cfg)).can_run(&ctx));
     }
 
     #[test]
     fn cannot_run_when_deposit_property_absent() {
         let world = Arc::new(WorldView::new("self".into()));
-        world.apply(&GorcFrame {
-            data: json!({"position": {"x": 0.0, "y": 0.0, "z": 0.0}}),
-            ..depot_frame(json!([]))
-        });
+        world.apply(&GorcFrame { data: json!({"position": {"x": 0.0, "y": 0.0, "z": 0.0}}), ..depot_frame(json!([])) });
         let (ctx, _rx) = dummy_ctx(world);
         ctx.state.set_status(NpcStatus::AtWork);
         assert!(!action().can_run(&ctx));
@@ -1337,10 +1289,7 @@ mod tests {
         assert!((head["data"]["head"].as_f64().unwrap() - expected).abs() < 1e-9);
 
         // 5. Action key pressed on the box, and nothing after it.
-        assert_eq!(
-            msgs[2]["data"],
-            json!({"action": "action", "target_uuid": ITEM})
-        );
+        assert_eq!(msgs[2]["data"], json!({"action": "action", "target_uuid": ITEM}));
         assert_eq!(msgs.len(), 3);
 
         assert_eq!(ctx.state.get(BOX_IN_HANDS_KEY), Some(json!(ITEM)));
@@ -1430,10 +1379,7 @@ mod tests {
         assert_eq!(msgs[0]["data"]["uuid"], json!(ITEM));
         assert_eq!(msgs[1]["data"]["action"], json!("update_property"));
         assert!(msgs[1]["data"]["head"].is_number());
-        assert_eq!(
-            msgs[2]["data"],
-            json!({"action": "action", "target_uuid": ITEM})
-        );
+        assert_eq!(msgs[2]["data"], json!({"action": "action", "target_uuid": ITEM}));
         assert_eq!(msgs.len(), 3);
         assert_eq!(ctx.state.get(BOX_IN_HANDS_KEY), Some(json!(ITEM)));
     }
@@ -1493,10 +1439,7 @@ mod tests {
         action().run(&mut ctx).await.unwrap();
 
         assert!(rx.try_recv().is_err());
-        assert!(
-            action().can_run(&ctx),
-            "validation must retry once the item is replicated"
-        );
+        assert!(action().can_run(&ctx), "validation must retry once the item is replicated");
     }
 
     #[tokio::test]
@@ -1518,10 +1461,7 @@ mod tests {
         world.apply(&self_frame("me", (0.0, 0.0, 0.0)));
         // zone_0 holds a box; zone_1 is tracked but empty, so PNJPlace1 is the
         // only free place.
-        world.apply(&depot_frame_with_box_zones(
-            json!([]),
-            json!({"zone_0": ["other-box"], "zone_1": []}),
-        ));
+        world.apply(&depot_frame_with_box_zones(json!([]), json!({"zone_0": ["other-box"], "zone_1": []})));
         world.apply(&item_frame(ITEM, "hauling_box.tscn", (0.3, 1.0, 0.3)));
         world.apply(&reparent_frame(ITEM, "me"));
         let (mut ctx, mut rx) = dummy_ctx(Arc::clone(&world));
@@ -1578,10 +1518,7 @@ mod tests {
         assert!((head["data"]["head"].as_f64().unwrap() - expected).abs() < 1e-9);
 
         // 5. Action key pressed — with a box in hands the server drops it.
-        assert_eq!(
-            msgs[2]["data"],
-            json!({"action": "action", "target_uuid": ITEM})
-        );
+        assert_eq!(msgs[2]["data"], json!({"action": "action", "target_uuid": ITEM}));
         assert_eq!(msgs.len(), 3);
 
         assert!(ctx.state.get(BOX_IN_HANDS_KEY).is_none(), "carry consumed");
@@ -1595,10 +1532,7 @@ mod tests {
         let world = Arc::new(WorldView::new("me".into()));
         world.apply(&self_frame("me", (0.0, 0.0, 0.0)));
         // A valid box waits on the counter, but every temp place is taken.
-        world.apply(&depot_frame_with_box_zones(
-            json!([ITEM]),
-            json!({"zone_0": ["b0"], "zone_1": ["b1"]}),
-        ));
+        world.apply(&depot_frame_with_box_zones(json!([ITEM]), json!({"zone_0": ["b0"], "zone_1": ["b1"]})));
         world.apply(&item_frame(ITEM, "hauling_box.tscn", (1.0, 0.5, 0.0)));
         let (mut ctx, mut rx) = dummy_ctx(world);
         ctx.state.set_status(NpcStatus::AtWork);
@@ -1609,20 +1543,14 @@ mod tests {
         // Both excuse lines go to the waiting player — and NO walk order: the
         // box must not be picked up.
         assert_eq!(rx.try_recv().unwrap()["data"]["text"], json!("Sorry, no more place"));
-        assert_eq!(
-            rx.try_recv().unwrap()["data"]["text"],
-            json!("I need to put boxes away in the warehouse")
-        );
+        assert_eq!(rx.try_recv().unwrap()["data"]["text"], json!("I need to put boxes away in the warehouse"));
         assert!(rx.try_recv().is_err());
         assert!(ctx.state.get(ACCEPTED_ITEM_KEY).is_none());
         assert!(ctx.state.get(BOX_IN_HANDS_KEY).is_none());
         assert!(!a.can_run(&ctx), "one refusal per deposit");
 
         // A place frees up and the SAME box is deposited again: accepted now.
-        ctx.world.apply(&depot_frame_with_box_zones(
-            json!([ITEM]),
-            json!({"zone_0": ["b0"], "zone_1": []}),
-        ));
+        ctx.world.apply(&depot_frame_with_box_zones(json!([ITEM]), json!({"zone_0": ["b0"], "zone_1": []})));
         assert!(!a.can_run(&ctx), "unchanged deposit stays consumed");
         ctx.state.remove(LAST_DEPOSITED_KEY);
         assert!(a.can_run(&ctx));
@@ -1648,10 +1576,7 @@ mod tests {
         // stay pending (silent retry), NOT be refused with "no more place".
         let mut depot = depot_frame(json!([ITEM]));
         for place in ["PNJPlace0", "PNJPlace1"] {
-            depot.data["pnj_zones"]["TempZone"][place]
-                .as_object_mut()
-                .unwrap()
-                .remove("target");
+            depot.data["pnj_zones"]["TempZone"][place].as_object_mut().unwrap().remove("target");
         }
         world.apply(&depot);
         world.apply(&item_frame(ITEM, "hauling_box.tscn", (1.0, 0.5, 0.0)));
@@ -1670,10 +1595,7 @@ mod tests {
     async fn no_free_temp_zone_keeps_the_box_for_a_later_try() {
         let world = Arc::new(WorldView::new("me".into()));
         world.apply(&self_frame("me", (0.0, 0.0, 0.0)));
-        world.apply(&depot_frame_with_box_zones(
-            json!([]),
-            json!({"zone_0": ["b0"], "zone_1": ["b1"]}),
-        ));
+        world.apply(&depot_frame_with_box_zones(json!([]), json!({"zone_0": ["b0"], "zone_1": ["b1"]})));
         world.apply(&item_frame(ITEM, "hauling_box.tscn", (0.3, 1.0, 0.3)));
         world.apply(&reparent_frame(ITEM, "me"));
         let (mut ctx, mut rx) = dummy_ctx(world);
@@ -1740,10 +1662,7 @@ mod tests {
 
         assert!(rx.try_recv().is_err(), "nothing to carry, nothing sent");
         assert!(ctx.state.get(BOX_IN_HANDS_KEY).is_none());
-        assert!(
-            ctx.state.get(LAST_DEPOSITED_KEY).is_none(),
-            "counter check re-armed so the box can be handled again"
-        );
+        assert!(ctx.state.get(LAST_DEPOSITED_KEY).is_none(), "counter check re-armed so the box can be handled again");
     }
 
     #[tokio::test(start_paused = true)]
@@ -1817,9 +1736,7 @@ mod tests {
         let a = DepotStoreReceptionToTempArea::new(
             Some(DEPOT.into()),
             None,
-            Some(DepotStoreReceptionToTempAreaConfig {
-                boxes_type_allowed: vec!["hauling_box.tscn".into()],
-            }),
+            Some(DepotStoreReceptionToTempAreaConfig { boxes_type_allowed: vec!["hauling_box.tscn".into()] }),
         );
         ctx.state.set(LAST_DEPOSITED_KEY, json!([]));
         ctx.state.set(RETURN_HOME_KEY, json!(true));

@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
 use crate::{
@@ -15,14 +15,8 @@ use crate::{
 };
 
 /// Per-action config blocks of [`NpcSpec`] of a role (`action_config`).
-pub const ACTION_CONFIG_KEYS: [&str; 6] = [
-    "depot_store_reception_to_temp_area",
-    "depot_store_item",
-    "take_a_walk",
-    "drive_to_factory",
-    "goap",
-    "llm",
-];
+pub const ACTION_CONFIG_KEYS: [&str; 6] =
+    ["depot_store_reception_to_temp_area", "depot_store_item", "take_a_walk", "drive_to_factory", "goap", "llm"];
 
 /// What a spec is built from: a role a client gave.
 pub struct SpecParts<'a> {
@@ -68,8 +62,6 @@ pub fn build_spec(p: SpecParts<'_>) -> Result<NpcSpec> {
     }
     Ok(spec)
 }
-
-
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct RoleTemplates {
@@ -217,7 +209,11 @@ impl RoleFields {
 }
 
 fn object_or_empty(v: &Value) -> Value {
-    if v.is_object() { v.clone() } else { json!({}) }
+    if v.is_object() {
+        v.clone()
+    } else {
+        json!({})
+    }
 }
 
 /// `res://scenes/depot/cargo_depot.tscn` → `cargo_depot.tscn`.
@@ -255,10 +251,7 @@ mod tests {
         assert_eq!(spec.meal_place.unwrap().position.z, 88.602);
         assert_eq!(spec.schedule.as_deref(), Some("magasinier_2"));
         assert!(spec.action_profile.contains(&"depot_store_item".to_string()));
-        assert_eq!(
-            spec.depot_store_reception_to_temp_area.unwrap().boxes_type_allowed,
-            ["hauling_box.tscn"]
-        );
+        assert_eq!(spec.depot_store_reception_to_temp_area.unwrap().boxes_type_allowed, ["hauling_box.tscn"]);
     }
 
     #[test]
@@ -290,6 +283,9 @@ mod tests {
         assert!(parts(&json!({"fly": {}}), None).is_err());
         assert!(parts(&json!({}), Some(&json!({"uuid": "x"}))).is_err(), "position is required");
         assert!(parts(&json!({"llm": {"tools": ["fly"]}}), None).is_err(), "unknown tool");
-        assert_eq!(parts(&json!({"llm": {"model": "q", "tools": ["say"]}}), None).unwrap().llm.unwrap().model.as_deref(), Some("q"));
+        assert_eq!(
+            parts(&json!({"llm": {"model": "q", "tools": ["say"]}}), None).unwrap().llm.unwrap().model.as_deref(),
+            Some("q")
+        );
     }
 }

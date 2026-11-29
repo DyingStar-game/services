@@ -178,11 +178,7 @@ impl Schedule {
             }
         }
 
-        Self {
-            patterns,
-            activity_actions,
-            always_allowed: file.always_allowed.unwrap_or_else(default_always_allowed),
-        }
+        Self { patterns, activity_actions, always_allowed: file.always_allowed.unwrap_or_else(default_always_allowed) }
     }
 
     /// Parse the YAML text of a schedules file.
@@ -217,11 +213,8 @@ impl Schedule {
     /// The effective activity → actions mapping (`always` = ambient), for the
     /// admin panel.
     pub fn activity_actions(&self) -> BTreeMap<String, Vec<String>> {
-        let mut out: BTreeMap<String, Vec<String>> = self
-            .activity_actions
-            .iter()
-            .map(|(a, v)| (a.key().to_string(), v.clone()))
-            .collect();
+        let mut out: BTreeMap<String, Vec<String>> =
+            self.activity_actions.iter().map(|(a, v)| (a.key().to_string(), v.clone())).collect();
         out.insert("always".into(), self.always_allowed.clone());
         out
     }
@@ -234,18 +227,13 @@ impl Schedule {
     /// Current activity for `pattern` at `t`, or `None` if the pattern is
     /// unknown (caller should then not gate).
     pub fn activity_at(&self, pattern: &str, t: PlanetTime) -> Option<Activity> {
-        self.patterns
-            .get(pattern)
-            .map(|p| p.activity_at(t.day, t.hour))
+        self.patterns.get(pattern).map(|p| p.activity_at(t.day, t.hour))
     }
 
     /// Whether `pattern` is on shift (Work or Transmission) at `t`. Unknown
     /// pattern counts as not working.
     pub fn is_working(&self, pattern: &str, t: PlanetTime) -> bool {
-        matches!(
-            self.activity_at(pattern, t),
-            Some(Activity::Work | Activity::Transmission)
-        )
+        matches!(self.activity_at(pattern, t), Some(Activity::Work | Activity::Transmission))
     }
 
     /// Number of consecutive Work/Transmission planetary hours ending at `t`
@@ -264,16 +252,12 @@ impl Schedule {
             return 0;
         }
         let total = hpd * days;
-        let mut idx =
-            ((t.day as i64 % days) * hpd + (t.hour as i64 % hpd)).rem_euclid(total);
+        let mut idx = ((t.day as i64 % days) * hpd + (t.hour as i64 % hpd)).rem_euclid(total);
         let mut count = 0u32;
         for _ in 0..total {
             let day = (idx / hpd) as u32;
             let hour = (idx % hpd) as u32;
-            if matches!(
-                p.activity_at(day, hour),
-                Activity::Work | Activity::Transmission
-            ) {
+            if matches!(p.activity_at(day, hour), Activity::Work | Activity::Transmission) {
                 count += 1;
             } else {
                 break;
@@ -287,13 +271,8 @@ impl Schedule {
     /// pattern is unknown (caller should then allow all).
     pub fn allowed_actions_at(&self, pattern: &str, t: PlanetTime) -> Option<HashSet<String>> {
         let activity = self.activity_at(pattern, t)?;
-        let mut set: HashSet<String> = self
-            .activity_actions
-            .get(&activity)
-            .cloned()
-            .unwrap_or_default()
-            .into_iter()
-            .collect();
+        let mut set: HashSet<String> =
+            self.activity_actions.get(&activity).cloned().unwrap_or_default().into_iter().collect();
         set.extend(self.always_allowed.iter().cloned());
         Some(set)
     }
@@ -359,11 +338,7 @@ mod tests {
     use super::*;
 
     fn pt(day: u32, hour: u32) -> PlanetTime {
-        PlanetTime {
-            day,
-            hour,
-            hour_f: hour as f64,
-        }
+        PlanetTime { day, hour, hour_f: hour as f64 }
     }
 
     // Day 0: hour 0-4 = T, 5-7 = a, 8 = r, 9-13 = T, 14-15 = a, 16 = r, 17-24 = off.
@@ -384,7 +359,8 @@ schedules:
         assert_eq!(s.activity_at("magasinier_1", pt(0, 5)), Some(Activity::Mandatory)); // 'a'
         assert_eq!(s.activity_at("magasinier_1", pt(0, 8)), Some(Activity::Meal)); // 'r'
         assert_eq!(s.activity_at("magasinier_1", pt(0, 24)), Some(Activity::Off)); // '.'
-        assert_eq!(s.activity_at("magasinier_1", pt(1, 0)), Some(Activity::Meal)); // day 2 'r'
+        assert_eq!(s.activity_at("magasinier_1", pt(1, 0)), Some(Activity::Meal));
+        // day 2 'r'
     }
 
     #[test]
@@ -431,10 +407,7 @@ schedules:
     fn from_parts_builds_patterns_and_mapping() {
         let s = Schedule::from_parts(
             [("p".to_string(), vec!["TTTTTaaarTTTTTaar........".to_string()])],
-            [
-                ("work".to_string(), vec!["drive_to_factory".to_string()]),
-                ("always".to_string(), vec![]),
-            ],
+            [("work".to_string(), vec!["drive_to_factory".to_string()]), ("always".to_string(), vec![])],
         );
         let work = s.allowed_actions_at("p", pt(0, 0)).unwrap();
         assert!(work.contains("drive_to_factory"));

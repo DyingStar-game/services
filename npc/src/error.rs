@@ -1,7 +1,7 @@
 use axum::{
-    Json,
     http::StatusCode,
     response::{IntoResponse, Response},
+    Json,
 };
 use serde_json::json;
 use thiserror::Error;
@@ -52,11 +52,7 @@ pub enum NpcError {
 
     /// A call to Keycloak or universesimulator failed.
     #[error("{service} error ({status}): {message}")]
-    Upstream {
-        service: &'static str,
-        status: u16,
-        message: String,
-    },
+    Upstream { service: &'static str, status: u16, message: String },
 }
 
 impl NpcError {

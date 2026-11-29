@@ -2,7 +2,7 @@
 //! to a `mod_*` event kind and a payload saying who did what, why, and how it
 //! ended. Pure construction; persistence goes through the existing event sink.
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::order::Order;
 
@@ -73,7 +73,11 @@ mod tests {
     fn a_scenario_is_audited_without_its_text() {
         let o = Order {
             order_id: "o2".into(),
-            kind: OrderKind::Dialogue { yaml: Some("secret plot".into()), open: Some("x".into()), player: Some("p".into()) },
+            kind: OrderKind::Dialogue {
+                yaml: Some("secret plot".into()),
+                open: Some("x".into()),
+                player: Some("p".into()),
+            },
             moderator: "gm".into(),
             reason: None,
             expires_at: None,

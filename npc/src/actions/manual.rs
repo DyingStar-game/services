@@ -46,12 +46,8 @@ pub async fn focus(ctx: &mut ActionContext, spec: &NpcSpec, name: &str, duration
         time::sleep(POLL).await;
     }
     if runs == 0 {
-        return Err(NpcError::Protocol(format!(
-            "timeout: '{name}' never became eligible in {}s",
-            duration.as_secs()
-        )));
+        return Err(NpcError::Protocol(format!("timeout: '{name}' never became eligible in {}s", duration.as_secs())));
     }
     info!(npc = %ctx.npc_name, action = %name, runs, "focused action over");
     Ok(())
 }
-

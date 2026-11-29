@@ -5,10 +5,10 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::llm::{
-    LlmConfig, LlmError, LlmSettings,
     backend::{ChatMessage, ModelBackend, ModelRequest},
-    intent::{INTERPRET_TIMEOUT, clean},
+    intent::{clean, INTERPRET_TIMEOUT},
     tools::extract_json,
+    LlmConfig, LlmError, LlmSettings,
 };
 
 const SYSTEM: &str = "Tu classes ce qu'un joueur dit à un personnage non-joueur (PNJ) dans un jeu. \
@@ -38,7 +38,10 @@ pub async fn classify(
         return Err(LlmError::Config("aucun modèle (LLM_MODEL ou llm.model)".into()));
     }
     let list: String = intents.iter().enumerate().map(|(i, s)| format!("{} : {}\n", i + 1, clean(s))).collect();
-    let user = format!("Sens possibles :\n{list}Phrase du joueur, entre <<JOUEUR>> et <<FIN>> :\n<<JOUEUR>>\n{}\n<<FIN>>", clean(text));
+    let user = format!(
+        "Sens possibles :\n{list}Phrase du joueur, entre <<JOUEUR>> et <<FIN>> :\n<<JOUEUR>>\n{}\n<<FIN>>",
+        clean(text)
+    );
     let req = ModelRequest {
         model: model.to_string(),
         provider: cfg.provider.clone(),
@@ -56,7 +59,8 @@ pub async fn classify(
     let budget = settings.timeout_for(cfg.provider.as_deref()).min(INTERPRET_TIMEOUT);
     let out = tokio::time::timeout(budget, backend.complete(&req)).await.map_err(|_| LlmError::Timeout)??;
     let json = extract_json(&out.content).ok_or_else(|| LlmError::BadResponse("classement sans objet JSON".into()))?;
-    let r: Reply = serde_json::from_str(json).map_err(|e| LlmError::BadResponse(format!("classement non conforme : {e}")))?;
+    let r: Reply =
+        serde_json::from_str(json).map_err(|e| LlmError::BadResponse(format!("classement non conforme : {e}")))?;
     Ok(usize::try_from(r.choice).ok().filter(|c| (1..=intents.len()).contains(c)).map(|c| c - 1))
 }
 

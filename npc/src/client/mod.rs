@@ -22,7 +22,7 @@ use std::{
 };
 
 use tokio::{task::JoinHandle, time};
-use tracing::{Instrument, info, info_span, warn};
+use tracing::{info, info_span, warn, Instrument};
 use uuid::Uuid;
 
 use crate::{
@@ -121,7 +121,9 @@ pub fn load_minds(dir: &std::path::Path) -> Result<HashMap<String, Arc<crate::mi
     let known: Vec<&str> = crate::actions::ActionRegistry::catalogue(&spec, None).iter().map(|a| a.name()).collect();
     for e in entries.flatten() {
         let path = e.path();
-        let (Some(name), Some("yaml")) = (path.file_stem().and_then(|s| s.to_str()), path.extension().and_then(|s| s.to_str())) else {
+        let (Some(name), Some("yaml")) =
+            (path.file_stem().and_then(|s| s.to_str()), path.extension().and_then(|s| s.to_str()))
+        else {
             continue;
         };
         let mind = crate::mind::Mind::load(&path.to_string_lossy())?;
@@ -135,7 +137,11 @@ pub fn load_minds(dir: &std::path::Path) -> Result<HashMap<String, Arc<crate::mi
 
 /// The definition an NPC is played with: the one that names it, else the one
 /// it was declared for.
-pub fn definition_for<'a>(defs: &'a [Definition], npc: &RosterNpc, declared: &HashMap<Uuid, String>) -> Option<&'a Definition> {
+pub fn definition_for<'a>(
+    defs: &'a [Definition],
+    npc: &RosterNpc,
+    declared: &HashMap<Uuid, String>,
+) -> Option<&'a Definition> {
     let id = npc.id.to_string();
     defs.iter().find(|d| d.npc.as_deref().is_some_and(|n| n == id || n == npc.name)).or_else(|| {
         let key = declared.get(&npc.id)?;
@@ -145,7 +151,12 @@ pub fn definition_for<'a>(defs: &'a [Definition], npc: &RosterNpc, declared: &Ha
 
 /// Keep the NPCs its definitions and its population ask for: declare the
 /// missing ones, within the token's limit, and forget those no longer its own.
-async fn keep_declared(m: &mut manage::Manager, shared: &brain::Shared, defs: &[Definition], population: u32) -> Result<()> {
+async fn keep_declared(
+    m: &mut manage::Manager,
+    shared: &brain::Shared,
+    defs: &[Definition],
+    population: u32,
+) -> Result<()> {
     let held: HashSet<Uuid> = m.npcs.iter().map(|n| n.id).collect();
     let mut declared = shared.store.declared().await?;
     for (npc, _) in declared.iter().filter(|(n, _)| !held.contains(n)) {
@@ -169,7 +180,8 @@ async fn keep_declared(m: &mut manage::Manager, shared: &brain::Shared, defs: &[
         }
     }
     if shared.roles.is_some() {
-        let named = |n: &RosterNpc| defs.iter().any(|d| d.npc.as_deref().is_some_and(|x| x == n.id.to_string() || x == n.name));
+        let named =
+            |n: &RosterNpc| defs.iter().any(|d| d.npc.as_deref().is_some_and(|x| x == n.id.to_string() || x == n.name));
         let for_roles = m.npcs.iter().filter(|n| !named(n) && !declared.iter().any(|(id, _)| *id == n.id)).count();
         for _ in for_roles..population as usize {
             wanted.push((String::new(), Default::default()));
@@ -211,7 +223,8 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
         None => None,
     };
     let schedule = match std::fs::read_to_string(&cfg.schedules) {
-        Ok(text) => crate::schedule::Schedule::from_yaml(&text).map_err(|e| NpcError::Config(format!("{}: {e}", cfg.schedules.display())))?,
+        Ok(text) => crate::schedule::Schedule::from_yaml(&text)
+            .map_err(|e| NpcError::Config(format!("{}: {e}", cfg.schedules.display())))?,
         Err(_) if roles.is_none() => crate::schedule::Schedule::empty(),
         Err(e) => return Err(NpcError::Config(format!("{}: {e}", cfg.schedules.display()))),
     };
@@ -222,7 +235,9 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
     // A player's definition may only use what a client may run.
     for d in &defs {
         let Some(name) = &d.mind else { continue };
-        let m = minds.get(name).ok_or_else(|| NpcError::Config(format!("{}: no mind '{name}' in {}", d.name, cfg.minds.display())))?;
+        let m = minds
+            .get(name)
+            .ok_or_else(|| NpcError::Config(format!("{}: no mind '{name}' in {}", d.name, cfg.minds.display())))?;
         if let Some(a) = m.actions().into_iter().find(|a| !definition::ACTIONS.contains(a)) {
             return Err(NpcError::Config(format!("{}: mind '{name}' runs '{a}', not available in the client", d.name)));
         }
@@ -456,7 +471,11 @@ async fn current_definitions(base: &[Definition], shared: &brain::Shared) -> Vec
         };
         let minds = shared.minds.read().unwrap();
         let dialogues = shared.dialogues.read().unwrap();
-        let missing = d.mind.iter().find(|m| !minds.contains_key(*m)).or_else(|| d.dialogues.iter().find(|x| !dialogues.contains_key(*x)));
+        let missing = d
+            .mind
+            .iter()
+            .find(|m| !minds.contains_key(*m))
+            .or_else(|| d.dialogues.iter().find(|x| !dialogues.contains_key(*x)));
         if let Some(m) = missing {
             warn!(definition = %v.name, missing = %m, "kept definition names what is not there; skipped");
             continue;

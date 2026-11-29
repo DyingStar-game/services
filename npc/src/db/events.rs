@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::{PgPool, QueryBuilder, types::Json};
+use sqlx::{types::Json, PgPool, QueryBuilder};
 use time::OffsetDateTime;
 use uuid::Uuid;
 

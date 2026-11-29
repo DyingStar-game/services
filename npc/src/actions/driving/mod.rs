@@ -11,9 +11,9 @@ pub mod controller;
 pub mod lanes;
 pub mod obstacles;
 pub mod offroad;
-pub mod traffic;
 #[cfg(test)]
 pub mod testkit;
+pub mod traffic;
 
 use serde_json::Value;
 
@@ -108,18 +108,12 @@ impl VehicleState {
 
 /// Whether `door_id` is open on a replicated vehicle (`doors` map).
 pub fn door_open(o: &ObjectState, door_id: &str) -> bool {
-    o.property("doors")
-        .and_then(|d| d.get(door_id))
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
+    o.property("doors").and_then(|d| d.get(door_id)).and_then(Value::as_bool).unwrap_or(false)
 }
 
 /// Who occupies `seat` on a replicated vehicle (`seats` map; "" = free).
 pub fn seat_occupant(o: &ObjectState, seat: &str) -> Option<String> {
-    o.property("seats")
-        .and_then(|s| s.get(seat))
-        .and_then(Value::as_str)
-        .map(str::to_string)
+    o.property("seats").and_then(|s| s.get(seat)).and_then(Value::as_str).map(str::to_string)
 }
 
 #[cfg(test)]
@@ -149,11 +143,16 @@ mod tests {
         let w = WorldView::new("me".into());
         let base = geo::scale(geo::lonlat_to_unit(10.0, 20.0), R);
         // A garage on the planet, turned a quarter round its Y.
-        enter(&w, "garage", "simple_building", json!({
-            "parent_id": "planet-uuid",
-            "position": {"x": base.x, "y": base.y, "z": base.z},
-            "rotation": {"x": 0.0, "y": std::f64::consts::FRAC_PI_2, "z": 0.0},
-        }));
+        enter(
+            &w,
+            "garage",
+            "simple_building",
+            json!({
+                "parent_id": "planet-uuid",
+                "position": {"x": base.x, "y": base.y, "z": base.z},
+                "rotation": {"x": 0.0, "y": std::f64::consts::FRAC_PI_2, "z": 0.0},
+            }),
+        );
         let p = object_point_to_planet(&w, "garage", Vec3 { x: 1.0, y: 0.0, z: 0.0 }, R).unwrap();
         // Yaw +90° sends local +X to -Z.
         assert!((p.x - base.x).abs() < 1e-6 && (p.z - (base.z - 1.0)).abs() < 1e-6, "{p:?}");
@@ -164,14 +163,19 @@ mod tests {
     #[test]
     fn reads_the_vehicle_state() {
         let w = WorldView::new("me".into());
-        enter(&w, "truck", "vehicle", json!({
-            "pilot_uuid": "me",
-            "velocity_local": {"x": 0.0, "y": 0.0, "z": -5.0},
-            "steering": 0.12,
-            "engine": true,
-            "doors": {"front_l_door": true},
-            "seats": {"seat_driver": "me", "seat_passenger": ""},
-        }));
+        enter(
+            &w,
+            "truck",
+            "vehicle",
+            json!({
+                "pilot_uuid": "me",
+                "velocity_local": {"x": 0.0, "y": 0.0, "z": -5.0},
+                "steering": 0.12,
+                "engine": true,
+                "doors": {"front_l_door": true},
+                "seats": {"seat_driver": "me", "seat_passenger": ""},
+            }),
+        );
         let o = w.objects.get("truck").unwrap();
         let s = VehicleState::read(&o);
         assert_eq!(s.forward_mps, 5.0);

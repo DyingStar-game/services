@@ -36,7 +36,8 @@ async fn an_npc_is_an_identity_a_planet_and_a_holder() {
     assert!(npcs::display_name_taken(&pool, "test n1").await.unwrap());
     npcs::touch_seen(&pool, ids[0]).await.unwrap();
     assert!(npcs::require(&pool, ids[0]).await.unwrap().last_seen_at.is_some());
-    let (found, total) = npcs::list(&pool, &npcs::NpcFilter { q: Some("N3".into()), ..Default::default() }).await.unwrap();
+    let (found, total) =
+        npcs::list(&pool, &npcs::NpcFilter { q: Some("N3".into()), ..Default::default() }).await.unwrap();
     assert_eq!((found.len(), total), (1, 1));
     assert!(npcs::delete(&pool, ids[3]).await.unwrap());
 }

@@ -14,10 +14,14 @@ use tokio::time;
 use tracing::{info, warn};
 
 use super::{
+    drive_to_factory::{board, send, set_control, set_door, CONFIRM_WAIT, REQUEST_ATTEMPTS},
     ActionContext,
-    drive_to_factory::{CONFIRM_WAIT, REQUEST_ATTEMPTS, board, send, set_control, set_door},
 };
-use crate::{error::Result, scene_layouts::{SceneLayouts, normalize}, world::{state::ObjectState, view::WorldView}};
+use crate::{
+    error::Result,
+    scene_layouts::{normalize, SceneLayouts},
+    world::{state::ObjectState, view::WorldView},
+};
 
 /// Au-delà, le PNJ s'approche d'abord : le serveur refuse de faire monter de plus
 /// loin (la montée qui marche se fait à ~2 m ; le point d'approche de la
@@ -90,9 +94,7 @@ pub struct Seat {
 }
 
 fn layout_of(o: &ObjectState) -> Option<crate::scene_layouts::SceneLayout> {
-    o.property("scenename")
-        .and_then(Value::as_str)
-        .and_then(|s| SceneLayouts::shared().get(normalize(s)).cloned())
+    o.property("scenename").and_then(Value::as_str).and_then(|s| SceneLayouts::shared().get(normalize(s)).cloned())
 }
 
 fn occupant<'a>(o: &'a ObjectState, seat: &str) -> Option<&'a str> {
@@ -107,7 +109,11 @@ pub fn candidate_seats(o: &ObjectState, pref: SeatPref) -> Vec<Seat> {
         Some(l) => l
             .seats
             .iter()
-            .map(|s| Seat { key: s.key.clone(), door: (!s.door_id.is_empty()).then(|| s.door_id.clone()), driver: s.driver })
+            .map(|s| Seat {
+                key: s.key.clone(),
+                door: (!s.door_id.is_empty()).then(|| s.door_id.clone()),
+                driver: s.driver,
+            })
             .collect(),
         None => o
             .property("seats")
@@ -191,11 +197,7 @@ pub async fn exit(ctx: &ActionContext, vehicle: &str) -> Result<bool> {
 /// Portière de la place que `me` occupe (plan de scène), sinon celle du siège conducteur.
 fn my_seat_door(o: &ObjectState, me: &str) -> Option<String> {
     let layout = layout_of(o)?;
-    let mine = layout
-        .seats
-        .iter()
-        .find(|s| occupant(o, &s.key) == Some(me))
-        .or_else(|| layout.driver_seat())?;
+    let mine = layout.seats.iter().find(|s| occupant(o, &s.key) == Some(me)).or_else(|| layout.driver_seat())?;
     (!mine.door_id.is_empty()).then(|| mine.door_id.clone())
 }
 
@@ -232,7 +234,10 @@ mod tests {
         let w = truck(json!({"seat_driver": "", "seat_passenger": ""}));
         let d = Some("front_l_door".to_string());
         let p = Some("front_r_door".to_string());
-        assert_eq!(keys(&w, SeatPref::Driver), [("seat_driver".into(), d.clone()), ("seat_passenger".into(), p.clone())]);
+        assert_eq!(
+            keys(&w, SeatPref::Driver),
+            [("seat_driver".into(), d.clone()), ("seat_passenger".into(), p.clone())]
+        );
         assert_eq!(keys(&w, SeatPref::Passenger), [("seat_passenger".into(), p), ("seat_driver".into(), d)]);
     }
 
@@ -272,4 +277,3 @@ mod tests {
         assert_eq!(my_seat_door(&o, "karl").as_deref(), Some("front_l_door"), "côté conducteur");
     }
 }
-

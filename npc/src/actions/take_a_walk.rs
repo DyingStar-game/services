@@ -5,17 +5,15 @@ use std::{
 
 use async_trait::async_trait;
 use rand::Rng;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tracing::{info, warn};
 
 use super::{
-    Action, ActionContext,
     go_to_place::{HOME_PARENT_KEY, HOME_POSITION_KEY},
     trip::TripWatch,
+    Action, ActionContext,
 };
-use crate::{
-    error::Result, horizon::messages::Vec3, npc::spec::TakeAWalkConfig, npc::state::NpcStatus,
-};
+use crate::{error::Result, horizon::messages::Vec3, npc::spec::TakeAWalkConfig, npc::state::NpcStatus};
 
 /// Radius of the disc the next point is drawn from, centred on the NPC.
 pub const DEFAULT_RADIUS_M: f64 = 100.0;
@@ -61,36 +59,16 @@ impl TakeAWalk {
     /// Build from the roster config; `None` (or unset fields) keeps the code
     /// defaults.
     pub fn new(cfg: Option<TakeAWalkConfig>) -> Self {
-        let radius_m = cfg
-            .as_ref()
-            .and_then(|c| c.radius_m)
-            .filter(|r| *r > 0.0)
-            .unwrap_or(DEFAULT_RADIUS_M);
-        let max_distance_m = cfg
-            .as_ref()
-            .and_then(|c| c.max_distance_m)
-            .filter(|d| *d > 0.0);
-        let pause = cfg
-            .as_ref()
-            .and_then(|c| c.pause_s)
-            .map(Duration::from_secs)
-            .unwrap_or(DEFAULT_PAUSE);
-        Self {
-            radius_m,
-            max_distance_m,
-            pause,
-            trip: TripWatch::new(),
-            pause_until: Mutex::new(None),
-        }
+        let radius_m = cfg.as_ref().and_then(|c| c.radius_m).filter(|r| *r > 0.0).unwrap_or(DEFAULT_RADIUS_M);
+        let max_distance_m = cfg.as_ref().and_then(|c| c.max_distance_m).filter(|d| *d > 0.0);
+        let pause = cfg.as_ref().and_then(|c| c.pause_s).map(Duration::from_secs).unwrap_or(DEFAULT_PAUSE);
+        Self { radius_m, max_distance_m, pause, trip: TripWatch::new(), pause_until: Mutex::new(None) }
     }
 
     /// Whether the pause at the last point reached is over. `true` when no pause
     /// is running, so a fresh NPC sets off at once.
     fn pause_elapsed(&self) -> bool {
-        self.pause_until
-            .lock()
-            .unwrap()
-            .is_none_or(|t| Instant::now() >= t)
+        self.pause_until.lock().unwrap().is_none_or(|t| Instant::now() >= t)
     }
 
     /// Walk the NPC to `position` (expressed in `uuid`'s frame) and start the
@@ -99,13 +77,9 @@ impl TakeAWalk {
         // Reset any stale server-side arrival flag before walking (same hazard
         // as the other travel actions: a persisted `npc_arrived` would complete
         // the trip instantly).
-        ctx.send
-            .send("player", "client_action", arrived_ack_data(uuid))
-            .await?;
+        ctx.send.send("player", "client_action", arrived_ack_data(uuid)).await?;
         ctx.world.clear_arrived();
-        ctx.send
-            .send("player", "client_action", go_to_position_data(uuid, position))
-            .await?;
+        ctx.send.send("player", "client_action", go_to_position_data(uuid, position)).await?;
         self.trip.dispatched();
         *self.pause_until.lock().unwrap() = None;
         ctx.state.set_status(NpcStatus::Walking);
@@ -190,9 +164,7 @@ impl Action for TakeAWalk {
             if ctx.world.npc_arrived() {
                 let uuid = ctx.world.my_parent().unwrap_or_default();
                 info!(npc = %ctx.npc_name, pause_s = self.pause.as_secs(), "walk point reached; pausing");
-                ctx.send
-                    .send("player", "client_action", arrived_ack_data(&uuid))
-                    .await?;
+                ctx.send.send("player", "client_action", arrived_ack_data(&uuid)).await?;
                 ctx.world.clear_arrived();
                 self.trip.arrived();
                 *self.pause_until.lock().unwrap() = Some(Instant::now() + self.pause);
@@ -244,7 +216,11 @@ impl Action for TakeAWalk {
 
 /// A point to stroll to within `radius_m`, on the ground and out of the
 /// buildings, in the NPC's own frame: `(frame, point)`.
-pub fn stroll_point<R: Rng>(world: &crate::world::view::WorldView, radius_m: f64, rng: &mut R) -> Option<(String, Vec3)> {
+pub fn stroll_point<R: Rng>(
+    world: &crate::world::view::WorldView,
+    radius_m: f64,
+    rng: &mut R,
+) -> Option<(String, Vec3)> {
     let here = world.my_position()?;
     let ground = Ground::around(world, here, radius_m);
     let walk = TakeAWalk { radius_m, max_distance_m: None, ..TakeAWalk::new(None) };
@@ -269,10 +245,8 @@ impl Ground {
     /// game gave a footprint for (`footprint`: half sizes of their pad).
     fn around(world: &crate::world::view::WorldView, here: Vec3, radius_m: f64) -> Self {
         let parent = world.my_parent();
-        let on_planet = parent
-            .as_deref()
-            .and_then(|p| world.objects.get(p).map(|o| o.object_type == "planet"))
-            .unwrap_or(false);
+        let on_planet =
+            parent.as_deref().and_then(|p| world.objects.get(p).map(|o| o.object_type == "planet")).unwrap_or(false);
         let up = if on_planet { normalize(here).unwrap_or(Y_UP) } else { Y_UP };
         let mut buildings = Vec::new();
         if let Some(here_global) = world.resolve_global(here, parent.as_deref()) {
@@ -372,11 +346,7 @@ fn clamp_to(p: Vec3, anchor: Vec3, max: f64, up: Vec3) -> Vec3 {
 fn spawn_anchor(ctx: &ActionContext) -> Option<Vec3> {
     let stored = ctx.state.get(HOME_POSITION_KEY)?;
     let spawn: Vec3 = serde_json::from_value(stored).ok()?;
-    let spawn_parent = ctx
-        .state
-        .get(HOME_PARENT_KEY)
-        .and_then(|v| v.as_str().map(str::to_string))
-        .unwrap_or_default();
+    let spawn_parent = ctx.state.get(HOME_PARENT_KEY).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
     let here_parent = ctx.world.my_parent().unwrap_or_default();
     if spawn_parent == here_parent {
         return Some(spawn);
@@ -412,7 +382,7 @@ fn arrived_ack_data(uuid: &str) -> Value {
 mod tests {
     use std::sync::Arc;
 
-    use rand::{SeedableRng, rngs::StdRng};
+    use rand::{rngs::StdRng, SeedableRng};
 
     use super::*;
     use crate::{
@@ -452,10 +422,7 @@ mod tests {
     }
 
     fn stand_at(ctx: &ActionContext, x: f64, y: f64, z: f64, parent: &str) {
-        self_frame(
-            ctx,
-            json!({ "position": {"x": x, "y": y, "z": z}, "parent_id": parent }),
-        );
+        self_frame(ctx, json!({ "position": {"x": x, "y": y, "z": z}, "parent_id": parent }));
     }
 
     fn mark_arrived(ctx: &ActionContext) {
@@ -520,10 +487,7 @@ mod tests {
     #[test]
     fn stands_down_until_its_own_position_is_known() {
         let (c, _rx) = ctx();
-        assert!(
-            !walk().can_run(&c),
-            "no reference point => no point to draw around"
-        );
+        assert!(!walk().can_run(&c), "no reference point => no point to draw around");
         stand_at(&c, 10.0, 0.0, 20.0, "depot");
         assert!(walk().can_run(&c));
     }
@@ -552,10 +516,8 @@ mod tests {
         let order = rx.try_recv().unwrap();
         assert_eq!(order["data"]["action"], json!("npc_go_to_position"));
         assert_eq!(order["data"]["uuid"], json!("depot"));
-        let (x, z) = (
-            order["data"]["position"]["x"].as_f64().unwrap(),
-            order["data"]["position"]["z"].as_f64().unwrap(),
-        );
+        let (x, z) =
+            (order["data"]["position"]["x"].as_f64().unwrap(), order["data"]["position"]["z"].as_f64().unwrap());
         assert!(((x - 10.0).powi(2) + (z - 20.0).powi(2)).sqrt() <= DEFAULT_RADIUS_M);
         assert_eq!(c.state.status(), NpcStatus::Walking);
 
@@ -605,17 +567,12 @@ mod tests {
 
     /// Remember a spawn position the way the runtime does on the first tick.
     fn spawned_at(ctx: &ActionContext, x: f64, y: f64, z: f64, parent: &str) {
-        ctx.state
-            .set(HOME_POSITION_KEY, json!({ "x": x, "y": y, "z": z }));
+        ctx.state.set(HOME_POSITION_KEY, json!({ "x": x, "y": y, "z": z }));
         ctx.state.set(HOME_PARENT_KEY, json!(parent));
     }
 
     fn leashed(max_distance_m: f64) -> TakeAWalk {
-        TakeAWalk::new(Some(TakeAWalkConfig {
-            radius_m: None,
-            pause_s: None,
-            max_distance_m: Some(max_distance_m),
-        }))
+        TakeAWalk::new(Some(TakeAWalkConfig { radius_m: None, pause_s: None, max_distance_m: Some(max_distance_m) }))
     }
 
     #[test]
@@ -668,10 +625,7 @@ mod tests {
         leashed(100.0).run(&mut c).await.unwrap();
         rx.try_recv().unwrap();
         let pos = &rx.try_recv().unwrap()["data"]["position"];
-        let (x, z) = (
-            pos["x"].as_f64().unwrap(),
-            pos["z"].as_f64().unwrap(),
-        );
+        let (x, z) = (pos["x"].as_f64().unwrap(), pos["z"].as_f64().unwrap());
         assert!((x * x + z * z).sqrt() <= 100.0 + 1e-9);
     }
 
@@ -721,20 +675,14 @@ mod tests {
     async fn roster_config_overrides_radius_and_pause() {
         let (mut c, mut rx) = ctx();
         stand_at(&c, 0.0, 0.0, 0.0, "");
-        let a = TakeAWalk::new(Some(TakeAWalkConfig {
-            radius_m: Some(5.0),
-            pause_s: Some(1),
-            max_distance_m: None,
-        }));
+        let a = TakeAWalk::new(Some(TakeAWalkConfig { radius_m: Some(5.0), pause_s: Some(1), max_distance_m: None }));
         assert_eq!(a.pause, Duration::from_secs(1));
 
         a.run(&mut c).await.unwrap();
         rx.try_recv().unwrap();
         let order = rx.try_recv().unwrap();
-        let (x, z) = (
-            order["data"]["position"]["x"].as_f64().unwrap(),
-            order["data"]["position"]["z"].as_f64().unwrap(),
-        );
+        let (x, z) =
+            (order["data"]["position"]["x"].as_f64().unwrap(), order["data"]["position"]["z"].as_f64().unwrap());
         assert!((x * x + z * z).sqrt() <= 5.0);
     }
 }

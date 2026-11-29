@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use reqwest::Client;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::{LlmError, LlmSettings};
 
@@ -72,7 +72,12 @@ impl OpenAiBackend {
     }
 
     /// Un serveur compatible OpenAI : local (LM Studio, Ollama) ou en ligne (OpenRouter, Groq…).
-    pub fn endpoint(base_url: &str, api_key: Option<String>, timeout: Duration, max_concurrency: usize) -> Result<Self, LlmError> {
+    pub fn endpoint(
+        base_url: &str,
+        api_key: Option<String>,
+        timeout: Duration,
+        max_concurrency: usize,
+    ) -> Result<Self, LlmError> {
         if base_url.trim().is_empty() {
             return Err(LlmError::Config("adresse du serveur de modèle vide".into()));
         }
@@ -175,15 +180,9 @@ impl ModelBackend for OpenAiBackend {
         let status = resp.status();
         if !status.is_success() {
             let body = resp.text().await.unwrap_or_default();
-            return Err(LlmError::Status {
-                status: status.as_u16(),
-                body: body.chars().take(300).collect(),
-            });
+            return Err(LlmError::Status { status: status.as_u16(), body: body.chars().take(300).collect() });
         }
-        let parsed: ChatResponse = resp
-            .json()
-            .await
-            .map_err(|e| LlmError::BadResponse(e.without_url().to_string()))?;
+        let parsed: ChatResponse = resp.json().await.map_err(|e| LlmError::BadResponse(e.without_url().to_string()))?;
         let content = parsed
             .choices
             .into_iter()
@@ -262,41 +261,61 @@ pub(crate) mod testing {
 
     /// Mots d'une réplique, en minuscules sans accents ni ponctuation.
     fn words(text: &str) -> Vec<String> {
-    text.chars()
-        .map(|c| match c.to_lowercase().next().unwrap_or(c) {
-            'é' | 'è' | 'ê' | 'ë' => 'e',
-            'à' | 'â' | 'ä' => 'a',
-            'î' | 'ï' => 'i',
-            'ô' | 'ö' => 'o',
-            'ù' | 'û' | 'ü' => 'u',
-            c if c.is_alphanumeric() => c,
-            _ => ' ',
-        })
-        .collect::<String>()
-        .split_whitespace()
-        .map(str::to_string)
-        .collect()
+        text.chars()
+            .map(|c| match c.to_lowercase().next().unwrap_or(c) {
+                'é' | 'è' | 'ê' | 'ë' => 'e',
+                'à' | 'â' | 'ä' => 'a',
+                'î' | 'ï' => 'i',
+                'ô' | 'ö' => 'o',
+                'ù' | 'û' | 'ü' => 'u',
+                c if c.is_alphanumeric() => c,
+                _ => ' ',
+            })
+            .collect::<String>()
+            .split_whitespace()
+            .map(str::to_string)
+            .collect()
     }
 
     const STOP_WORDS: [&str; 6] = ["arrete", "arretes", "arretez", "stop", "stoppe", "stoppez"];
     const STOP_PHRASES: [&str; 5] = ["ne bouge", "bouge plus", "bouge pas", "reste ici", "reste la"];
 
-    const VEHICLE_NOUNS: [&str; 8] = ["camion", "camions", "vehicule", "vehicules", "voiture", "engin", "vaisseau", "truck"];
+    const VEHICLE_NOUNS: [&str; 8] =
+        ["camion", "camions", "vehicule", "vehicules", "voiture", "engin", "vaisseau", "truck"];
     const GO_WORDS: [&str; 22] = [
-    "va", "vas", "aller", "allez", "allons", "emmene", "emmener", "emmenez", "amene", "amener", "montre",
-    "montrer", "montrez", "guide", "guider", "accompagne", "approche", "retourne", "rentre", "rentrer",
-    "cherche", "trouve",
+        "va",
+        "vas",
+        "aller",
+        "allez",
+        "allons",
+        "emmene",
+        "emmener",
+        "emmenez",
+        "amene",
+        "amener",
+        "montre",
+        "montrer",
+        "montrez",
+        "guide",
+        "guider",
+        "accompagne",
+        "approche",
+        "retourne",
+        "rentre",
+        "rentrer",
+        "cherche",
+        "trouve",
     ];
     const FOLLOW_WORDS: [&str; 6] = ["suis", "suivre", "suivez", "viens", "venez", "accompagne"];
-    const ENTER_WORDS: [&str; 9] = ["monte", "montes", "monter", "montez", "embarque", "embarquer", "grimpe", "installe", "prends"];
+    const ENTER_WORDS: [&str; 9] =
+        ["monte", "montes", "monter", "montez", "embarque", "embarquer", "grimpe", "installe", "prends"];
     /// Ceux-ci ne veulent dire « monte » qu'avec un nom de véhicule (« rentre chez toi » est un trajet).
     const ENTER_WITH_NOUN: [&str; 6] = ["rentre", "rentrer", "rentrez", "entre", "entrer", "entrez"];
     const DRIVE_WORDS: [&str; 7] = ["conduis", "conduire", "conduisez", "roule", "rouler", "roulez", "direction"];
     const EXIT_WORDS: [&str; 10] =
-    ["descend", "descends", "descendre", "descendez", "sors", "sortir", "sortez", "quitte", "quittez", "dehors"];
+        ["descend", "descends", "descendre", "descendez", "sors", "sortir", "sortez", "quitte", "quittez", "dehors"];
     const START_WORDS: [&str; 7] = ["demarre", "demarrer", "demarrez", "allume", "allumer", "allumez", "contact"];
     const ENGINE_OFF_WORDS: [&str; 6] = ["coupe", "couper", "coupez", "eteins", "eteindre", "eteignez"];
-
 
     /// **Oracle de test** : simule l'interprète LLM avec des mots-clés, pour que les tests
     /// de `llm_turn` n'aient pas à scripter une réponse d'interprétation pour chaque
@@ -319,15 +338,22 @@ pub(crate) mod testing {
             ("follow", has(&FOLLOW_WORDS)),
             (
                 "enter",
-                has(&ENTER_WORDS) || (has(&ENTER_WITH_NOUN) && noun) || in_vehicle || (has(&["prends", "prenez"]) && noun),
+                has(&ENTER_WORDS)
+                    || (has(&ENTER_WITH_NOUN) && noun)
+                    || in_vehicle
+                    || (has(&["prends", "prenez"]) && noun),
             ),
             ("exit", has(&EXIT_WORDS)),
             (
                 "start_engine",
                 has(&START_WORDS)
-                    || (joined.contains(" moteur ") && w.iter().any(|x| x.starts_with("demar") || x.starts_with("allum"))),
+                    || (joined.contains(" moteur ")
+                        && w.iter().any(|x| x.starts_with("demar") || x.starts_with("allum"))),
             ),
-            ("stop_engine", has(&ENGINE_OFF_WORDS) && (noun || joined.contains(" moteur ") || joined.contains(" contact "))),
+            (
+                "stop_engine",
+                has(&ENGINE_OFF_WORDS) && (noun || joined.contains(" moteur ") || joined.contains(" contact ")),
+            ),
         ];
         flags.into_iter().filter(|(_, on)| *on).map(|(n, _)| n).collect()
     }
@@ -371,17 +397,12 @@ pub(crate) mod testing {
             if !self.delay.is_zero() {
                 tokio::time::sleep(self.delay).await;
             }
-            self.script
-                .lock()
-                .unwrap()
-                .pop_front()
-                .expect("FakeBackend : script épuisé")
-                .map(|content| ModelOutput {
-                    content,
-                    prompt_tokens: Some(100),
-                    completion_tokens: Some(20),
-                    latency: self.delay,
-                })
+            self.script.lock().unwrap().pop_front().expect("FakeBackend : script épuisé").map(|content| ModelOutput {
+                content,
+                prompt_tokens: Some(100),
+                completion_tokens: Some(20),
+                latency: self.delay,
+            })
         }
     }
 }
@@ -390,7 +411,7 @@ pub(crate) mod testing {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use axum::{Json, Router, extract::State, http::StatusCode, routing::post};
+    use axum::{extract::State, http::StatusCode, routing::post, Json, Router};
     use tokio::net::TcpListener;
 
     use super::*;
@@ -403,21 +424,14 @@ mod tests {
         let app = Router::new()
             .route(
                 "/v1/chat/completions",
-                post(
-                    move |State(c): State<Captured>,
-                          headers: axum::http::HeaderMap,
-                          Json(req): Json<Value>| {
-                        let body = body.clone();
-                        async move {
-                            let auth = headers
-                                .get("authorization")
-                                .and_then(|v| v.to_str().ok())
-                                .map(str::to_string);
-                            c.lock().unwrap().push((auth, req));
-                            (StatusCode::from_u16(status).unwrap(), Json(body))
-                        }
-                    },
-                ),
+                post(move |State(c): State<Captured>, headers: axum::http::HeaderMap, Json(req): Json<Value>| {
+                    let body = body.clone();
+                    async move {
+                        let auth = headers.get("authorization").and_then(|v| v.to_str().ok()).map(str::to_string);
+                        c.lock().unwrap().push((auth, req));
+                        (StatusCode::from_u16(status).unwrap(), Json(body))
+                    }
+                }),
             )
             .with_state(captured.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -470,8 +484,7 @@ mod tests {
 
     #[tokio::test]
     async fn sends_the_api_key_as_bearer_when_set() {
-        let (base, seen) =
-            serve(200, json!({"choices": [{"message": {"content": "{}"}}]})).await;
+        let (base, seen) = serve(200, json!({"choices": [{"message": {"content": "{}"}}]})).await;
         let s = LlmSettings { api_key: Some("sk-local".into()), ..settings(base) };
         OpenAiBackend::new(&s).unwrap().complete(&request()).await.unwrap();
         assert_eq!(seen.lock().unwrap()[0].0.as_deref(), Some("Bearer sk-local"));

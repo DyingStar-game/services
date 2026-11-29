@@ -11,7 +11,10 @@ use uuid::Uuid;
 
 use crate::{
     crypto::random_password,
-    db::{self, npcs::{NewNpc, NpcRow}},
+    db::{
+        self,
+        npcs::{NewNpc, NpcRow},
+    },
     error::{NpcError, Result},
     keycloak::admin::NewUser,
     npc::{manager::NpcManager, names::generate_login},
