@@ -60,6 +60,7 @@ paths:
                 gatewayUrl: { type: string, description: 'https://…, wss://… or ws://…' }
                 key: { type: string }
                 insecure: { type: boolean, default: false, description: Accept an unverified certificate (development) }
+                remember: { type: boolean, default: true, description: 'Kept in npc-client.env for the next starts; false: for this run only' }
       responses:
         '200':
           description: The gateway knows the key
@@ -73,6 +74,21 @@ paths:
                   max: { type: integer }
         '400': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
+  /api/settings/forget:
+    post:
+      operationId: forgetSettings
+      summary: Forget the kept gateway and key (npc-client.env), then stop; started again, the client asks for them
+      responses:
+        '200':
+          description: Forgotten; the client stops
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [forgotten, stopping]
+                properties:
+                  forgotten: { type: boolean, description: There were kept settings }
+                  stopping: { type: boolean }
   /api/definitions:
     get:
       operationId: definitions
@@ -773,7 +789,7 @@ components:
   schemas:
     Status:
       type: object
-      required: [gateway, npcs, paused, definitions, roles, population, model]
+      required: [gateway, npcs, paused, definitions, roles, population, model, remembered]
       properties:
         setup: { type: boolean, description: 'First run: no gateway yet (the only field then; see /api/setup)' }
         gateway:
@@ -794,6 +810,7 @@ components:
         roles: { type: boolean, description: It has role templates (storekeepers, villagers) }
         population: { type: integer, description: NPCs it keeps for the roles }
         model: { type: [string, 'null'], description: Its default model, when a model is enabled }
+        remembered: { type: boolean, description: Its gateway and key are kept in npc-client.env }
     DefinitionSummary:
       type: object
       required: [key, name, npc, count, mind, dialogues, actionProfile]

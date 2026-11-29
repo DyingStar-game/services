@@ -43,6 +43,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/forget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Forget the kept gateway and key (npc-client.env), then stop; started again, the client asks for them */
+        post: operations["forgetSettings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/definitions": {
         parameters: {
             query?: never;
@@ -728,6 +745,8 @@ export interface components {
             population: number;
             /** @description Its default model */
             model: string | null;
+            /** @description Its gateway and key are kept in npc-client.env */
+            remembered: boolean;
         };
         DefinitionSummary: {
             /** @description Its key (its file's or its name in the studio): what its NPCs are kept under, and what `definition` names */
@@ -1143,6 +1162,11 @@ export interface operations {
                      * @default false
                      */
                     insecure?: boolean;
+                    /**
+                     * @description Kept in npc-client.env for the next starts; false: for this run only
+                     * @default true
+                     */
+                    remember?: boolean;
                 };
             };
         };
@@ -1162,6 +1186,30 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             403: components["responses"]["Error"];
+        };
+    };
+    forgetSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Forgotten; the client stops */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description There were kept settings */
+                        forgotten: boolean;
+                        stopping: boolean;
+                    };
+                };
+            };
         };
     };
     definitions: {

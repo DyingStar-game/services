@@ -8,7 +8,7 @@ import Characters from './pages/Characters';
 import Templates from './pages/Templates';
 import { LANGS, setLang, t, useLang, type Key } from './i18n';
 import { href, useRoute, type Route } from './router';
-import { DialogProvider } from './ui/dialogs';
+import { DialogProvider, useDialogs } from './ui/dialogs';
 
 const NAV: [Route['page'], Key][] = [
   ['npcs', 'common.myNpcs'],
@@ -121,6 +121,7 @@ function Studio() {
           )}
           {down && <div className="ko">{t('app.clientDoesNotAnswer')}</div>}
         </div>
+        {status && <ChangeKey remembered={status.remembered} />}
         <LangSwitch />
       </nav>
       <main id="main" ref={main} tabIndex={-1}>
@@ -167,11 +168,12 @@ function FirstRun() {
   const [url, setUrl] = useState('');
   const [key, setKey] = useState('');
   const [insecure, setInsecure] = useState(false);
+  const [remember, setRemember] = useState(true);
   const [state, setState] = useState<{ busy?: boolean; ok?: string; bad?: string }>({});
   const submit = async () => {
     setState({ busy: true });
     try {
-      const r = await api.setup({ gatewayUrl: url.trim(), key: key.trim(), insecure });
+      const r = await api.setup({ gatewayUrl: url.trim(), key: key.trim(), insecure, remember });
       setState({ ok: t('app.connectedKeyAllowsNpcs', { max: r.max, npcs: r.npcs }) });
       // The client starts on the same address: wait for it, then open the studio.
       const wait = async () => {
@@ -212,9 +214,14 @@ function FirstRun() {
         {t('app.gameAddress')}
         <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder={t('app.httpsGatewayControl')} autoFocus />
       </label>
+      <p className="muted small">{t('app.addressHint')}</p>
       <label>
         {t('app.key')}
         <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={t('app.npcgw')} />
+      </label>
+      <p className="muted small">{t('app.keyHint')}</p>
+      <label className="check">
+        <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> {t('app.remember')}
       </label>
       <details>
         <summary>{t('common.advanced')}</summary>
@@ -235,9 +242,43 @@ function FirstRun() {
       <button type="submit" className="primary" disabled={state.busy || !url.trim() || !key.trim() || !!state.ok}>
         {state.busy ? t('app.connecting') : t('app.connect')}
       </button>
-      <p className="muted small">{t('app.keyStaysComputerNpc')}</p>
+      <p className="muted small">{remember ? t('app.keyStaysComputerNpc') : t('app.keyThisRunOnly')}</p>
       </form>
     </main>
+  );
+}
+
+/** Another game or another key: what is kept is forgotten, and the client stops. */
+function ChangeKey({ remembered }: { remembered: boolean }) {
+  const dialogs = useDialogs();
+  const [stopped, setStopped] = useState(false);
+  if (stopped)
+    return (
+      <p className="notice small" role="status">
+        {t('app.stoppedRelaunch')}
+      </p>
+    );
+  return (
+    <button
+      type="button"
+      className="small"
+      onClick={async () => {
+        const ok = await dialogs.confirm({
+          title: t('app.changeKeyTitle'),
+          body: remembered ? t('app.changeKeyBody') : t('app.changeKeyBodyNotKept'),
+          confirm: t('app.changeKeyConfirm'),
+          danger: true,
+        });
+        if (!ok) return;
+        try {
+          await api.forgetSettings();
+        } finally {
+          setStopped(true);
+        }
+      }}
+    >
+      {t('app.changeKey')}
+    </button>
   );
 }
 

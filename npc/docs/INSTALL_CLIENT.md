@@ -9,7 +9,7 @@ leurs envies, leurs dialogues, leur façon de parler. Il se règle dans votre na
 2. Lancez `npc-client` (`npc-client.exe` sous Windows) par un double-clic.
    - **macOS** : la première fois, clic droit › Ouvrir (programme non signé).
    - **Windows** : si SmartScreen s'affiche, « Informations complémentaires » › « Exécuter quand même ».
-   - **Linux** : `./npc-client run` dans un terminal ouvert dans le dossier.
+   - **Linux** : `./npc-client` dans un terminal ouvert dans le dossier.
 3. Votre navigateur s'ouvre sur le Studio (`http://localhost:9500`). Sinon, ouvrez cette
    adresse vous-même.
 
@@ -17,22 +17,29 @@ leurs envies, leurs dialogues, leur façon de parler. Il se règle dans votre na
 
 Le Studio demande :
 
-- **l'adresse du jeu** (elle se termine par `/gateway/control`) ;
-- **votre clé de PNJ** (elle commence par `npcgw_`), que vous donne le jeu.
+- **l'adresse du jeu** (elle se termine par `/gateway/control`). En développement local,
+  avec le cluster k3d : `ws://npc.dyingstar.local/gateway/control` ;
+- **votre clé de PNJ** (elle commence par `npcgw_`), que vous donne le jeu. Un
+  administrateur la crée dans l'interface d'administration, **PNJ › Jetons** (elle n'y est
+  montrée qu'une fois).
 
-Le Studio vérifie qu'elles fonctionnent, puis les garde dans le fichier `npc-client.env`, à
-côté du programme. **Ne partagez pas ce fichier** : il contient votre clé.
+Le Studio vérifie qu'elles fonctionnent. Avec **« Se souvenir »** (coché par défaut), il les
+garde dans le fichier `npc-client.env`, à côté du programme : les fois suivantes, il démarre
+directement. Sans, il les redemande à chaque lancement. **Ne partagez pas ce fichier** : il
+contient votre clé.
+
+Pour changer de jeu ou de clé : **« Changer de jeu ou de clé… »** en bas du menu du Studio. Le
+client oublie ce qu'il gardait et s'arrête ; relancez-le.
 
 ## 3. Dans le Studio
 
 - **Mes PNJ** : vos PNJ en direct, ce qu'ils font et ce dont ils ont envie. Créez-en,
   mettez-les en pause, donnez-en à un autre joueur (un fichier valable 15 minutes),
   recevez-en.
-- **Définitions** : décrivez un PNJ (son nom, sa façon de parler, son esprit, ses lieux,
-  ses horaires) ; enregistrée, elle fait créer et jouer le PNJ.
-- **Esprits** : ce qui fait vivre un PNJ (besoins, caractère, buts, tâches, règles), avec un
-  banc d'essai qui montre ce qu'il choisit dans une situation donnée.
-- **Dialogues** : les conversations que vos PNJ savent mener, sur un canevas.
+- **Personnages** : ce dont vos PNJ sont faits : qui ils sont et leur voix, leur journée,
+  leur comportement (besoins, caractère, buts, tâches, règles, avec un banc d'essai) et
+  leurs dialogues, sur un canevas. Enregistré, un personnage fait créer et jouer ses PNJ.
+- **Modèles** : des personnages tout prêts à reprendre, livrés ou les vôtres.
 
 Tout ce que vous écrivez est gardé dans le programme, avec ses versions (vous pouvez
 revenir en arrière). Les modèles fournis se modifient librement.

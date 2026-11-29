@@ -165,14 +165,34 @@ struct SetupBody {
     /// A gateway on a self-signed certificate (development).
     #[serde(default)]
     insecure: bool,
+    /// Kept in `npc-client.env` for the next starts; else for this run only.
+    #[serde(default = "yes")]
+    remember: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Where the player's gateway and key are kept, beside the client's `config/`.
+pub const SETTINGS_FILE: &str = "npc-client.env";
+
+/// What the first run was given: the gateway, the key.
+#[derive(Debug, Clone)]
+pub struct Reached {
+    pub gateway_url: String,
+    pub key: String,
+    pub insecure: bool,
+    /// Kept in the settings file.
+    pub remembered: bool,
 }
 
 /// The first run: no gateway yet. The studio asks for its address and the
 /// player's key, checks them on the gateway and keeps them in `settings`
 /// (`npc-client.env`); then this returns and the client starts. Same address
 /// and protection as the API.
-pub async fn setup(api: ApiConfig, settings: std::path::PathBuf) -> Result<()> {
-    let (done, finished) = tokio::sync::oneshot::channel::<()>();
+pub async fn setup(api: ApiConfig, settings: std::path::PathBuf) -> Result<Reached> {
+    let (done, finished) = tokio::sync::oneshot::channel::<Reached>();
     let done = Arc::new(std::sync::Mutex::new(Some(done)));
     let loopback = api.bind.ip().is_loopback();
     let router = Router::new()
@@ -191,14 +211,16 @@ pub async fn setup(api: ApiConfig, settings: std::path::PathBuf) -> Result<()> {
                     }
                     let cfg = ClientConfig::reaching(vec![url.clone()], key.clone(), b.insecure);
                     let m = manage::Manager::open(&cfg).await?;
-                    let line = |k: &str, v: &str| format!("{k}={}\n", v.replace('\n', ""));
-                    let text = line("NPC_GATEWAY_URL", &url)
-                        + &line("NPC_GATEWAY_KEY", &key)
-                        + &if b.insecure { line("NPC_GATEWAY_INSECURE", "1") } else { String::new() };
-                    write_private(&settings, &text)?;
-                    info!(npcs = m.npcs.len(), max = m.max, "gateway reached; settings kept");
+                    if b.remember {
+                        let line = |k: &str, v: &str| format!("{k}={}\n", v.replace('\n', ""));
+                        let text = line("NPC_GATEWAY_URL", &url)
+                            + &line("NPC_GATEWAY_KEY", &key)
+                            + &if b.insecure { line("NPC_GATEWAY_INSECURE", "1") } else { String::new() };
+                        write_private(&settings, &text)?;
+                    }
+                    info!(npcs = m.npcs.len(), max = m.max, remembered = b.remember, "gateway reached");
                     if let Some(d) = done.lock().unwrap().take() {
-                        let _ = d.send(());
+                        let _ = d.send(Reached { gateway_url: url, key, insecure: b.insecure, remembered: b.remember });
                     }
                     Ok::<_, NpcError>(Json(json!({ "npcs": m.npcs.len(), "max": m.max })))
                 }
@@ -214,14 +236,20 @@ pub async fn setup(api: ApiConfig, settings: std::path::PathBuf) -> Result<()> {
     let listener =
         tokio::net::TcpListener::bind(api.bind).await.map_err(|e| NpcError::Config(format!("{}: {e}", api.bind)))?;
     info!(bind = %api.bind, "first run: waiting for the gateway's address and a key in the studio");
+    let reached = Arc::new(std::sync::Mutex::new(None));
+    let slot = Arc::clone(&reached);
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
-            let _ = finished.await;
+            if let Ok(r) = finished.await {
+                *slot.lock().unwrap() = Some(r);
+            }
             // The answer reaches the page before the port is let go.
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         })
         .await
-        .map_err(|e| NpcError::Config(e.to_string()))
+        .map_err(|e| NpcError::Config(e.to_string()))?;
+    let r = reached.lock().unwrap().take();
+    r.ok_or_else(|| NpcError::Config("the first run stopped before a gateway was given".into()))
 }
 
 /// Settings readable by their owner only (they hold the key).
@@ -360,6 +388,7 @@ async fn status(State(api): State<Api>) -> Result<Json<Value>> {
         "roles": api.shared.roles.is_some(),
         "population": api.cfg.population,
         "model": api.cfg.llm.enabled.then(|| api.cfg.llm.default_model.clone()),
+        "remembered": std::path::Path::new(SETTINGS_FILE).exists(),
     })))
 }
 
@@ -580,6 +609,7 @@ fn studio(_: Api) -> Router<Api> {
         .route("/api/definitions/catalog", get(definition_catalog))
         .route("/api/live", get(live))
         .route("/api/live/ticket", post(live_ticket))
+        .route("/api/settings/forget", post(forget_settings))
 }
 
 use super::content::{self, Kind};
@@ -922,6 +952,23 @@ async fn dialogue_try(Json(b): Json<TryBody>) -> Result<Json<Value>> {
         out.push(step);
     }
     Ok(Json(json!({ "steps": out, "facts": facts })))
+}
+
+/// Forget the kept gateway and key (`npc-client.env`), then stop: started again, the
+/// client asks for them in its studio.
+async fn forget_settings() -> Result<Json<Value>> {
+    let path = std::path::Path::new(SETTINGS_FILE);
+    let was = path.exists();
+    if was {
+        std::fs::remove_file(path).map_err(|e| NpcError::Config(format!("{SETTINGS_FILE}: {e}")))?;
+    }
+    info!(forgotten = was, "gateway and key forgotten; the client stops");
+    tokio::spawn(async {
+        // The answer reaches the page first.
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        std::process::exit(0);
+    });
+    Ok(Json(json!({ "forgotten": was, "stopping": true })))
 }
 
 /// A ticket for the live view's address (`/api/live?ticket=…`), used once within 30 s.

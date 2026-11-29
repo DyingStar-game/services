@@ -141,6 +141,7 @@ export const api = {
     return call<Reply<'getNpcLogs'>>('GET', `/api/npcs/${enc(id)}/logs${q.size ? `?${q}` : ''}`);
   },
   liveTicket: () => call<Reply<'liveTicket'>>('POST', '/api/live/ticket'),
+  forgetSettings: () => call<Reply<'forgetSettings'>>('POST', '/api/settings/forget'),
 };
 
 /**

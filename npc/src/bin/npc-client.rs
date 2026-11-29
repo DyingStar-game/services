@@ -8,9 +8,10 @@
 //!   its memory and a transfer code);
 //! - `import <file> [<definition-name>]`: take an NPC another client exported;
 //!
-//! Started without a gateway (`NPC_GATEWAY_URL`, `NPC_GATEWAY_KEY`), `run`
-//! asks for them in the studio (first run) and keeps them in `npc-client.env`
-//! beside it. It finds its `config/` beside its binary when started elsewhere
+//! Without a command, it runs. Started without a gateway (`NPC_GATEWAY_URL`,
+//! `NPC_GATEWAY_KEY`), `run` asks for them in the studio (first run) and, if the
+//! player says so, keeps them in `npc-client.env` beside it (forgotten from the
+//! studio). It finds its `config/` beside its binary when started elsewhere
 //! (a double click), and opens its studio in the browser (`NPC_OPEN_BROWSER=0`:
 //! not).
 //!
@@ -87,7 +88,7 @@ fn npc_id(s: Option<&String>) -> anyhow::Result<Uuid> {
 }
 
 /// Where the player's settings are kept: beside its `config/`.
-const SETTINGS: &str = "npc-client.env";
+const SETTINGS: &str = client::api::SETTINGS_FILE;
 
 /// Its files (`config/`) are beside it: started from elsewhere (a double
 /// click), it works from there.
@@ -145,8 +146,9 @@ async fn main() -> anyhow::Result<()> {
             .init();
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let Some((cmd, rest)) = args.split_first() else { bail!(USAGE) };
-    match cmd.as_str() {
+    // Without a command (a double click, `./npc-client`): it runs.
+    let (cmd, rest) = args.split_first().map_or(("run", &[][..]), |(c, r)| (c.as_str(), r));
+    match cmd {
         "check" if !rest.is_empty() => {
             definitions(rest)?;
             rest.iter().for_each(|p| println!("{p}: valid"));
@@ -160,8 +162,13 @@ async fn main() -> anyhow::Result<()> {
                 // First run: the studio asks for the gateway and the key.
                 a.check()?;
                 open_studio(a);
-                client::api::setup(a.clone(), SETTINGS.into()).await?;
-                dotenvy::from_filename_override(SETTINGS).context(SETTINGS)?;
+                let r = client::api::setup(a.clone(), SETTINGS.into()).await?;
+                // Kept or not, this run uses what was given.
+                std::env::set_var("NPC_GATEWAY_URL", &r.gateway_url);
+                std::env::set_var("NPC_GATEWAY_KEY", &r.key);
+                if r.insecure {
+                    std::env::set_var("NPC_GATEWAY_INSECURE", "1");
+                }
             }
             let cfg = config(rest)?;
             if let Some(a) = &cfg.api {

@@ -18,6 +18,7 @@ export const answers: Record<string, unknown> = {
     roles: true,
     population: 2,
     model: 'qwen',
+    remembered: true,
   },
   'GET /api/npcs': {
     max: 5,
