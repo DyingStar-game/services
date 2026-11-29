@@ -99,7 +99,7 @@ export function BenchPanel({ m, broken }: { m: MindForm; broken: boolean }) {
                   <span>{g.about || g.goal}</span>
                   <span>{g.score.toFixed(2)}</span>
                 </button>
-                <div className="bar" aria-hidden="true">
+                <div className="meter" aria-hidden="true">
                   <div style={{ width: `${best > 0 ? (g.score / best) * 100 : 0}%` }} />
                 </div>
                 {open === g.goal && (
