@@ -3,8 +3,9 @@ import { ApiError, api, setToken, type Status } from './api';
 import Hub from './pages/Hub';
 import Dialogues from './pages/Dialogues';
 import Minds from './pages/Minds';
+import Definitions from './pages/Definitions';
 
-type Page = 'hub' | 'minds' | 'dialogues';
+type Page = 'hub' | 'definitions' | 'minds' | 'dialogues';
 
 export default function App() {
   const [page, setPage] = useState<Page>('hub');
@@ -45,6 +46,9 @@ export default function App() {
         <button className={page === 'hub' ? 'on' : ''} onClick={() => setPage('hub')}>
           Mes PNJ
         </button>
+        <button className={page === 'definitions' ? 'on' : ''} onClick={() => setPage('definitions')}>
+          Définitions
+        </button>
         <button className={page === 'minds' ? 'on' : ''} onClick={() => setPage('minds')}>
           Esprits
         </button>
@@ -65,6 +69,7 @@ export default function App() {
       </nav>
       <main>
         {page === 'hub' && <Hub status={status} />}
+        {page === 'definitions' && <Definitions />}
         {page === 'minds' && <Minds />}
         {page === 'dialogues' && <Dialogues />}
       </main>

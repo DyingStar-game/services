@@ -50,11 +50,17 @@ impl ApiConfig {
     }
 }
 
+impl Api {
+    /// The definitions it plays with now.
+    fn defs(&self) -> Arc<Vec<Definition>> {
+        Arc::clone(&self.shared.board.defs.read().unwrap())
+    }
+}
+
 #[derive(Clone)]
 struct Api {
     cfg: Arc<ClientConfig>,
     shared: Arc<Shared>,
-    defs: Arc<Vec<Definition>>,
     token: Option<Arc<str>>,
     /// Listening on this machine only: requests must say so (`local_only`).
     loopback: bool,
@@ -62,8 +68,8 @@ struct Api {
 
 /// Serve the API until the client stops. A port already taken leaves the
 /// client playing, without its API.
-pub async fn serve(api: ApiConfig, cfg: Arc<ClientConfig>, shared: Arc<Shared>, defs: Arc<Vec<Definition>>) {
-    let state = Api { cfg, shared, defs, token: api.token.map(Arc::from), loopback: api.bind.ip().is_loopback() };
+pub async fn serve(api: ApiConfig, cfg: Arc<ClientConfig>, shared: Arc<Shared>) {
+    let state = Api { cfg, shared, token: api.token.map(Arc::from), loopback: api.bind.ip().is_loopback() };
     let listener = match tokio::net::TcpListener::bind(api.bind).await {
         Ok(l) => l,
         Err(e) => {
@@ -218,7 +224,7 @@ async fn view(api: &Api, npc: &RosterNpc) -> Result<Value> {
     let store = &api.shared.store;
     let declared = store.declared().await?.into_iter().find(|(id, _)| *id == npc.id).map(|(_, d)| d);
     let named = api
-        .defs
+        .defs()
         .iter()
         .find(|d| d.npc.as_deref().is_some_and(|x| x == npc.id.to_string() || x == npc.name))
         .map(|d| d.name.clone());
@@ -248,7 +254,7 @@ async fn status(State(api): State<Api>) -> Result<Json<Value>> {
         },
         "npcs": { "held": npcs.len(), "max": max, "playing": api.shared.board.playing.lock().unwrap().len() },
         "paused": api.shared.store.paused().await?.len(),
-        "definitions": api.defs.len(),
+        "definitions": api.defs().len(),
         "roles": api.shared.roles.is_some(),
         "population": api.cfg.population,
         "model": api.cfg.llm.enabled.then(|| api.cfg.llm.default_model.clone()),
@@ -257,7 +263,7 @@ async fn status(State(api): State<Api>) -> Result<Json<Value>> {
 
 async fn definitions(State(api): State<Api>) -> Json<Value> {
     let items: Vec<Value> = api
-        .defs
+        .defs()
         .iter()
         .map(|d| {
             json!({
@@ -310,7 +316,7 @@ struct DeclareBody {
 
 fn known_definition(api: &Api, name: Option<&str>) -> Result<()> {
     match name {
-        Some(d) if !api.defs.iter().any(|x| x.npc.is_none() && x.name == d) => {
+        Some(d) if !api.defs().iter().any(|x| x.npc.is_none() && x.name == d) => {
             Err(NpcError::BadRequest(format!("no definition '{d}' without `npc` in this client")))
         }
         _ => Ok(()),
@@ -453,6 +459,7 @@ fn studio(_: Api) -> Router<Api> {
         .route("/api/dialogues/try", post(dialogue_try))
         .route("/api/minds/try", post(mind_try))
         .route("/api/minds/catalog", get(mind_catalog))
+        .route("/api/definitions/catalog", get(definition_catalog))
         .route("/api/live", get(live))
 }
 
@@ -463,13 +470,13 @@ fn used_by(api: &Api, kind: Kind, name: &str) -> Vec<String> {
     let mut by: Vec<String> = Vec::new();
     match kind {
         Kind::Dialogue => {
-            by.extend(api.defs.iter().filter(|d| d.dialogues.iter().any(|x| x == name)).map(|d| format!("definition {}", d.name)));
+            by.extend(api.defs().iter().filter(|d| d.dialogues.iter().any(|x| x == name)).map(|d| format!("definition {}", d.name)));
             by.extend(
                 api.shared.minds.read().unwrap().iter().filter(|(_, m)| m.dialogues.iter().any(|x| x == name)).map(|(n, _)| format!("mind {n}")),
             );
         }
         Kind::Mind => {
-            by.extend(api.defs.iter().filter(|d| d.mind.as_deref() == Some(name)).map(|d| format!("definition {}", d.name)));
+            by.extend(api.defs().iter().filter(|d| d.mind.as_deref() == Some(name)).map(|d| format!("definition {}", d.name)));
             if api.shared.roles.is_some() && ["villager", "storekeeper"].contains(&name) {
                 by.push(format!("role {name}"));
             }
@@ -584,6 +591,10 @@ async fn save(api: &Api, kind: Kind, name: &str, yaml: &str, note: Option<&str>)
     let note = note.map(|n| n.chars().take(200).collect::<String>());
     let version = api.shared.store.save_version(kind.key(), name, Some(yaml), note.as_deref()).await?;
     content::apply(&api.shared, &api.cfg, kind, name, Some(yaml))?;
+    if kind == Kind::Definition {
+        // Its NPCs are declared and played at once, not at the next round.
+        api.shared.board.wake.notify_one();
+    }
     info!(kind = kind.key(), %name, version, "behaviour saved");
     Ok(version)
 }
@@ -819,5 +830,31 @@ async fn mind_catalog(State(api): State<Api>) -> Json<Value> {
         "primitives": ["walk_to", "wait", "stroll", "meet", "chat", "action", "routine", "achieve"],
         "actions": actions,
         "dialogues": dialogues,
+    }))
+}
+
+/// What a definition may be made of, for the studio's lists. The model
+/// servers are named, never their keys.
+async fn definition_catalog(State(api): State<Api>) -> Json<Value> {
+    let mut minds: Vec<String> = api.shared.minds.read().unwrap().keys().cloned().collect();
+    minds.sort();
+    let mut dialogues: Vec<String> = api.shared.dialogues.read().unwrap().keys().cloned().collect();
+    dialogues.sort();
+    let mut places: Vec<&str> = crate::llm::geography::place_names().collect();
+    places.sort();
+    places.dedup();
+    let llm = &api.cfg.llm;
+    Json(json!({
+        "actions": super::definition::ACTIONS,
+        "tools": crate::llm::ToolKind::ALL.iter().map(|t| t.name()).collect::<Vec<_>>(),
+        "places": places,
+        "minds": minds,
+        "dialogues": dialogues,
+        "model": {
+            "enabled": llm.enabled,
+            "default": llm.default_model,
+            "providers": std::iter::once(crate::llm::DEFAULT_PROVIDER.to_string()).chain(llm.providers.keys().cloned()).collect::<Vec<_>>(),
+        },
+        "scheduleLetters": { "T": "travail", "t": "relève", "r": "repas", "a": "activités obligatoires", ".": "repos", "l": "loisirs" },
     }))
 }

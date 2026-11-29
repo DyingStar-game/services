@@ -102,6 +102,7 @@ export const api = {
   tryMind: (form: unknown, inputs: Record<string, number>, event?: { hears?: string; meets?: string }) =>
     call<Bench>('POST', '/api/minds/try', { form, inputs, event }),
   mindCatalog: () => call<MindCatalog>('GET', '/api/minds/catalog'),
+  definitionCatalog: () => call<import('./definition/model').DefinitionCatalog>('GET', '/api/definitions/catalog'),
   tryDialogue: (dialogue: unknown, lines: { text: string; pick?: number }[], facts: Record<string, number>) =>
     call<{ steps: TryStep[]; facts: Record<string, number> }>('POST', '/api/dialogues/try', { dialogue, lines, facts }),
 };

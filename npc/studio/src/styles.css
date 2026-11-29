@@ -169,3 +169,21 @@ ol.plan { margin: 0; padding-left: 20px; }
 .effect > input, .effect > select { flex: 1; }
 .effect-kind { font-size: 0.8em; color: var(--muted); white-space: nowrap; }
 .fired { background: var(--warn-soft); border-radius: 8px; padding: 8px; font-size: 0.88em; display: flex; flex-direction: column; gap: 4px; }
+
+/* Definitions */
+.sheet.definition { display: flex; flex-direction: column; gap: 14px; }
+.sheet.definition h2 { margin: 0; }
+.checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 4px 12px; }
+.row.trait { align-items: center; }
+.timetable { display: flex; flex-direction: column; gap: 3px; overflow-x: auto; }
+.timetable .hours, .timetable .day { display: grid; grid-template-columns: 56px repeat(25, 22px) 28px; gap: 2px; align-items: center; }
+.timetable .hours span { font-size: 0.7em; color: var(--muted); text-align: center; }
+.cell { width: 22px; height: 22px; padding: 0; border-radius: 4px; font-size: 0.75em; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); }
+.c-T { background: #2f6f5e; color: #fff; }
+.c-t { background: #6fa596; color: #fff; }
+.c-r { background: #d9a441; color: #fff; }
+.c-a { background: #7a6fb0; color: #fff; }
+.c-l { background: #9ccbe0; }
+.c-off { background: var(--bg); }
+.legend { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 4px; }
+.legend > span { display: inline-flex; gap: 4px; align-items: center; }

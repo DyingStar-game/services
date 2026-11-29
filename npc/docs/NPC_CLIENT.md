@@ -334,6 +334,16 @@ faire avec leurs conditions), dialogues de l'esprit, opérations (avancé) ; et 
 d'essai** toujours visible : on règle besoins, caractère, présence d'un PNJ ou d'un joueur,
 heure, et l'on voit la note de chaque but et pourquoi, le but choisi et son plan (mêmes
 fonctions que les PNJ en jeu : `mind::bench`, `POST /api/minds/try`, outil MCP `try_mind`).
+Quatrième lot (fait) : **Définitions** : un PNJ (ou plusieurs semblables) décrit par
+questions : qui (créé par le client, combien ; ou un PNJ déjà au jeton), sa voix (parle
+avec un modèle, qui il est, serveur et modèle, ce qu'il peut faire en parlant), son esprit
+(et ses traits fixés), ses dialogues, ses lieux (genres de lieux), son emploi du temps
+(grille cliquable, une case par heure planétaire), ce qu'il sait faire. Les définitions
+enregistrées sont relues à chaque tour du client : une nouvelle fait créer ses PNJ
+aussitôt, un PNJ déjà en jeu prend la sienne à sa prochaine entrée
+(`GET /api/definitions/catalog` remplit les listes ; les serveurs de modèles sont nommés,
+jamais leurs clés).
+
 Troisième lot (fait) : **Règles** dans l'éditeur d'esprit, en chaîne façon n8n (Quand →
 Si → Alors, un effet par carte), et un événement au banc d'essai (`docs/NPC_CERVEAU.md`
 §3 ter).

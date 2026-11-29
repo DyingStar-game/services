@@ -35,6 +35,33 @@ const answers: Record<string, unknown> = {
   'GET /api/content/dialogues/accueil/history': { items: [] },
   'GET /api/content/minds': { items: [{ name: 'villager', template: true, own: null, usedBy: ['role villager'] }] },
   'GET /api/content/minds/villager': { name: 'villager', from: 'template', version: null, template: true, yaml: '', form: blankMind() },
+  'GET /api/content/definitions': { items: [{ name: 'cantiniere', template: true, own: null, usedBy: [] }] },
+  'GET /api/content/definitions/cantiniere': {
+    name: 'cantiniere',
+    from: 'template',
+    version: null,
+    template: true,
+    yaml: '',
+    form: {
+      format_version: 1,
+      npc: 'Maija Walter',
+      name: 'Maija Walter',
+      action_profile: ['llm_turn', 'going_to_work'],
+      work_place: 'cantine',
+      schedule: { days: ['......TTTTTTrTTTTTT......'] },
+      dialogues: ['accueil'],
+      llm: { tools: ['say'], persona: 'Cantinière du village' },
+    },
+  },
+  'GET /api/definitions/catalog': {
+    actions: ['llm_turn', 'going_to_work', 'take_a_walk'],
+    tools: ['say', 'remember'],
+    places: ['cantine', 'depot'],
+    minds: ['villager'],
+    dialogues: ['accueil'],
+    model: { enabled: true, default: 'qwen', providers: ['default', 'groq'] },
+    scheduleLetters: { T: 'travail', r: 'repas', '.': 'repos' },
+  },
   'GET /api/minds/catalog': { inputs: [], curves: [], primitives: [], actions: ['take_a_walk'], dialogues: ['accueil'] },
   'POST /api/minds/try': {
     rules: [{ rule: 'accueillir', about: 'saluer les joueurs', effects: ['dit « Bienvenue ! »'] }],
@@ -121,5 +148,19 @@ describe('the studio', () => {
     expect(await screen.findByText('Quand')).toBeTruthy();
     expect(screen.getByText('Alors')).toBeTruthy();
     expect((screen.getByDisplayValue('Bonjour !') as HTMLInputElement).value).toBe('Bonjour !');
+  });
+
+  it('describes an NPC: its voice, its places, its days', async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Définitions' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'cantiniere' }));
+    expect(await screen.findByDisplayValue('Cantinière du village')).toBeTruthy();
+    expect(screen.getAllByDisplayValue('Maija Walter')).toHaveLength(2); // its name, and the NPC it is
+    expect(screen.getByText('aller au travail')).toBeTruthy();
+    // Its day: 25 hours, a click changes one.
+    const work = screen.getAllByTitle(/^6 h : travail$/)[0];
+    fireEvent.click(work);
+    expect(screen.getAllByTitle(/^6 h : /)[0].getAttribute('title')).not.toBe('6 h : travail');
+    expect((screen.getByRole('button', { name: 'Enregistrer' }) as HTMLButtonElement).disabled).toBe(false);
   });
 });

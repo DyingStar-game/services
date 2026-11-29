@@ -198,24 +198,6 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
     let mut dialogues = load_dialogues(&cfg.dialogues)?;
     // Its owner's behaviours (the studio's) over the shipped templates.
     content::overlay(&store, &mut dialogues, &mut minds).await?;
-    let mut defs = defs;
-    for v in store.latest(content::Kind::Definition.key()).await? {
-        let Some(yaml) = v.yaml else { continue };
-        let d = match Definition::parse(&yaml) {
-            Ok(d) => d,
-            Err(e) => {
-                warn!(definition = %v.name, error = %e, "kept definition no longer valid; skipped");
-                continue;
-            }
-        };
-        let missing = d.mind.iter().find(|m| !minds.contains_key(*m)).or_else(|| d.dialogues.iter().find(|x| !dialogues.contains_key(*x)));
-        if let Some(m) = missing {
-            warn!(definition = %v.name, missing = %m, "kept definition names what is not there; skipped");
-            continue;
-        }
-        defs.retain(|x| x.name != d.name);
-        defs.push(d);
-    }
     // A player's definition may only use what a client may run.
     for d in &defs {
         let Some(name) = &d.mind else { continue };
@@ -264,10 +246,11 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
         EventSink::log(),
     );
     let cfg = Arc::new(cfg);
-    let defs = Arc::new(defs);
+    let base = defs;
+    *shared.board.defs.write().unwrap() = Arc::new(current_definitions(&base, &shared).await);
     if let Some(a) = cfg.api.clone() {
         a.check()?;
-        tokio::spawn(api::serve(a, Arc::clone(&cfg), Arc::clone(&shared), Arc::clone(&defs)));
+        tokio::spawn(api::serve(a, Arc::clone(&cfg), Arc::clone(&shared)));
     }
     let mut playing: HashMap<Uuid, Playing> = HashMap::new();
     let mut undefined: Vec<Uuid> = Vec::new();
@@ -283,6 +266,8 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
             }
         };
         shared.board.unreachable.store(false, std::sync::atomic::Ordering::Relaxed);
+        let defs = Arc::new(current_definitions(&base, &shared).await);
+        *shared.board.defs.write().unwrap() = Arc::clone(&defs);
         if let Err(e) = keep_declared(&mut m, &shared, &defs, cfg.population).await {
             warn!(error = %e, "cannot keep its NPCs declared");
         }
@@ -432,6 +417,34 @@ pub struct Board {
     pub wake: tokio::sync::Notify,
     /// The gateway did not answer at the last round.
     pub unreachable: std::sync::atomic::AtomicBool,
+    /// The definitions it plays with now: those it was started with, and the
+    /// studio's (`content`), read again at every round.
+    pub defs: std::sync::RwLock<Arc<Vec<Definition>>>,
+}
+
+/// The definitions it was started with, and over them (same name) the ones its
+/// owner keeps in the studio; one that names what is not there is left out.
+async fn current_definitions(base: &[Definition], shared: &brain::Shared) -> Vec<Definition> {
+    let mut defs = base.to_vec();
+    let Ok(kept) = shared.store.latest(content::Kind::Definition.key()).await else { return defs };
+    for v in kept {
+        let Some(yaml) = v.yaml else { continue };
+        let Ok(d) = Definition::parse(&yaml) else {
+            warn!(definition = %v.name, "kept definition no longer valid; skipped");
+            continue;
+        };
+        let minds = shared.minds.read().unwrap();
+        let dialogues = shared.dialogues.read().unwrap();
+        let missing = d.mind.iter().find(|m| !minds.contains_key(*m)).or_else(|| d.dialogues.iter().find(|x| !dialogues.contains_key(*x)));
+        if let Some(m) = missing {
+            warn!(definition = %v.name, missing = %m, "kept definition names what is not there; skipped");
+            continue;
+        }
+        drop((minds, dialogues));
+        defs.retain(|x| x.name != d.name);
+        defs.push(d);
+    }
+    defs
 }
 
 struct Playing(JoinHandle<()>);
