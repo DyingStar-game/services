@@ -37,6 +37,7 @@ const answers: Record<string, unknown> = {
   'GET /api/content/minds/villager': { name: 'villager', from: 'template', version: null, template: true, yaml: '', form: blankMind() },
   'GET /api/minds/catalog': { inputs: [], curves: [], primitives: [], actions: ['take_a_walk'], dialogues: ['accueil'] },
   'POST /api/minds/try': {
+    rules: [{ rule: 'accueillir', about: 'saluer les joueurs', effects: ['dit « Bienvenue ! »'] }],
     goals: [
       { goal: 'manger', about: 'aller manger', weight: 1, urgent: false, score: 0.82, considered: [{ input: 'need.faim', value: 75, score: 0.82 }] },
       { goal: 'flaner', about: 'flâner', weight: 0.2, urgent: false, score: 0.11, considered: [] },
@@ -113,5 +114,12 @@ describe('the studio', () => {
     expect((screen.getByRole('button', { name: 'Enregistrer' }) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Tâches' }));
     expect(await screen.findAllByText(/Une tâche dit comment atteindre un but/)).toBeTruthy();
+    // A rule: when → if → then.
+    expect(screen.getByText(/Règle « saluer les joueurs »/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Règles' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Règle' }));
+    expect(await screen.findByText('Quand')).toBeTruthy();
+    expect(screen.getByText('Alors')).toBeTruthy();
+    expect((screen.getByDisplayValue('Bonjour !') as HTMLInputElement).value).toBe('Bonjour !');
   });
 });

@@ -159,15 +159,16 @@ pub type Facts = HashMap<String, f64>;
 
 /// A condition: `has.x`, `!has.x`, `need.faim > 60`; `done.<dialogue>` is
 /// whether this player went through that dialogue to its end.
+/// A condition on facts: `has.x`, `!has.x`, `need.faim > 60`.
 #[derive(Debug, Clone, PartialEq)]
-struct Cond {
+pub struct Cond {
     name: String,
     cmp: crate::mind::model::Cmp,
     value: f64,
 }
 
 impl Cond {
-    fn parse(text: &str) -> Result<Self> {
+    pub fn parse(text: &str) -> Result<Self> {
         use crate::mind::model::Cmp;
         let t = text.trim();
         let (name, cmp, value) = if let Some(n) = t.strip_prefix('!') {
@@ -191,6 +192,11 @@ impl Cond {
             crate::mind::model::check_input(name).map_err(|e| bad(format!("condition '{text}': {e}")))?;
         }
         Ok(Self { name: name.to_string(), cmp, value })
+    }
+
+    /// Does it hold for these facts (an absent fact is 0)?
+    pub fn test(&self, facts: &Facts) -> bool {
+        self.holds(facts.get(&self.name).copied().unwrap_or(0.0))
     }
 
     fn holds(&self, v: f64) -> bool {
@@ -368,7 +374,7 @@ pub fn normalize(s: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn words(list: &[String]) -> Vec<Vec<String>> {
+pub(crate) fn words(list: &[String]) -> Vec<Vec<String>> {
     list.iter()
         .map(|w| normalize(w).split(' ').filter(|x| !x.is_empty()).map(str::to_string).collect::<Vec<_>>())
         .filter(|w| !w.is_empty())
@@ -390,7 +396,7 @@ fn same_word(a: &str, b: &str) -> bool {
 }
 
 /// Does the sentence hold one of the phrases, word for word (plurals aside)?
-fn matches(text: &[&str], phrases: &[Vec<String>]) -> bool {
+pub(crate) fn matches(text: &[&str], phrases: &[Vec<String>]) -> bool {
     phrases.iter().any(|p| text.windows(p.len()).any(|w| w.iter().zip(p).all(|(a, b)| same_word(a, b))))
 }
 

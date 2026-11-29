@@ -774,6 +774,9 @@ struct MindTry {
     /// The situation: `need.faim`, `trait.sociable`, `nearby.npc`, `hour`…
     #[serde(default)]
     inputs: std::collections::HashMap<String, f64>,
+    /// What happens, for its rules: `{ hears: "…" }`, `{ meets: player | npc }`.
+    #[serde(default)]
+    event: Option<crate::mind::bench::Event>,
 }
 
 /// In this situation, how each goal scores and why, which one wins, the plan.
@@ -788,7 +791,7 @@ async fn mind_try(State(api): State<Api>, Json(b): Json<MindTry>) -> Result<Json
         _ => return Err(NpcError::BadRequest("`name`, `form` or `yaml`".into())),
     };
     let mind = crate::mind::Mind::parse(&yaml)?;
-    Ok(Json(json!(crate::mind::bench::run(&mind, &b.inputs))))
+    Ok(Json(json!(crate::mind::bench::run_with(&mind, &b.inputs, &b.event.unwrap_or_default()))))
 }
 
 /// What a mind may be made of, for the studio's lists.

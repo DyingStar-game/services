@@ -204,6 +204,12 @@ struct MindLife {
     partner: Option<String>,
     last: Instant,
     saved: Instant,
+    /// Its rules (`mind::rules`): what they saw, the urges they gave, what they
+    /// have it say (spoken by the brain's loop), the lines already heard.
+    watch: crate::mind::rules::Watch,
+    urges: crate::mind::rules::Urges,
+    to_say: Vec<(Option<String>, crate::mind::rules::Effect)>,
+    heard_at: HashMap<String, Instant>,
 }
 
 impl MindLife {
@@ -223,7 +229,19 @@ impl MindLife {
         if let Some(k) = kept {
             agent.restore(k);
         }
-        Self { agent, places, role, step: None, partner: None, last: Instant::now(), saved: Instant::now() }
+        Self {
+            agent,
+            places,
+            role,
+            step: None,
+            partner: None,
+            last: Instant::now(),
+            saved: Instant::now(),
+            watch: Default::default(),
+            urges: Default::default(),
+            to_say: Vec::new(),
+            heard_at: HashMap::new(),
+        }
     }
 }
 
@@ -571,6 +589,7 @@ impl Brain {
                             info!("off shift and home; leaving the game");
                             return End::Off;
                         }
+                        self.say_for_rules(l, &sender).await;
                     } else {
                         self.think(l, &sender, allowed, role);
                     }
@@ -773,6 +792,7 @@ impl Brain {
             m.partner = partner;
             info!(goal = ?m.agent.goal(), step = %step.label, ok, "step over");
             if let Some(goal) = m.agent.done(&step, ok, Instant::now()) {
+                m.urges.spend(&goal);
                 // A promise behind it is kept, and remembered.
                 if let Some(p) = crate::mind::promise::keep(&l.state, &goal) {
                     info!(%goal, to = ?p.to_name, "promise kept");
@@ -799,6 +819,28 @@ impl Brain {
         if let Some((t, c)) = time {
             senses.insert("hour".into(), t.hour_f / c.rotation_h());
         }
+        // Its rules look at what happened; their urges and facts count at once.
+        if !m.agent.mind.rules.is_empty() {
+            let events = rule_events(&l.world, &mut m.heard_at);
+            let facts = m.agent.inputs(&senses);
+            let now = Instant::now();
+            for f in m.watch.look(&m.agent.mind.rules, &facts, &events, now) {
+                info!(rule = %f.rule, who = ?f.who, "rule");
+                for e in f.then {
+                    match e {
+                        crate::mind::rules::Effect::Set(facts) => {
+                            for (k, v) in facts {
+                                l.state.set(format!("fact:{k}"), json!(v));
+                                senses.insert(k, v);
+                            }
+                        }
+                        crate::mind::rules::Effect::Want { goal, strength, duration } => m.urges.give(&goal, strength, duration, now),
+                        other => m.to_say.push((f.who.clone(), other)),
+                    }
+                }
+            }
+        }
+        m.urges.into_inputs(&mut senses, Instant::now());
         // Off its hours and home, with nothing under way: out of the game.
         if activity == Some(Activity::Off) && senses.get("at.maison") == Some(&1.0) && m.step.is_none() {
             self.keep_mind(m.agent.snapshot(), crate::mind::promise::pending(&l.state));
@@ -1016,21 +1058,32 @@ impl Brain {
             }
         }
         let (Some(id), Some(player)) = (open, player) else { return AckResult::Done };
-        let outcome = l.spec.dialogues.lock().unwrap().open(player, id, Instant::now());
-        let crate::dialogue::Outcome::Reply { line, effects, .. } = outcome else { return AckResult::Failed };
-        for (fact, v) in effects {
-            l.state.set(format!("fact:{fact}"), serde_json::to_value(v).unwrap_or_default());
+        match open_dialogue(l, sender, player, id).await {
+            Some(true) => AckResult::Done,
+            _ => AckResult::Failed,
         }
-        let text = match line {
-            crate::dialogue::Line::Exact(t) | crate::dialogue::Line::Brief { fallback: Some(t), .. } => t,
-            // A brief alone: the tree is open, the NPC answers the player's next line.
-            crate::dialogue::Line::Brief { fallback: None, .. } => return AckResult::Done,
-        };
-        l.state.talk_for(Duration::from_secs(20));
-        let said = sender
-            .send("player", "client_action", json!({ "action": "dialog", "to": player, "text": text, "uuid": l.me }))
-            .await;
-        if said.is_ok() { AckResult::Done } else { AckResult::Failed }
+    }
+
+    /// What its rules have it say: a line, or a dialogue opened, to the person
+    /// concerned, else the nearest player. Not while silenced.
+    async fn say_for_rules(&self, l: &mut Life, sender: &HorizonSender) {
+        let Some(m) = l.mind.as_mut() else { return };
+        let pending = std::mem::take(&mut m.to_say);
+        for (who, e) in pending {
+            let Some(to) = who.or_else(|| nearest_player(&l.world)) else { continue };
+            match e {
+                crate::mind::rules::Effect::Say(text) => {
+                    l.state.talk_for(Duration::from_secs(10));
+                    let _ = sender.send("player", "client_action", json!({ "action": "dialog", "to": to, "text": text, "uuid": l.me })).await;
+                }
+                crate::mind::rules::Effect::Dialogue(id) => {
+                    if open_dialogue(l, sender, &to, &id).await.is_none() {
+                        debug!(dialogue = %id, "a rule's dialogue did not open");
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Silence, movement and sanctions are the gateway's own doing; only the
@@ -1052,4 +1105,70 @@ impl Brain {
 
 fn empty_spec(uuid: &str) -> NpcSpec {
     serde_json::from_value(json!({ "uuid": uuid })).expect("a spec with defaults")
+}
+
+/// Open dialogue `id` for `player`: the NPC says its first line. `None`: it
+/// did not open; `Some(false)`: the line could not be sent.
+async fn open_dialogue(l: &mut Life, sender: &HorizonSender, player: &str, id: &str) -> Option<bool> {
+    let outcome = l.spec.dialogues.lock().unwrap().open(player, id, Instant::now());
+    let crate::dialogue::Outcome::Reply { line, effects, .. } = outcome else { return None };
+    for (fact, v) in effects {
+        l.state.set(format!("fact:{fact}"), serde_json::to_value(v).unwrap_or_default());
+    }
+    let text = match line {
+        crate::dialogue::Line::Exact(t) | crate::dialogue::Line::Brief { fallback: Some(t), .. } => t,
+        // A brief alone: the tree is open, the NPC answers the player's next line.
+        crate::dialogue::Line::Brief { fallback: None, .. } => return Some(true),
+    };
+    l.state.talk_for(Duration::from_secs(20));
+    Some(sender.send("player", "client_action", json!({ "action": "dialog", "to": player, "text": text, "uuid": l.me })).await.is_ok())
+}
+
+/// Who is near, and what the players near said since the last look.
+const RULE_RANGE_M: f64 = 12.0;
+
+fn rule_events(world: &WorldView, heard_at: &mut HashMap<String, Instant>) -> crate::mind::rules::Events {
+    let mut ev = crate::mind::rules::Events::default();
+    let Some(me) = world.my_global_position() else { return ev };
+    for p in world.players.iter() {
+        if p.uuid == world.my_uuid {
+            continue;
+        }
+        let Some(at) = world.resolve_global(p.position, p.parent_id.as_deref()) else { continue };
+        let d = ((at.x - me.x).powi(2) + (at.y - me.y).powi(2) + (at.z - me.z).powi(2)).sqrt();
+        if d > RULE_RANGE_M {
+            continue;
+        }
+        if p.is_npc {
+            ev.npcs.push(p.uuid.clone());
+            continue;
+        }
+        ev.players.push(p.uuid.clone());
+        if let (Some(text), Some(at)) = (&p.conversation, p.conversation_at) {
+            // A line said before it looked (an old one, at its first look) is not news.
+            if heard_at.get(&p.uuid).is_none_or(|t| *t < at) {
+                heard_at.insert(p.uuid.clone(), at);
+                if at.elapsed() < Duration::from_secs(15) {
+                    ev.heard.push((p.uuid.clone(), text.clone()));
+                }
+            }
+        }
+    }
+    ev
+}
+
+/// The nearest player in range, to speak to.
+fn nearest_player(world: &WorldView) -> Option<String> {
+    let me = world.my_global_position()?;
+    world
+        .players
+        .iter()
+        .filter(|p| !p.is_npc && p.uuid != world.my_uuid)
+        .filter_map(|p| {
+            let at = world.resolve_global(p.position, p.parent_id.as_deref())?;
+            let d = ((at.x - me.x).powi(2) + (at.y - me.y).powi(2) + (at.z - me.z).powi(2)).sqrt();
+            (d <= RULE_RANGE_M).then(|| (d, p.uuid.clone()))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, u)| u)
 }

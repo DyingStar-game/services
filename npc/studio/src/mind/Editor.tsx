@@ -2,6 +2,16 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type Bench, type MindCatalog, type Version } from '../api';
 import { explain, goal as goalLabel } from '../labels';
 import {
+  EFFECTS,
+  TRIGGERS,
+  effectKind,
+  makeEffect,
+  makeTrigger,
+  triggerKind,
+  type EffectKind,
+  type RuleDef,
+  type RuleEffect,
+  type TriggerKind,
   STEP_LABELS,
   checkMind,
   curveKind,
@@ -22,12 +32,13 @@ import {
   type TraitDef,
 } from './model';
 
-type Tab = 'needs' | 'traits' | 'goals' | 'tasks' | 'dialogues' | 'advanced';
+type Tab = 'needs' | 'traits' | 'goals' | 'tasks' | 'rules' | 'dialogues' | 'advanced';
 const TABS: [Tab, string][] = [
   ['needs', 'Besoins'],
   ['traits', 'Caractère'],
   ['goals', 'Buts'],
   ['tasks', 'Tâches'],
+  ['rules', 'Règles'],
   ['dialogues', 'Dialogues'],
   ['advanced', 'Avancé'],
 ];
@@ -169,6 +180,7 @@ export default function MindEditor({ name, fresh, onClose }: { name: string; fre
           {tab === 'traits' && <Traits m={m} onChange={change} />}
           {tab === 'goals' && <Goals m={m} onChange={change} catalog={catalog} tasks={tasks} />}
           {tab === 'tasks' && <Tasks m={m} onChange={change} catalog={catalog} />}
+          {tab === 'rules' && <Rules m={m} onChange={change} />}
           {tab === 'dialogues' && <Dialogues m={m} onChange={change} catalog={catalog} />}
           {tab === 'advanced' && <Advanced m={m} onChange={change} />}
         </div>
@@ -649,6 +661,158 @@ function Tasks({ m, onChange, catalog }: { m: MindForm; onChange: (m: MindForm) 
   );
 }
 
+// ─── Rules ───────────────────────────────────────────────────────────────────
+
+const list = (s: string) =>
+  s
+    .split(',')
+    .map((w) => w.trim())
+    .filter(Boolean);
+
+function Rules({ m, onChange }: { m: MindForm; onChange: (m: MindForm) => void }) {
+  const rules = m.rules ?? {};
+  const set = (n: string, patch: Partial<RuleDef>) => onChange({ ...m, rules: { ...rules, [n]: { ...rules[n], ...patch } } });
+  const setEffect = (n: string, i: number, e: RuleEffect) => set(n, { then: rules[n].then.map((x, j) => (j === i ? e : x)) });
+  return (
+    <div className="form">
+      <p className="muted">
+        Une règle ajoute un réflexe : <strong>quand</strong> quelque chose arrive, <strong>si</strong> la situation s’y prête,{' '}
+        <strong>alors</strong> le PNJ dit quelque chose, ouvre un dialogue, a envie d’un de ses buts ou retient un fait. Une envie ne le
+        commande pas : son esprit la pèse avec sa faim, sa fatigue, son travail.
+      </p>
+      {Object.entries(rules).map(([n, r]) => {
+        const tk = triggerKind(r.on);
+        return (
+          <div key={n} className="card-edit rule">
+            <div className="row head">
+              <NameField value={n} taken={Object.keys(rules)} onRename={(to) => onChange({ ...m, rules: rename(rules, n, to) })} />
+              <button className="danger small" onClick={() => onChange({ ...m, rules: Object.fromEntries(Object.entries(rules).filter(([k]) => k !== n)) })}>
+                Retirer
+              </button>
+            </div>
+            <input value={r.about ?? ''} placeholder="ce que fait cette règle, en quelques mots" onChange={(e) => set(n, { about: e.target.value || undefined })} />
+            <div className="chain">
+              <div className="node when-node">
+                <div className="node-title">Quand</div>
+                <select value={tk} onChange={(e) => set(n, { on: makeTrigger(e.target.value as TriggerKind) })}>
+                  {TRIGGERS.map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+                {'hears' in r.on && (
+                  <input value={r.on.hears.join(', ')} placeholder="du travail, une mission" onChange={(e) => set(n, { on: { hears: list(e.target.value) } })} />
+                )}
+                {'becomes' in r.on && (
+                  <input value={r.on.becomes} placeholder="need.faim > 80" onChange={(e) => set(n, { on: { becomes: e.target.value } })} />
+                )}
+              </div>
+              <div className="arrow">→</div>
+              <div className="node if-node">
+                <div className="node-title">Si</div>
+                <input value={(r.when ?? []).join(', ')} placeholder="toujours (ou : !shift.work, need.faim < 50)" onChange={(e) => set(n, { when: list(e.target.value) })} />
+                <small className="muted">Conditions sur sa situation, séparées par des virgules.</small>
+              </div>
+              <div className="arrow">→</div>
+              <div className="node then-node">
+                <div className="node-title">Alors</div>
+                {r.then.map((e, i) => (
+                  <EffectEditor
+                    key={i}
+                    e={e}
+                    m={m}
+                    onChange={(x) => setEffect(n, i, x)}
+                    onRemove={() => set(n, { then: r.then.filter((_, j) => j !== i) })}
+                  />
+                ))}
+                <select
+                  value=""
+                  onChange={(e) => e.target.value && set(n, { then: [...r.then, makeEffect(e.target.value as EffectKind, m)] })}
+                >
+                  <option value="">+ ajouter un effet…</option>
+                  {EFFECTS.map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <Slider
+              label="Pas plus d’une fois toutes les (minutes)"
+              value={Math.round((r.cooldown ?? 60) / 60)}
+              min={0}
+              max={240}
+              onChange={(v) => set(n, { cooldown: v * 60 })}
+              hint={tk === 'meets_player' || tk === 'hears' ? 'Compté pour chaque joueur.' : undefined}
+            />
+          </div>
+        );
+      })}
+      <button
+        onClick={() => {
+          let i = 1;
+          while (rules[`regle_${i}`]) i++;
+          onChange({ ...m, rules: { ...rules, [`regle_${i}`]: { about: '', on: { meets: 'player' }, then: [{ say: 'Bonjour !' }], cooldown: 300 } } });
+        }}
+      >
+        + Règle
+      </button>
+    </div>
+  );
+}
+
+function EffectEditor({ e, m, onChange, onRemove }: { e: RuleEffect; m: MindForm; onChange: (e: RuleEffect) => void; onRemove: () => void }) {
+  const k = effectKind(e);
+  return (
+    <div className="effect">
+      <span className="effect-kind">{EFFECTS.find(([x]) => x === k)?.[1]}</span>
+      {'say' in e && <input value={e.say} placeholder="Bienvenue au village !" onChange={(x) => onChange({ say: x.target.value })} />}
+      {'dialogue' in e && (
+        <select value={e.dialogue} onChange={(x) => onChange({ dialogue: x.target.value })}>
+          {(m.dialogues ?? []).length === 0 && <option value="">cochez d’abord un dialogue (onglet Dialogues)</option>}
+          {(m.dialogues ?? []).map((d) => (
+            <option key={d} value={d}>
+              {d}
+            </option>
+          ))}
+        </select>
+      )}
+      {'want' in e && (
+        <>
+          <select value={e.want.goal} onChange={(x) => onChange({ want: { ...e.want, goal: x.target.value } })}>
+            {Object.entries(m.goals).map(([g, def]) => (
+              <option key={g} value={g}>
+                {def.about || g}
+              </option>
+            ))}
+          </select>
+          <input
+            type="number"
+            min={0}
+            max={100}
+            title="force de l’envie (%)"
+            value={Math.round((e.want.strength ?? 0.6) * 100)}
+            onChange={(x) => onChange({ want: { ...e.want, strength: Number(x.target.value) / 100 } })}
+          />
+          <span className="muted small">%</span>
+        </>
+      )}
+      {'set' in e && (
+        <input
+          value={Object.keys(e.set).join(', ')}
+          placeholder="has.a_vu_le_joueur"
+          onChange={(x) => onChange({ set: Object.fromEntries(list(x.target.value).map((f) => [f.startsWith('has.') ? f : `has.${f}`, true])) })}
+        />
+      )}
+      <button className="icon" title="Retirer" onClick={onRemove}>
+        ×
+      </button>
+    </div>
+  );
+}
+
 // ─── Dialogues and the rest ──────────────────────────────────────────────────
 
 function Dialogues({ m, onChange, catalog }: { m: MindForm; onChange: (m: MindForm) => void; catalog: MindCatalog | null }) {
@@ -706,6 +870,7 @@ function BenchPanel({ m, broken }: { m: MindForm; broken: boolean }) {
   const [bench, setBench] = useState<Bench | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  const [event, setEvent] = useState<{ kind: '' | 'player' | 'npc' | 'hears'; text: string }>({ kind: '', text: 'bonjour' });
   const timer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
@@ -713,14 +878,16 @@ function BenchPanel({ m, broken }: { m: MindForm; broken: boolean }) {
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(async () => {
       try {
-        setBench(await api.tryMind(m, set));
+        const ev =
+          event.kind === 'hears' ? { hears: event.text } : event.kind === 'player' || event.kind === 'npc' ? { meets: event.kind } : undefined;
+        setBench(await api.tryMind(m, set, ev));
         setError(null);
       } catch (e) {
         setError(explain(e));
       }
     }, 250);
     return () => window.clearTimeout(timer.current);
-  }, [m, set, broken]);
+  }, [m, set, broken, event]);
 
   const value = (k: string, fallback: number) => set[k] ?? bench?.inputs[k] ?? fallback;
   const put = (k: string, v: number) => setSet({ ...set, [k]: v });
@@ -746,6 +913,18 @@ function BenchPanel({ m, broken }: { m: MindForm; broken: boolean }) {
         <input type="checkbox" checked={value('invited', 0) > 0} onChange={(e) => put('invited', e.target.checked ? 1 : 0)} /> un PNJ vient lui parler
       </label>
       <Slider label="heure" value={value('hour', 12)} min={0} max={25} step={0.5} onChange={(v) => put('hour', v)} />
+      {Object.keys(m.rules ?? {}).length > 0 && (
+        <label>
+          Il se passe
+          <select value={event.kind} onChange={(e) => setEvent({ ...event, kind: e.target.value as typeof event.kind })}>
+            <option value="">rien de particulier</option>
+            <option value="player">un joueur arrive</option>
+            <option value="npc">un autre PNJ arrive</option>
+            <option value="hears">un joueur dit…</option>
+          </select>
+          {event.kind === 'hears' && <input value={event.text} onChange={(e) => setEvent({ ...event, text: e.target.value })} />}
+        </label>
+      )}
       {Object.keys(set).length > 0 && (
         <button className="small" onClick={() => setSet({})}>
           Remettre la situation de départ
@@ -755,6 +934,15 @@ function BenchPanel({ m, broken }: { m: MindForm; broken: boolean }) {
       {error && <div className="issue">{error}</div>}
       {bench && !broken && (
         <>
+          {bench.rules.length > 0 && (
+            <div className="fired">
+              {bench.rules.map((r) => (
+                <div key={r.rule}>
+                  <strong>Règle « {r.about || r.rule} »</strong> : il {r.effects.join(', ')}
+                </div>
+              ))}
+            </div>
+          )}
           <h2>{bench.winner ? `Il choisit : ${goalLabel(bench.winner)}` : 'Il n’a envie de rien'}</h2>
           <div className="scores">
             {bench.goals.map((g) => (

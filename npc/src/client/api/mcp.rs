@@ -28,7 +28,7 @@ write the NPCs' lines in French. To write a dialogue, read the resource npc://do
 first, start from an existing one (list_behaviours, get_behaviour), save it with \
 save_behaviour (it is checked; an invalid one is refused with the reason, fix and save again), \
 then play it with try_dialogue. A mind (npc://docs/minds) is tried the same way with try_mind: \
-set a situation, see which goal wins and why. Saving keeps a new version: restore_behaviour brings an old one \
+set a situation (and an event for its rules), see which goal wins and why. Saving keeps a new version: restore_behaviour brings an old one \
 back. Ask before release_npc: it deletes an NPC for good.";
 
 pub(super) fn routes() -> Router<Api> {
@@ -204,6 +204,11 @@ fn tools() -> Vec<Value> {
                 "name": { "type": "string" },
                 "yaml": { "type": "string" },
                 "inputs": { "type": "object", "additionalProperties": { "type": "number" } },
+                "event": {
+                    "type": "object",
+                    "description": "For its rules: a player says something ({hears: text}) or someone comes near ({meets: player|npc})",
+                    "properties": { "hears": { "type": "string" }, "meets": { "type": "string", "enum": ["player", "npc"] } },
+                },
             }),
             &[],
             read,
@@ -296,6 +301,7 @@ async fn call(api: &Api, name: &str, args: Value) -> Result<Value, String> {
                 "name": text(&args, "name"),
                 "yaml": text(&args, "yaml"),
                 "inputs": args.get("inputs").cloned().unwrap_or(json!({})),
+                "event": args.get("event").cloned(),
             }))
             .map_err(|x| x.to_string())?;
             super::mind_try(st(), Json(body)).await.map_err(e)?.0

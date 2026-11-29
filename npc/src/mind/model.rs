@@ -33,6 +33,9 @@ pub struct MindFile {
     /// Its dialogue trees (`config/dialogues/<id>.yaml`).
     #[serde(default)]
     pub dialogues: Vec<String>,
+    /// « Quand… alors… » (`mind::rules`).
+    #[serde(default)]
+    pub rules: BTreeMap<String, super::rules::RuleDef>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -435,6 +438,7 @@ pub struct Mind {
     pub tasks: Vec<Task>,
     pub operators: Vec<Operator>,
     pub dialogues: Vec<String>,
+    pub rules: Vec<super::rules::Rule>,
 }
 
 /// Inputs given by the senses: their prefix, and whether a name follows.
@@ -644,7 +648,9 @@ impl Mind {
             return Err(bad("a mind needs at least one goal".into()));
         }
 
-        let mind = Mind { facts: c.facts, index: c.index, needs, traits, goals, tasks, operators, dialogues: file.dialogues };
+        let names: Vec<&str> = goals.iter().map(|g| g.name.as_str()).collect();
+        let rules = super::rules::compile(&file.rules, &names, &file.dialogues)?;
+        let mind = Mind { facts: c.facts, index: c.index, needs, traits, goals, tasks, operators, dialogues: file.dialogues, rules };
         mind.check_cycles()?;
         Ok(mind)
     }

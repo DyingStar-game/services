@@ -29,4 +29,20 @@ describe('a mind in the studio', () => {
     expect(texts).toContain('Il regarde le besoin « soif », qui n’existe pas.');
     expect(texts).toContain('Aucun but ni aucune tâche ne s’en sert.');
   });
+
+  it('checks its rules against the mind', () => {
+    const m = blankMind();
+    m.rules = {
+      accueil: { on: { meets: 'player' }, then: [{ say: 'Salut' }] },
+      soir: { on: { becomes: 'hour >= 0.75' }, then: [{ want: { goal: 'voler' } }, { dialogue: 'absent' }, { set: { 'need.faim': 3 } }] },
+      muet: { on: { hears: [] }, then: [] },
+    };
+    const texts = checkMind(m).map((i) => i.text);
+    expect(texts).toContain('Le but « voler » n’existe pas.');
+    expect(texts).toContain('Le dialogue « absent » n’est pas coché dans l’onglet Dialogues.');
+    expect(texts).toContain('Il ne retient que des faits « has.… ».');
+    expect(texts).toContain('Quels mots le joueur doit-il dire ?');
+    expect(texts).toContain('Elle ne fait rien : ajoutez un effet.');
+    expect(checkMind({ ...m, rules: { accueil: m.rules.accueil } }).filter((i) => i.blocking)).toEqual([]);
+  });
 });

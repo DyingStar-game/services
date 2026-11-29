@@ -17,6 +17,14 @@ export type Need = { start?: number; per_hour?: number; high?: string; low?: str
 export type TraitDef = number | { min?: number; max?: number; high?: string; low?: string };
 export type Step = string | Record<string, unknown>;
 export type Method = { when?: string[]; do: Step[] };
+export type Trigger = { hears: string[] } | { meets: 'player' | 'npc' } | { becomes: string };
+export type RuleEffect =
+  | { say: string }
+  | { dialogue: string }
+  | { want: { goal: string; strength?: number; for?: number } }
+  | { set: Record<string, unknown> };
+export type RuleDef = { about?: string; on: Trigger; when?: string[]; then: RuleEffect[]; cooldown?: number };
+
 export type MindForm = {
   format_version: number;
   needs?: Record<string, Need>;
@@ -25,7 +33,58 @@ export type MindForm = {
   tasks: Record<string, Method[]>;
   operators?: Record<string, unknown>;
   dialogues?: string[];
+  rules?: Record<string, RuleDef>;
 };
+
+export type TriggerKind = 'hears' | 'meets_player' | 'meets_npc' | 'becomes';
+export const TRIGGERS: [TriggerKind, string][] = [
+  ['meets_player', 'un joueur arrive près de lui'],
+  ['meets_npc', 'un autre PNJ arrive près de lui'],
+  ['hears', 'un joueur dit…'],
+  ['becomes', 'une condition devient vraie'],
+];
+
+export function triggerKind(t: Trigger): TriggerKind {
+  if ('hears' in t) return 'hears';
+  if ('becomes' in t) return 'becomes';
+  return t.meets === 'npc' ? 'meets_npc' : 'meets_player';
+}
+
+export function makeTrigger(k: TriggerKind): Trigger {
+  switch (k) {
+    case 'hears':
+      return { hears: ['bonjour'] };
+    case 'becomes':
+      return { becomes: 'need.faim > 80' };
+    case 'meets_npc':
+      return { meets: 'npc' };
+    default:
+      return { meets: 'player' };
+  }
+}
+
+export type EffectKind = 'say' | 'dialogue' | 'want' | 'set';
+export const EFFECTS: [EffectKind, string][] = [
+  ['say', 'il dit'],
+  ['dialogue', 'il ouvre un dialogue'],
+  ['want', 'il a envie de'],
+  ['set', 'il retient'],
+];
+
+export const effectKind = (e: RuleEffect): EffectKind => Object.keys(e)[0] as EffectKind;
+
+export function makeEffect(k: EffectKind, m: MindForm): RuleEffect {
+  switch (k) {
+    case 'say':
+      return { say: '' };
+    case 'dialogue':
+      return { dialogue: m.dialogues?.[0] ?? '' };
+    case 'want':
+      return { want: { goal: Object.keys(m.goals)[0] ?? '', strength: 0.7, for: 3600 } };
+    case 'set':
+      return { set: { 'has.fait': true } };
+  }
+}
 
 /** A small mind that works: hungry, it eats; otherwise it strolls. */
 export function blankMind(): MindForm {
@@ -203,6 +262,20 @@ export function checkMind(m: MindForm): Issue[] {
       for (const s of meth.do)
         if (typeof s === 'string' && !tasks.includes(s) && !(m.operators ?? {})[s])
           out.push({ where: `tâche ${n}`, text: `L’étape « ${s} » n’est ni une tâche ni une opération.`, blocking: true });
+    }
+  }
+  for (const [n, r] of Object.entries(m.rules ?? {})) {
+    const where = `règle ${n}`;
+    if (!NAME.test(n)) out.push({ where, text: 'Un nom de règle : minuscules, chiffres et « _ ».', blocking: true });
+    if ('hears' in r.on && !r.on.hears.filter((w) => w.trim()).length) out.push({ where, text: 'Quels mots le joueur doit-il dire ?', blocking: true });
+    if (!r.then.length) out.push({ where, text: 'Elle ne fait rien : ajoutez un effet.', blocking: true });
+    for (const e of r.then) {
+      if ('say' in e && !e.say.trim()) out.push({ where, text: 'Une réplique est vide.', blocking: true });
+      if ('want' in e && !m.goals[e.want.goal]) out.push({ where, text: `Le but « ${e.want.goal} » n’existe pas.`, blocking: true });
+      if ('dialogue' in e && !(m.dialogues ?? []).includes(e.dialogue))
+        out.push({ where, text: `Le dialogue « ${e.dialogue} » n’est pas coché dans l’onglet Dialogues.`, blocking: true });
+      if ('set' in e && Object.keys(e.set).some((k) => !k.startsWith('has.')))
+        out.push({ where, text: 'Il ne retient que des faits « has.… ».', blocking: true });
     }
   }
   const used = new Set(Object.values(m.goals ?? {}).map((g) => g.task));

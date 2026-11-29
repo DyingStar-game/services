@@ -31,8 +31,15 @@ pub fn curve(c: Curve, x: f64, input: &str) -> f64 {
 }
 
 /// A goal's score: the product of its considerations, made up for their number
-/// (a goal is not punished for being finely described), times its weight.
+/// (a goal is not punished for being finely described), times its weight; at
+/// least the urge for it (`want.<goal>`: a promise, a rule).
 pub fn score(goal: &Goal, inputs: &Inputs) -> f64 {
+    let base = considered(goal, inputs);
+    let want = inputs.get(&format!("want.{}", goal.name)).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+    base.max(want)
+}
+
+fn considered(goal: &Goal, inputs: &Inputs) -> f64 {
     let n = goal.consider.len();
     let mut s = 1.0;
     for k in &goal.consider {

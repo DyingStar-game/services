@@ -97,6 +97,37 @@ considérations (compensé pour ne pas punir les buts qui en ont beaucoup) fois 
   gabarit de rôle). Les actions existantes deviennent des primitives (`action: <nom>`)
   le temps d'être découpées.
 
+## 3 ter. Règles « quand… alors… » (`mind/rules.rs`, fait le 2026-11-29)
+
+Un réflexe qu'un auteur ajoute à un esprit sans écrire de but : **quand** quelque chose
+arrive, **si** la situation s'y prête, **alors** un effet. Écrites dans l'esprit
+(`rules:`), vérifiées à la lecture contre ses buts et ses dialogues.
+
+```yaml
+rules:
+  accueillir:
+    about: saluer les joueurs qui arrivent
+    on: { meets: player }            # hears: [mots] | meets: player|npc | becomes: "condition"
+    when: ["!shift.work"]            # conditions en plus (celles des dialogues)
+    then:
+      - say: "Bienvenue au village !"
+      - dialogue: accueil            # un dialogue de l'esprit, ouvert pour la personne
+      - want: { goal: flaner, strength: 0.6, for: 3600 }
+      - set: { has.a_vu_un_joueur: true }
+    cooldown: 300                    # secondes, par personne
+```
+
+- Déclencheurs : un joueur proche (12 m) dit des mots (règles des dialogues, pluriel
+  compris) ; un joueur ou un PNJ arrive près ; une condition **devient** vraie (une fois,
+  pas tant qu'elle le reste).
+- Les règles **poussent l'esprit, elles ne le commandent pas** : `want` donne une envie
+  que l'esprit pèse avec le reste ; un but vaut au moins l'envie qu'on en a
+  (`want.<but>`, comme une promesse) ; l'envie s'éteint à son terme ou une fois le but
+  atteint. `set` pose des faits `has.*` que buts, tâches et dialogues lisent.
+- Studio : onglet **Règles** (Quand → Si → Alors) ; le banc d'essai prend un événement
+  (un joueur arrive, un joueur dit…) et montre les règles déclenchées et leur effet sur
+  le choix (`mind::bench::run_with`).
+
 ## 3 bis. Le modèle propose, l'esprit décide
 
 Le LLM donne la touche réaliste, l'esprit garde la cohérence :
@@ -143,6 +174,7 @@ tasks:
 | 9 | Promesses gardées dans le SQLite du client, outil `renounce` | fait, testé |
 | 10 | Bavardage à deux : invitation, le partenaire s'arrête et répond (`mind/social.rs`, `invited`, `meet: invitant`) | fait, essai réel |
 | 10 bis | Bavardage entre clients différents : l'invitation est un acte (`npc_invite`, PNJ en vue, à 40 m), la gateway la remet au client de l'autre (`invited`), sans rien garder | fait, essai réel |
+| 14 | Règles « quand… alors… » (déclencheur, conditions, effets : dire, ouvrir un dialogue, envie, faits), éditées dans le studio et essayées au banc ; tout but vaut au moins l'envie qu'on en a | fait, vérifié en jeu |
 | 13 | Voix des PNJ de rôle (client du cluster) : villageois et magasiniers ont `llm_turn` (persona par rôle, `config/roles.yaml`) ; quand l'esprit va bavarder, le modèle ouvre la conversation (`chat:open`, 8 s, sinon une réplique écrite) | fait, vérifié en jeu |
 | 12 | Services du jeu : savoir pour parler (corporations, amis, demandes d'amitié, argent, biens) et relations (amis préférés pour bavarder, demandes acceptées selon le caractère, outil `befriend`), par le relais de la gateway (`gateway/services.rs`, `mind/knowledge.rs`) | fait ; en jeu, attend les audiences de `npc-login` dans Keycloak |
 | 11 | Personnalité : traits tirés par PNJ dans des fourchettes (déterministe, d'après son id), surchargeables par sa définition, dits au modèle (« Ton caractère : … ») | fait, testé |

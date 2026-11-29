@@ -99,13 +99,15 @@ export const api = {
     call<{ version: number }>('POST', `/api/content/${kind}/${encodeURIComponent(name)}/restore`, { version }),
   exportYaml: (kind: string, name: string) => call<string>('GET', `/api/content/${kind}/${encodeURIComponent(name)}/export`),
   importYaml: (kind: string, yaml: string, name?: string) => call<{ name: string; version: number }>('POST', `/api/content/${kind}/import`, { yaml, name }),
-  tryMind: (form: unknown, inputs: Record<string, number>) => call<Bench>('POST', '/api/minds/try', { form, inputs }),
+  tryMind: (form: unknown, inputs: Record<string, number>, event?: { hears?: string; meets?: string }) =>
+    call<Bench>('POST', '/api/minds/try', { form, inputs, event }),
   mindCatalog: () => call<MindCatalog>('GET', '/api/minds/catalog'),
   tryDialogue: (dialogue: unknown, lines: { text: string; pick?: number }[], facts: Record<string, number>) =>
     call<{ steps: TryStep[]; facts: Record<string, number> }>('POST', '/api/dialogues/try', { dialogue, lines, facts }),
 };
 
 export type Bench = {
+  rules: { rule: string; about: string | null; effects: string[] }[];
   goals: {
     goal: string;
     about: string | null;

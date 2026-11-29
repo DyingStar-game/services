@@ -38,8 +38,29 @@ pub struct Step {
     pub label: String,
 }
 
+/// What happens, for the rules: a player says something, someone comes near.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Event {
+    #[serde(default)]
+    pub hears: Option<String>,
+    /// `player` or `npc`.
+    #[serde(default)]
+    pub meets: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RuleFired {
+    pub rule: String,
+    pub about: Option<String>,
+    /// What it does, in words.
+    pub effects: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Bench {
+    /// The rules that fired (their urges and facts count in the scores below).
+    pub rules: Vec<RuleFired>,
     /// Best first.
     pub goals: Vec<Scored>,
     pub winner: Option<String>,
@@ -75,8 +96,52 @@ pub fn describe(p: &Primitive) -> String {
     }
 }
 
+/// An effect of a rule, in words.
+pub fn describe_effect(e: &super::rules::Effect) -> String {
+    use super::rules::Effect;
+    match e {
+        Effect::Say(t) => format!("dit « {t} »"),
+        Effect::Dialogue(d) => format!("ouvre le dialogue « {d} »"),
+        Effect::Want { goal, strength, duration } => {
+            format!("a envie de « {goal} » ({:.0} %, {} min)", strength * 100.0, duration.as_secs().div_ceil(60))
+        }
+        Effect::Set(f) => format!("retient {}", f.iter().map(|(k, v)| format!("{k} = {v}")).collect::<Vec<_>>().join(", ")),
+    }
+}
+
 pub fn run(mind: &Mind, set: &Inputs) -> Bench {
-    let inputs = situation(mind, set);
+    run_with(mind, set, &Event::default())
+}
+
+/// As [`run`], after `event`: the rules it fires change the situation first.
+pub fn run_with(mind: &Mind, set: &Inputs, event: &Event) -> Bench {
+    let mut inputs = situation(mind, set);
+    let events = super::rules::Events {
+        heard: event.hears.iter().map(|t| ("joueur".to_string(), t.clone())).collect(),
+        players: (event.meets.as_deref() == Some("player")).then(|| "joueur".to_string()).into_iter().collect(),
+        npcs: (event.meets.as_deref() == Some("npc")).then(|| "pnj".to_string()).into_iter().collect(),
+    };
+    let now = std::time::Instant::now();
+    let fired = super::rules::Watch::default().look(&mind.rules, &inputs, &events, now);
+    let mut urges = super::rules::Urges::default();
+    for f in &fired {
+        for e in &f.then {
+            match e {
+                super::rules::Effect::Want { goal, strength, duration } => urges.give(goal, *strength, *duration, now),
+                super::rules::Effect::Set(facts) => inputs.extend(facts.iter().cloned()),
+                _ => {}
+            }
+        }
+    }
+    urges.into_inputs(&mut inputs, now);
+    let rules = fired
+        .iter()
+        .map(|f| RuleFired {
+            rule: f.rule.clone(),
+            about: mind.rules.iter().find(|r| r.name == f.rule).and_then(|r| r.about.clone()),
+            effects: f.then.iter().map(describe_effect).collect(),
+        })
+        .collect();
     let mut goals: Vec<(usize, Scored)> = mind
         .goals
         .iter()
@@ -114,6 +179,7 @@ pub fn run(mind: &Mind, set: &Inputs) -> Bench {
             .map(|steps| steps.iter().map(|p| Step { text: describe(&p.primitive), label: p.label.clone() }).collect())
     });
     Bench {
+        rules,
         winner: best.map(|g| mind.goals[g].name.clone()),
         goals: goals.into_iter().map(|(_, s)| s).collect(),
         plan,
@@ -151,5 +217,18 @@ mod tests {
         assert_eq!(run(&m, &set).winner.as_deref(), Some("bavarder"));
         let alone: Inputs = [("need.social", 5.0), ("nearby.npc", 0.0), ("need.faim", 10.0)].map(|(k, v)| (k.to_string(), v)).into();
         assert_ne!(run(&m, &alone).winner.as_deref(), Some("bavarder"), "nobody near: no chat");
+    }
+
+    #[test]
+    fn a_rule_changes_the_choice_on_the_bench() {
+        let yaml = std::fs::read_to_string("config/minds/villager.yaml").unwrap()
+            + "rules:\n  faim_au_mot:\n    about: un joueur parle de manger\n    on: { hears: [manger] }\n    then:\n      - want: { goal: manger, strength: 0.95 }\n      - say: \"J'ai une de ces faims !\"\n";
+        let m = Mind::parse(&yaml).unwrap();
+        let calm: Inputs = [("need.faim".to_string(), 10.0)].into();
+        assert_ne!(run(&m, &calm).winner.as_deref(), Some("manger"));
+        let b = run_with(&m, &calm, &Event { hears: Some("On va manger ?".into()), meets: None });
+        assert_eq!(b.rules.len(), 1);
+        assert_eq!(b.rules[0].effects[1], "dit « J'ai une de ces faims ! »");
+        assert_eq!(b.winner.as_deref(), Some("manger"), "the urge wins");
     }
 }

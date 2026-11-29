@@ -334,6 +334,9 @@ faire avec leurs conditions), dialogues de l'esprit, opérations (avancé) ; et 
 d'essai** toujours visible : on règle besoins, caractère, présence d'un PNJ ou d'un joueur,
 heure, et l'on voit la note de chaque but et pourquoi, le but choisi et son plan (mêmes
 fonctions que les PNJ en jeu : `mind::bench`, `POST /api/minds/try`, outil MCP `try_mind`).
+Troisième lot (fait) : **Règles** dans l'éditeur d'esprit, en chaîne façon n8n (Quand →
+Si → Alors, un effet par carte), et un événement au banc d'essai (`docs/NPC_CERVEAU.md`
+§3 ter).
 
 Premier lot (fait) : **Mes PNJ** (en direct, créer, pause, donner, recevoir, supprimer) et
 **Dialogues** (canevas : une carte par réplique, une flèche par réponse ; essai sans le
