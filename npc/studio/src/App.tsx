@@ -38,6 +38,7 @@ export default function App() {
   }, []);
 
   if (locked) return <Unlock onDone={() => location.reload()} />;
+  if (status?.setup) return <FirstRun />;
 
   return (
     <div className="app">
@@ -93,6 +94,71 @@ function Unlock({ onDone }: { onDone: () => void }) {
       >
         Ouvrir
       </button>
+    </div>
+  );
+}
+
+/** The first run: where the game is, and the player's key. */
+function FirstRun() {
+  const [url, setUrl] = useState('');
+  const [key, setKey] = useState('');
+  const [insecure, setInsecure] = useState(false);
+  const [state, setState] = useState<{ busy?: boolean; ok?: string; bad?: string }>({});
+  const submit = async () => {
+    setState({ busy: true });
+    try {
+      const r = await api.setup({ gatewayUrl: url.trim(), key: key.trim(), insecure });
+      setState({ ok: `Connecté : votre clé permet ${r.max} PNJ (${r.npcs} déjà créés). Le client démarre…` });
+      // The client starts on the same address: wait for it, then open the studio.
+      const wait = async () => {
+        try {
+          const s = await api.status();
+          if (!s.setup) return location.reload();
+        } catch {
+          /* restarting */
+        }
+        setTimeout(wait, 1000);
+      };
+      setTimeout(wait, 1500);
+    } catch (e) {
+      const m = e instanceof Error ? e.message : String(e);
+      setState({
+        bad: /unknown key|Forbidden|refused/i.test(m)
+          ? 'Le jeu ne reconnaît pas cette clé. Vérifiez-la, ou demandez-en une nouvelle.'
+          : /gateway unreachable|no answer|WebSocket|WebTransport|error sending/i.test(m)
+            ? 'Impossible de joindre le jeu à cette adresse. Vérifiez-la, et votre connexion.'
+            : `Erreur : ${m}`,
+      });
+    }
+  };
+  return (
+    <div className="unlock first-run">
+      <h1>Bienvenue dans le Studio PNJ</h1>
+      <p>
+        Ce programme fait vivre vos PNJ dans DyingStar, depuis votre ordinateur. Pour commencer, il lui faut l’adresse du jeu et votre clé
+        de PNJ (elle commence par <code>npcgw_</code>), que vous donne le jeu.
+      </p>
+      <label>
+        Adresse du jeu
+        <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…/gateway/control" autoFocus />
+      </label>
+      <label>
+        Votre clé
+        <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="npcgw_…" />
+      </label>
+      <details>
+        <summary>Avancé</summary>
+        <label className="check">
+          <input type="checkbox" checked={insecure} onChange={(e) => setInsecure(e.target.checked)} /> Accepter un certificat non vérifié (serveur
+          de développement)
+        </label>
+      </details>
+      {state.bad && <div className="notice bad">{state.bad}</div>}
+      {state.ok && <div className="notice">{state.ok}</div>}
+      <button className="primary" disabled={state.busy || !url.trim() || !key.trim() || !!state.ok} onClick={submit}>
+        {state.busy ? 'Connexion…' : 'Se connecter'}
+      </button>
+      <p className="muted small">Votre clé reste sur cet ordinateur, dans le fichier npc-client.env à côté du programme.</p>
     </div>
   );
 }

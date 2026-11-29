@@ -7,6 +7,13 @@
 //! - `export <npc-id> <file>`: hand an NPC to another client (a package with
 //!   its memory and a transfer code);
 //! - `import <file> [<definition-name>]`: take an NPC another client exported;
+//!
+//! Started without a gateway (`NPC_GATEWAY_URL`, `NPC_GATEWAY_KEY`), `run`
+//! asks for them in the studio (first run) and keeps them in `npc-client.env`
+//! beside it. It finds its `config/` beside its binary when started elsewhere
+//! (a double click), and opens its studio in the browser (`NPC_OPEN_BROWSER=0`:
+//! not).
+//!
 //! - `mcp [<url>]`: an MCP server on stdio, for an AI assistant that starts
 //!   commands: it relays to the running client's `/mcp` (default
 //!   `http://127.0.0.1:9500`, `NPC_CLIENT_API_TOKEN` if it asks for one).
@@ -53,13 +60,7 @@ fn config(paths: &[String]) -> anyhow::Result<ClientConfig> {
         models: var("NPC_MODELS").map(PathBuf::from).unwrap_or_else(|| "config/models.yaml".into()),
         population: var("NPC_POPULATION").map(|v| v.parse()).transpose().context("NPC_POPULATION")?.unwrap_or(0),
         // Its owner's API, on this machine unless told otherwise; `off`: none.
-        api: match var("NPC_CLIENT_API_BIND").as_deref() {
-            Some("off") => None,
-            bind => Some(client::api::ApiConfig {
-                bind: bind.unwrap_or("127.0.0.1:9500").parse().context("NPC_CLIENT_API_BIND (ip:port or off)")?,
-                token: var("NPC_CLIENT_API_TOKEN"),
-            }),
-        },
+        api: api_config()?,
     })
 }
 
@@ -81,9 +82,54 @@ fn npc_id(s: Option<&String>) -> anyhow::Result<Uuid> {
     s.context(USAGE)?.parse().context("an NPC id (uuid)")
 }
 
+/// Where the player's settings are kept: beside its `config/`.
+const SETTINGS: &str = "npc-client.env";
+
+/// Its files (`config/`) are beside it: started from elsewhere (a double
+/// click), it works from there.
+fn find_home() {
+    if std::path::Path::new("config").is_dir() {
+        return;
+    }
+    let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(std::path::Path::to_path_buf));
+    if let Some(dir) = beside.filter(|d| d.join("config").is_dir()) {
+        let _ = std::env::set_current_dir(dir);
+    }
+}
+
+/// The API's address, as `run` will use it.
+fn api_config() -> anyhow::Result<Option<client::api::ApiConfig>> {
+    let var = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty());
+    Ok(match var("NPC_CLIENT_API_BIND").as_deref() {
+        Some("off") => None,
+        bind => Some(client::api::ApiConfig {
+            bind: bind.unwrap_or("127.0.0.1:9500").parse().context("NPC_CLIENT_API_BIND (ip:port or off)")?,
+            token: var("NPC_CLIENT_API_TOKEN"),
+        }),
+    })
+}
+
+/// Open the studio in the player's browser, once it answers.
+fn open_studio(api: &client::api::ApiConfig) {
+    if std::env::var("NPC_OPEN_BROWSER").is_ok_and(|v| v == "0" || v == "false") || !api.bind.ip().is_loopback() {
+        return;
+    }
+    let url = format!("http://localhost:{}", api.bind.port());
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+        if webbrowser::open(&url).is_err() {
+            tracing::info!(%url, "open the studio in a browser");
+        } else {
+            tracing::info!(%url, "studio opened in the browser");
+        }
+    });
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    find_home();
     let _ = dotenvy::dotenv();
+    let _ = dotenvy::from_filename(SETTINGS);
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "npc=info".into()))
         .init();
@@ -96,7 +142,21 @@ async fn main() -> anyhow::Result<()> {
         }
         "run" => {
             let defs = definitions(rest)?;
+            let api = api_config()?;
+            let missing = ["NPC_GATEWAY_URL", "NPC_GATEWAY_KEY"].iter().any(|n| std::env::var(n).map_or(true, |v| v.is_empty()));
+            if let (true, Some(a)) = (missing, &api) {
+                // First run: the studio asks for the gateway and the key.
+                a.check()?;
+                open_studio(a);
+                client::api::setup(a.clone(), SETTINGS.into()).await?;
+                dotenvy::from_filename_override(SETTINGS).context(SETTINGS)?;
+            }
             let cfg = config(rest)?;
+            if let Some(a) = &cfg.api {
+                if !missing {
+                    open_studio(a);
+                }
+            }
             tokio::select! {
                 r = client::run(cfg, defs) => r?,
                 _ = tokio::signal::ctrl_c() => {}

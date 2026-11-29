@@ -130,6 +130,12 @@ scripts/npcctl list          # the declared NPCs
 scripts/npcctl tokens        # the clients' tokens
 ```
 
+## The players' client
+
+`npc-client` is also what players download (`.github/workflows/release-npc-client.yaml`,
+tag `npc-client-v1.2.3`): one archive per system with its studio embedded; double-click,
+and the browser asks for the game's address and the player's key (`docs/INSTALL_CLIENT.md`).
+
 ## Running
 
 ```sh

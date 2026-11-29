@@ -110,6 +110,81 @@ async fn page(uri: axum::http::Uri) -> Response {
     }
 }
 
+// ─── First run ───────────────────────────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SetupBody {
+    gateway_url: String,
+    key: String,
+    /// A gateway on a self-signed certificate (development).
+    #[serde(default)]
+    insecure: bool,
+}
+
+/// The first run: no gateway yet. The studio asks for its address and the
+/// player's key, checks them on the gateway and keeps them in `settings`
+/// (`npc-client.env`); then this returns and the client starts. Same address
+/// and protection as the API.
+pub async fn setup(api: ApiConfig, settings: std::path::PathBuf) -> Result<()> {
+    let (done, finished) = tokio::sync::oneshot::channel::<()>();
+    let done = Arc::new(std::sync::Mutex::new(Some(done)));
+    let loopback = api.bind.ip().is_loopback();
+    let router = Router::new()
+        .route("/api/status", get(|| async { Json(json!({ "setup": true })) }))
+        .route(
+            "/api/setup",
+            post(move |Json(b): Json<SetupBody>| {
+                let (done, settings) = (Arc::clone(&done), settings.clone());
+                async move {
+                    let url = b.gateway_url.trim().to_string();
+                    let key = b.key.trim().to_string();
+                    if !(url.starts_with("https://") || url.starts_with("wss://") || url.starts_with("ws://")) || key.is_empty() {
+                        return Err(NpcError::BadRequest("an address (https://…, wss://…) and a key".into()));
+                    }
+                    let cfg = ClientConfig::reaching(vec![url.clone()], key.clone(), b.insecure);
+                    let m = manage::Manager::open(&cfg).await?;
+                    let line = |k: &str, v: &str| format!("{k}={}\n", v.replace('\n', ""));
+                    let text = line("NPC_GATEWAY_URL", &url) + &line("NPC_GATEWAY_KEY", &key) + &if b.insecure { line("NPC_GATEWAY_INSECURE", "1") } else { String::new() };
+                    write_private(&settings, &text)?;
+                    info!(npcs = m.npcs.len(), max = m.max, "gateway reached; settings kept");
+                    if let Some(d) = done.lock().unwrap().take() {
+                        let _ = d.send(());
+                    }
+                    Ok::<_, NpcError>(Json(json!({ "npcs": m.npcs.len(), "max": m.max })))
+                }
+            }),
+        )
+        .fallback(page)
+        .layer(middleware::from_fn(move |req: Request, next: Next| async move {
+            if loopback && !local_only(&req) {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            Ok(next.run(req).await)
+        }));
+    let listener = tokio::net::TcpListener::bind(api.bind).await.map_err(|e| NpcError::Config(format!("{}: {e}", api.bind)))?;
+    info!(bind = %api.bind, "first run: waiting for the gateway's address and a key in the studio");
+    axum::serve(listener, router)
+        .with_graceful_shutdown(async move {
+            let _ = finished.await;
+            // The answer reaches the page before the port is let go.
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        })
+        .await
+        .map_err(|e| NpcError::Config(e.to_string()))
+}
+
+/// Settings readable by their owner only (they hold the key).
+fn write_private(path: &std::path::Path, text: &str) -> Result<()> {
+    std::fs::write(path, text)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
 fn router(state: Api) -> Router {
     let api = Router::new()
         .route("/api/status", get(status))

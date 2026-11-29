@@ -1,0 +1,102 @@
+name: "Release: npc-client (players' NPC client)"
+
+# The NPC client players download: its binary with the studio embedded, the
+# files it reads, and how to start it. A tag `npc-client-v1.2.3` publishes a
+# GitHub release; started by hand, it only builds the archives.
+
+on:
+  push:
+    tags:
+      - "npc-client-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  studio:
+    name: Studio page
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: npc/studio
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: npc/studio/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-dist
+          path: npc/studio/dist
+
+  build:
+    name: npc-client ${{ matrix.target }}
+    needs: studio
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: macos-14, target: aarch64-apple-darwin }
+          - { os: macos-13, target: x86_64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: npc
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: studio-dist
+          path: npc/studio/dist
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: npc
+          key: ${{ matrix.target }}
+      - name: Version
+        id: v
+        run: |
+          if [[ "$GITHUB_REF_NAME" == npc-client-v* ]]; then
+            echo "version=${GITHUB_REF_NAME#npc-client-v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+      - run: cargo build --release --locked --bin npc-client --target ${{ matrix.target }}
+      - name: Package
+        id: pkg
+        run: echo "file=$(scripts/package-client.sh ${{ steps.v.outputs.version }} ${{ matrix.target }})" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npc-client-${{ matrix.target }}
+          path: npc/${{ steps.pkg.outputs.file }}
+
+  release:
+    name: GitHub release
+    if: startsWith(github.ref, 'refs/tags/npc-client-v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: npc-client-*
+          merge-multiple: true
+          path: dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: "Studio PNJ ${{ github.ref_name }}"
+          body: |
+            Le client PNJ de DyingStar, pour faire vivre vos PNJ depuis votre ordinateur.
+            Téléchargez l'archive de votre système, décompressez-la, lancez `npc-client` :
+            le Studio s'ouvre dans votre navigateur. Mode d'emploi : `LISEZMOI.md` dans l'archive.
+          files: dist/*

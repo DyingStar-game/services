@@ -14,6 +14,8 @@ export type Npc = {
 };
 
 export type Status = {
+  /** First run: no gateway yet. */
+  setup?: boolean;
   gateway: { urls: string[]; reachable: boolean };
   npcs: { held: number; max: number; playing: number };
   paused: number;
@@ -77,6 +79,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const api = {
   status: () => call<Status>('GET', '/api/status'),
+  setup: (b: { gatewayUrl: string; key: string; insecure: boolean }) => call<{ npcs: number; max: number }>('POST', '/api/setup', b),
   npcs: () => call<{ items: Npc[]; max: number }>('GET', '/api/npcs'),
   definitions: () => call<{ items: Definition[] }>('GET', '/api/definitions'),
   declare: (b: { firstName?: string; lastName?: string; definition?: string }) => call<Npc>('POST', '/api/npcs', b),

@@ -39,6 +39,8 @@ tower = "0.5"
 tower-http = { version = "0.6", features = ["trace"] }
 # The studio's page (npc/studio, built into studio/dist), served by npc-client.
 rust-embed = { version = "8", features = ["mime-guess"] }
+# npc-client opens its studio in the player's browser.
+webbrowser = "1"
 
 # Serialization
 serde = { version = "1", features = ["derive"] }

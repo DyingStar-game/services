@@ -47,3 +47,21 @@ jobs:
           # The database tests create one database per test on this server.
           NPC_TEST_DATABASE_URL: postgres://test:test@localhost:5432/postgres
         run: cargo test --locked
+
+  studio:
+    name: Studio (npc-client's page)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: npc/studio
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: npc/studio/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
+

@@ -74,6 +74,27 @@ pub struct ClientConfig {
     pub api: Option<api::ApiConfig>,
 }
 
+impl ClientConfig {
+    /// Just enough to reach the gateway (the first-run check, `api::setup`).
+    pub fn reaching(gateway_urls: Vec<String>, key: String, wt_insecure: bool) -> Self {
+        Self {
+            llm: LlmSettings::default(),
+            gateway_urls,
+            wt_insecure,
+            key,
+            memory_dir: PathBuf::from("memory"),
+            roles: None,
+            schedules: PathBuf::new(),
+            minds: PathBuf::new(),
+            dialogues: PathBuf::new(),
+            definitions: PathBuf::new(),
+            models: PathBuf::new(),
+            population: 0,
+            api: None,
+        }
+    }
+}
+
 /// Every dialogue of `dir`, by its id.
 pub fn load_dialogues(dir: &std::path::Path) -> Result<HashMap<String, Arc<crate::dialogue::Dialogue>>> {
     let mut out = HashMap::new();

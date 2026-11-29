@@ -225,6 +225,25 @@ ouvre le canal de gestion, lit la liste des PNJ de son jeton, puis :
 - un PNJ qui n'est plus à son jeton (cédé, supprimé) est oublié ; seuls ceux que la
   gateway laisse jouer (interrupteur global, modération) entrent en jeu.
 
+**Distribution aux joueurs** (2026-11-29) : une archive par système (Linux, Windows, macOS
+Intel et Apple), publiée par `.github/workflows/release-npc-client.yaml` sur une étiquette
+`npc-client-v1.2.3` (à la main : archives seulement). Elle contient le binaire (studio
+embarqué), `config/` et le mode d'emploi `LISEZMOI.md` (`docs/INSTALL_CLIENT.md`) ; en
+local : `make studio`, `cargo build --release --bin npc-client`,
+`scripts/package-client.sh <version> <cible>`.
+
+- Lancé d'ailleurs (un double-clic), le client se place dans son dossier (celui de
+  `config/`).
+- **Premier lancement** : sans `NPC_GATEWAY_URL` ni `NPC_GATEWAY_KEY`, le studio demande
+  l'adresse du jeu et la clé, les vérifie auprès de la gateway et les garde dans
+  `npc-client.env` à côté du client (lisible par son seul propriétaire) ; le client démarre
+  ensuite sur la même adresse.
+- Il ouvre son studio dans le navigateur (`NPC_OPEN_BROWSER=0` : non ; jamais hors de la
+  machine).
+- Vérifié ici : l'archive Linux (8,9 Mo), lancée depuis `/`, retrouve son dossier, sert sa
+  page de première connexion, refuse une fausse clé, garde la bonne et démarre. Windows et
+  macOS : à vérifier au premier passage du workflow.
+
 **API du client** (2026-11-29, `src/client/api.rs`, spécification `client-openapi.yaml`) :
 ce que le propriétaire d'un client voit et décide de ses PNJ, base de sa page dans le
 navigateur. L'API de la gateway (`openapi.yaml`) reste celle des admins ; tout ce qui est

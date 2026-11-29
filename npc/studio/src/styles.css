@@ -187,3 +187,5 @@ ol.plan { margin: 0; padding-left: 20px; }
 .c-off { background: var(--bg); }
 .legend { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 4px; }
 .legend > span { display: inline-flex; gap: 4px; align-items: center; }
+.first-run { max-width: 520px; }
+.first-run code { background: var(--line); padding: 1px 4px; border-radius: 4px; }
