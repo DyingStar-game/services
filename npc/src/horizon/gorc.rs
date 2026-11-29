@@ -31,7 +31,7 @@ pub fn standardize(raw: RawFrame) -> StandardizedFrame {
 
     // GORC shape B: dispatch on `event_type`.
     if let Some(et) = raw.event_type.as_deref() {
-        if GorcKind::from_str(et).is_some() {
+        if GorcKind::parse(et).is_some() {
             if let Some(g) = build_gorc(et, &raw) {
                 return StandardizedFrame::Gorc(g);
             }
@@ -51,7 +51,7 @@ pub fn standardize(raw: RawFrame) -> StandardizedFrame {
 }
 
 fn build_gorc(name: &str, raw: &RawFrame) -> Option<GorcFrame> {
-    let kind = GorcKind::from_str(name)?;
+    let kind = GorcKind::parse(name)?;
     let object_id = raw.object_id.clone()?;
     let object_type = raw.object_type.clone().unwrap_or_default();
 
@@ -149,7 +149,7 @@ mod tests {
             StandardizedFrame::Gorc(g) => {
                 assert_eq!(g.kind, GorcKind::Update);
                 assert_eq!(g.sub_event.as_deref(), Some("move"));
-                assert_eq!(g.data.get("position").is_some(), true);
+                assert!(g.data.get("position").is_some());
             }
             _ => panic!("expected Gorc"),
         }

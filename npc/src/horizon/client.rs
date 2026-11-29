@@ -164,7 +164,7 @@ async fn handshake_and_split(
         "event": "init",
         "data": { "token": token, "is_npc": true },
     });
-    ws.send(Message::Text(init.to_string().into()))
+    ws.send(Message::Text(init.to_string()))
         .await
         .map_err(|e| NpcError::WebSocket(format!("send init: {e}")))?;
 
@@ -206,7 +206,7 @@ async fn handshake_and_split(
     // Writer task.
     tokio::spawn(async move {
         while let Some(v) = out_rx.recv().await {
-            let msg = Message::Text(v.to_string().into());
+            let msg = Message::Text(v.to_string());
             if let Err(e) = sink.send(msg).await {
                 warn!(error = %e, "Horizon writer error");
                 break;

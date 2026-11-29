@@ -117,6 +117,9 @@ fn to_planet(world: &WorldView, parent: Option<&str>, local: Vec3, radius: f64) 
     object_point_to_planet(world, parent?, local, radius)
 }
 
+
+/// An object seen: uuid, type, parent, scene, its seats, whether it moves.
+type Seen = (String, String, Option<String>, Option<String>, Option<Value>, bool);
 /// Everything that may be in the truck's way within `range_m` of `around`:
 /// vehicles, people on foot and props — not the truck itself, nor what rides
 /// in or on it. `t` is the time in seconds, for the velocity tracker.
@@ -134,7 +137,7 @@ pub fn snapshot(
     let mut out = Vec::new();
 
     // Objects.
-    let objects: Vec<(String, String, Option<String>, Option<String>, Option<Value>, bool)> = world
+    let objects: Vec<Seen> = world
         .objects
         .iter()
         .filter(|o| o.uuid != truck && o.parent_id.as_deref() != Some(truck))

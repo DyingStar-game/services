@@ -27,10 +27,11 @@ fn unix_ms() -> u64 {
 /// Where the NPC is in its work lifecycle. Actions gate their triggers on this
 /// (`can_run`) and advance it as they complete (`run`), forming a lightweight
 /// finite state machine. Extend as new behaviours are implemented.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NpcStatus {
     /// Freshly spawned; not yet doing anything in particular.
+    #[default]
     Idle,
     /// In its habitation (home); the spawn location for an NPC that works.
     AtHome,
@@ -58,12 +59,6 @@ pub enum NpcStatus {
     WalkPause,
     /// Walking after the player it follows (`follow_player`).
     Following,
-}
-
-impl Default for NpcStatus {
-    fn default() -> Self {
-        Self::Idle
-    }
 }
 
 /// Shared per-NPC state. Interior mutability (like [`WorldView`]) so actions

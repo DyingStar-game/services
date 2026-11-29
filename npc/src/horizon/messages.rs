@@ -109,7 +109,7 @@ pub enum GorcKind {
 }
 
 impl GorcKind {
-    pub fn from_str(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         match s {
             "gorc_zone_enter" => Some(Self::ZoneEnter),
             "gorc_zone_exit" => Some(Self::ZoneExit),

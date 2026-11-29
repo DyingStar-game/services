@@ -1077,7 +1077,8 @@ impl Brain {
                     let _ = sender.send("player", "client_action", json!({ "action": "dialog", "to": to, "text": text, "uuid": l.me })).await;
                 }
                 crate::mind::rules::Effect::Dialogue(id) => {
-                    if open_dialogue(l, sender, &to, &id).await.is_none() {
+                    let opened = open_dialogue(l, sender, &to, &id).await;
+                    if opened.is_none() {
                         debug!(dialogue = %id, "a rule's dialogue did not open");
                     }
                 }

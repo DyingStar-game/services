@@ -89,8 +89,6 @@ base64 = "0.22"
 # Gateway keys at rest
 sha2 = "0.10"
 
-# Hot-swappable shift schedules (edited from the admin panel)
-arc-swap = "1"
 
 # Streams / sinks
 futures-util = "0.3"

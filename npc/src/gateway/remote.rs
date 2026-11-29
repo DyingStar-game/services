@@ -292,6 +292,8 @@ pub async fn listen_webtransport(st: AppState, endpoint: Arc<wtransport::Endpoin
     }
 }
 
+/// Built once per connection: the room its largest variant takes does not matter.
+#[allow(clippy::large_enum_variant)]
 enum Welcome {
     /// The token's NPCs; the channel then serves its client's requests.
     Manage(db::gateway_tokens::Token),

@@ -767,7 +767,7 @@ mod shipped {
         };
         assert!(has("Tu fais des épées ?"));
         assert!(has("une épée"));
-        assert!(has("des missions ?") == false, "a phrase is matched whole: « une mission »");
+        assert!(!has("des missions ?"), "a phrase is matched whole: « une mission »");
         assert!(has("une missions"));
         assert!(!has("tu as un tas de pierres"), "short words keep their s");
         assert!(singular("bateaux") == "bateau" && singular("prix") == "prix" && singular("vis") == "vis");

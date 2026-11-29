@@ -29,7 +29,7 @@ pub async fn open(url: &str, cfg: &ClientConfig) -> Result<Link<ServerMessage, C
                     Message::Text(t) => Some(t.to_string()),
                     _ => None,
                 },
-                |t| Message::Text(t.into()),
+                Message::Text,
             ))
         }
     };

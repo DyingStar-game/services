@@ -517,7 +517,7 @@ mod tests {
 
         // A "move" frame carries no name; it must not wipe the known one.
         v.apply(&GorcFrame {
-            kind: GorcKind::from_str("move").unwrap(),
+            kind: GorcKind::parse("move").unwrap(),
             channel: 0,
             object_id: "other".into(),
             object_type: "player".into(),
@@ -535,7 +535,7 @@ mod tests {
         v.apply(&enter_player("other", (1.0, 0.0, 1.0)));
         // Horizon sends "move", not "update", for player transforms.
         v.apply(&GorcFrame {
-            kind: GorcKind::from_str("move").expect("\"move\" must map to a GORC kind"),
+            kind: GorcKind::parse("move").expect("\"move\" must map to a GORC kind"),
             channel: 0,
             object_id: "other".into(),
             object_type: "player".into(),

@@ -648,8 +648,8 @@ impl Controller {
         const WINDOW: usize = 60;
         let end = (self.idx + WINDOW).min(self.pts.len() - 1);
         let mut best = (self.idx, f64::INFINITY);
-        for i in self.idx..=end {
-            let (x, y) = at(&self.pts[i]);
+        for (i, p) in self.pts.iter().enumerate().take(end + 1).skip(self.idx) {
+            let (x, y) = at(p);
             let d = x.hypot(y);
             if d < best.1 {
                 best = (i, d);
