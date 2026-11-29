@@ -1,0 +1,399 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { api, type ContentItem, type DefinitionCatalog, type MindCatalog } from '../api';
+import { checkDefinition, type DefinitionForm } from '../definition/model';
+import { Actions, FixedTraits, Places, Schedule, Voice, Who } from '../definition/Sections';
+import { blank, type DialogueFile } from '../dialogue/model';
+import { explain } from '../labels';
+import { BenchPanel } from '../mind/Bench';
+import { Goals } from '../mind/Goals';
+import { checkMind, type MindForm } from '../mind/model';
+import { Advanced } from '../mind/More';
+import { Needs, Traits } from '../mind/Needs';
+import { Rules } from '../mind/Rules';
+import { Tasks } from '../mind/Tasks';
+import { t, tx, type Key } from '../i18n';
+import { href } from '../router';
+import { useDialogs } from '../ui/dialogs';
+import { History } from '../ui/History';
+import { Notice, type Message } from '../ui/Notice';
+import { Tabs } from '../ui/Tabs';
+import { useUnsavedGuard } from '../ui/useUnsaved';
+import { free, toTemplate, validName } from './model';
+
+type Tab = 'who' | 'day' | 'behaviour' | 'dialogues';
+type MindTab = 'needs' | 'traits' | 'goals' | 'tasks' | 'rules' | 'advanced';
+const MIND_TABS: [MindTab, Key][] = [
+  ['goals', tx('mind.goals')],
+  ['needs', tx('mind.needs')],
+  ['traits', tx('mind.character')],
+  ['tasks', tx('mind.tasks')],
+  ['rules', tx('mind.rules')],
+  ['advanced', tx('common.advanced')],
+];
+
+/** Its mind as edited here: whose it is, and whether it is its own yet. */
+type MindState = {
+  /** The mind it names (or is copied from). */
+  from: string;
+  form: MindForm;
+  /** Its own copy: edited in place. Else a copy is made at the first save. */
+  own: boolean;
+  /** Who else plays it, when shared. */
+  usedBy: string[];
+};
+
+/**
+ * A character (`#/characters/<name>`): one definition and its own mind, edited as one, with
+ * its dialogues. Who it is and its voice; its day (places, timetable, actions); its
+ * behaviour (the mind: needs, character, goals, tasks, rules, with a test bench); its
+ * dialogues. One Save keeps both; a shared mind becomes its own copy then.
+ */
+export default function CharacterEditor({ name, onClose }: { name: string; onClose: () => void }) {
+  const [d, setD] = useState<DefinitionForm | null>(null);
+  const [version, setVersion] = useState<number | null>(null);
+  const [mind, setMind] = useState<MindState | null>(null);
+  const [mindVersion, setMindVersion] = useState<number | null>(null);
+  const [dirtyDef, setDirtyDef] = useState(false);
+  const [dirtyMind, setDirtyMind] = useState(false);
+  const [tab, setTab] = useState<Tab>('who');
+  const [mindTab, setMindTab] = useState<MindTab>('goals');
+  const [note, setNote] = useState('');
+  const [history, setHistory] = useState(false);
+  const [message, setMessage] = useState<Message>(null);
+  const [catalog, setCatalog] = useState<DefinitionCatalog | null>(null);
+  const [mindCatalog, setMindCatalog] = useState<MindCatalog | null>(null);
+  const [minds, setMinds] = useState<ContentItem[]>([]);
+  const [missing, setMissing] = useState<string | null>(null);
+  const dialogs = useDialogs();
+  const dirty = dirtyDef || dirtyMind;
+  useUnsavedGuard(dirty);
+
+  const load = useCallback(async () => {
+    try {
+      const [r, all] = await Promise.all([api.get<DefinitionForm>('definitions', name), api.content('minds')]);
+      if (!r.form) throw new Error(t('character.unreadable'));
+      setD(r.form);
+      setVersion(r.version);
+      setMinds(all.items);
+      setDirtyDef(false);
+      setDirtyMind(false);
+      if (r.form.mind) {
+        const m = await api.get<MindForm>('minds', r.form.mind);
+        const item = all.items.find((i) => i.name === r.form!.mind);
+        const others = (item?.usedBy ?? []).filter((u) => u !== `definition ${r.form!.name}`);
+        setMind(m.form ? { from: r.form.mind, form: m.form, own: !!item && !item.template && others.length === 0, usedBy: others } : null);
+        setMindVersion(m.version);
+      } else {
+        setMind(null);
+        setMindVersion(null);
+      }
+    } catch (e) {
+      setMissing(explain(e));
+    }
+  }, [name]);
+
+  useEffect(() => {
+    void load();
+    api.definitionCatalog().then(setCatalog, () => {});
+    api.mindCatalog().then(setMindCatalog, () => {});
+  }, [load]);
+
+  const issues = useMemo(() => [...(d ? checkDefinition(d) : []), ...(mind ? checkMind(mind.form) : [])], [d, mind]);
+  const blocking = issues.filter((i) => i.blocking);
+
+  if (!d)
+    return (
+      <section>
+        <a href={href({ page: 'characters' })}>{t('character.back')}</a>
+        <p className="muted" role={missing ? 'alert' : 'status'}>
+          {missing ?? t('common.loading')}
+        </p>
+      </section>
+    );
+
+  const set = (patch: Partial<DefinitionForm>) => {
+    setD({ ...d, ...patch });
+    setDirtyDef(true);
+  };
+  const changeMind = (form: MindForm) => {
+    if (!mind) return;
+    setMind({ ...mind, form });
+    setDirtyMind(true);
+  };
+
+  const save = async () => {
+    try {
+      let mindName = d.mind;
+      if (mind && dirtyMind) {
+        // A shared mind is left as it is: this character gets its own copy.
+        mindName = mind.own ? mind.from : free(name, minds.map((m) => m.name));
+        await api.save('minds', mindName, { form: mind.form, note: note.trim() || undefined });
+      }
+      const next = { ...d, mind: mindName };
+      if (!next.mind) delete next.mind;
+      if (dirtyDef || next.mind !== d.mind) {
+        const r = await api.save('definitions', name, { form: next, note: note.trim() || undefined });
+        setVersion(r.version);
+      }
+      setNote('');
+      await load();
+      setMessage({ text: t('character.saved') });
+    } catch (e) {
+      setMessage({ text: explain(e), bad: true });
+    }
+  };
+
+  /** Its mind starts as a copy of another (kept at the first save). */
+  const giveMind = async (from: string) => {
+    try {
+      const m = await api.get<MindForm>('minds', from);
+      if (!m.form) return;
+      setMind({ from, form: m.form, own: false, usedBy: [] });
+      setDirtyMind(true);
+    } catch (e) {
+      setMessage({ text: explain(e), bad: true });
+    }
+  };
+
+  const dropMind = async () => {
+    const ok = await dialogs.confirm({ title: t('character.dropMindTitle'), body: t('character.dropMindBody'), confirm: t('character.dropMind'), danger: true });
+    if (!ok) return;
+    setMind(null);
+    setDirtyMind(false);
+    set({ mind: undefined });
+  };
+
+  const newDialogue = async () => {
+    const taken = catalog?.dialogues ?? [];
+    const id = await dialogs.prompt({
+      title: t('character.newDialogueTitle'),
+      label: t('library.nameLabel'),
+      value: free(`${name}_dialogue`, taken),
+      confirm: t('character.create'),
+      validate: (v) => (!validName(v) ? t('library.nameContainsCharactersNot') : taken.includes(v) ? t('library.nameAlreadyTaken') : null),
+    });
+    if (!id) return;
+    try {
+      await api.save('dialogues', id, { form: blank(id), note: t('character.dialogueFor', { name: d.name }) });
+      setCatalog((c) => (c ? { ...c, dialogues: [...c.dialogues, id] } : c));
+      set({ dialogues: [...(d.dialogues ?? []), id] });
+      setMessage({ text: t('character.dialogueCreated', { id }) });
+    } catch (e) {
+      setMessage({ text: explain(e), bad: true });
+    }
+  };
+
+  const saveAsTemplate = async () => {
+    const existing = (await api.content('templates').catch(() => ({ items: [] as ContentItem[] }))).items.map((i) => i.name);
+    const tpl = await dialogs.prompt({
+      title: t('character.asTemplateTitle'),
+      body: dirty ? t('character.asTemplateUnsaved') : t('character.asTemplateBody'),
+      label: t('library.nameLabel'),
+      value: free(name, existing),
+      confirm: t('character.asTemplate'),
+      validate: (v) => (!validName(v) ? t('library.nameContainsCharactersNot') : existing.includes(v) ? t('library.nameAlreadyTaken') : null),
+    });
+    if (!tpl) return;
+    try {
+      const ids = [...new Set([...(d.dialogues ?? []), ...(mind?.form.dialogues ?? [])])];
+      const forms = await Promise.all(ids.map((id) => api.get<DialogueFile>('dialogues', id).then((r) => r.form)));
+      const form = toTemplate(d.name, d, mind?.form ?? null, forms.filter((f): f is DialogueFile => !!f));
+      await api.save('templates', tpl, { form, note: t('character.templateFrom', { name: d.name }) });
+      setMessage({ text: t('character.templateSaved', { name: tpl }) });
+    } catch (e) {
+      setMessage({ text: explain(e), bad: true });
+    }
+  };
+
+  const mindDialogues = mind?.form.dialogues ?? [];
+
+  return (
+    <section className="editor character" aria-labelledby="character-title">
+      <header className="bar">
+        <button type="button" onClick={onClose}>
+          {t('character.back')}
+        </button>
+        <h1 id="character-title">{d.name}</h1>
+        <span className="tag">{name}</span>
+        {dirty && <span className="tag warn">{t('common.notSaved')}</span>}
+        <div className="grow" />
+        <button type="button" onClick={() => void saveAsTemplate()}>
+          {t('character.asTemplate')}
+        </button>
+        <button type="button" aria-expanded={history} onClick={() => setHistory((h) => !h)}>
+          {history ? t('editor.hideVersions') : t('editor.versions')}
+        </button>
+        <input className="note" aria-label={t('editor.note')} placeholder={t('editor.note')} value={note} onChange={(e) => setNote(e.target.value)} />
+        <button type="button" className="primary" disabled={!dirty || blocking.length > 0} title={blocking.map((b) => b.text).join('\n')} onClick={() => void save()}>
+          {t('common.save')}
+        </button>
+      </header>
+      <Notice message={message} onClose={() => setMessage(null)} />
+      {history && (
+        <div className="panel wide">
+          <History
+            kind="definitions"
+            name={name}
+            current={version}
+            dirty={dirty}
+            onRestored={async (v) => {
+              await load();
+              setMessage({ text: t('history.restored', { version: v }) });
+            }}
+          />
+          {mind?.own && (
+            <>
+              <h3>{t('character.mindVersions')}</h3>
+              <History
+                kind="minds"
+                name={mind.from}
+                current={mindVersion}
+                dirty={dirty}
+                onRestored={async (v) => {
+                  await load();
+                  setMessage({ text: t('history.restored', { version: v }) });
+                }}
+              />
+            </>
+          )}
+        </div>
+      )}
+      {issues.length > 0 && (
+        <ul className="issues" aria-label={t('character.issues')}>
+          {issues.map((i, k) => (
+            <li key={k} className="issue">
+              ⚠ {'where' in i && i.where ? `${String(i.where)} : ` : ''}
+              {i.text}
+            </li>
+          ))}
+        </ul>
+      )}
+      <Tabs<Tab>
+        label={t('character.parts')}
+        tabs={[
+          ['who', t('character.tabWho')],
+          ['day', t('character.tabDay')],
+          ['behaviour', t('character.tabBehaviour')],
+          ['dialogues', t('character.tabDialogues')],
+        ]}
+        value={tab}
+        onChange={setTab}
+      >
+        {tab === 'who' && (
+          <div className="sheet definition">
+            <Who d={d} set={set} catalog={catalog} />
+            <Voice d={d} set={set} catalog={catalog} />
+          </div>
+        )}
+        {tab === 'day' && (
+          <div className="sheet definition">
+            <Places d={d} set={set} catalog={catalog} />
+            <Schedule d={d} set={set} catalog={catalog} />
+            <Actions d={d} set={set} catalog={catalog} />
+          </div>
+        )}
+        {tab === 'behaviour' &&
+          (mind ? (
+            <div className="workspace">
+              <div className="sheet">
+                {!mind.own && (
+                  <p className="notice" role="note">
+                    {mind.usedBy.length
+                      ? t('character.sharedMind', { mind: mind.from, by: mind.usedBy.join(', ') })
+                      : t('character.copiedMind', { mind: mind.from })}
+                  </p>
+                )}
+                <Tabs<MindTab> label={t('mind.sections')} tabs={MIND_TABS.map(([k, l]) => [k, t(l)])} value={mindTab} onChange={setMindTab}>
+                  {mindTab === 'needs' && <Needs m={mind.form} onChange={changeMind} />}
+                  {mindTab === 'traits' && (
+                    <>
+                      <Traits m={mind.form} onChange={changeMind} />
+                      <section className="card-edit">
+                        <h2>{t('character.ownTraits')}</h2>
+                        <p className="muted small">{t('character.ownTraitsHint')}</p>
+                        <FixedTraits d={d} set={set} traits={Object.keys(mind.form.traits ?? {})} />
+                      </section>
+                    </>
+                  )}
+                  {mindTab === 'goals' && <Goals m={mind.form} onChange={changeMind} catalog={mindCatalog} tasks={Object.keys(mind.form.tasks ?? {})} />}
+                  {mindTab === 'tasks' && <Tasks m={mind.form} onChange={changeMind} catalog={mindCatalog} />}
+                  {mindTab === 'rules' && <Rules m={mind.form} onChange={changeMind} />}
+                  {mindTab === 'advanced' && (
+                    <>
+                      <Advanced m={mind.form} onChange={changeMind} />
+                      <button type="button" className="danger" onClick={() => void dropMind()}>
+                        {t('character.dropMind')}
+                      </button>
+                    </>
+                  )}
+                </Tabs>
+              </div>
+              <aside className="inspector bench">
+                <BenchPanel m={mind.form} broken={checkMind(mind.form).some((i) => i.blocking)} />
+              </aside>
+            </div>
+          ) : (
+            <div className="panel">
+              <p>{t('character.noMind')}</p>
+              <label>
+                {t('character.giveMindFrom')}
+                <select value="" onChange={(e) => e.target.value && void giveMind(e.target.value)}>
+                  <option value="">{t('character.chooseMind')}</option>
+                  {minds.map((m) => (
+                    <option key={m.name} value={m.name}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          ))}
+        {tab === 'dialogues' && (
+          <div className="panel wide">
+            <p className="muted">{t('character.dialoguesHint')}</p>
+            {(d.dialogues ?? []).length + mindDialogues.length === 0 && <p className="muted">{t('character.noDialogue')}</p>}
+            <ul className="dialogue-list">
+              {(d.dialogues ?? []).map((id) => (
+                <li key={id}>
+                  <a href={href({ page: 'characters', name, dialogue: id })}>{id}</a>
+                  <button type="button" className="danger small" aria-label={t('character.detachOf', { id })} onClick={() => set({ dialogues: (d.dialogues ?? []).filter((x) => x !== id) })}>
+                    {t('character.detach')}
+                  </button>
+                </li>
+              ))}
+              {mindDialogues
+                .filter((id) => !(d.dialogues ?? []).includes(id))
+                .map((id) => (
+                  <li key={id}>
+                    <a href={href({ page: 'characters', name, dialogue: id })}>{id}</a> <span className="muted small">{t('character.viaMind')}</span>
+                  </li>
+                ))}
+            </ul>
+            <div className="row-buttons">
+              <button type="button" className="primary" onClick={() => void newDialogue()}>
+                {t('character.newDialogue')}
+              </button>
+              <label className="inline">
+                {t('character.attachExisting')}
+                <select
+                  value=""
+                  onChange={(e) => e.target.value && set({ dialogues: [...(d.dialogues ?? []), e.target.value] })}
+                >
+                  <option value="">{t('character.chooseDialogue')}</option>
+                  {(catalog?.dialogues ?? [])
+                    .filter((x) => !(d.dialogues ?? []).includes(x))
+                    .map((x) => (
+                      <option key={x} value={x}>
+                        {x}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            </div>
+            {dirtyDef && <p className="muted small">{t('character.saveToKeep')}</p>}
+          </div>
+        )}
+      </Tabs>
+    </section>
+  );
+}

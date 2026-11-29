@@ -60,8 +60,8 @@ describe('the editors', () => {
     expect(await screen.findAllByRole('button', { name: /Retirer cette réponse/ })).toHaveLength(1);
   });
 
-  it("shows a definition's versions on demand", async () => {
-    resetRouter('#/definitions/canteen_keeper');
+  it("shows a character's versions on demand", async () => {
+    resetRouter('#/characters/canteen_keeper');
     mockApi({ ...answers, 'GET /api/content/definitions/canteen_keeper/history': { items: [] } });
     render(<App />);
     const toggle = await screen.findByRole('button', { name: 'Versions' });

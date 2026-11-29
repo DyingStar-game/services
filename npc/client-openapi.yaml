@@ -756,7 +756,7 @@ components:
     bearer: { type: http, scheme: bearer }
   parameters:
     id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
-    kind: { name: kind, in: path, required: true, schema: { type: string, enum: [dialogues, minds, definitions] } }
+    kind: { name: kind, in: path, required: true, schema: { type: string, enum: [dialogues, minds, definitions, templates] }, description: 'A template: a whole character to start from (definition, mind, dialogues), never played' }
     name: { name: name, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' } }
     actor: { name: X-Npc-Actor, in: header, required: false, schema: { type: string, maxLength: 128 }, description: Who makes the change (the admin panel's BFF sets it) }
   responses:
@@ -819,7 +819,7 @@ components:
       type: object
       required: [kind, name, from, version, template, yaml, form]
       properties:
-        kind: { type: string, enum: [dialogue, mind, definition] }
+        kind: { type: string, enum: [dialogue, mind, definition, template] }
         name: { type: string }
         from: { type: string, enum: [own, template] }
         version: { type: [integer, 'null'] }

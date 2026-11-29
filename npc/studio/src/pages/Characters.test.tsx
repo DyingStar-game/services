@@ -1,0 +1,111 @@
+// @vitest-environment jsdom
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import App from '../App';
+import { blank } from '../dialogue/model';
+import { blankMind } from '../mind/model';
+import { resetRouter } from '../router';
+import { browserStubs, mockApi } from '../test/api';
+import { answers } from '../test/fixtures';
+
+const menu = blank('canteen_menu');
+const canteenTemplate = {
+  format_version: 1,
+  title: 'Maija Walter',
+  description: 'Cantinière du village',
+  definition: { format_version: 1, npc: 'Maija Walter', name: 'Maija Walter', action_profile: ['llm_turn'], mind: 'villager', dialogues: ['canteen_menu'] },
+  mind: blankMind(),
+  dialogues: [menu],
+};
+const saved = (name: string) => ({ name, version: 1 });
+const lea = { format_version: 1, name: 'Léa Morel', action_profile: ['llm_turn'], mind: 'villager', dialogues: [] };
+
+const world = {
+  ...answers,
+  'GET /api/content/templates': { items: [{ name: 'canteen_keeper', template: true, own: null, usedBy: [] }] },
+  'GET /api/content/templates/canteen_keeper': { kind: 'template', name: 'canteen_keeper', from: 'template', version: null, template: true, yaml: '', form: canteenTemplate },
+  'GET /api/content/definitions': { items: [{ name: 'lea_morel', template: false, own: { version: 1, at: '2026-11-29T08:00:00Z' }, usedBy: [] }] },
+  'GET /api/content/minds': { items: [{ name: 'villager', template: true, own: null, usedBy: ['role villager', 'definition Léa Morel'] }] },
+  'GET /api/content/dialogues': { items: [] },
+  'GET /api/content/definitions/lea_morel': { kind: 'definition', name: 'lea_morel', from: 'own', version: 1, template: false, yaml: '', form: lea },
+  'GET /api/content/definitions/lea_morel/history': { items: [] },
+  'PUT /api/content/dialogues/maija_walter_canteen_menu': saved('maija_walter_canteen_menu'),
+  'PUT /api/content/minds/maija_walter': saved('maija_walter'),
+  'PUT /api/content/definitions/maija_walter': saved('maija_walter'),
+  'PUT /api/content/minds/lea_morel': saved('lea_morel'),
+  'PUT /api/content/definitions/lea_morel': saved('lea_morel'),
+  'PUT /api/content/templates/lea_morel': saved('lea_morel'),
+};
+
+beforeAll(() => {
+  browserStubs();
+});
+beforeEach(() => resetRouter('#/characters'));
+afterEach(cleanup);
+
+describe('characters', () => {
+  it('makes a character from a template, with its own copies of its mind and dialogues', async () => {
+    const api = mockApi(world);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Nouveau personnage' }));
+    const form = screen.getByRole('form', { name: 'Nouveau personnage' });
+    fireEvent.click(await within(form).findByRole('radio', { name: /Maija Walter/ }));
+    fireEvent.change(within(form).getByLabelText('Son nom en jeu'), { target: { value: 'Maija Walter' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Créer' }));
+    await waitFor(() => expect(location.hash).toBe('#/characters/maija_walter'));
+    const writes = api.writes();
+    expect(writes.map((w) => w.call)).toEqual([
+      'PUT /api/content/dialogues/maija_walter_canteen_menu',
+      'PUT /api/content/minds/maija_walter',
+      'PUT /api/content/definitions/maija_walter',
+    ]);
+    expect((writes[2].body as { form: Record<string, unknown> }).form).toMatchObject({
+      name: 'Maija Walter',
+      count: 1,
+      mind: 'maija_walter',
+      dialogues: ['maija_walter_canteen_menu'],
+    });
+    expect((writes[2].body as { form: Record<string, unknown> }).form.npc).toBeUndefined();
+  });
+
+  it("edits a shared behaviour in place: saving gives the character its own copy", async () => {
+    resetRouter('#/characters/lea_morel');
+    const api = mockApi(world);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Comportement' }));
+    expect(await screen.findByText(/partagé avec role villager/)).toBeTruthy();
+    fireEvent.change(screen.getAllByPlaceholderText('aller manger')[0], { target: { value: 'se nourrir' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => expect(api.writes().length).toBe(2));
+    const [mind, def] = api.writes();
+    expect(mind.call).toBe('PUT /api/content/minds/lea_morel');
+    expect(def.call).toBe('PUT /api/content/definitions/lea_morel');
+    expect((def.body as { form: { mind: string } }).form.mind).toBe('lea_morel');
+  });
+
+  it('saves a character as a template', async () => {
+    resetRouter('#/characters/lea_morel');
+    const api = mockApi({ ...world, 'GET /api/content/templates': { items: [] } });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Enregistrer comme modèle' }));
+    const ask = await screen.findByRole('dialog', { name: 'Enregistrer comme modèle : quel nom ?' });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Enregistrer comme modèle' }));
+    await screen.findByText('Modèle « lea_morel » enregistré.');
+    const [put] = api.writes();
+    expect(put.call).toBe('PUT /api/content/templates/lea_morel');
+    expect((put.body as { form: Record<string, unknown> }).form).toMatchObject({ format_version: 1, title: 'Léa Morel', definition: { name: 'Léa Morel' } });
+    expect((put.body as { form: { mind: unknown } }).form.mind).toBeTruthy();
+  });
+
+  it('lists the templates and starts a character from one', async () => {
+    resetRouter('#/templates');
+    mockApi(world);
+    render(<App />);
+    const card = (await screen.findByRole('heading', { name: 'Maija Walter' })).closest('li') as HTMLElement;
+    expect(within(card).getByText('livré')).toBeTruthy();
+    expect(within(card).queryByRole('button', { name: /Supprimer/ })).toBeNull();
+    fireEvent.click(within(card).getByRole('button', { name: 'Créer un personnage' }));
+    const form = screen.getByRole('form', { name: 'Nouveau personnage' });
+    expect((within(form).getByRole('radio', { name: /Maija Walter/ }) as HTMLInputElement).checked).toBe(true);
+  });
+});

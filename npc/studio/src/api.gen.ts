@@ -226,6 +226,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
                 kind: components["parameters"]["kind"];
             };
             cookie?: never;
@@ -245,6 +246,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
                 kind: components["parameters"]["kind"];
             };
             cookie?: never;
@@ -264,6 +266,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -289,6 +292,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -309,6 +313,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -329,6 +334,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -747,7 +753,7 @@ export interface components {
         };
         BehaviourText: {
             /** @enum {string} */
-            kind: "dialogue" | "mind" | "definition";
+            kind: "dialogue" | "mind" | "definition" | "template";
             name: string;
             /** @enum {string} */
             from: "own" | "template";
@@ -1081,7 +1087,8 @@ export interface components {
     };
     parameters: {
         id: string;
-        kind: "dialogues" | "minds" | "definitions";
+        /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+        kind: "dialogues" | "minds" | "definitions" | "templates";
         name: string;
         /** @description Who makes the change (the admin panel's BFF sets it) */
         actor: string;
@@ -1457,6 +1464,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
                 kind: components["parameters"]["kind"];
             };
             cookie?: never;
@@ -1481,6 +1489,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
                 kind: components["parameters"]["kind"];
             };
             cookie?: never;
@@ -1514,6 +1523,7 @@ export interface operations {
             };
             header?: never;
             path: {
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -1538,6 +1548,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -1571,6 +1582,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -1595,6 +1607,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -1620,6 +1633,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -1650,6 +1664,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };

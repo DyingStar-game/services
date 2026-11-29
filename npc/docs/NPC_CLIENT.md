@@ -371,6 +371,14 @@ Troisième lot (fait) : **Règles** dans l'éditeur d'esprit, en chaîne façon 
 Si → Alors, un effet par carte), et un événement au banc d'essai (`docs/NPC_CERVEAU.md`
 §3 ter).
 
+Sixième lot (fait, 2026-11-29) : **Personnages et modèles**. Les écrans Définitions et
+Esprits sont réunis : un personnage est une définition avec sa propre copie d'esprit et
+ses dialogues, édités ensemble (un esprit partagé devient sa copie au premier
+enregistrement). Un **modèle** (`templates`, nouvelle sorte de contenu du client, jamais
+jouée : définition + esprit + dialogues en un texte, `client::content::TemplateFile`) sert à
+créer un personnage : le client en livre un par définition fournie, le propriétaire
+enregistre les siens. Les esprits et dialogues partagés restent sous « Avancé ».
+
 Cinquième lot (fait, 2026-11-29) : **la page d'un PNJ** (`#/npcs/<id>`) : ce qu'il fait,
 ses journaux (suivis, filtrés par niveau) et ses tâches (en donner, en annuler), par les
 routes d'opérateur du client ; **comparer deux versions** d'un comportement avant de la

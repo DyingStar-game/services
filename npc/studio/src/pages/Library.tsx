@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { api, download, type ContentItem } from '../api';
 import { explain } from '../labels';
 import { t } from '../i18n';
-import { href, keepDraft, navigate, type Kind } from '../router';
+import { href, keepDraft, navigate } from '../router';
 import { useDialogs } from '../ui/dialogs';
 import { Notice, type Message } from '../ui/Notice';
 
-export type { Kind };
+/** The shared behaviours listed here (characters and templates have their own pages). */
+export type Kind = 'minds' | 'dialogues';
 
 const NAME = /^[A-Za-z0-9_-]{1,64}$/;
 

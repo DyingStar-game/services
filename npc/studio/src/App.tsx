@@ -4,14 +4,19 @@ import Hub from './pages/Hub';
 import NpcPage from './pages/NpcPage';
 import Dialogues from './pages/Dialogues';
 import Minds from './pages/Minds';
-import Definitions from './pages/Definitions';
+import Characters from './pages/Characters';
+import Templates from './pages/Templates';
 import { LANGS, setLang, t, useLang, type Key } from './i18n';
 import { href, useRoute, type Route } from './router';
 import { DialogProvider } from './ui/dialogs';
 
 const NAV: [Route['page'], Key][] = [
   ['npcs', 'common.myNpcs'],
-  ['definitions', 'common.definitions'],
+  ['characters', 'characters.title'],
+  ['templates', 'templates.title'],
+];
+/** Shared behaviours, for those who reuse them across characters and roles. */
+const ADVANCED: [Route['page'], Key][] = [
   ['minds', 'common.minds'],
   ['dialogues', 'common.dialogues'],
 ];
@@ -58,7 +63,8 @@ function Studio() {
   }, []);
 
   // A new page: its content gets the focus (a screen reader reads where it is).
-  const where = route.page === 'npc' ? `npc/${route.id}` : `${route.page}/${'name' in route ? (route.name ?? '') : ''}`;
+  const where =
+    route.page === 'npc' ? `npc/${route.id}` : `${route.page}/${'name' in route ? (route.name ?? '') : ''}/${'dialogue' in route ? (route.dialogue ?? '') : ''}`;
   const first = useRef(true);
   useEffect(() => {
     if (first.current) {
@@ -80,11 +86,20 @@ function Studio() {
       <nav className="side" aria-label={t('app.npcStudio')}>
         <div className="brand">{t('app.npcStudio')}</div>
         {NAV.map(([page, label]) => (
+          <a key={page} href={href({ page } as Route)} className={section === page ? 'on' : ''} aria-current={section === page ? 'page' : undefined}>
+            {t(label)}
+          </a>
+        ))}
+        <div className="nav-group" id="nav-advanced">
+          {t('app.advanced')}
+        </div>
+        {ADVANCED.map(([page, label]) => (
           <a
             key={page}
             href={href({ page } as Route)}
-            className={section === page ? 'on' : ''}
+            className={`sub ${section === page ? 'on' : ''}`}
             aria-current={section === page ? 'page' : undefined}
+            aria-describedby="nav-advanced"
           >
             {t(label)}
           </a>
@@ -111,7 +126,8 @@ function Studio() {
       <main id="main" ref={main} tabIndex={-1}>
         {route.page === 'npcs' && <Hub status={status} />}
         {route.page === 'npc' && <NpcPage id={route.id} />}
-        {route.page === 'definitions' && <Definitions name={route.name} />}
+        {route.page === 'characters' && <Characters name={route.name} dialogue={route.dialogue} />}
+        {route.page === 'templates' && <Templates />}
         {route.page === 'minds' && <Minds name={route.name} />}
         {route.page === 'dialogues' && <Dialogues name={route.name} />}
       </main>

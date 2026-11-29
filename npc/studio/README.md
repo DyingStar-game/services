@@ -8,12 +8,16 @@ reprendre, formulaires guidés, messages en langage courant, réglages avancés 
 - **Mes PNJ** : en direct (ce que chacun fait, son envie du moment), créer, mettre en
   pause, donner à un autre joueur (fichier), recevoir, supprimer (en tapant son nom).
 - **Un PNJ** : ce qu'il fait, ses journaux, ses tâches (en donner, en annuler).
-- **Définitions**, **Esprits** : formulaires guidés, banc d'essai pour un esprit.
-- **Dialogues** : modèles livrés et dialogues du joueur ; éditeur en canevas (une carte
-  par réplique, une flèche par réponse du joueur), essai sans lancer le jeu, import et
-  export YAML.
-- Partout : versions (comparer, rétablir), l'adresse suit l'écran (`#/minds/villager`),
-  quitter sans enregistrer demande d'abord.
+- **Personnages** : un personnage = une définition avec **sa propre copie** d'esprit et
+  ses dialogues, édités ensemble (qui et sa voix, sa journée, son comportement avec le
+  banc d'essai, ses dialogues sur leur canevas). Un esprit partagé (celui d'un rôle)
+  devient sa copie au premier enregistrement.
+- **Modèles** : des personnages tout prêts (livrés : un par définition fournie, avec son
+  esprit et ses dialogues ; ou les vôtres : « Enregistrer comme modèle »). Créer un
+  personnage part d'un modèle ou de rien.
+- **Avancé** : les esprits et dialogues partagés (ceux des rôles), en bibliothèque.
+- Partout : versions (comparer, rétablir), l'adresse suit l'écran
+  (`#/characters/maija_walter`), quitter sans enregistrer demande d'abord.
 
 Les comportements sont gardés **dans le client** (SQLite), versionnés : pas besoin de
 git. Les fichiers livrés (`config/dialogues`, `config/minds`, `config/client`) sont des

@@ -68,11 +68,12 @@ describe('the studio', () => {
     expect((screen.getByDisplayValue('Bonjour !') as HTMLInputElement).value).toBe('Bonjour !');
   });
 
-  it('describes an NPC: its voice, its places, its days', async () => {
-    resetRouter('#/definitions/canteen_keeper');
+  it('describes a character: its voice, then its places and days', async () => {
+    resetRouter('#/characters/canteen_keeper');
     render(<App />);
     expect(await screen.findByDisplayValue('Cantinière du village')).toBeTruthy();
     expect(screen.getAllByDisplayValue('Maija Walter')).toHaveLength(2); // its name, and the NPC it is
+    fireEvent.click(screen.getByRole('tab', { name: 'Sa journée' }));
     expect(screen.getByText('aller au travail')).toBeTruthy();
     // Its day: 25 hours, a click changes one.
     const work = screen.getAllByTitle(/^6 h : travail$/)[0];
@@ -82,15 +83,16 @@ describe('the studio', () => {
   });
 
   it('asks before leaving an editor with unsaved changes, and stays when told so', async () => {
-    resetRouter('#/definitions/canteen_keeper');
+    resetRouter('#/characters/canteen_keeper');
     render(<App />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Sa journée' }));
     fireEvent.click(await screen.findAllByTitle(/^6 h : travail$/).then((c) => c[0]));
     go('Mes PNJ');
     const ask = await screen.findByRole('alertdialog', { name: 'Quitter sans enregistrer ?' });
     fireEvent.click(within(ask).getByRole('button', { name: 'Annuler' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-    expect(location.hash).toBe('#/definitions/canteen_keeper');
-    expect(screen.getByDisplayValue('Cantinière du village')).toBeTruthy();
+    expect(location.hash).toBe('#/characters/canteen_keeper');
+    expect(screen.getByText('non enregistré')).toBeTruthy();
     go('Mes PNJ');
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Quitter' }));
     expect(await screen.findByRole('heading', { name: 'Mes PNJ' })).toBeTruthy();

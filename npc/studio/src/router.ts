@@ -3,23 +3,34 @@
 // way out (`useLeaveGuard`): leaving asks first, closing the tab warns.
 import { useEffect, useSyncExternalStore } from 'react';
 
-export type Kind = 'dialogues' | 'minds' | 'definitions';
-export type Route = { page: 'npcs' } | { page: 'npc'; id: string } | { page: Kind; name?: string };
-
-const KINDS: Kind[] = ['definitions', 'minds', 'dialogues'];
+/** The kinds of behaviours the client keeps. */
+export type Kind = 'dialogues' | 'minds' | 'definitions' | 'templates';
+export type Route =
+  | { page: 'npcs' }
+  | { page: 'npc'; id: string }
+  | { page: 'characters'; name?: string; dialogue?: string }
+  | { page: 'templates' }
+  | { page: 'minds' | 'dialogues'; name?: string };
 
 export function parse(hash: string): Route {
-  const [page, rest] = hash.replace(/^#\/?/, '').split(/\/(.*)/s);
-  const arg = rest ? decodeURIComponent(rest) : undefined;
+  const parts = hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
+  const [page, arg, sub, subArg] = parts;
   if (page === 'npcs' && arg) return { page: 'npc', id: arg };
-  if ((KINDS as string[]).includes(page)) return { page: page as Kind, name: arg };
+  // A character is a definition: the old addresses still lead to it.
+  if (page === 'characters' || page === 'definitions')
+    return sub === 'dialogues' && subArg ? { page: 'characters', name: arg, dialogue: subArg } : { page: 'characters', name: arg || undefined };
+  if (page === 'templates') return { page: 'templates' };
+  if (page === 'minds' || page === 'dialogues') return { page, name: arg || undefined };
   return { page: 'npcs' };
 }
 
 export function href(r: Route): string {
-  if (r.page === 'npc') return `#/npcs/${encodeURIComponent(r.id)}`;
-  if (r.page === 'npcs') return '#/npcs';
-  return `#/${r.page}${r.name ? `/${encodeURIComponent(r.name)}` : ''}`;
+  const e = encodeURIComponent;
+  if (r.page === 'npc') return `#/npcs/${e(r.id)}`;
+  if (r.page === 'npcs' || r.page === 'templates') return `#/${r.page}`;
+  if (r.page === 'characters')
+    return `#/characters${r.name ? `/${e(r.name)}` : ''}${r.name && r.dialogue ? `/dialogues/${e(r.dialogue)}` : ''}`;
+  return `#/${r.page}${r.name ? `/${e(r.name)}` : ''}`;
 }
 
 /** Asks whether to leave; `true`: go. */

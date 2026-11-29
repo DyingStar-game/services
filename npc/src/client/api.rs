@@ -612,7 +612,7 @@ fn used_by(api: &Api, kind: Kind, name: &str) -> Vec<String> {
                 by.push(format!("role {name}"));
             }
         }
-        Kind::Definition => {}
+        Kind::Definition | Kind::Template => {}
     }
     by
 }
@@ -625,7 +625,8 @@ fn references(api: &Api, kind: Kind, yaml: &str) -> Result<()> {
             (d.mind, d.dialogues)
         }
         Kind::Mind => (None, crate::mind::Mind::parse(yaml)?.dialogues),
-        Kind::Dialogue => return Ok(()),
+        // A template holds its own mind and dialogues.
+        Kind::Dialogue | Kind::Template => return Ok(()),
     };
     if let Some(m) = mind.filter(|m| !api.shared.minds.read().unwrap().contains_key(m)) {
         return Err(NpcError::BadRequest(format!("no mind '{m}' in this client")));
@@ -841,7 +842,9 @@ async fn content_import(
         (_, Some(n)) => n,
         (Kind::Dialogue, None) => crate::dialogue::Dialogue::parse(&b.yaml)?.id,
         (Kind::Definition, None) => Definition::parse(&b.yaml)?.name.replace(' ', "_"),
-        (Kind::Mind, None) => return Err(NpcError::BadRequest("a mind needs a `name`".into())),
+        (Kind::Mind | Kind::Template, None) => {
+            return Err(NpcError::BadRequest(format!("a {} needs a `name`", kind.key())))
+        }
     };
     let version = save(&api, kind, &name, &b.yaml, Some("imported")).await?;
     Ok((StatusCode::CREATED, Json(json!({ "name": name, "version": version }))))
