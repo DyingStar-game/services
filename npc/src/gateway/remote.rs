@@ -413,7 +413,6 @@ async fn serve(st: AppState, mut l: Link<ClientMessage, ServerMessage>) {
                 planet,
                 spec,
                 vehicles,
-                full_view: house,
                 others: Arc::clone(&st.remotes),
                 live: Arc::clone(&remote.live),
                 out: l.tx.clone(),

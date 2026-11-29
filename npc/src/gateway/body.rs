@@ -60,9 +60,6 @@ pub struct Body {
     pub spec: NpcSpec,
     /// Vehicle skills are granted.
     pub vehicles: bool,
-    /// House token: everything Horizon sends, unfiltered (its client runs the
-    /// depot work, which reads the depots' own properties).
-    pub full_view: bool,
     /// The other remote NPCs' channels, for an invitation to talk.
     pub others: Arc<super::remote::RemoteRegistry>,
     pub live: Arc<Live>,
@@ -154,7 +151,7 @@ impl Body {
     ) -> Result<(), Ended> {
         let world = Arc::new(WorldView::new(me.to_string()));
         let state = Arc::new(NpcState::new());
-        let mut tracker = if self.full_view { Tracker::full() } else { Tracker::new(self.vehicles) };
+        let mut tracker = Tracker::new(self.vehicles);
         let (skill_tx, mut skill_rx) = mpsc::channel::<skill::Ended>(8);
         let mut skill: Option<Running> = None;
         // A braking under way; the next thing done with the vehicle waits for it.

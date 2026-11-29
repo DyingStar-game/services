@@ -24,7 +24,8 @@ pub const RADIUS_M: f64 = 60.0;
 const VEHICLE_RADIUS_M: f64 = 200.0;
 const MAX_VEHICLES: usize = 8;
 /// What a client needs of a vehicle: to board it and know its state.
-const VEHICLE_PROPS: [&str; 6] = ["scenename", "seats", "doors", "engine", "handbrake", "pilot_uuid"];
+const VEHICLE_PROPS: [&str; 9] =
+    ["scenename", "seats", "doors", "engine", "handbrake", "pilot_uuid", "speed", "steering", "velocity_local"];
 /// Structures (buildings, depots, mine, village) are sent once, as far as the
 /// landmarks the NPC may be told about.
 pub const PLACE_RADIUS_M: f64 = 1_500.0;
@@ -37,7 +38,21 @@ const SMALL_PROPS: [&str; 2] = ["/props/furniture/", "/urban/streets/"];
 const PLACE_PROPS: [&str; 8] = ["scenename", "name", "type", "population", "radius_m", "size", "available", "total"];
 /// A delta is cut under this; what does not fit goes in the next one.
 pub const DELTA_BUDGET: usize = 96 * 1024;
-/// A property this large is left out of a full view.
+/// What an NPC sees of an object within reach (`RADIUS_M`), as a player there
+/// would: the depot's zones and slots, its reception, what a box holds, what a
+/// kiosk spawns. The same for every client.
+const NEAR_PROPS: [&str; 9] = [
+    "pnj_zones",
+    "pnj_box_temp_zones",
+    "shelf_cargo_temp_zone",
+    "shelf_slots_occupied",
+    "reception_players",
+    "reception_owner",
+    "object_data",
+    "stock",
+    "spawn_scene",
+];
+/// A property this large is left out.
 const MAX_PROP: usize = 16 * 1024;
 const TURNED: f64 = 0.02;
 const MAX_PEOPLE: usize = 64;
@@ -121,8 +136,6 @@ struct Known {
 #[derive(Default)]
 pub struct Tracker {
     vehicles: bool,
-    /// Everything, unfiltered (house token).
-    full: bool,
     /// Bytes left in the delta under way.
     budget: usize,
     seq: u64,
@@ -135,11 +148,6 @@ pub struct Tracker {
 impl Tracker {
     pub fn new(vehicles: bool) -> Self {
         Self { vehicles, ..Default::default() }
-    }
-
-    /// Every person and every object Horizon sends, with their properties.
-    pub fn full() -> Self {
-        Self { vehicles: true, full: true, ..Default::default() }
     }
 
     /// What to send now: a reliable delta and a lossy motion. The caller must
@@ -169,7 +177,7 @@ impl Tracker {
             }
         }
 
-        let (people, frames, places) = if self.full { everything(world) } else { visible(world, self.vehicles) };
+        let (people, frames, places) = visible(world, self.vehicles);
         let mut present = HashSet::new();
         for p in people {
             let face = Face {
@@ -218,15 +226,16 @@ impl Tracker {
             });
             present.insert(o.uuid);
         }
-        for o in places {
+        for (d, o) in places {
             if present.contains(&o.uuid) {
                 continue;
             }
-            let props = if self.full { full_props(&o) } else { place_props(&o) };
-            // Vehicles move: their positions go as motion.
-            let live = self.full && o.object_type == "vehicle";
+            let mut props = place_props(&o);
+            if d <= RADIUS_M {
+                props.extend(near_props(&o));
+            }
             let face = Face { parent: o.parent_id.clone(), name: None, is_npc: false, said: None, props: props.clone() };
-            self.tell(&o.uuid.clone(), face, (o.position, o.rotation), settle, live, &mut delta, &mut items, || Entity {
+            self.tell(&o.uuid.clone(), face, (o.position, o.rotation), settle, false, &mut delta, &mut items, || Entity {
                 id: o.uuid.clone(),
                 kind: o.object_type.clone(),
                 parent: o.parent_id.clone(),
@@ -324,31 +333,19 @@ fn place_props(o: &ObjectState) -> Map<String, Value> {
     props
 }
 
-/// What a full view gives of an object: its properties, a huge one aside, and
-/// the footprint rather than the terrain data it comes from.
-fn full_props(o: &ObjectState) -> Map<String, Value> {
-    let mut props: Map<String, Value> = o
-        .props
+/// The gameplay properties of an object within reach (`NEAR_PROPS`), a huge one aside.
+fn near_props(o: &ObjectState) -> Map<String, Value> {
+    NEAR_PROPS
         .iter()
-        .filter(|(k, v)| *k != "terrain_settled" && serde_json::to_vec(v).map_or(false, |b| b.len() <= MAX_PROP))
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    if let Some(f) = place_props(o).remove("footprint") {
-        props.insert("footprint".into(), f);
-    }
-    props
-}
-
-/// Everyone and everything (house token): the service's own NPCs saw as much.
-fn everything(world: &WorldView) -> (Vec<PlayerState>, Vec<ObjectState>, Vec<ObjectState>) {
-    let people = world.players.iter().map(|p| p.value().clone()).collect();
-    let objects = world.objects.iter().filter(|o| o.object_type != "serverinfo").map(|o| o.value().clone()).collect();
-    (people, Vec::new(), objects)
+        .filter_map(|k| Some((k.to_string(), o.props.get(*k)?.clone())))
+        .filter(|(_, v)| serde_json::to_vec(v).is_ok_and(|b| b.len() <= MAX_PROP))
+        .collect()
 }
 
 /// People nearby, nearest first, the frames needed to place them, and the
-/// structures around.
-fn visible(world: &WorldView, vehicles: bool) -> (Vec<PlayerState>, Vec<ObjectState>, Vec<ObjectState>) {
+/// structures around with their distance.
+#[allow(clippy::type_complexity)]
+fn visible(world: &WorldView, vehicles: bool) -> (Vec<PlayerState>, Vec<ObjectState>, Vec<(f64, ObjectState)>) {
     let Some(here) = world.my_position() else { return Default::default() };
     let my_frame = world.my_frame();
     let here_global = world.my_global_position();
@@ -411,7 +408,7 @@ fn visible(world: &WorldView, vehicles: bool) -> (Vec<PlayerState>, Vec<ObjectSt
     (
         people.into_iter().map(|(_, p)| p).collect(),
         frames.into_values().collect(),
-        places.into_iter().map(|(_, o)| o).collect(),
+        places,
     )
 }
 
@@ -572,7 +569,7 @@ mod tests {
     }
 
     #[test]
-    fn structures_are_sent_once_with_their_footprint() {
+    fn structures_are_sent_once_and_their_gameplay_within_reach() {
         let w = world();
         let place = |id: &str, kind: &str, scene: &str, x: f64| {
             let mut o = ObjectState::new(id.into(), kind.into());
@@ -590,6 +587,7 @@ mod tests {
         place("hall", "simple_building", "scenes/_universe/structures/buildings/civic/town_hall.tscn", 100.0);
         place("bollard", "simple_building", "scenes/_universe/structures/urban/streets/bollard_row_6m.tscn", 10.0);
         place("away", "simple_building", "scenes/_universe/structures/buildings/commerce/bar.tscn", 5_000.0);
+        place("depot", "cargo_depot", "scenes/_universe/structures/depot/cargo_depot.tscn", 20.0);
         let (c, mut m, mut t) = (WorldView::new("me".into()), Mirror::default(), Tracker::default());
         let now = Instant::now();
         m.delta(&c, t.step(&w, now).0.unwrap());
@@ -597,6 +595,9 @@ mod tests {
         assert_eq!(hall.scenename.as_deref(), Some("scenes/_universe/structures/buildings/civic/town_hall.tscn"));
         assert_eq!(hall.props.get("footprint"), Some(&json!({"hx": 4.3, "hy": 9.5, "yaw": -1.5})));
         assert!(hall.props.get("pnj_zones").is_none() && hall.props.get("terrain_settled").is_none());
+        let depot = c.objects.get("depot").expect("a depot within reach");
+        assert_eq!(depot.props.get("pnj_zones"), Some(&json!({"Reception": {}})), "within reach: its gameplay");
+        assert!(depot.props.get("terrain_settled").is_none());
         assert!(!c.objects.contains_key("bollard") && !c.objects.contains_key("away"));
         assert_eq!(t.step(&w, now + SETTLE), (None, None), "static: sent once");
     }
