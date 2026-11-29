@@ -1,0 +1,266 @@
+openapi: 3.1.0
+info:
+  title: DyingStar NPC client API
+  version: 0.1.0
+  description: |
+    The API of one NPC client (`npc-client`), for its owner: the NPCs it plays, which it
+    declares to the NPC gateway within its token's limit, pauses, hands to other clients and
+    lets go. It is the base of the client's page in the browser. The gateway's own API
+    (`openapi.yaml`) is the admins'.
+
+    Listens on `NPC_CLIENT_API_BIND` (default `127.0.0.1:9500`; `off`: none). Beyond the
+    loopback interface a token is required (`NPC_CLIENT_API_TOKEN`, 16+ characters), sent as
+    `Authorization: Bearer <token>`.
+
+    The NPC list is the one of the client's last round with the gateway (every 60 s, and right
+    after a request of this API). Errors: `{ "error": "<CODE>", "message": "<text>" }`.
+servers:
+- url: http://127.0.0.1:9500
+security:
+- {}
+- bearer: []
+paths:
+  /api/status:
+    get:
+      operationId: status
+      summary: The client, its gateway, its token's limit, its model
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  gateway:
+                    type: object
+                    properties:
+                      urls: { type: array, items: { type: string } }
+                      reachable: { type: boolean }
+                  npcs:
+                    type: object
+                    properties:
+                      held: { type: integer }
+                      max: { type: integer }
+                      playing: { type: integer }
+                  paused: { type: integer }
+                  definitions: { type: integer }
+                  roles: { type: boolean, description: It has role templates (storekeepers, villagers) }
+                  population: { type: integer, description: NPCs it keeps for the roles }
+                  model: { type: [string, 'null'], description: Its default model, when a model is enabled }
+  /api/definitions:
+    get:
+      operationId: definitions
+      summary: The definitions it was started with
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: { type: string }
+                        npc: { type: [string, 'null'], description: The NPC it names, if any }
+                        count: { type: [integer, 'null'], description: NPCs it keeps (without `npc`) }
+                        mind: { type: [string, 'null'] }
+                        dialogues: { type: array, items: { type: string } }
+                        actionProfile: { type: array, items: { type: string } }
+  /api/npcs:
+    get:
+      operationId: listNpcs
+      summary: Its NPCs, what each does now
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Npc' } }
+                  max: { type: integer }
+    post:
+      operationId: declareNpc
+      summary: Declare a new NPC to the gateway
+      description: |
+        Within the token's limit. Names: 1 to 32 letters, spaces, hyphens or apostrophes each,
+        unique in the game; both absent: generated. `definition`: one of its definitions without
+        `npc`; absent, the NPC gets a role (with role templates), else it is not played.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                firstName: { type: string }
+                lastName: { type: string }
+                planet: { type: string }
+                definition: { type: string }
+      responses:
+        '201': { description: Declared, content: { application/json: { schema: { $ref: '#/components/schemas/Npc' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/npcs/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      operationId: getNpc
+      summary: One NPC, with its needs, promises, mind and what it knows from the game's services
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Npc'
+                - type: object
+                  properties:
+                    needs: { type: [object, 'null'], additionalProperties: { type: number } }
+                    promises: { type: array, items: { type: object } }
+                    mind: { type: [object, 'null'], description: Goal, what it does, feels, may promise }
+                    knowledge: { type: [object, 'null'], description: Corporations, friends, money, goods }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: releaseNpc
+      summary: Let it go for good (the gateway deletes its account; the client forgets it)
+      responses:
+        '204': { description: Released }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/npcs/{id}/pause:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    post:
+      operationId: pauseNpc
+      summary: Out of game until resumed (its owner's choice)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Npc' } } } }
+  /api/npcs/{id}/resume:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    post:
+      operationId: resumeNpc
+      summary: Back in game at the next round
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Npc' } } } }
+  /api/npcs/{id}/export:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    post:
+      operationId: exportNpc
+      summary: Hand it to another client
+      description: |
+        The package (its memory, needs, promises, and a transfer code valid 15 minutes) for the
+        other client's `/api/import`. It stays this client's until claimed.
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Package' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/import:
+    post:
+      operationId: importNpc
+      summary: Take an NPC another client exported
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [package]
+              additionalProperties: false
+              properties:
+                package: { $ref: '#/components/schemas/Package' }
+                definition: { type: string }
+      responses:
+        '201': { description: Taken, content: { application/json: { schema: { $ref: '#/components/schemas/Npc' } } } }
+        '404': { description: Unknown or expired code, $ref: '#/components/responses/Error' }
+        '409': { description: Over the limit, or changed hands, $ref: '#/components/responses/Error' }
+  /api/npcs/{id}/memories:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      operationId: memories
+      summary: Its memory, newest first
+      parameters:
+      - { name: filter, in: query, schema: { type: string } }
+      - { name: page, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Memory' } }
+                  nextPage: { type: [string, 'null'] }
+    delete:
+      operationId: forgetAll
+      summary: Forget everything
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { forgotten: { type: integer } } } } } }
+  /api/npcs/{id}/memories/{memoryId}:
+    parameters:
+    - { $ref: '#/components/parameters/id' }
+    - { name: memoryId, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: forget
+      summary: Forget one memory
+      responses:
+        '204': { description: Forgotten }
+        '404': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer }
+  parameters:
+    id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error: { type: string }
+              message: { type: string }
+  schemas:
+    Npc:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        mayPlay: { type: boolean, description: The gateway lets it play (global switch, moderation) }
+        playing: { type: boolean }
+        paused: { type: boolean }
+        definition: { type: [string, 'null'] }
+        role:
+          type: [object, 'null']
+          properties:
+            role: { type: string }
+            village: { type: [string, 'null'] }
+            slot: { type: [integer, 'null'] }
+        status: { type: [string, 'null'], description: at_work, going_home, walking… }
+        goal: { type: [string, 'null'] }
+        doing: { type: [string, 'null'] }
+    Memory:
+      type: object
+      properties:
+        id: { type: integer }
+        at: { type: string, format: date-time }
+        subject: { type: [string, 'null'] }
+        subject_name: { type: [string, 'null'] }
+        note: { type: string }
+        importance: { type: integer }
+    Package:
+      type: object
+      required: [format_version, npc, name, code, memories, promises]
+      properties:
+        format_version: { type: integer, const: 1 }
+        npc: { type: string, format: uuid }
+        name: { type: string }
+        code: { type: string }
+        memories: { type: array, items: { $ref: '#/components/schemas/Memory' } }
+        needs: { type: [object, 'null'] }
+        promises: { type: array, items: { type: object } }

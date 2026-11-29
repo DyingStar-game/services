@@ -72,8 +72,10 @@ Environment (see `.env.example`):
 | `GATEWAY_CLUSTER_KEY` | _(unset)_ | Key of the token of the client the project runs in the cluster, set at start |
 | `RUST_LOG` | `npc=info,tower_http=info` | Logging |
 
-The client's own settings (`LLM_*`, `NPC_MODELS`, `NPC_ROLES`, `NPC_SCHEDULES`…)
-are in `docs/NPC_CLIENT.md`.
+The client's own settings (`LLM_*`, `NPC_MODELS`, `NPC_ROLES`, `NPC_SCHEDULES`,
+`NPC_POPULATION`, `NPC_CLIENT_API_BIND`…) are in `docs/NPC_CLIENT.md`. Each client has
+its own API for its owner (`client-openapi.yaml`): declare, pause, hand over, release
+its NPCs, read their memory. This service's API (`openapi.yaml`) is the admins'.
 
 ## NPC lifecycle
 

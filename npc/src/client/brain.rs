@@ -93,6 +93,8 @@ pub struct Shared {
     pub social: Arc<crate::mind::social::Social>,
     /// A model of its own for some NPCs (`config/models.yaml`).
     pub models: super::models::Models,
+    /// What the client's API shows (`client::api`).
+    pub board: super::Board,
 }
 
 impl Shared {
@@ -357,6 +359,7 @@ impl Brain {
                             }
                             life = match self.begin(&player_id, vehicles, fields.as_ref(), kept.as_ref()) {
                                 Ok(l) => {
+                                    self.shared.board.lives.lock().unwrap().insert(self.npc, Arc::clone(&l.state));
                                     // Its word holds across sessions.
                                     crate::mind::promise::restore(&l.state, &promised);
                                     Some(l)

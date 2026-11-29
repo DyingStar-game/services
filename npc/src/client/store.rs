@@ -3,6 +3,7 @@
 //! through the gateway; the game's moderation reads the notes only through the
 //! control channel's queries.
 
+use std::collections::HashSet;
 use std::{path::Path, str::FromStr};
 
 use async_trait::async_trait;
@@ -55,6 +56,9 @@ CREATE TABLE IF NOT EXISTS needs (
 CREATE TABLE IF NOT EXISTS promises (
     npc_id   TEXT PRIMARY KEY,
     promises TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS paused (
+    npc_id  TEXT PRIMARY KEY
 );
 CREATE TABLE IF NOT EXISTS declared (
     npc_id      TEXT PRIMARY KEY,
@@ -392,9 +396,25 @@ impl Store {
         self.save_promises(p.npc, &p.promises).await
     }
 
+    /// The NPCs its owner keeps out of game for now.
+    pub async fn paused(&self) -> Result<HashSet<Uuid>> {
+        let rows: Vec<String> = sqlx::query_scalar("SELECT npc_id FROM paused").fetch_all(&self.pool).await.map_err(db_err)?;
+        Ok(rows.iter().filter_map(|r| r.parse().ok()).collect())
+    }
+
+    pub async fn set_paused(&self, npc: Uuid, paused: bool) -> Result<()> {
+        let q = if paused {
+            "INSERT INTO paused (npc_id) VALUES (?) ON CONFLICT DO NOTHING"
+        } else {
+            "DELETE FROM paused WHERE npc_id = ?"
+        };
+        sqlx::query(q).bind(npc.to_string()).execute(&self.pool).await.map_err(db_err)?;
+        Ok(())
+    }
+
     /// Forget an NPC entirely: it is no longer this client's.
     pub async fn drop_npc(&self, npc: Uuid) -> Result<()> {
-        for table in ["memories", "assignments", "needs", "promises", "declared"] {
+        for table in ["memories", "assignments", "needs", "promises", "declared", "paused"] {
             sqlx::query(&format!("DELETE FROM {table} WHERE npc_id = ?"))
                 .bind(npc.to_string())
                 .execute(&self.pool)

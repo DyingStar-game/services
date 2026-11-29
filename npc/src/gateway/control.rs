@@ -70,8 +70,16 @@ pub enum ServerMessage {
     /// The NPCs this token holds, and how many at most.
     Roster { npcs: Vec<RosterNpc>, max_npcs: u32 },
     /// To `Declare`, `Release`, `Export`, `Claim`: the NPC concerned, the
-    /// transfer code, or why not.
-    Answer { request_id: u64, npc: Option<RosterNpc>, code: Option<String>, error: Option<String> },
+    /// transfer code, or why not (`refusal`: `bad_request`, `not_found`,
+    /// `conflict`, `unavailable`).
+    Answer {
+        request_id: u64,
+        npc: Option<RosterNpc>,
+        code: Option<String>,
+        error: Option<String>,
+        #[serde(default)]
+        refusal: Option<String>,
+    },
     /// What time it is where the NPC lives. What to do of it is its client's.
     Clock(GameClock),
     /// In game as this player. Sent again whenever the session restarts: what

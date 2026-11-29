@@ -225,6 +225,19 @@ ouvre le canal de gestion, lit la liste des PNJ de son jeton, puis :
 - un PNJ qui n'est plus à son jeton (cédé, supprimé) est oublié ; seuls ceux que la
   gateway laisse jouer (interrupteur global, modération) entrent en jeu.
 
+**API du client** (2026-11-29, `src/client/api.rs`, spécification `client-openapi.yaml`) :
+ce que le propriétaire d'un client voit et décide de ses PNJ, base de sa page dans le
+navigateur. L'API de la gateway (`openapi.yaml`) reste celle des admins ; tout ce qui est
+passé au client y est : déclarer un PNJ, le relâcher, le mettre en pause ou l'en sortir,
+le céder (`export` → `import`), lire et effacer sa mémoire, voir ce qu'il fait (rôle,
+statut, but, besoins, promesses, ce qu'il sait des services du jeu).
+
+- Écoute : `NPC_CLIENT_API_BIND` (`127.0.0.1:9500` par défaut, `off` : aucune). Un port
+  pris laisse le client jouer, sans API.
+- Hors de la machine (`0.0.0.0:…`), un jeton est exigé (`NPC_CLIENT_API_TOKEN`, 16
+  caractères au moins, `Authorization: Bearer …`) ; sans lui le client refuse de démarrer.
+- Une demande (déclaration, pause…) relance aussitôt un tour avec la gateway.
+
 Connexion à la gateway (`NPC_GATEWAY_URL`, plusieurs séparées par des virgules, essayées
 dans l'ordre) :
 

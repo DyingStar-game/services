@@ -375,13 +375,13 @@ async fn manage(st: &AppState, token: &db::gateway_tokens::Token, l: &mut Link<C
                 let r = crate::npc::provision::declare(&st.mgr, token.id, &declaration, &by).await;
                 (request_id, match r {
                     Ok(row) => Ok((Some(roster_npc(st, row.id, row.display_name, true).await), None)),
-                    Err(e) => Err(e.to_string()),
+                    Err(e) => Err(e),
                 })
             }
             ClientMessage::Release { request_id, npc } => {
                 st.remotes.close(npc);
                 let r = crate::npc::provision::release(&st.mgr, token.id, npc).await;
-                (request_id, r.map(|()| (None, None)).map_err(|e| e.to_string()))
+                (request_id, r.map(|()| (None, None)))
             }
             ClientMessage::Export { request_id, npc } => {
                 let mine = matches!(db::gateway_tokens::owner(st.mgr.pool(), npc).await, Ok(Some(t)) if t == token.id);
@@ -389,7 +389,7 @@ async fn manage(st: &AppState, token: &db::gateway_tokens::Token, l: &mut Link<C
                     st.mgr.events().info(npc, "export", format!("handed over by {by}"), None);
                     Ok((None, Some(st.transfers.export(npc, token.id))))
                 } else {
-                    Err(format!("NPC {npc} is not this token's"))
+                    Err(NpcError::NotFound(format!("NPC {npc} of this token")))
                 })
             }
             ClientMessage::Claim { request_id, code } => (request_id, claim(st, token, &code, &by).await),
@@ -399,8 +399,16 @@ async fn manage(st: &AppState, token: &db::gateway_tokens::Token, l: &mut Link<C
             }
         };
         let answer = match outcome {
-            Ok((npc, code)) => ServerMessage::Answer { request_id, npc, code, error: None },
-            Err(e) => ServerMessage::Answer { request_id, npc: None, code: None, error: Some(e) },
+            Ok((npc, code)) => ServerMessage::Answer { request_id, npc, code, error: None, refusal: None },
+            Err(e) => {
+                let refusal = match &e {
+                    NpcError::BadRequest(_) => "bad_request",
+                    NpcError::NotFound(_) => "not_found",
+                    NpcError::Conflict(_) => "conflict",
+                    _ => "unavailable",
+                };
+                ServerMessage::Answer { request_id, npc: None, code: None, error: Some(e.to_string()), refusal: Some(refusal.into()) }
+            }
         };
         if l.tx.send(answer).await.is_err() {
             return;
@@ -415,8 +423,8 @@ async fn claim(
     token: &db::gateway_tokens::Token,
     code: &str,
     by: &str,
-) -> std::result::Result<(Option<RosterNpc>, Option<String>), String> {
-    let (npc, from) = st.transfers.claim(code).ok_or("unknown or expired code")?;
+) -> Result<(Option<RosterNpc>, Option<String>)> {
+    let (npc, from) = st.transfers.claim(code).ok_or_else(|| NpcError::NotFound("unknown or expired code".into()))?;
     let pool = st.mgr.pool();
     let moved = async {
         if db::gateway_tokens::owner(pool, npc).await? != Some(from) {
@@ -433,11 +441,11 @@ async fn claim(
         if matches!(e, crate::error::NpcError::Conflict(_)) {
             st.transfers.restore(code.to_string(), npc, from);
         }
-        return Err(e.to_string());
+        return Err(e);
     }
     st.remotes.close(npc);
     st.mgr.events().info(npc, "claimed", format!("taken over by {by}"), Some(json!({ "from": from, "to": token.id })));
-    let row = db::npcs::require(pool, npc).await.map_err(|e| e.to_string())?;
+    let row = db::npcs::require(pool, npc).await?;
     Ok((Some(roster_npc(st, npc, row.display_name, true).await), None))
 }
 

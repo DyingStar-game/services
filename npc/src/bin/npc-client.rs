@@ -48,6 +48,14 @@ fn config(paths: &[String]) -> anyhow::Result<ClientConfig> {
         dialogues: var("NPC_DIALOGUES").map(PathBuf::from).unwrap_or_else(|| "config/dialogues".into()),
         models: var("NPC_MODELS").map(PathBuf::from).unwrap_or_else(|| "config/models.yaml".into()),
         population: var("NPC_POPULATION").map(|v| v.parse()).transpose().context("NPC_POPULATION")?.unwrap_or(0),
+        // Its owner's API, on this machine unless told otherwise; `off`: none.
+        api: match var("NPC_CLIENT_API_BIND").as_deref() {
+            Some("off") => None,
+            bind => Some(client::api::ApiConfig {
+                bind: bind.unwrap_or("127.0.0.1:9500").parse().context("NPC_CLIENT_API_BIND (ip:port or off)")?,
+                token: var("NPC_CLIENT_API_TOKEN"),
+            }),
+        },
     })
 }
 

@@ -62,10 +62,15 @@ impl Manager {
         self.link.tx.send(make(id)).await.map_err(|_| lost())?;
         loop {
             match time::timeout(wait, self.link.rx.recv()).await {
-                Ok(Some(ServerMessage::Answer { request_id, npc, code, error })) if request_id == id => {
+                Ok(Some(ServerMessage::Answer { request_id, npc, code, error, refusal })) if request_id == id => {
                     return match error {
-                        Some(e) => Err(NpcError::Conflict(e)),
                         None => Ok((npc, code)),
+                        Some(e) => Err(match refusal.as_deref() {
+                            Some("bad_request") => NpcError::BadRequest(e),
+                            Some("not_found") => NpcError::NotFound(e),
+                            Some("conflict") => NpcError::Conflict(e),
+                            _ => NpcError::upstream("gateway", 503, e),
+                        }),
                     };
                 }
                 Ok(Some(ServerMessage::Answer { .. })) => continue,

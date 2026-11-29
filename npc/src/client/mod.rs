@@ -4,6 +4,7 @@
 //! play; everything they do or perceive goes through the gateway, which holds
 //! their game sessions and moderates them.
 
+pub mod api;
 pub mod brain;
 pub mod connect;
 pub mod definition;
@@ -66,6 +67,8 @@ pub struct ClientConfig {
     /// With role templates: how many NPCs it keeps for the roles (storekeepers,
     /// villagers), besides those of its definitions (`NPC_POPULATION`).
     pub population: u32,
+    /// Its own API, for its owner (`client::api`); `None` = none.
+    pub api: Option<api::ApiConfig>,
 }
 
 /// Every dialogue of `dir`, by its id.
@@ -230,6 +233,7 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
         dialogues,
         social: Default::default(),
         models,
+        board: Default::default(),
     });
     let llm = LlmRuntime::from_settings(
         &cfg.llm,
@@ -237,6 +241,11 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
         EventSink::log(),
     );
     let cfg = Arc::new(cfg);
+    let defs = Arc::new(defs);
+    if let Some(a) = cfg.api.clone() {
+        a.check()?;
+        tokio::spawn(api::serve(a, Arc::clone(&cfg), Arc::clone(&shared), Arc::clone(&defs)));
+    }
     let mut playing: HashMap<Uuid, Playing> = HashMap::new();
     let mut undefined: Vec<Uuid> = Vec::new();
     loop {
@@ -245,19 +254,23 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
             Err(e @ NpcError::Forbidden(_)) => return Err(e),
             Err(e) => {
                 warn!(error = %e, "gateway unreachable");
+                shared.board.unreachable.store(true, std::sync::atomic::Ordering::Relaxed);
                 time::sleep(RETRY).await;
                 continue;
             }
         };
+        shared.board.unreachable.store(false, std::sync::atomic::Ordering::Relaxed);
         if let Err(e) = keep_declared(&mut m, &shared, &defs, cfg.population).await {
             warn!(error = %e, "cannot keep its NPCs declared");
         }
         let (npcs, max) = (std::mem::take(&mut m.npcs), m.max);
         drop(m);
+        *shared.board.roster.lock().unwrap() = (npcs.clone(), max);
         let declared: HashMap<Uuid, String> = shared.store.declared().await.unwrap_or_default().into_iter().collect();
-        // Gone from the token, or barred now: the gateway has closed them already.
-        playing.retain(|id, _| npcs.iter().any(|n| n.id == *id && n.may_play));
-        for npc in npcs.into_iter().filter(|n| n.may_play) {
+        let paused = shared.store.paused().await.unwrap_or_default();
+        // Gone from the token, barred now, or paused by its owner: out of game.
+        playing.retain(|id, _| npcs.iter().any(|n| n.id == *id && n.may_play) && !paused.contains(id));
+        for npc in npcs.into_iter().filter(|n| n.may_play && !paused.contains(&n.id)) {
             if playing.get(&npc.id).is_some_and(|p| !p.0.is_finished()) {
                 continue;
             }
@@ -308,7 +321,13 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
             playing.insert(npc.id, Playing(task));
             time::sleep(STAGGER).await;
         }
-        time::sleep(ROSTER_EVERY).await;
+        playing.retain(|_, p| !p.0.is_finished());
+        *shared.board.playing.lock().unwrap() = playing.keys().copied().collect();
+        shared.board.lives.lock().unwrap().retain(|id, _| playing.contains_key(id));
+        tokio::select! {
+            _ = time::sleep(ROSTER_EVERY) => {}
+            _ = shared.board.wake.notified() => {}
+        }
     }
 }
 
@@ -326,12 +345,22 @@ pub async fn release(cfg: &ClientConfig, npc: Uuid) -> Result<()> {
 /// the gateway's transfer code) written to `file`. It stays this client's until
 /// claimed. Returns how many minutes the code holds.
 pub async fn export(cfg: &ClientConfig, npc: Uuid, file: &std::path::Path) -> Result<u64> {
-    let mut m = manage::Manager::open(cfg).await?;
-    let name = m.npcs.iter().find(|n| n.id == npc).map(|n| n.name.clone()).ok_or_else(|| NpcError::NotFound(format!("NPC {npc} of this token")))?;
-    let code = m.export(npc).await?;
-    let package = store_of(cfg).await?.package(npc, &name, &code).await?;
+    let package = export_package(cfg, &store_of(cfg).await?, npc).await?;
     std::fs::write(file, serde_json::to_vec_pretty(&package)?)?;
     Ok(crate::gateway::transfer::VALID.as_secs() / 60)
+}
+
+/// The package of an NPC handed to another client (its code included).
+pub async fn export_package(cfg: &ClientConfig, store: &store::Store, npc: Uuid) -> Result<store::Package> {
+    let mut m = manage::Manager::open(cfg).await?;
+    let name = m
+        .npcs
+        .iter()
+        .find(|n| n.id == npc)
+        .map(|n| n.name.clone())
+        .ok_or_else(|| NpcError::NotFound(format!("NPC {npc} of this token")))?;
+    let code = m.export(npc).await?;
+    store.package(npc, &name, &code).await
 }
 
 /// Take an NPC another client exported (`file`): the gateway moves it to this
@@ -339,6 +368,16 @@ pub async fn export(cfg: &ClientConfig, npc: Uuid, file: &std::path::Path) -> Re
 /// (without one, it gets a role, with role templates).
 pub async fn import(cfg: &ClientConfig, file: &std::path::Path, definition: Option<&str>) -> Result<RosterNpc> {
     let package: store::Package = serde_json::from_slice(&std::fs::read(file)?)?;
+    import_package(cfg, &store_of(cfg).await?, &package, definition).await
+}
+
+/// Take the NPC of a package another client exported.
+pub async fn import_package(
+    cfg: &ClientConfig,
+    store: &store::Store,
+    package: &store::Package,
+    definition: Option<&str>,
+) -> Result<RosterNpc> {
     if package.format_version != 1 {
         return Err(NpcError::BadRequest(format!("package format {} unknown", package.format_version)));
     }
@@ -346,12 +385,27 @@ pub async fn import(cfg: &ClientConfig, file: &std::path::Path, definition: Opti
     if npc.id != package.npc {
         return Err(NpcError::Conflict("the code is for another NPC than the package".into()));
     }
-    let store = store_of(cfg).await?;
-    store.unpack(&package).await?;
+    store.unpack(package).await?;
     if let Some(d) = definition {
         store.declare(npc.id, d).await?;
     }
     Ok(npc)
+}
+
+/// What the client's API shows and asks for (`client::api`), shared with its
+/// main loop.
+#[derive(Default)]
+pub struct Board {
+    /// The token's NPCs at the last roster, and how many it may hold.
+    pub roster: std::sync::Mutex<(Vec<RosterNpc>, u32)>,
+    /// The NPCs it plays now.
+    pub playing: std::sync::Mutex<HashSet<Uuid>>,
+    /// Their live state (goal, needs, what they know), while in game.
+    pub lives: std::sync::Mutex<HashMap<Uuid, Arc<crate::npc::state::NpcState>>>,
+    /// Woken when something asks for a new round right away (a declaration…).
+    pub wake: tokio::sync::Notify,
+    /// The gateway did not answer at the last round.
+    pub unreachable: std::sync::atomic::AtomicBool,
 }
 
 struct Playing(JoinHandle<()>);
