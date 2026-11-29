@@ -6,7 +6,10 @@
 //! - `release <npc-id>`: let one of its NPCs go for good;
 //! - `export <npc-id> <file>`: hand an NPC to another client (a package with
 //!   its memory and a transfer code);
-//! - `import <file> [<definition-name>]`: take an NPC another client exported.
+//! - `import <file> [<definition-name>]`: take an NPC another client exported;
+//! - `mcp [<url>]`: an MCP server on stdio, for an AI assistant that starts
+//!   commands: it relays to the running client's `/mcp` (default
+//!   `http://127.0.0.1:9500`, `NPC_CLIENT_API_TOKEN` if it asks for one).
 
 use std::path::{Path, PathBuf};
 
@@ -19,7 +22,7 @@ use tracing_subscriber::EnvFilter;
 use uuid::Uuid;
 
 const USAGE: &str = "usage: npc-client run [<definition.yaml>…] | check <definition.yaml>… \
-                     | release <npc-id> | export <npc-id> <file> | import <file> [<definition-name>]";
+                     | release <npc-id> | export <npc-id> <file> | import <file> [<definition-name>] | mcp [<url>]";
 
 fn config(paths: &[String]) -> anyhow::Result<ClientConfig> {
     let var = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty());
@@ -115,7 +118,49 @@ async fn main() -> anyhow::Result<()> {
             let npc = client::import(&config(&[])?, Path::new(file), rest.get(1).map(String::as_str)).await?;
             println!("{} ({}): now this client's", npc.name, npc.id);
         }
+        "mcp" => mcp_bridge(rest.first().map_or("http://127.0.0.1:9500", String::as_str)).await?,
         _ => bail!(USAGE),
     }
     Ok(())
+}
+
+/// stdio ↔ the running client's `/mcp`: one JSON-RPC message per line.
+/// Nothing but protocol goes to stdout.
+async fn mcp_bridge(base: &str) -> anyhow::Result<()> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let url = format!("{}/mcp", base.trim_end_matches('/'));
+    let token = std::env::var("NPC_CLIENT_API_TOKEN").ok().filter(|t| !t.is_empty());
+    let http = reqwest::Client::new();
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    let mut out = tokio::io::stdout();
+    while let Some(line) = lines.next_line().await? {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let id = serde_json::from_str::<serde_json::Value>(&line).ok().and_then(|v| v.get("id").cloned());
+        let mut req = http
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json, text/event-stream")
+            .body(line);
+        if let Some(t) = &token {
+            req = req.bearer_auth(t);
+        }
+        let answer = match req.send().await {
+            Ok(r) if r.status() == reqwest::StatusCode::ACCEPTED => None,
+            Ok(r) if r.status().is_success() => Some(r.text().await?.replace('\n', " ")),
+            Ok(r) => id.map(|id| error(&id, &format!("the NPC client answered {}", r.status()))),
+            Err(e) => id.map(|id| error(&id, &format!("the NPC client does not answer at {url} ({e}): is `npc-client run` started?"))),
+        };
+        if let Some(a) = answer {
+            out.write_all(a.as_bytes()).await?;
+            out.write_all(b"\n").await?;
+            out.flush().await?;
+        }
+    }
+    Ok(())
+}
+
+fn error(id: &serde_json::Value, message: &str) -> String {
+    serde_json::json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": message } }).to_string()
 }

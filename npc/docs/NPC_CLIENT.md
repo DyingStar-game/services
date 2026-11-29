@@ -238,6 +238,24 @@ statut, but, besoins, promesses, ce qu'il sait des services du jeu).
   caractères au moins, `Authorization: Bearer …`) ; sans lui le client refuse de démarrer.
 - Une demande (déclaration, pause…) relance aussitôt un tour avec la gateway.
 
+**Serveur MCP** (2026-11-29, `src/client/api/mcp.rs`) : l'assistant IA du joueur (Claude,
+Cursor…) gère ses PNJ et écrit leurs comportements avec les outils du studio, sous les
+mêmes vérifications. Outils : `client_status`, `list_npcs`, `get_npc`, `declare_npc`,
+`pause_npc`, `resume_npc`, `release_npc` (marqué destructif), `read_memories`,
+`list_behaviours`, `get_behaviour`, `save_behaviour`, `behaviour_history`,
+`restore_behaviour`, `try_dialogue`. Ressources : la documentation des formats
+(`npc://docs/dialogues`, `npc://docs/minds`, `npc://docs/client`). Un comportement invalide
+est refusé avec la raison, pour que l'assistant corrige.
+
+- HTTP (« Streamable HTTP », réponses JSON, sans session) : `http://127.0.0.1:9500/mcp`,
+  par exemple `claude mcp add --transport http dyingstar-pnj http://127.0.0.1:9500/mcp`.
+- stdio, pour un assistant qui lance une commande : `npc-client mcp [<url>]` relaie vers le
+  client lancé, par exemple
+  `{"mcpServers": {"dyingstar-pnj": {"command": "npc-client", "args": ["mcp"]}}}`.
+- Même protection que l'API : jeton au-delà de la machine (`NPC_CLIENT_API_TOKEN`, aussi lu
+  par `npc-client mcp`) ; sur la machine, seules les requêtes adressées à `localhost`
+  (`Host`) et venant de sa propre page (`Origin`) passent, contre le *DNS rebinding*.
+
 Connexion à la gateway (`NPC_GATEWAY_URL`, plusieurs séparées par des virgules, essayées
 dans l'ordre) :
 

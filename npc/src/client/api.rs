@@ -6,6 +6,8 @@
 //! On the loopback interface by default (`NPC_CLIENT_API_BIND`); a token
 //! (`NPC_CLIENT_API_TOKEN`) is required as soon as it listens elsewhere.
 
+mod mcp;
+
 use std::{net::SocketAddr, sync::Arc};
 
 use axum::{
@@ -54,12 +56,14 @@ struct Api {
     shared: Arc<Shared>,
     defs: Arc<Vec<Definition>>,
     token: Option<Arc<str>>,
+    /// Listening on this machine only: requests must say so (`local_only`).
+    loopback: bool,
 }
 
 /// Serve the API until the client stops. A port already taken leaves the
 /// client playing, without its API.
 pub async fn serve(api: ApiConfig, cfg: Arc<ClientConfig>, shared: Arc<Shared>, defs: Arc<Vec<Definition>>) {
-    let state = Api { cfg, shared, defs, token: api.token.map(Arc::from) };
+    let state = Api { cfg, shared, defs, token: api.token.map(Arc::from), loopback: api.bind.ip().is_loopback() };
     let listener = match tokio::net::TcpListener::bind(api.bind).await {
         Ok(l) => l,
         Err(e) => {
@@ -113,6 +117,7 @@ fn router(state: Api) -> Router {
         .route("/api/npcs/{id}/memories/{memory_id}", axum::routing::delete(forget))
         .route("/api/import", post(import))
         .merge(studio(state.clone()))
+        .merge(mcp::routes())
         .layer(middleware::from_fn_with_state(state.clone(), auth))
         .with_state(state);
     // The page asks for nothing; the API behind it does.
@@ -124,7 +129,32 @@ fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+/// On this machine, a request must be for this machine (`Host`) and, from a
+/// browser, from the studio's own page (`Origin`): a web page cannot drive the
+/// client by pointing a name of its own at 127.0.0.1 (DNS rebinding), nor send
+/// it requests from elsewhere.
+fn local_only(req: &Request) -> bool {
+    let local = |host: &str| {
+        let name = match host.strip_prefix('[') {
+            Some(v6) => v6.split(']').next().unwrap_or_default(),
+            None => host.split(':').next().unwrap_or_default(),
+        };
+        matches!(name, "localhost" | "127.0.0.1" | "::1")
+    };
+    let host = req.headers().get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or_default();
+    if !local(host) {
+        return false;
+    }
+    match req.headers().get(header::ORIGIN).and_then(|o| o.to_str().ok()) {
+        None => true,
+        Some(origin) => origin.strip_prefix("http://").or_else(|| origin.strip_prefix("https://")).is_some_and(local),
+    }
+}
+
 async fn auth(State(api): State<Api>, req: Request, next: Next) -> std::result::Result<Response, StatusCode> {
+    if api.loopback && !local_only(&req) {
+        return Err(StatusCode::FORBIDDEN);
+    }
     if let Some(token) = &api.token {
         // A browser's event stream cannot send a header: the live view gives it
         // in its address (`access_token`).
@@ -389,6 +419,24 @@ mod tests {
         assert!(at("0.0.0.0:9500", Some("un-jeton-assez-long")).is_ok());
         assert!(same(b"abc", b"abc") && !same(b"abc", b"abd") && !same(b"abc", b"ab"));
         assert_eq!(urlencoding_decode("un%2Djeton+long%"), "un-jeton long%");
+    }
+
+    #[test]
+    fn on_this_machine_only_requests_for_it_from_its_page() {
+        let req = |host: &str, origin: Option<&str>| {
+            let mut b = Request::builder().uri("/api/status").header(header::HOST, host);
+            if let Some(o) = origin {
+                b = b.header(header::ORIGIN, o);
+            }
+            b.body(axum::body::Body::empty()).unwrap()
+        };
+        assert!(local_only(&req("127.0.0.1:9500", None)), "curl, an assistant");
+        assert!(local_only(&req("localhost:9500", Some("http://localhost:9500"))), "the studio");
+        assert!(local_only(&req("[::1]:9500", Some("http://[::1]:9500"))));
+        assert!(local_only(&req("localhost:5173", Some("http://localhost:5173"))), "the studio in development");
+        assert!(!local_only(&req("evil.example:9500", None)), "a name pointed at 127.0.0.1");
+        assert!(!local_only(&req("127.0.0.1:9500", Some("https://evil.example"))), "another site's page");
+        assert!(!local_only(&req("127.0.0.1.evil.example", None)));
     }
 }
 

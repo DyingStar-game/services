@@ -75,7 +75,9 @@ Environment (see `.env.example`):
 The client's own settings (`LLM_*`, `NPC_MODELS`, `NPC_ROLES`, `NPC_SCHEDULES`,
 `NPC_POPULATION`, `NPC_CLIENT_API_BIND`…) are in `docs/NPC_CLIENT.md`. Each client has
 its own API for its owner (`client-openapi.yaml`): declare, pause, hand over, release
-its NPCs, read their memory. This service's API (`openapi.yaml`) is the admins'.
+its NPCs, read their memory, write their behaviours; it serves its studio page at `/`
+and an MCP server at `/mcp` (or `npc-client mcp` on stdio) for its owner's AI
+assistant. This service's API (`openapi.yaml`) is the admins'.
 
 ## NPC lifecycle
 

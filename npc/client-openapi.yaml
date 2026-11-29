@@ -13,6 +13,12 @@ info:
     loopback interface a token is required (`NPC_CLIENT_API_TOKEN`, 16+ characters), sent as
     `Authorization: Bearer <token>`.
 
+    An MCP server for its owner's AI assistant answers at `/mcp` (JSON-RPC, Streamable HTTP,
+    same protection); see docs/NPC_CLIENT.md.
+
+    On this machine, only requests for it (`Host: localhost`, `127.0.0.1`, `[::1]`) and, from a
+    browser, from its own page (`Origin`) are served (403 otherwise).
+
     The NPC list is the one of the client's last round with the gateway (every 60 s, and right
     after a request of this API). Errors: `{ "error": "<CODE>", "message": "<text>" }`.
 servers:
