@@ -1,7 +1,8 @@
 # Migration des PNJ hébergés vers le client maison (suivi)
 
 But : les PNJ hébergés sont joués par un `npc-client` du cluster (le « client maison »)
-au lieu du runtime du service, avec les mêmes comportements.
+au lieu du runtime du service, avec les mêmes comportements. **Fait** : le runtime du
+service est retiré (2026-11-29).
 
 ## Principe (décision du 2026-11-28)
 
@@ -13,14 +14,22 @@ au lieu du runtime du service, avec les mêmes comportements.
   (`client.sqlite`), applique l'emploi du temps et l'élection au dépôt.
 - **L'admin = contrôle par la gateway** (silence, déplacement, expulsion, lecture de
   la mémoire par requête). Un contrôle propre aux clients du cluster pourra venir.
-- Interrupteur : le jeton `house` (un seul, clé `GATEWAY_HOUSE_KEY`). Tant qu'il
-  existe, le service ne fait tourner aucun PNJ ; le supprimer les lui rend.
+- Le jeton `house` (un seul, clé `GATEWAY_HOUSE_KEY`) joue tous les PNJ qu'aucun autre
+  jeton ne tient. Le service ne joue plus aucun PNJ lui-même : **sans client maison
+  déployé, aucun PNJ n'est en jeu** (déployer le service et `service-npc-house.patch`
+  ensemble).
+- **Ce que garde le service** : l'identité des PNJ (compte Keycloak, nom, `enabled`,
+  planète), les jetons de la gateway et leurs droits, la modération, les événements.
+  Rôles, horaires, lieux, mémoire et modèle sont au client (migration
+  `0009_npc_identity_only.sql` : colonnes de comportement et tables `npc_memories`,
+  `npc_tasks`, `schedule_patterns`, `activity_actions`, `village_workplaces` supprimées ;
+  la mémoire n'est pas reprise, les PNJ repartent de zéro).
 
 ## État
 
 | Fait (vérifié en réel) | |
 |---|---|
-| Jeton maison, roster (interrupteur global), service à l'arrêt | ✔ |
+| Jeton maison, roster (interrupteur global) ; runtime du service retiré | ✔ |
 | Affectation des rôles par le client (5 magasiniers/village, villageois), gardée au redémarrage | ✔ |
 | Emploi du temps, départ hors service, pas de connexion hors service | ✔ |
 | Élection du rôle au dépôt dans le client | ✔ |
@@ -36,7 +45,15 @@ au lieu du runtime du service, avec les mêmes comportements.
   (même résultat avec l'ancien runtime : navmesh).
 - L'entrepôt est le dépôt vu le plus proche (le service demandait d'abord à
   universesimulator).
-- Économie (`pay`, `wallet`, `social_status`) : plus offerte aux PNJ du client maison.
-- Tâches manuelles de l'admin, journal `npc_events` et logs : sans équivalent pour un
-  PNJ joué par un client (à définir avec le contrôle des clients du cluster).
-- Publier l'image `npc-client`, appliquer les patches du chart.
+- `pay`, `wallet`, `social_status` passent par le relais des services de la gateway ;
+  à vérifier en jeu une fois les audiences de `npc-login` posées
+  (`keycloak-npc-audiences.patch`).
+- Retirés avec le runtime, sans équivalent : tâches manuelles (les ordres de
+  modération les remplacent), journal par PNJ (le client a le sien), vue des villages
+  et des entrepôts, coupure du modèle depuis l'admin (le modèle est au client).
+- Ordres de déplacement de la modération : position, lieu visible ou maison connue ;
+  plus de « va au travail » (le lieu de travail est au client).
+- Publier les images (service, `npc-client`), appliquer les patches du chart ; les
+  variables du service devenues inutiles (`ROLES_PATH`, `SCHEDULES_PATH`,
+  `UNIVERSESIMULATOR_URL`, `LLM_*`, `SPAWN_STAGGER_MS`, `TICK_INTERVAL_MS`,
+  `NPC_LOG_BUFFER_LINES`) peuvent quitter le chart du service.

@@ -39,10 +39,6 @@ pub struct Moderation {
 }
 
 impl Moderation {
-    pub fn with_mute(mute: Option<Mute>) -> Self {
-        Self { mute: RwLock::new(MuteState::restored(mute)), ..Default::default() }
-    }
-
     /// May this NPC not speak right now?
     pub fn is_silenced(&self) -> bool {
         self.told_silent.load(Ordering::Relaxed) || self.mute.read().unwrap().is_muted(now_s())

@@ -54,6 +54,9 @@ pub struct Body {
     pub svc: Arc<Services>,
     pub id: Uuid,
     pub login: String,
+    /// Its planet (its clock); `None` = the service's default.
+    pub planet: Option<String>,
+    /// Bare: its name and id only, what it does is its client's.
     pub spec: NpcSpec,
     /// Vehicle skills are granted.
     pub vehicles: bool,
@@ -172,7 +175,7 @@ impl Body {
         let mut beat = Instant::now();
         let mut tick = time::interval(VIEW_EVERY);
         tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
-        let (_, _, clock) = self.svc.clock_for(&self.spec).await;
+        let (_, _, clock) = self.svc.clock_for(self.planet.as_deref()).await;
         if !self.tell(ServerMessage::Clock(GameClock::read(&clock))).await {
             return Err("client too slow");
         }

@@ -98,9 +98,6 @@ pub struct MemoryQuery {
 
 /// What moderates a running NPC, wherever its brain is, and whether it is in game.
 async fn slot_of(st: &AppState, id: Uuid) -> Option<(Arc<Moderation>, bool)> {
-    if let Some(local) = st.mgr.moderation_of(id).await {
-        return Some(local);
-    }
     let r = st.remotes.get(id)?;
     Some((Arc::clone(&r.live.moderation), r.live.in_game.load(Ordering::Relaxed)))
 }
@@ -200,7 +197,6 @@ pub async fn status(State(st): State<AppState>, Path(id): Path<Uuid>) -> Result<
         "mute": active,
         "quarantined": row.quarantined,
         "banned": row.banned,
-        "local": st.mgr.moderation_of(id).await.is_some(),
         "remote": st.remotes.get(id).map(|r| r.view()),
         "audit": audit,
     })))
@@ -312,11 +308,8 @@ pub async fn kick(
     expel(&st, &caller, id, &order).await
 }
 
-/// Cut a running NPC. A remote one loses its channel, hence its game session.
+/// Cut an NPC: it loses its channel, hence its game session.
 async fn expel(st: &AppState, caller: &Caller, id: Uuid, order: &Order) -> Result<Json<Value>> {
-    if st.mgr.moderation_of(id).await.is_some() {
-        st.mgr.kick(id).await;
-    }
     st.remotes.close(id);
     record(st, caller, id, order, Outcome::Done, None).await?;
     Ok(answer(order, Outcome::Done))
@@ -368,7 +361,6 @@ pub async fn unban(
 
 async fn lifted(st: &AppState, caller: &Caller, id: Uuid, kind: &str) -> Result<Json<Value>> {
     db::moderation::audit(st.mgr.pool(), id, caller.id, kind, &json!({ "moderator": caller.label(), "outcome": "done" })).await?;
-    st.mgr.poke();
     Ok(Json(json!({ "outcome": "done" })))
 }
 

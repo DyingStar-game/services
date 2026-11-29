@@ -9,18 +9,12 @@
 //! are allowed at the current [`PlanetTime`](crate::clock::PlanetTime), and the
 //! [`ActionRegistry`](crate::actions::ActionRegistry) keeps only those.
 
-use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    sync::Arc,
-};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use arc_swap::ArcSwap;
 use serde::Deserialize;
-use sqlx::PgPool;
-use tokio::sync::watch;
-use tracing::{info, warn};
+use tracing::warn;
 
-use crate::{clock::PlanetTime, error::Result};
+use crate::clock::PlanetTime;
 
 /// Grid letters a pattern may use (see `config/schedules.yaml`). `l` (leisure)
 /// has no behaviour yet and reads as off-shift.
@@ -220,13 +214,6 @@ impl Schedule {
         Self::from_file(file)
     }
 
-    /// Names of the known patterns, sorted.
-    pub fn pattern_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.patterns.keys().cloned().collect();
-        names.sort();
-        names
-    }
-
     /// The effective activity → actions mapping (`always` = ambient), for the
     /// admin panel.
     pub fn activity_actions(&self) -> BTreeMap<String, Vec<String>> {
@@ -322,46 +309,6 @@ impl Activity {
             Activity::Mandatory => "mandatory",
             Activity::Off => "off",
         }
-    }
-}
-
-/// The shift schedules in force, swapped whole when an admin edits a pattern
-/// or the activity mapping. Readers take a cheap snapshot (`load`) per tick;
-/// `subscribe` wakes the NPCs waiting out an off-shift window.
-pub struct ScheduleStore {
-    current: ArcSwap<Schedule>,
-    version: watch::Sender<u64>,
-}
-
-impl ScheduleStore {
-    pub fn new(schedule: Schedule) -> Self {
-        Self { current: ArcSwap::from_pointee(schedule), version: watch::Sender::new(0) }
-    }
-
-    pub fn load(&self) -> Arc<Schedule> {
-        self.current.load_full()
-    }
-
-    pub fn subscribe(&self) -> watch::Receiver<u64> {
-        self.version.subscribe()
-    }
-
-    pub fn replace(&self, schedule: Schedule) {
-        self.current.store(Arc::new(schedule));
-        self.version.send_modify(|v| *v += 1);
-    }
-
-    /// Rebuild from the database.
-    pub async fn reload(&self, pool: &PgPool) -> Result<()> {
-        let patterns = crate::db::patterns::list(pool).await?;
-        let mapping = crate::db::patterns::list_activity_actions(pool).await?;
-        let count = patterns.len();
-        self.replace(Schedule::from_parts(
-            patterns.into_iter().map(|p| (p.name, p.days)),
-            mapping,
-        ));
-        info!(patterns = count, "shift schedules loaded");
-        Ok(())
     }
 }
 
@@ -495,7 +442,7 @@ schedules:
         assert!(!work.contains("detect_player_and_greet"), "empty `always` row clears ambient");
         // No `meal` row: code default kept.
         assert!(s.allowed_actions_at("p", pt(0, 8)).unwrap().contains("go_to_meal"));
-        assert_eq!(s.pattern_names(), ["p"]);
+        assert!(s.has_pattern("p"));
     }
 
     #[test]
@@ -506,16 +453,6 @@ schedules:
         assert!(validate_pattern("p", &[]).is_err());
         assert!(validate_pattern("p", &["TTx".to_string()]).is_err());
         assert!(validate_pattern("p", &["TTT".to_string(), "TT".to_string()]).is_err());
-    }
-
-    #[test]
-    fn store_swaps_and_notifies() {
-        let store = ScheduleStore::new(Schedule::empty());
-        let rx = store.subscribe();
-        assert!(!store.load().has_pattern("magasinier_1"));
-        store.replace(Schedule::from_yaml(YAML).unwrap());
-        assert!(store.load().has_pattern("magasinier_1"));
-        assert!(rx.has_changed().unwrap());
     }
 
     #[test]

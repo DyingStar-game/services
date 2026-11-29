@@ -42,12 +42,6 @@ pub struct LlmRuntime {
     /// Journal des décisions (`npc_events`).
     pub events: crate::events::EventSink,
     pub stats: stats::LlmStats,
-    /// API joueur de Social/Économie, appelées avec le token du PNJ ; `None` = les outils
-    /// `social_status`, `wallet` et `pay` ne sont jamais proposés.
-    pub api: Option<std::sync::Arc<crate::player_api::PlayerApi>>,
-    /// Coupe-circuit à chaud (`PUT /api/admin/llm`) : vrai = tous les PNJ
-    /// retombent sur leur comportement scripté, sans redéploiement.
-    paused: std::sync::atomic::AtomicBool,
 }
 
 impl LlmRuntime {
@@ -63,8 +57,6 @@ impl LlmRuntime {
             memory,
             events,
             stats: stats::LlmStats::default(),
-            api: None,
-            paused: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -74,14 +66,13 @@ impl LlmRuntime {
         settings: &LlmSettings,
         memory: Option<std::sync::Arc<dyn MemoryStore>>,
         events: crate::events::EventSink,
-        api: Option<std::sync::Arc<crate::player_api::PlayerApi>>,
     ) -> Option<std::sync::Arc<Self>> {
         if !settings.enabled {
             return None;
         }
         match Self::router(settings) {
             Ok(b) => Some(std::sync::Arc::new(
-                Self::new(settings.clone(), std::sync::Arc::new(b), memory, events).with_api(api),
+                Self::new(settings.clone(), std::sync::Arc::new(b), memory, events),
             )),
             Err(e) => {
                 tracing::warn!(error = %e, "LLM_ENABLED mais backend inutilisable : PNJ scriptés");
@@ -107,18 +98,6 @@ impl LlmRuntime {
         Ok(backend::Router { default: std::sync::Arc::new(OpenAiBackend::new(settings)?), named })
     }
 
-    pub fn with_api(mut self, api: Option<std::sync::Arc<crate::player_api::PlayerApi>>) -> Self {
-        self.api = api;
-        self
-    }
-
-    pub fn is_paused(&self) -> bool {
-        self.paused.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    pub fn set_paused(&self, paused: bool) {
-        self.paused.store(paused, std::sync::atomic::Ordering::Relaxed);
-    }
 }
 
 /// Erreurs du harnais. Aucune n'est fatale : l'appelant se replie sur le

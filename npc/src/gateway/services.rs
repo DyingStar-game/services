@@ -74,6 +74,8 @@ const ROUTES: &[(&str, &str, &str, bool)] = &[
     ("social", "DELETE", "/api/blocks/{}", true),
     // What it has.
     ("economie", "GET", "/api/me/wallet", false),
+    // Donner de son argent, comme un joueur (borné côté PNJ par `llm.pay_max`).
+    ("economie", "POST", "/api/transfers", true),
     ("inventory", "GET", "/api/me/inventory", false),
     ("market", "GET", "/api/market/catalog", false),
     ("mission", "GET", "/api/missions", false),
@@ -162,6 +164,8 @@ mod tests {
         assert!(route(&call("social", "GET", "/api/internal/players"), &write).is_err(), "not a player route");
         assert!(route(&call("economie", "GET", "/api/me/wallet"), &write).is_err(), "not granted");
         assert_eq!(route(&call("economie", "GET", "/api/me/wallet"), &all()), Ok(false));
-        assert!(route(&call("economie", "POST", "/api/transfers"), &all()).is_err(), "money moves later, and on purpose");
+        assert_eq!(route(&call("economie", "POST", "/api/transfers"), &all()), Ok(true), "its own money, as a player");
+        let read: Grants = [("economie".to_string(), Access::Read)].into();
+        assert!(route(&call("economie", "POST", "/api/transfers"), &read).is_err(), "a read grant moves no money");
     }
 }

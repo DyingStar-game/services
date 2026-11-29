@@ -169,8 +169,6 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
         &cfg.llm,
         Some(Arc::clone(&store) as Arc<dyn crate::llm::MemoryStore>),
         EventSink::log(),
-        // No player API: the economy is not the client's (NPC_GATEWAY §2).
-        None,
     );
     let cfg = Arc::new(cfg);
     let mut playing: HashMap<Uuid, Playing> = HashMap::new();
@@ -294,7 +292,10 @@ async fn roster(cfg: &ClientConfig) -> Result<(Vec<RosterNpc>, u32)> {
 async fn play(cfg: Arc<ClientConfig>, brain: brain::Brain) {
     loop {
         if let Ok(link) = open(&cfg).await {
-            match brain.run(link, &cfg.key).await {
+            let end = brain.run(link, &cfg.key).await;
+            // Out of game: its depot no longer counts on it (back in at its next session).
+            brain.shared.workforce.remove_uuid(&brain.npc.to_string());
+            match end {
                 brain::End::Refused(reason) => {
                     warn!(%reason, "turned away by the gateway");
                     time::sleep(AFTER_REFUSAL).await;

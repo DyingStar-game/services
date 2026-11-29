@@ -23,18 +23,13 @@ pub struct CreateRequest {
     /// How many NPCs (1..=50).
     #[serde(default = "one")]
     pub count: u32,
-    /// `unassigned` (default: storekeeper or villager decided at first spawn),
-    /// `villager` or `custom` (no automatic assignment, configured by hand).
-    #[serde(default)]
-    pub role: Option<String>,
-    /// Spawn them right away (when the global switch is on).
+    /// May play right away (when the global switch is on). Its role and what
+    /// it does are decided by the client that plays it.
     #[serde(default)]
     pub enabled: bool,
+    /// Its planet (its clock); absent = the service's default.
     #[serde(default)]
-    pub schedule_pattern: Option<String>,
-    /// For `custom`: the actions it may run.
-    #[serde(default)]
-    pub action_profile: Option<Vec<String>>,
+    pub planet: Option<String>,
     /// Imposed names (first, last) instead of generated ones; `count` must be 1.
     #[serde(default)]
     pub first_name: Option<String>,
@@ -50,11 +45,6 @@ impl CreateRequest {
     pub fn validate(&self) -> Result<()> {
         if self.count == 0 || self.count > MAX_BATCH {
             return Err(NpcError::BadRequest(format!("count must be within 1..={MAX_BATCH}")));
-        }
-        if let Some(r) = &self.role {
-            if !["unassigned", "villager", "custom"].contains(&r.as_str()) {
-                return Err(NpcError::BadRequest("role must be unassigned, villager or custom".into()));
-            }
         }
         if (self.first_name.is_some() || self.last_name.is_some()) && self.count != 1 {
             return Err(NpcError::BadRequest("imposed names need count = 1".into()));
@@ -91,7 +81,6 @@ pub async fn create_one(mgr: &NpcManager, req: &CreateRequest, by: Option<&str>)
     }
     let (id, login) = created.ok_or_else(|| NpcError::Conflict("no free login after 3 tries".into()))?;
 
-    let role = req.role.clone().unwrap_or_else(|| "unassigned".into());
     let row = async {
         let sealed = mgr.passwords.seal(id, &password)?;
         let new = NewNpc {
@@ -102,21 +91,10 @@ pub async fn create_one(mgr: &NpcManager, req: &CreateRequest, by: Option<&str>)
             last_name: last.clone(),
             display_name: display.clone(),
             enabled: req.enabled,
-            role: role.clone(),
-            // A role chosen by hand is not overridden at first spawn.
-            role_locked: role != "unassigned",
-            village_code: None,
-            schedule_pattern: req.schedule_pattern.clone(),
-            action_profile: req.action_profile.clone().unwrap_or_default(),
+            planet: req.planet.clone().filter(|p| !p.trim().is_empty()),
             created_by: by.map(str::to_string),
         };
-        let mut row = db::npcs::insert(mgr.pool(), &new).await?;
-        if role == "villager" {
-            let schedule = req.schedule_pattern.clone().or_else(|| mgr.roles.villager.schedule.clone());
-            mgr.roles.apply_villager(&mut row, None, schedule);
-            row = db::npcs::save(mgr.pool(), &row).await?;
-        }
-        Ok::<_, NpcError>(row)
+        db::npcs::insert(mgr.pool(), &new).await
     }
     .await;
 
@@ -127,7 +105,7 @@ pub async fn create_one(mgr: &NpcManager, req: &CreateRequest, by: Option<&str>)
                 row.id,
                 "created",
                 format!("{} created ({})", row.display_name, row.login),
-                Some(json!({ "by": by, "role": row.role })),
+                Some(json!({ "by": by })),
             );
             Ok(row)
         }

@@ -17,17 +17,8 @@ pub struct Config {
     pub horizon_wt_insecure: bool,
     /// Bind address for the admin REST API (e.g. `0.0.0.0:9400`).
     pub admin_bind: String,
-    /// PostgreSQL URL of the NPC database (roster, schedules, tasks, events).
+    /// PostgreSQL URL of the NPC database (identities, gateway tokens, moderation, events).
     pub database_url: String,
-    /// Delay (ms) between two consecutive spawns, so ramping up many NPCs
-    /// doesn't open all their Horizon sessions in the same instant.
-    pub spawn_stagger_ms: u64,
-    /// Interval (ms) between action-scheduler ticks.
-    pub tick_interval_ms: u64,
-    /// Settling delay (ms) after a Horizon session is established before the
-    /// NPC runs any action. Inbound frames are still applied to the WorldView
-    /// during this window, so actions start with a populated world.
-    pub action_startup_delay_ms: u64,
     /// Initial reconnect backoff (ms) for the Horizon WS client.
     pub reconnect_backoff_initial_ms: u64,
     /// Maximum reconnect backoff (ms).
@@ -58,32 +49,22 @@ pub struct Config {
     /// `production` refuses the dev bypass.
     pub app_env: String,
 
-    /// universesimulator base URL (without `/api`); finds a village's main
-    /// warehouse for its storekeepers. Empty = not used.
-    pub universesimulator_url: String,
-
-    /// Base URLs (without `/api`) of the player APIs the LLM NPCs call with their own
-    /// token: social (`/api/me`) and economie (`/api/me/wallet`, `/api/transfers`).
-    /// Empty = the matching tools are never offered.
+    /// Base URLs (without `/api`) of the game's services the clients' NPCs call
+    /// through the gateway, with their own account (`gateway::services`).
+    /// Empty = that service is not reachable from the gateway.
     pub social_url: String,
     pub economie_url: String,
-    /// Inventaire, Marché, Missions: for the clients' NPCs (`gateway::services`).
     pub inventory_url: String,
     pub market_url: String,
     pub mission_url: String,
 
     /// Days of NPC events kept in the database.
     pub events_retention_days: u32,
-    /// Log lines kept in memory per NPC for the admin panel.
-    pub log_buffer_lines: usize,
-    /// Role templates (storekeeper, villager).
-    pub roles_path: String,
-
     /// Base URL of the resourcesDynamic REST API (source of per-planet rotation
     /// periods), e.g. `http://host:3001`.
     pub resources_dynamic_http: String,
     /// Default planet (its `internal_name` or `name`) for NPCs whose
-    /// `place_where_work.planet` is unset. Resolves the rotation period.
+    /// own `planet` is unset. Resolves the rotation period.
     pub planet_internal_name: String,
     /// Rotation period (hours) used when resourcesDynamic is unreachable or the
     /// planet is unknown.
@@ -95,10 +76,6 @@ pub struct Config {
     pub rota_days: u32,
     /// Aligns which rota day "day 0" lands on.
     pub rota_epoch_offset_days: i64,
-    /// Path to the shift-schedules YAML, imported into the database on first
-    /// boot and on demand (`POST /api/admin/schedule/import`).
-    pub schedules_path: String,
-
     /// Test hook: pin planetary time to this exact Unix second.
     pub clock_override_unix: Option<f64>,
     /// Test hook: speed up planetary time (`1.0` = real time).
@@ -114,8 +91,6 @@ pub struct Config {
     /// start; unset = the house token, if any, is managed from the admin API.
     pub gateway_house_key: Option<String>,
 
-    /// Backend LLM local (Ollama / LM Studio) des PNJ ; coupé par défaut.
-    pub llm: crate::llm::LlmSettings,
 }
 
 /// See [`Config::horizon_transport`].
@@ -167,21 +142,6 @@ impl Config {
         let database_url = env::var("DATABASE_URL")
             .unwrap_or_else(|_| "postgres://npc:npc@localhost:5432/npc".to_string());
 
-        let spawn_stagger_ms = env::var("SPAWN_STAGGER_MS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(200);
-
-        let tick_interval_ms = env::var("TICK_INTERVAL_MS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(200);
-
-        let action_startup_delay_ms = env::var("ACTION_STARTUP_DELAY_MS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(10_000);
-
         let reconnect_backoff_initial_ms = env::var("RECONNECT_BACKOFF_INITIAL_MS")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -216,11 +176,6 @@ impl Config {
         let auth_dev_bypass = env::var("AUTH_DEV_BYPASS").is_ok_and(|v| v == "true" || v == "1");
         let app_env = env::var("APP_ENV").unwrap_or_else(|_| "development".to_string());
 
-        let universesimulator_url = env::var("UNIVERSESIMULATOR_URL")
-            .unwrap_or_default()
-            .trim_end_matches('/')
-            .to_string();
-
         let social_url = env::var("SOCIAL_URL").unwrap_or_default().trim_end_matches('/').to_string();
         let economie_url = env::var("ECONOMIE_URL").unwrap_or_default().trim_end_matches('/').to_string();
         let url = |n: &str| env::var(n).unwrap_or_default().trim_end_matches('/').to_string();
@@ -230,12 +185,6 @@ impl Config {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(7);
-        let log_buffer_lines = env::var("NPC_LOG_BUFFER_LINES")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(500);
-        let roles_path = env::var("ROLES_PATH").unwrap_or_else(|_| "config/roles.yaml".to_string());
-
         let resources_dynamic_http = env::var("RESOURCES_DYNAMIC_HTTP")
             .unwrap_or_else(|_| "http://localhost:3001".to_string());
 
@@ -262,9 +211,6 @@ impl Config {
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
 
-        let schedules_path =
-            env::var("SCHEDULES_PATH").unwrap_or_else(|_| "config/schedules.yaml".to_string());
-
         let clock_override_unix = env::var("CLOCK_OVERRIDE_UNIX")
             .ok()
             .and_then(|v| v.parse().ok());
@@ -282,9 +228,6 @@ impl Config {
             horizon_wt_insecure,
             admin_bind,
             database_url,
-            spawn_stagger_ms,
-            tick_interval_ms,
-            action_startup_delay_ms,
             reconnect_backoff_initial_ms,
             reconnect_backoff_max_ms,
             keycloak_url,
@@ -299,22 +242,18 @@ impl Config {
             oidc_audience,
             auth_dev_bypass,
             app_env,
-            universesimulator_url,
             social_url,
             economie_url,
             inventory_url,
             market_url,
             mission_url,
             events_retention_days,
-            log_buffer_lines,
-            roles_path,
             resources_dynamic_http,
             planet_internal_name,
             rotation_h_fallback,
             clock_refresh_secs,
             rota_days,
             rota_epoch_offset_days,
-            schedules_path,
             clock_override_unix,
             clock_time_scale,
             gateway_wt_bind: non_empty("GATEWAY_WT_BIND")
@@ -322,7 +261,6 @@ impl Config {
             gateway_wt_cert: non_empty("GATEWAY_WT_CERT"),
             gateway_wt_key: non_empty("GATEWAY_WT_KEY"),
             gateway_house_key: non_empty("GATEWAY_HOUSE_KEY"),
-            llm: crate::llm::LlmSettings::from_env(),
         }
     }
 }
@@ -359,17 +297,10 @@ impl std::fmt::Debug for Config {
             .field("service_client_id", &self.service_client_id)
             .field("oidc_issuer", &self.oidc_issuer)
             .field("auth_dev_bypass", &self.auth_dev_bypass)
-            .field("universesimulator_url", &self.universesimulator_url)
             .field("social_url", &self.social_url)
             .field("economie_url", &self.economie_url)
             .field("resources_dynamic_http", &self.resources_dynamic_http)
             .field("planet_internal_name", &self.planet_internal_name)
-            .field("schedules_path", &self.schedules_path)
-            .field("spawn_stagger_ms", &self.spawn_stagger_ms)
-            .field("tick_interval_ms", &self.tick_interval_ms)
-            .field("llm_enabled", &self.llm.enabled)
-            .field("llm_base_url", &self.llm.base_url)
-            .field("llm_model", &self.llm.default_model)
             .finish_non_exhaustive()
     }
 }

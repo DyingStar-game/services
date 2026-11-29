@@ -341,3 +341,34 @@ schedules:
         assert_eq!(wf.role_for(DEPOT, "a", &s, pt(0, 2)), DepotRole::Uncoordinated);
     }
 }
+
+/// A cargo_depot the NPC sees: the warehouse its client may make it work at.
+#[derive(Debug, Clone)]
+pub struct DepotCandidate {
+    pub uuid: uuid::Uuid,
+    pub scenename: Option<String>,
+    pub planet_pos: crate::horizon::messages::Vec3,
+}
+
+/// Where the NPC stands on the planet and the cargo_depots it sees: what its
+/// client needs to give it a role. `None` until its position resolves.
+pub fn seen_from_here(world: &crate::world::view::WorldView) -> Option<(crate::horizon::messages::Vec3, Vec<DepotCandidate>)> {
+    use crate::actions::driving;
+    let wd = crate::world_data::WorldData::shared()?;
+    let radius = wd.radius_m();
+    let planet_pos = driving::my_planet_position(world, radius)?;
+    let depots = world
+        .objects
+        .iter()
+        .filter(|o| o.object_type == "cargo_depot")
+        .filter_map(|o| {
+            let uuid = uuid::Uuid::parse_str(&o.uuid).ok()?;
+            let pos = match &o.parent_id {
+                Some(parent) if !parent.is_empty() => driving::object_point_to_planet(world, parent, o.position, radius)?,
+                _ => o.position,
+            };
+            Some(DepotCandidate { uuid, scenename: o.scenename.clone(), planet_pos: pos })
+        })
+        .collect();
+    Some((planet_pos, depots))
+}

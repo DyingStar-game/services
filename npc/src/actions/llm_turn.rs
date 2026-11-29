@@ -256,7 +256,7 @@ impl LlmTurn {
 
     fn active(&self) -> Option<(&LlmConfig, &Arc<LlmRuntime>)> {
         let (cfg, rt) = (self.cfg.as_ref()?, self.rt.as_ref()?);
-        (cfg.enabled && rt.settings.enabled && !rt.is_paused()).then_some((cfg, rt))
+        (cfg.enabled && rt.settings.enabled).then_some((cfg, rt))
     }
 
     fn trigger(&self, p: &Perception, now: Instant) -> Option<Trigger> {
@@ -657,19 +657,17 @@ impl LlmTurn {
     async fn consult(
         &self,
         ctx: &ActionContext,
-        rt: &Arc<LlmRuntime>,
         interlocutor: &str,
         perception: &Perception,
         intent: &Intent,
     ) -> Result<()> {
         use crate::player_api::{describe_social, describe_transfer, describe_wallet};
-        let (Some(api), Some(id)) = (rt.api.as_ref(), ctx.npc_id) else {
+        let Some(desk) = ctx.send.desk() else {
             return Ok(());
         };
-        let login = ctx.npc_name.as_str();
         let unavailable = "tu n'arrives pas à consulter cette information pour l'instant";
         let fact = match intent {
-            Intent::SocialStatus => match api.social_status(id, login).await {
+            Intent::SocialStatus => match crate::player_api::social_status(desk).await {
                 Ok(s) => describe_social(&s),
                 Err(e) => {
                     warn!(npc = %ctx.npc_name, error = %e, "social indisponible");
@@ -677,7 +675,7 @@ impl LlmTurn {
                     unavailable.into()
                 }
             },
-            Intent::Wallet => match api.wallet(id, login).await {
+            Intent::Wallet => match crate::player_api::wallet(desk).await {
                 Ok(w) => describe_wallet(&w),
                 Err(e) => {
                     warn!(npc = %ctx.npc_name, error = %e, "économie indisponible");
@@ -699,7 +697,7 @@ impl LlmTurn {
                 }
                 // Marqué avant l'appel : un échec ne rejoue pas le don à chaque tick.
                 *self.last_pay.lock().unwrap() = Some(Instant::now());
-                match api.transfer(id, login, to, *amount, "don d'un PNJ").await {
+                match crate::player_api::transfer(desk, to, *amount, "don d'un PNJ").await {
                     Ok(outcome) => {
                         self.trace(
                             "info",
@@ -1196,8 +1194,9 @@ impl LlmTurn {
                     facts,
                     asks: asked,
                     gate: cfg.gate_actions,
-                    social: rt.api.as_ref().is_some_and(|a| a.has_social()) && ctx.npc_id.is_some(),
-                    economie: rt.api.as_ref().is_some_and(|a| a.has_economie()) && ctx.npc_id.is_some(),
+                    // Par la gateway, si le jeton de son client y donne droit (sinon la panne est dite).
+                    social: ctx.send.desk().is_some(),
+                    economie: ctx.send.desk().is_some(),
                     may_pay: cfg.pay_max > 0
                         && self.last_pay.lock().unwrap().is_none_or(|t| t.elapsed() >= PAY_GAP),
                     may_promise: matches!(&trigger, Trigger::Heard(h) if !h.is_npc)
@@ -1512,7 +1511,7 @@ impl LlmTurn {
                 }
             }
             Intent::SocialStatus | Intent::Wallet | Intent::Pay { .. } => {
-                self.consult(ctx, rt, &interlocutor, &perception, &decision.intent).await?;
+                self.consult(ctx, &interlocutor, &perception, &decision.intent).await?;
             }
             // Pendant un trajet, attendre n'a pas de sens : on continue d'écouter.
             Intent::Wait { seconds } if !walking => {
@@ -2040,18 +2039,6 @@ mod tests {
         let (mut c, mut rx) = ctx(world_with_alice(1002.0));
         a.run(&mut c).await.unwrap();
         assert_eq!(rx.try_recv().unwrap()["data"]["text"], "Je vois.");
-    }
-
-    #[test]
-    fn the_runtime_kill_switch_stops_every_npc_without_a_redeploy() {
-        let (rt, _) = runtime(&[], true);
-        let a = action(Some(json!({})), Some(rt.clone()));
-        let (c, _rx) = ctx(world_with_alice(1002.0));
-        assert!(a.can_run(&c));
-        rt.set_paused(true);
-        assert!(!a.can_run(&c), "coupé à chaud");
-        rt.set_paused(false);
-        assert!(a.can_run(&c), "et rétabli");
     }
 
     #[tokio::test]

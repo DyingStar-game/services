@@ -42,7 +42,7 @@ impl DialogueTurn {
 
     /// The model is there to play the trees.
     fn model_plays(&self) -> bool {
-        self.llm.as_ref().is_some_and(|(cfg, rt)| cfg.enabled && rt.settings.enabled && !rt.is_paused())
+        self.llm.as_ref().is_some_and(|(cfg, rt)| cfg.enabled && rt.settings.enabled)
     }
 
     /// A player's line not answered yet.
@@ -229,7 +229,5 @@ mod tests {
         let (c, _rx) = ctx(Arc::clone(&w));
         say(&w, ALICE, "du travail ?");
         assert!(!a.can_run(&c), "llm_turn answers");
-        rt.set_paused(true);
-        assert!(a.can_run(&c), "model paused by the admin: the written lines take over");
     }
 }

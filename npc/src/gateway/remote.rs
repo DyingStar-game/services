@@ -293,6 +293,7 @@ enum Welcome {
         id: Uuid,
         view: RemoteView,
         login: String,
+        planet: Option<String>,
         spec: NpcSpec,
         vehicles: bool,
         house: bool,
@@ -314,8 +315,8 @@ async fn welcome(st: &AppState, hello: ClientMessage) -> std::result::Result<Wel
         let Ok(npcs) = db::gateway_tokens::roster(pool, &token).await else { return bad("unavailable") };
         let mut roster = Vec::with_capacity(npcs.len());
         for (id, name) in npcs {
-            let Ok(spec) = db::npcs::require(pool, id).await.and_then(|r| r.to_spec()) else { continue };
-            let (_, _, clock) = st.mgr.svc.clock_for(&spec).await;
+            let Ok(row) = db::npcs::require(pool, id).await else { continue };
+            let (_, _, clock) = st.mgr.svc.clock_for(row.planet.as_deref()).await;
             roster.push(RosterNpc { id, name, clock: GameClock::read(&clock) });
         }
         return Ok(Welcome::Roster(ServerMessage::Roster { npcs: roster, max_npcs: token.max_npcs as u32 }));
@@ -324,7 +325,8 @@ async fn welcome(st: &AppState, hello: ClientMessage) -> std::result::Result<Wel
         return bad("this token does not play this NPC");
     }
     let Ok(row) = db::npcs::require(pool, id).await else { return bad("unknown NPC") };
-    let Ok(spec) = row.to_spec() else { return bad("invalid NPC") };
+    // What it does is its client's: the gateway knows its name and its planet only.
+    let spec = NpcSpec::bare(&id.to_string(), &row.display_name);
     let view = RemoteView {
         version: bound_text(&version),
         capabilities: capabilities.iter().take(32).map(|c| bound_text(c)).collect(),
@@ -336,6 +338,7 @@ async fn welcome(st: &AppState, hello: ClientMessage) -> std::result::Result<Wel
         id,
         view,
         login: row.login,
+        planet: row.planet,
         spec,
         vehicles: token.vehicles,
         house: token.house,
@@ -363,13 +366,13 @@ async fn serve(st: AppState, mut l: Link<ClientMessage, ServerMessage>) {
         ClientMessage::Hello { key, .. } => key.clone(),
         _ => String::new(),
     };
-    let (id, view, login, spec, vehicles, house, services) = match welcome(&st, hello).await {
+    let (id, view, login, planet, spec, vehicles, house, services) = match welcome(&st, hello).await {
         Ok(Welcome::Roster(r)) => {
             let _ = l.tx.send(r).await;
             return;
         }
-        Ok(Welcome::Play { id, view, login, spec, vehicles, house, services }) => {
-            (id, view, login, spec, vehicles, house, services)
+        Ok(Welcome::Play { id, view, login, planet, spec, vehicles, house, services }) => {
+            (id, view, login, planet, spec, vehicles, house, services)
         }
         Err(reason) => {
             warn!(%reason, "gateway client refused");
@@ -388,11 +391,12 @@ async fn serve(st: AppState, mut l: Link<ClientMessage, ServerMessage>) {
             let _ = l.tx.send(ServerMessage::Refused { reason: reason.into() }).await;
             reason
         }
-        // The service may still be running it (the key is new).
-        Ok(Ok(_)) if !st.mgr.release(id).await => "still run by the service",
         Ok(Ok(mute)) => {
             remote.live.moderation.set_mute(mute);
             info!(npc_id = %id, "remote NPC registered");
+            if let Err(e) = db::npcs::touch_seen(st.mgr.pool(), id).await {
+                warn!(npc_id = %id, error = %e, "cannot stamp the session");
+            }
             let calls = Calls {
                 relay: Arc::clone(&st.relay),
                 id,
@@ -406,6 +410,7 @@ async fn serve(st: AppState, mut l: Link<ClientMessage, ServerMessage>) {
                 svc: Arc::clone(&st.mgr.svc),
                 id,
                 login,
+                planet,
                 spec,
                 vehicles,
                 full_view: house,

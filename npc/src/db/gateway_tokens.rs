@@ -1,7 +1,5 @@
 //! `gateway_tokens`: what opens the gateway, for which NPCs, and how many.
 
-use std::collections::HashSet;
-
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use rand::{RngCore, rngs::OsRng};
 use serde::Serialize;
@@ -309,18 +307,6 @@ pub async fn roster(pool: &PgPool, t: &Token) -> Result<Vec<(Uuid, String)>> {
     .await?)
 }
 
-/// NPCs the service does not run itself: those a token holds, and all of them
-/// while there is a house token.
-pub async fn remote_npcs(pool: &PgPool) -> Result<HashSet<Uuid>> {
-    let ids: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT npc_id FROM gateway_token_npcs
-         UNION SELECT id FROM npcs WHERE EXISTS (SELECT 1 FROM gateway_tokens WHERE house)",
-    )
-    .fetch_all(pool)
-    .await?;
-    Ok(ids.into_iter().collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -355,7 +341,6 @@ mod tests {
 
         let (u, _) = create(&pool, "other", 5, false, &Default::default(), "adm").await.unwrap();
         assert!(attach(&pool, u.id, &[c, a]).await.is_err(), "a is taken");
-        assert!(!remote_npcs(&pool).await.unwrap().contains(&c), "all or none");
 
         crate::db::moderation::set_quarantined(&pool, b, true).await.unwrap();
         assert!(roster(&pool, &t).await.unwrap().is_empty(), "global switch off");
@@ -368,7 +353,6 @@ mod tests {
         detach(&pool, t.id, b).await.unwrap();
         update(&pool, t.id, Some(1), Some(false), None).await.unwrap();
         delete(&pool, t.id).await.unwrap();
-        assert!(remote_npcs(&pool).await.unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -378,7 +362,6 @@ mod tests {
         let (a, b) = (npc(&pool, "a").await, npc(&pool, "b").await);
         let (t, _) = create(&pool, "player", 1, false, &Default::default(), "adm").await.unwrap();
         attach(&pool, t.id, &[a]).await.unwrap();
-        assert_eq!(remote_npcs(&pool).await.unwrap().len(), 1, "no house: the service runs b");
 
         assert!(ensure_house(&pool, "npcgw_short").await.is_err());
         let key = format!("{PREFIX}{}", "k".repeat(40));
@@ -389,10 +372,8 @@ mod tests {
         assert!(attach(&pool, h.id, &[b]).await.is_err(), "nothing to attach");
         assert_eq!(roster(&pool, &h).await.unwrap(), [(b, "b".to_string())]);
         assert!(plays(&pool, &key, b).await.unwrap() && !plays(&pool, &key, a).await.unwrap());
-        assert_eq!(remote_npcs(&pool).await.unwrap().len(), 2, "the service runs none");
         assert_eq!(played_by(&pool, &h).await.unwrap(), [b]);
         delete(&pool, h.id).await.unwrap();
-        assert_eq!(remote_npcs(&pool).await.unwrap().len(), 1);
     }
 
     #[tokio::test]

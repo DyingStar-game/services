@@ -117,7 +117,7 @@ impl EventSink {
     }
 }
 
-/// Hourly cleanup: events older than `days`, finished tasks older than 30 days.
+/// Hourly cleanup: events older than `days`.
 pub fn spawn_retention(pool: PgPool, days: u32) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(3600));
@@ -127,9 +127,6 @@ pub fn spawn_retention(pool: PgPool, days: u32) {
                 Ok(n) if n > 0 => tracing::info!(deleted = n, "pruned old NPC events"),
                 Ok(_) => {}
                 Err(e) => warn!(error = %e, "failed to prune NPC events"),
-            }
-            if let Err(e) = crate::db::tasks::prune(&pool, 30).await {
-                warn!(error = %e, "failed to prune NPC tasks");
             }
         }
     });

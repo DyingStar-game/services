@@ -97,10 +97,6 @@ pub async fn create(
         "created",
         json!({ "token": t.id, "label": t.label, "maxNpcs": t.max_npcs, "vehicles": t.vehicles, "house": t.house }),
     );
-    if t.house {
-        // The service stops running its NPCs.
-        st.mgr.poke();
-    }
     Ok((StatusCode::CREATED, Json(json!({ "token": t, "key": key }))))
 }
 
@@ -146,7 +142,6 @@ pub async fn delete(
     tokens::delete(st.mgr.pool(), id).await?;
     npcs.iter().for_each(|n| st.remotes.close(*n));
     trace(&st, &caller, "deleted", json!({ "token": id, "npcs": npcs }));
-    st.mgr.poke();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -159,8 +154,8 @@ pub async fn attach(
     caller.require_admin()?;
     tokens::attach(st.mgr.pool(), id, &b.ids).await?;
     trace(&st, &caller, "NPCs attached", json!({ "token": id, "npcs": b.ids }));
-    // The service stops running them.
-    st.mgr.poke();
+    // Whoever played them (the house client, often) lets them go to their new client.
+    b.ids.iter().for_each(|n| st.remotes.close(*n));
     Ok(Json(json!({ "npcs": tokens::npcs(st.mgr.pool(), id).await? })))
 }
 
@@ -173,6 +168,5 @@ pub async fn detach(
     tokens::detach(st.mgr.pool(), id, npc).await?;
     st.remotes.close(npc);
     trace(&st, &caller, "NPC detached", json!({ "token": id, "npc": npc }));
-    st.mgr.poke();
     Ok(StatusCode::NO_CONTENT)
 }

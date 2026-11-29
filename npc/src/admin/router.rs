@@ -1,10 +1,10 @@
 use axum::{
     Router, middleware,
-    routing::{delete, get, patch, post, put},
+    routing::{delete, get, patch, post},
 };
 use tower_http::trace::TraceLayer;
 
-use super::{gateway_tokens, llm, misc, moderation, npcs, schedule};
+use super::{gateway_tokens, misc, moderation, npcs};
 use crate::{auth, state::AppState};
 
 pub fn build_router(st: AppState) -> Router {
@@ -15,14 +15,8 @@ pub fn build_router(st: AppState) -> Router {
         .route("/npcs/{id}", get(npcs::get).patch(npcs::patch).delete(npcs::delete))
         .route("/npcs/{id}/spawn", post(npcs::spawn))
         .route("/npcs/{id}/despawn", post(npcs::despawn))
-        .route("/npcs/{id}/reassign", post(npcs::reassign))
         .route("/npcs/{id}/reset-credentials", post(npcs::reset_credentials))
-        .route("/npcs/{id}/logs", get(npcs::logs))
         .route("/npcs/{id}/events", get(npcs::npc_events))
-        .route("/npcs/{id}/tasks", get(npcs::list_tasks).post(npcs::create_task))
-        .route("/npcs/{id}/tasks/{task_id}", delete(npcs::cancel_task))
-        .route("/npcs/{id}/memories", get(llm::list_memories).delete(llm::clear_memories))
-        .route("/npcs/{id}/memories/{memory_id}", delete(llm::delete_memory))
         .route("/npcs/{id}/moderation", get(moderation::status))
         .route("/npcs/{id}/quiet", post(moderation::quiet).delete(moderation::unquiet))
         .route("/npcs/{id}/move", post(moderation::move_npc))
@@ -40,23 +34,7 @@ pub fn build_router(st: AppState) -> Router {
         .route("/remote-npcs/dialogue", post(moderation::dialogue_to_many))
         .route("/npcs/{id}/remote/memories", get(moderation::remote_memories))
         .route("/remote-npcs", get(moderation::remotes))
-        .route("/llm", get(llm::status).put(llm::set_switch))
         .route("/events", get(npcs::all_events))
-        .route("/task-kinds", get(npcs::task_kinds))
-        .route("/schedule/patterns", get(schedule::list).post(schedule::create))
-        .route(
-            "/schedule/patterns/{name}",
-            get(schedule::get).put(schedule::update).delete(schedule::delete),
-        )
-        .route("/schedule/import", post(schedule::import))
-        .route(
-            "/schedule/activity-actions",
-            get(schedule::activity_actions).put(schedule::set_activity_actions),
-        )
-        .route("/schedule/legend", get(schedule::legend))
-        .route("/villages", get(misc::villages))
-        .route("/villages/{code}/workplace", put(misc::set_workplace).delete(misc::delete_workplace))
-        .route("/debug/world", get(misc::debug_world))
         .route("/debug/routes/{from}/{to}", get(misc::debug_route))
         .route("/health/keycloak", get(misc::keycloak_health))
         .layer(middleware::from_fn_with_state(st.clone(), auth::admin_layer));

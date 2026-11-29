@@ -5,9 +5,8 @@
 #   npcctl on | off          # global switch: connect / disconnect the NPCs
 #   npcctl create 10         # create 10 NPCs (generated names, Keycloak accounts)
 #   npcctl spawn 20          # enable 20 more (oldest disabled first)
-#   npcctl despawn 5         # disable 5 (most recent non-storekeepers first)
-#   npcctl list              # login, name, role, village, enabled, connected
-#   npcctl import [--overwrite]  # import config/schedules.yaml into the database
+#   npcctl despawn 5         # disable 5 (most recent first)
+#   npcctl list              # login, name, planet, enabled, in game
 #
 # NPC_ADMIN_URL overrides the API base (default http://localhost:9400).
 # NPC_TOKEN: a staff access token (admin/supervisor). Without it, the dev
@@ -47,10 +46,8 @@ case "${1:-}" in
         call GET '/npcs?limit=1000' | python3 -c '
 import json, sys
 for n in json.load(sys.stdin)["items"]:
-    print(f"{n[\"login\"]:14} {n[\"displayName\"]:24} {n[\"role\"]:12} {n.get(\"villageCode\") or \"-\":7} "
-          f"{\"on\" if n[\"enabled\"] else \"off\":4} {\"connected\" if n[\"live\"][\"connected\"] else \"\"}")' ;;
-    import)
-        mode=missing; [[ "${2:-}" == --overwrite ]] && mode=overwrite
-        call POST /schedule/import "{\"mode\":\"$mode\"}" ;;
+    state = "on" if n["enabled"] else "off"
+    game = "in game" if n["live"]["connected"] else ""
+    print(f"{n['"'"'login'"'"']:14} {n['"'"'displayName'"'"']:24} {n.get('"'"'planet'"'"') or '"'"'-'"'"':10} {state:4} {game}")' ;;
     *) usage ;;
 esac

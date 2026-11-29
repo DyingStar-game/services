@@ -193,6 +193,13 @@ pub struct NpcSpec {
 }
 
 /// YAML schema for `config/npcs.yaml`.
+impl NpcSpec {
+    /// An NPC known by its id and name only.
+    pub fn bare(uuid: &str, name: &str) -> Self {
+        serde_json::from_value(serde_json::json!({ "uuid": uuid, "name": name })).expect("a spec with defaults")
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct RosterFile {
     #[serde(default)]

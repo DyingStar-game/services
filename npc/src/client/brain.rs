@@ -117,12 +117,12 @@ impl Shared {
         &self,
         npc: Uuid,
         planet_pos: crate::horizon::messages::Vec3,
-        depots: &[crate::npc::manager::DepotCandidate],
+        depots: &[crate::depot::DepotCandidate],
     ) -> crate::error::Result<Option<Assignment>> {
         let Some(roles) = &self.roles else { return Ok(None) };
         let wd = WorldData::shared();
         let village = wd.as_ref().and_then(|w| w.home_mining_village(planet_pos)).map(|v| v.name.clone());
-        let dist = |d: &crate::npc::manager::DepotCandidate| {
+        let dist = |d: &crate::depot::DepotCandidate| {
             let (a, b) = (d.planet_pos, planet_pos);
             ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt()
         };
@@ -517,7 +517,7 @@ impl Brain {
                         Source::Assigned => {
                             // First spawn: once it knows where it stands, it gets a role.
                             if l.unassigned && l.since.elapsed() >= SETTLE {
-                                if let Some((pos, depots)) = crate::npc::runtime::seen_from_here(&l.world) {
+                                if let Some((pos, depots)) = crate::depot::seen_from_here(&l.world) {
                                     l.unassigned = false;
                                     match self.shared.assign(npc, pos, &depots).await {
                                         Ok(Some(a)) => {

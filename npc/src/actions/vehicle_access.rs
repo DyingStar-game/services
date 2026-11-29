@@ -24,15 +24,6 @@ use crate::{error::Result, scene_layouts::{SceneLayouts, normalize}, world::{sta
 /// portière du camion est à 1,9 m de son centre).
 pub const ENTER_RANGE_M: f64 = 2.5;
 
-/// Comment monter dans un véhicule donné.
-#[derive(Debug, Clone, PartialEq)]
-pub struct BoardingPlan {
-    /// Clé de siège attendue par `enter_vehicle` (ex. `seat_driver`).
-    pub seat: String,
-    /// Portière à ouvrir avant de monter (plan de scène), si on la connaît.
-    pub door: Option<String>,
-}
-
 /// Le véhicule dans lequel le PNJ se trouve (son repère parent est un `vehicle`).
 pub fn aboard(world: &WorldView) -> Option<String> {
     // Assis, le serveur laisse `parent_id` à l'ancien repère : la table des
@@ -131,11 +122,6 @@ pub fn candidate_seats(o: &ObjectState, pref: SeatPref) -> Vec<Seat> {
         SeatPref::Passenger => s.driver,
     });
     seats
-}
-
-/// Comment monter dans un véhicule donné (première place candidate, volant de préférence).
-pub fn boarding_plan(o: &ObjectState) -> Option<BoardingPlan> {
-    candidate_seats(o, SeatPref::Driver).into_iter().next().map(|s| BoardingPlan { seat: s.key, door: s.door })
 }
 
 /// Monte dans `vehicle` (à portée), à la place voulue : on tente les places libres dans
