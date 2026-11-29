@@ -11,8 +11,11 @@ pub mod content;
 pub mod definition;
 pub mod manage;
 pub mod models;
+pub mod operator;
+pub mod overrides;
 pub mod routine;
 pub mod store;
+pub mod tasks;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -222,11 +225,15 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
         Some(p) => Some(Arc::new(crate::roles::RoleTemplates::load(&p.to_string_lossy())?)),
         None => None,
     };
-    let schedule = match std::fs::read_to_string(&cfg.schedules) {
-        Ok(text) => crate::schedule::Schedule::from_yaml(&text)
-            .map_err(|e| NpcError::Config(format!("{}: {e}", cfg.schedules.display())))?,
-        Err(_) if roles.is_none() => crate::schedule::Schedule::empty(),
-        Err(e) => return Err(NpcError::Config(format!("{}: {e}", cfg.schedules.display()))),
+    // As edited since (`operator`), else the file.
+    let schedule = match operator::kept_schedule(&store).await? {
+        Some(file) => crate::schedule::Schedule::from_file(file),
+        None => match std::fs::read_to_string(&cfg.schedules) {
+            Ok(text) => crate::schedule::Schedule::from_yaml(&text)
+                .map_err(|e| NpcError::Config(format!("{}: {e}", cfg.schedules.display())))?,
+            Err(_) if roles.is_none() => crate::schedule::Schedule::empty(),
+            Err(e) => return Err(NpcError::Config(format!("{}: {e}", cfg.schedules.display()))),
+        },
     };
     let mut minds = load_minds(&cfg.minds)?;
     let mut dialogues = load_dialogues(&cfg.dialogues)?;
@@ -268,19 +275,21 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
     let shared = Arc::new(brain::Shared {
         store: Arc::clone(&store),
         roles,
-        schedule: Arc::new(schedule),
+        schedule: std::sync::RwLock::new(Arc::new(schedule)),
         workforce: Default::default(),
         minds: std::sync::RwLock::new(minds),
         dialogues: std::sync::RwLock::new(dialogues),
         social: Default::default(),
         models,
         board: Default::default(),
+        overrides: std::sync::RwLock::new(store.overrides().await?),
     });
     let llm = LlmRuntime::from_settings(
         &cfg.llm,
         Some(Arc::clone(&store) as Arc<dyn crate::llm::MemoryStore>),
         EventSink::log(),
     );
+    *shared.board.tasks.lock().unwrap() = store.with_open_tasks().await?;
     let cfg = Arc::new(cfg);
     let base = defs;
     *shared.board.defs.write().unwrap() = Arc::new(current_definitions(&base, &shared).await);
@@ -312,6 +321,8 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
         *shared.board.roster.lock().unwrap() = (npcs.clone(), max);
         let declared: HashMap<Uuid, String> = shared.store.declared().await.unwrap_or_default().into_iter().collect();
         let paused = shared.store.paused().await.unwrap_or_default();
+        // A task given with `forceOnline` brings it in even off its hours.
+        let forced = shared.store.forced_online().await.unwrap_or_default();
         // Gone from the token, barred now, or paused by its owner: out of game.
         playing.retain(|id, _| npcs.iter().any(|n| n.id == *id && n.may_play) && !paused.contains(id));
         for npc in npcs.into_iter().filter(|n| n.may_play && !paused.contains(&n.id)) {
@@ -324,7 +335,7 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
                     let off = def.schedule.as_ref().is_some_and(|t| {
                         routine::Routine::new(t, &def.action_profile).may_leave(routine::Clock::new(npc.clock).now())
                     });
-                    if off {
+                    if off && !forced.contains(&npc.id) {
                         continue;
                     }
                     let mut def = def.clone();
@@ -336,7 +347,7 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
                 }
                 None if shared.roles.is_some() && !declared.contains_key(&npc.id) => {
                     // Off its shift by its role: not now.
-                    if off_shift(&shared, &npc).await {
+                    if !forced.contains(&npc.id) && off_shift(&shared, &npc).await {
                         continue;
                     }
                     brain::Source::Assigned
@@ -456,6 +467,12 @@ pub struct Board {
     /// The definitions it plays with now: those it was started with, and the
     /// studio's (`content`), read again at every round.
     pub defs: std::sync::RwLock<Arc<Vec<Definition>>>,
+    /// The NPCs with an open manual task (`tasks`): their brains look for it.
+    pub tasks: std::sync::Mutex<HashSet<Uuid>>,
+    /// Tasks cancelled while running: their brains stop them.
+    pub cancelled: std::sync::Mutex<HashSet<i64>>,
+    /// NPCs whose role or overrides changed: their brains take them again.
+    pub reconfigured: std::sync::Mutex<HashSet<Uuid>>,
 }
 
 /// The definitions it was started with, and over them (same name) the ones its
@@ -512,9 +529,9 @@ pub(crate) async fn open(cfg: &ClientConfig) -> Result<Link<ServerMessage, Clien
 /// Off its role's shift now (the NPC's own time, from the roster's clock).
 async fn off_shift(shared: &brain::Shared, npc: &RosterNpc) -> bool {
     let Ok(Some(a)) = shared.store.assignment(npc.id).await else { return false };
-    let Some(pattern) = shared.fields(&a).and_then(|f| f.schedule) else { return false };
+    let Some(pattern) = shared.fields(npc.id, &a).and_then(|f| f.schedule) else { return false };
     let now = routine::Clock::new(npc.clock).now();
-    shared.schedule.activity_at(&pattern, now) == Some(crate::schedule::Activity::Off)
+    shared.schedule().activity_at(&pattern, now) == Some(crate::schedule::Activity::Off)
 }
 
 /// Play one NPC, reconnecting as needed.

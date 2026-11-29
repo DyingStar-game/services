@@ -194,21 +194,26 @@ fn write_private(path: &std::path::Path, text: &str) -> Result<()> {
 }
 
 fn router(state: Api) -> Router {
-    let api = Router::new()
-        .route("/api/status", get(status))
-        .route("/api/definitions", get(definitions))
-        .route("/api/npcs", get(list).post(declare))
-        .route("/api/npcs/{id}", get(one).delete(release))
-        .route("/api/npcs/{id}/pause", post(pause))
-        .route("/api/npcs/{id}/resume", post(resume))
-        .route("/api/npcs/{id}/export", post(export))
-        .route("/api/npcs/{id}/memories", get(memories).delete(forget_all))
-        .route("/api/npcs/{id}/memories/{memory_id}", axum::routing::delete(forget))
-        .route("/api/import", post(import))
-        .merge(studio(state.clone()))
-        .merge(mcp::routes())
-        .layer(middleware::from_fn_with_state(state.clone(), auth))
-        .with_state(state);
+    let api =
+        Router::new()
+            .route("/api/status", get(status))
+            .route("/api/definitions", get(definitions))
+            .route("/api/npcs", get(list).post(declare))
+            .route("/api/npcs/{id}", get(one).delete(release))
+            .route("/api/npcs/{id}/pause", post(pause))
+            .route("/api/npcs/{id}/resume", post(resume))
+            .route("/api/npcs/{id}/export", post(export))
+            .route("/api/npcs/{id}/memories", get(memories).delete(forget_all))
+            .route("/api/npcs/{id}/memories/{memory_id}", axum::routing::delete(forget))
+            .route("/api/import", post(import))
+            .merge(studio(state.clone()))
+            .merge(mcp::routes())
+            .merge(super::operator::routes().with_state(super::operator::Operator {
+                cfg: Arc::clone(&state.cfg),
+                shared: Arc::clone(&state.shared),
+            }))
+            .layer(middleware::from_fn_with_state(state.clone(), auth))
+            .with_state(state);
     // The page asks for nothing; the API behind it does.
     api.fallback(page)
 }

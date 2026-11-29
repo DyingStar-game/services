@@ -52,9 +52,30 @@ particulier hormis un jeton dont la clé est posée au démarrage.
 - `pay`, `wallet`, `social_status` passent par le relais des services de la gateway ;
   à vérifier en jeu une fois les audiences de `npc-login` posées
   (`keycloak-npc-audiences.patch`).
-- Retirés avec le runtime, sans équivalent : tâches manuelles (les ordres de
-  modération les remplacent), journal par PNJ (le client a le sien), vue des villages
-  et des entrepôts, coupure du modèle depuis l'admin (le modèle est au client).
+- Repris dans le client (2026-11-29, `src/client/operator.rs`) : l'adminpanel les
+  demande **au client du cluster**, pas à la gateway (Service `service-npc-cluster-client`,
+  port 9500, dans le cluster seulement, jeton `NPC_CLIENT_API_TOKEN` partagé avec le BFF ;
+  `X-Npc-Actor` dit qui change quoi). Mêmes routes et mêmes formes que l'ancien service,
+  sans `/admin` :
+  - **horaires** (`/api/schedule/…` : motifs, import, actions par activité, légende),
+    versionnés dans le SQLite du client (`content`, sorte `schedules`) et joués tout de
+    suite ;
+  - **villages et entrepôts** (`/api/villages`, `PUT|DELETE /api/villages/{code}/workplace`) :
+    un entrepôt posé à la main passe avant le plus proche vu ; ses magasiniers y vont à
+    leur prochaine session ;
+  - **tâches manuelles** (`/api/task-kinds`, `/api/npcs/{id}/tasks`) : `go_to_position`,
+    `run_action`, `wait`, jouées par le cerveau à la place de ce que fait le PNJ, dans
+    l'ordre ; `forceOnline` le fait entrer hors service ; une tâche en cours quand le
+    client s'arrête finit en `failed` ;
+  - **journal par PNJ** (`/api/npcs/{id}/logs`, `NPC_LOG_BUFFER_LINES` lignes en mémoire) ;
+  - **configuration d'un PNJ** (`GET|PATCH /api/npcs/{id}/config`, `POST …/reassign`) : son
+    rôle, son village et son créneau (son affectation), et par-dessus son rôle ce qu'on
+    pose à la main (motif, actions, lieux, réglages des actions ; `null` = retour au rôle),
+    gardé dans le SQLite du client et repris tout de suite s'il joue. Un PNJ joué sur une
+    définition se règle dans le studio de son propriétaire (409).
+  Chart : `deploy/kubernetes/cluster-client-api.patch` (après les deux autres).
+- Retirés sans équivalent : la coupure du modèle depuis l'admin (le modèle est au
+  client), la vue de debug du monde (`/api/admin/debug/world`).
 - Ordres de déplacement de la modération : position, lieu visible ou maison connue ;
   plus de « va au travail » (le lieu de travail est au client).
 - Publier les images (service, `npc-client`), appliquer les patches du chart ; les

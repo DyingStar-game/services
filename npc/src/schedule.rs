@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 use crate::clock::PlanetTime;
@@ -105,25 +105,28 @@ pub struct Schedule {
 }
 
 /// Wire format of `config/schedules.yaml`.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct ScheduleFile {
     #[serde(default)]
     pub schedules: BTreeMap<String, RawPattern>,
     /// Optional override of the code-default activity → action-name mapping.
     /// Keys: `work`, `transmission`, `meal`, `mandatory`, `off`.
-    #[serde(default)]
-    pub activity_actions: Option<HashMap<String, Vec<String>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity_actions: Option<BTreeMap<String, Vec<String>>>,
     /// Optional override of the always-allowed (ambient) actions.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub always_allowed: Option<Vec<String>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct RawPattern {
     pub days: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
+
+/// The activities an `activity_actions` mapping may name (`always` = ambient).
+pub const ACTIVITY_KEYS: [&str; 6] = ["work", "transmission", "meal", "mandatory", "off", "always"];
 
 /// Check a pattern grid as the admin panel and the import accept it: 1 to 14
 /// days, all the same width, only [`PATTERN_LETTERS`]. Stricter than the
@@ -198,7 +201,7 @@ impl Schedule {
         for (name, days) in patterns {
             file.schedules.insert(name, RawPattern { days, description: None });
         }
-        let mut mapping = HashMap::new();
+        let mut mapping = BTreeMap::new();
         for (activity, actions) in activity_actions {
             if activity == "always" {
                 file.always_allowed = Some(actions);

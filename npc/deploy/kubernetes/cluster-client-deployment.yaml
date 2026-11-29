@@ -58,9 +58,38 @@ spec:
               value: /data
             - name: RUST_LOG
               value: {{ .Values.clusterClient.rustLog | quote }}
+            {{- if .Values.clusterClient.api.enabled }}
+            # Its API (shift patterns, workplaces, tasks, logs, its NPCs): for the
+            # admin panel's BFF, in the cluster only (Service ClusterIP, a token).
+            - name: NPC_CLIENT_API_BIND
+              value: "0.0.0.0:{{ .Values.clusterClient.api.port }}"
+            - name: NPC_CLIENT_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "service-npc.clusterApiSecret" . }}
+                  key: token
+            - name: NPC_OPEN_BROWSER
+              value: "0"
+            - name: NPC_LOG_BUFFER_LINES
+              value: {{ .Values.clusterClient.logBufferLines | quote }}
+            {{- else }}
+            - name: NPC_CLIENT_API_BIND
+              value: "off"
+            {{- end }}
             {{- with .Values.clusterClient.env }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+          {{- if .Values.clusterClient.api.enabled }}
+          ports:
+            - name: client-api
+              containerPort: {{ .Values.clusterClient.api.port }}
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: client-api
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          {{- end }}
           {{- with .Values.clusterClient.resources }}
           resources:
             {{- toYaml . | nindent 12 }}

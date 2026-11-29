@@ -24,6 +24,18 @@ déployer les deux ensemble.
 
     git apply <services>/npc/deploy/kubernetes/service-npc-cluster-client.patch
 
+## API du client du cluster (adminpanel)
+
+`cluster-client-api.patch` (à appliquer **après** les deux premiers) ouvre l'API du client
+du cluster au BFF de l'adminpanel : horaires, entrepôts des villages, tâches manuelles,
+journal par PNJ (`client-openapi.yaml`, tag Operator). Un Service ClusterIP
+`service-npc-cluster-client` (port 9500), jamais exposé hors du cluster ; le jeton est dans
+le Secret `service-npc-cluster-client-api` (clé `token`, `clusterClient.api.token` en dev),
+que le chart `dyingstar-admin` lit aussi (`NPC_CLIENT_URL`, `NPC_CLIENT_TOKEN`). Template
+entier : `cluster-client-api.yaml`.
+
+    git apply <services>/npc/deploy/kubernetes/cluster-client-api.patch
+
 ## Keycloak : audiences des PNJ
 
 `keycloak-npc-audiences.patch` (dépôt `kubernetes`, dev et préprod) donne au client

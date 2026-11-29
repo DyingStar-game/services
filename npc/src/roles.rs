@@ -155,6 +155,8 @@ impl RoleTemplates {
             place_where_work: place(&layout.work),
             meal_place: place(&layout.meal),
             mandatory_place: place(&layout.mandatory),
+            home: None,
+            action_timing: json!({}),
             action_config: object_or_empty(&t.action_config),
         }
     }
@@ -171,6 +173,8 @@ impl RoleTemplates {
             place_where_work: None,
             meal_place: None,
             mandatory_place: None,
+            home: None,
+            action_timing: json!({}),
             action_config: object_or_empty(&t.action_config),
         }
     }
@@ -187,6 +191,9 @@ pub struct RoleFields {
     pub place_where_work: Option<Value>,
     pub meal_place: Option<Value>,
     pub mandatory_place: Option<Value>,
+    /// Its home, when set by hand (else the one it remembers in game).
+    pub home: Option<Value>,
+    pub action_timing: Value,
     pub action_config: Value,
 }
 
@@ -199,10 +206,10 @@ impl RoleFields {
             action_profile: &self.action_profile,
             schedule: self.schedule.as_deref(),
             place_where_work: self.place_where_work.as_ref(),
-            home: None,
+            home: self.home.as_ref(),
             meal_place: self.meal_place.as_ref(),
             mandatory_place: self.mandatory_place.as_ref(),
-            action_timing: &json!({}),
+            action_timing: &self.action_timing,
             action_config: &self.action_config,
         })
     }

@@ -16,6 +16,7 @@ pub mod gateway;
 pub mod horizon;
 pub mod keycloak;
 pub mod llm;
+pub mod logs;
 pub mod mind;
 pub mod npc;
 pub mod planning;

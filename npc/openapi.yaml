@@ -24,6 +24,10 @@ tags:
 - name: Public
 - name: Settings
 - name: NPCs
+- name: Moderation
+  description: Interventions on an NPC in game, wherever its client runs (NPC_GATEWAY.md); audited
+- name: Gateway
+  description: Gateway tokens, the NPC clients' keys, and the NPCs connected through them
 - name: Debug
 security:
 - bearer: []
@@ -237,6 +241,292 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/EventList' }
 
+  /api/admin/npcs/{id}/moderation:
+    parameters: [{ $ref: '#/components/parameters/npcId' }]
+    get:
+      tags: [Moderation]
+      operationId: getNpcModeration
+      summary: Its silence, sanctions, client connection and the last 50 interventions
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ModerationStatus' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/admin/npcs/{id}/quiet:
+    parameters: [{ $ref: '#/components/parameters/npcId' }]
+    post:
+      tags: [Moderation]
+      operationId: quietNpc
+      summary: 'Silence it (a moderator gives durationS, at most 3600; an admin may omit it: until lifted)'
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/QuietBody' } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderAnswer' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [Moderation]
+      operationId: unquietNpc
+      summary: Lift its silence
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderAnswer' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/admin/npcs/{id}/move:
+    parameters: [{ $ref: '#/components/parameters/npcId' }]
+    post:
+      tags: [Moderation]
+      operationId: moveNpc
+      summary: Send it somewhere (409 when not in game); `accepted` = under way, its end is audited
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/MoveBody' } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderAnswer' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/admin/npcs/{id}/stop:
+    parameters: [{ $ref: '#/components/parameters/npcId' }]
+    post:
+      tags: [Moderation]
+      operationId: stopNpc
+      summary: Stop what it does (brakes a vehicle it drives)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Reason' } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderAnswer' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/admin/npcs/{id}/kick:
+    parameters: [{ $ref: '#/components/parameters/npcId' }]
+    post:
+      tags: [Moderation]
+      operationId: kickNpc
+      summary: Cut its session (its client may reconnect); a reason is required
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Reason' } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderAnswer' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/admin/npcs/{id}/quarantine:
+    parameters: [{ $ref: '#/components/parameters/npcId' }]
+    post:
+      tags: [Moderation]
+      operationId: quarantineNpc
+      summary: Keep it out of game until lifted; a reason is required
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Reason' } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderAnswer' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [Moderation]
+      operationId: unquarantineNpc
+      summary: Lift its quarantine (admin)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderAnswer' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/admin/npcs/{id}/ban:
+    parameters: [{ $ref: '#/components/parameters/npcId' }]
+    post:
+      tags: [Moderation]
+      operationId: banNpc
+      summary: Ban it from work (admin); a reason is required
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Reason' } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderAnswer' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [Moderation]
+      operationId: unbanNpc
+      summary: Lift its ban (admin)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderAnswer' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/admin/npcs/{id}/remote/memories:
+    parameters: [{ $ref: '#/components/parameters/npcId' }]
+    get:
+      tags: [Moderation]
+      operationId: getRemoteMemories
+      summary: Its memory, as its client says it (audited; its client's word, not evidence)
+      parameters:
+      - { name: filter, in: query, schema: { type: string } }
+      - { name: page, in: query, schema: { type: string } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/admin/npcs/{id}/remote/forget:
+    parameters: [{ $ref: '#/components/parameters/npcId' }]
+    post:
+      tags: [Moderation]
+      operationId: forgetRemoteMemory
+      summary: Have its client forget one memory (memoryId) or all
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, properties: { memoryId: { type: string }, reason: { type: string, maxLength: 500 } } } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderAnswer' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/admin/npcs/{id}/remote/dialogue:
+    parameters: [{ $ref: '#/components/parameters/npcId' }]
+    post:
+      tags: [Moderation]
+      operationId: giveRemoteDialogue
+      summary: A game master gives it a dialogue tree (yaml) and/or opens one for a player
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/DialogueBody' } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderAnswer' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/admin/remote-npcs:
+    get:
+      tags: [Moderation]
+      operationId: listRemoteNpcs
+      summary: NPCs connected through the gateway now, with their client's state
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, client]
+                      properties:
+                        id: { $ref: '#/components/schemas/Uuid' }
+                        client: { $ref: '#/components/schemas/RemoteView' }
+  /api/admin/remote-npcs/dialogue:
+    post:
+      tags: [Moderation]
+      operationId: giveDialogueToMany
+      summary: One dialogue tree to many connected NPCs (those listed, or all; at most 2000)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [yaml]
+              properties:
+                yaml: { type: string }
+                npcs: { type: array, items: { $ref: '#/components/schemas/Uuid' } }
+                reason: { type: string, maxLength: 500 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sent, absent]
+                properties:
+                  sent:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        npc: { $ref: '#/components/schemas/Uuid' }
+                        orderId: { type: string }
+                        outcome: { $ref: '#/components/schemas/Outcome' }
+                  absent: { type: array, items: { $ref: '#/components/schemas/Uuid' } }
+        '400': { $ref: '#/components/responses/Error' }
+
+  /api/admin/gateway-tokens:
+    get:
+      tags: [Gateway]
+      operationId: listGatewayTokens
+      summary: Every token, its NPCs and how many are connected
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/GatewayTokenListed' } }
+    post:
+      tags: [Gateway]
+      operationId: createGatewayToken
+      summary: A new token (admin); its key is shown this once
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/GatewayTokenCreate' } } } }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, key]
+                properties:
+                  token: { $ref: '#/components/schemas/GatewayToken' }
+                  key: { type: string, description: 'npcgw_…, shown once' }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/admin/gateway-tokens/{id}:
+    parameters:
+    - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/Uuid' } }
+    patch:
+      tags: [Gateway]
+      operationId: patchGatewayToken
+      summary: Change its limit or grants (admin); a grant changed closes its NPCs' channels
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/GatewayTokenPatch' } } } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token]
+                properties:
+                  token: { $ref: '#/components/schemas/GatewayToken' }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [Gateway]
+      operationId: deleteGatewayToken
+      summary: Delete it and the NPCs its client declared (admin)
+      responses:
+        '204': { description: Deleted }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/admin/gateway-tokens/{id}/rotate:
+    parameters:
+    - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/Uuid' } }
+    post:
+      tags: [Gateway]
+      operationId: rotateGatewayToken
+      summary: A new key (admin), shown this once; the old one stops at once
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [key]
+                properties:
+                  key: { type: string }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
   /api/admin/debug/routes/{from}/{to}:
     get:
       tags: [Debug]
@@ -319,6 +609,140 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
   schemas:
+    Reason:
+      type: object
+      additionalProperties: false
+      properties:
+        reason: { type: string, maxLength: 500, description: Required for a sanction (kick, quarantine, ban) }
+    QuietBody:
+      type: object
+      additionalProperties: false
+      properties:
+        durationS: { type: integer, minimum: 1, description: 'Required for a moderator (at most 3600); absent for an admin: until lifted' }
+        reason: { type: string, maxLength: 500 }
+    MoveBody:
+      description: What the control channel orders; `hold_s` at most 3600
+      oneOf:
+      - type: object
+        required: [kind, place_id]
+        properties:
+          kind: { const: go_to_place }
+          place_id: { type: string, description: A place it sees }
+          hold_s: { type: integer, minimum: 0 }
+          reason: { type: string }
+      - type: object
+        required: [kind, position]
+        properties:
+          kind: { const: go_to_position }
+          position: { $ref: '#/components/schemas/Vec3' }
+          frame: { type: [string, 'null'], description: Object the position is local to }
+          hold_s: { type: integer, minimum: 0 }
+          reason: { type: string }
+      - type: object
+        required: [kind]
+        properties:
+          kind: { const: go_home }
+          hold_s: { type: integer, minimum: 0 }
+          reason: { type: string }
+    Vec3:
+      type: object
+      required: [x, y, z]
+      properties:
+        x: { type: number }
+        y: { type: number }
+        z: { type: number }
+    DialogueBody:
+      type: object
+      additionalProperties: false
+      properties:
+        yaml: { type: string, description: A dialogue tree (docs/NPC_DIALOGUES.md), for this session }
+        open: { type: string, description: The id of one of its dialogues to open now, with `player` }
+        player: { $ref: '#/components/schemas/Uuid' }
+        reason: { type: string, maxLength: 500 }
+    Outcome:
+      type: string
+      enum: [done, accepted, failed, refused, non_cooperative]
+    OrderAnswer:
+      type: object
+      required: [outcome]
+      properties:
+        orderId: { type: string }
+        outcome: { $ref: '#/components/schemas/Outcome' }
+        detail: { type: [string, 'null'] }
+    Mute:
+      type: object
+      required: [by]
+      properties:
+        until_s: { type: [integer, 'null'], description: Epoch seconds; null = until lifted }
+        by: { type: string }
+        reason: { type: [string, 'null'] }
+    RemoteView:
+      type: object
+      properties:
+        version: { type: string }
+        capabilities: { type: array, items: { type: string } }
+        connectedAt: { type: integer, description: Epoch seconds }
+        lastSeen: { type: integer, description: Epoch seconds }
+        state: { type: [object, 'null'], additionalProperties: true, description: 'What its client last said: action, status, muted…' }
+        reports: { type: array, items: { type: object, additionalProperties: true } }
+    ModerationAudit:
+      type: object
+      required: [id, ts, kind, moderatorId, data]
+      properties:
+        id: { type: integer, format: int64 }
+        ts: { $ref: '#/components/schemas/Timestamp' }
+        kind: { type: string }
+        moderatorId: { $ref: '#/components/schemas/Uuid' }
+        data: { type: object, additionalProperties: true }
+    ModerationStatus:
+      type: object
+      required: [mute, quarantined, banned, remote, audit]
+      properties:
+        mute: { oneOf: [{ $ref: '#/components/schemas/Mute' }, { type: 'null' }] }
+        quarantined: { type: boolean }
+        banned: { type: boolean }
+        remote: { oneOf: [{ $ref: '#/components/schemas/RemoteView' }, { type: 'null' }], description: null = not connected }
+        audit: { type: array, items: { $ref: '#/components/schemas/ModerationAudit' } }
+    ServiceGrants:
+      type: object
+      description: 'The game services its NPCs may use: social, economie, inventory, market, mission'
+      additionalProperties: { type: string, enum: [read, write] }
+    GatewayToken:
+      type: object
+      required: [id, label, maxNpcs, vehicles, provisioned, services, createdBy, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        label: { type: string }
+        maxNpcs: { type: integer, description: How many NPCs its client may declare (1 to 500) }
+        vehicles: { type: boolean, description: Vehicle skills granted }
+        provisioned: { type: boolean, description: 'The cluster client''s token: its key is set at start' }
+        services: { $ref: '#/components/schemas/ServiceGrants' }
+        createdBy: { type: [string, 'null'] }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+    GatewayTokenListed:
+      allOf:
+      - $ref: '#/components/schemas/GatewayToken'
+      - type: object
+        required: [npcs, connected]
+        properties:
+          npcs: { type: array, items: { $ref: '#/components/schemas/Uuid' } }
+          connected: { type: integer }
+    GatewayTokenCreate:
+      type: object
+      additionalProperties: false
+      required: [label]
+      properties:
+        label: { type: string, minLength: 1 }
+        maxNpcs: { type: integer, minimum: 1, maximum: 500 }
+        vehicles: { type: boolean }
+        services: { $ref: '#/components/schemas/ServiceGrants' }
+    GatewayTokenPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        maxNpcs: { type: integer, minimum: 1, maximum: 500 }
+        vehicles: { type: boolean }
+        services: { $ref: '#/components/schemas/ServiceGrants' }
     Error:
       type: object
       required: [error, message]

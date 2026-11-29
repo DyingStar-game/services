@@ -130,9 +130,16 @@ async fn main() -> anyhow::Result<()> {
     find_home();
     let _ = dotenvy::dotenv();
     let _ = dotenvy::from_filename(SETTINGS);
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "npc=info".into()))
-        .init();
+    {
+        use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, Layer};
+        // Each NPC's recent lines, for its owner and the admin panel (`/api/npcs/{id}/logs`).
+        let lines = std::env::var("NPC_LOG_BUFFER_LINES").ok().and_then(|v| v.parse().ok()).unwrap_or(500);
+        let filter = || EnvFilter::try_from_default_env().unwrap_or_else(|_| "npc=info".into());
+        tracing_subscriber::registry()
+            .with(tracing_subscriber::fmt::layer().with_filter(filter()))
+            .with(npc::logs::install(lines).with_filter(filter()))
+            .init();
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some((cmd, rest)) = args.split_first() else { bail!(USAGE) };
     match cmd.as_str() {

@@ -16,6 +16,10 @@ info:
     An MCP server for its owner's AI assistant answers at `/mcp` (JSON-RPC, Streamable HTTP,
     same protection); see docs/NPC_CLIENT.md.
 
+    The operator's routes (tag Operator: shift patterns, workplaces, manual tasks, logs) are
+    what the admin panel uses on the cluster client, the one the project runs (Service
+    `service-npc-cluster-client`, in the cluster only).
+
     On this machine, only requests for it (`Host: localhost`, `127.0.0.1`, `[::1]`) and, from a
     browser, from its own page (`Origin`) are served (403 otherwise).
 
@@ -426,6 +430,323 @@ paths:
       parameters: [{ name: access_token, in: query, schema: { type: string } }]
       responses:
         '200': { description: Event stream, content: { text/event-stream: { schema: { type: string } } } }
+  # ─── Operator: shift patterns, workplaces, manual tasks, logs ─────────────
+  # The cluster client serves these to the admin panel's BFF (in the cluster
+  # only); a player's client to its studio. `X-Npc-Actor` names who changes
+  # something (logged, kept as `updatedBy` / `createdBy`).
+  /api/schedule/patterns:
+    get:
+      operationId: listPatterns
+      tags: [Operator]
+      summary: Shift patterns in force (as edited, else the shipped file)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Pattern' } }
+    post:
+      operationId: createPattern
+      tags: [Operator]
+      summary: A new pattern, played at once
+      parameters: [{ $ref: '#/components/parameters/actor' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PatternBody' } } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/PatternEnvelope' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/schedule/patterns/{name}:
+    parameters:
+    - { name: name, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getPattern
+      tags: [Operator]
+      summary: One pattern
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/PatternEnvelope' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    put:
+      operationId: updatePattern
+      tags: [Operator]
+      summary: Replace its grid (and description)
+      parameters: [{ $ref: '#/components/parameters/actor' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PatternBody' } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/PatternEnvelope' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deletePattern
+      tags: [Operator]
+      summary: Delete it (NPCs on it are no longer gated by hours)
+      parameters: [{ $ref: '#/components/parameters/actor' }]
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/schedule/import:
+    post:
+      operationId: importSchedules
+      tags: [Operator]
+      summary: Import a schedules file (YAML of config/schedules.yaml)
+      parameters: [{ $ref: '#/components/parameters/actor' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mode:
+                  type: string
+                  enum: [missing, overwrite]
+                  default: missing
+                  description: '`missing` only adds absent patterns and mapping rows; `overwrite` replaces them'
+                yaml: { type: string, description: 'Absent = the file the client was started with' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [report]
+                properties:
+                  report: { $ref: '#/components/schemas/ImportReport' }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/schedule/activity-actions:
+    get:
+      operationId: getActivityActions
+      tags: [Operator]
+      summary: Which actions each activity allows (`always` = in every activity)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ActivityActions' } } } }
+    put:
+      operationId: setActivityActions
+      tags: [Operator]
+      summary: Replace the actions of the activities given (others unchanged)
+      parameters: [{ $ref: '#/components/parameters/actor' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: { type: array, items: { type: string } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ActivityActions' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/schedule/legend:
+    get:
+      operationId: getScheduleLegend
+      tags: [Operator]
+      summary: What each letter of a grid means
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [hoursPerDay, letters]
+                properties:
+                  hoursPerDay: { type: integer }
+                  letters:
+                    type: array
+                    items:
+                      type: object
+                      required: [letter, activity, label]
+                      properties:
+                        letter: { type: string }
+                        activity: { $ref: '#/components/schemas/Activity' }
+                        label: { type: string }
+  /api/villages:
+    get:
+      operationId: listVillages
+      tags: [Operator]
+      summary: Mining villages (NPCs and storekeepers it placed there, warehouse) and factories
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [planet, mining, factories]
+                properties:
+                  planet: { type: string }
+                  mining: { type: array, items: { $ref: '#/components/schemas/MiningVillage' } }
+                  factories:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, lon, lat]
+                      properties:
+                        name: { type: string }
+                        lon: { type: number }
+                        lat: { type: number }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/villages/{code}/workplace:
+    parameters:
+    - { name: code, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: setWorkplace
+      tags: [Operator]
+      summary: The warehouse its storekeepers work at (they move there at their next session)
+      parameters: [{ $ref: '#/components/parameters/actor' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [warehouseId]
+              properties:
+                warehouseId: { type: string, format: uuid }
+                warehouseCode: { type: string }
+                scenename: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [workplace]
+                properties:
+                  workplace: { $ref: '#/components/schemas/Workplace' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteWorkplace
+      tags: [Operator]
+      summary: Back to the nearest warehouse seen
+      parameters: [{ $ref: '#/components/parameters/actor' }]
+      responses:
+        '204': { description: Removed }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/task-kinds:
+    get:
+      operationId: getTaskKinds
+      tags: [Operator]
+      summary: Kinds of manual task, their parameters, the actions that may be run by hand
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [kinds, actions, actionConfigs]
+                properties:
+                  kinds:
+                    type: array
+                    items:
+                      type: object
+                      required: [kind, params]
+                      properties:
+                        kind: { $ref: '#/components/schemas/TaskKind' }
+                        params: { type: object, additionalProperties: { type: string }, description: Parameter name -> human description }
+                  actions: { type: array, items: { type: string } }
+                  actionConfigs:
+                    type: object
+                    description: Action -> its config fields (for `run_action.config`)
+                    additionalProperties: { type: object, additionalProperties: { type: string } }
+  /api/npcs/{id}/tasks:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      operationId: listTasks
+      tags: [Operator]
+      summary: Its tasks, open first, then the last 100
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Task' } }
+        '404': { $ref: '#/components/responses/Error' }
+    post:
+      operationId: createTask
+      tags: [Operator]
+      summary: Give it a task, played in place of what it does, in order
+      parameters: [{ $ref: '#/components/parameters/actor' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/NewTask' } } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/TaskEnvelope' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/npcs/{id}/tasks/{taskId}:
+    parameters:
+    - { $ref: '#/components/parameters/id' }
+    - { name: taskId, in: path, required: true, schema: { type: integer, format: int64 } }
+    delete:
+      operationId: cancelTask
+      tags: [Operator]
+      summary: Cancel an open task (stopped when running)
+      parameters: [{ $ref: '#/components/parameters/actor' }]
+      responses:
+        '200': { description: Cancelled, content: { application/json: { schema: { $ref: '#/components/schemas/TaskEnvelope' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/npcs/{id}/logs:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      operationId: getNpcLogs
+      tags: [Operator]
+      summary: Its recent log lines (kept in memory, `NPC_LOG_BUFFER_LINES` per NPC)
+      parameters:
+      - { name: since, in: query, schema: { type: integer, minimum: 0 }, description: Only lines with a greater `seq` (poll with the last `lastSeq`) }
+      - { name: level, in: query, schema: { type: string, enum: [error, warn, info, debug, trace] }, description: Minimum level }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, lastSeq]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/LogLine' } }
+                  lastSeq: { type: integer }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/npcs/{id}/config:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      operationId: getNpcConfig
+      tags: [Operator]
+      summary: Its role (assignment), what is set by hand over it, and what it is made of
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/NpcConfig' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      operationId: patchNpcConfig
+      tags: [Operator]
+      summary: Change its role and set fields by hand over it (`null` = back to its role); played at once
+      parameters: [{ $ref: '#/components/parameters/actor' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/NpcConfigPatch' } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/NpcConfig' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { description: 'Played on a definition, a slot taken, no warehouse known for the village', content: { application/json: { schema: { type: object } } } }
+  /api/npcs/{id}/reassign:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    post:
+      operationId: reassignNpc
+      tags: [Operator]
+      summary: Forget its role (not what is set by hand); it is given one again
+      parameters: [{ $ref: '#/components/parameters/actor' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/NpcConfig' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer }
@@ -433,6 +754,7 @@ components:
     id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
     kind: { name: kind, in: path, required: true, schema: { type: string, enum: [dialogues, minds, definitions] } }
     name: { name: name, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' } }
+    actor: { name: X-Npc-Actor, in: header, required: false, schema: { type: string, maxLength: 128 }, description: Who makes the change (the admin panel's BFF sets it) }
   responses:
     Error:
       description: Error
@@ -444,6 +766,191 @@ components:
               error: { type: string }
               message: { type: string }
   schemas:
+    Place:
+      type: object
+      required: [uuid, position]
+      description: A position local to the object `uuid` (a depot, a building…)
+      properties:
+        uuid: { type: string }
+        planet: { type: [string, 'null'] }
+        position:
+          type: object
+          required: [x, y, z]
+          properties: { x: { type: number }, y: { type: number }, z: { type: number } }
+    NpcConfigPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        role: { type: string, enum: [storekeeper, villager, unassigned] }
+        villageCode: { type: [string, 'null'] }
+        storekeeperSlot: { type: integer, minimum: 1 }
+        schedulePattern: { type: [string, 'null'] }
+        actionProfile: { type: [array, 'null'], items: { type: string } }
+        placeWhereWork: { oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }] }
+        home: { oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }] }
+        mealPlace: { oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }] }
+        mandatoryPlace: { oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }] }
+        actionTiming: { type: [object, 'null'], additionalProperties: { type: object } }
+        actionConfig: { type: [object, 'null'], additionalProperties: { type: object } }
+    NpcConfig:
+      type: object
+      required: [npcId, source, definition, assignment, overrides, effective]
+      properties:
+        npcId: { type: string, format: uuid }
+        source: { type: string, enum: [role, definition], description: '`definition`: its owner edits it in the studio' }
+        definition: { type: [string, 'null'] }
+        assignment:
+          oneOf:
+          - type: object
+            properties:
+              role: { type: string }
+              villageCode: { type: [string, 'null'] }
+              storekeeperSlot: { type: [integer, 'null'] }
+              warehouseId: { type: [string, 'null'] }
+              scenename: { type: [string, 'null'] }
+          - type: 'null'
+        overrides: { type: object, additionalProperties: true, description: The fields set by hand }
+        effective:
+          description: What it is made of (its role and the overrides), null without a role
+          oneOf:
+          - type: object
+            properties:
+              role: { type: string }
+              villageCode: { type: [string, 'null'] }
+              storekeeperSlot: { type: [integer, 'null'] }
+              schedulePattern: { type: [string, 'null'] }
+              actionProfile: { type: array, items: { type: string } }
+              placeWhereWork: { oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }] }
+              home: { oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }] }
+              mealPlace: { oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }] }
+              mandatoryPlace: { oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }] }
+              actionTiming: { type: object, additionalProperties: true }
+              actionConfig: { type: object, additionalProperties: true }
+          - type: 'null'
+        storekeeperSlots: { type: integer }
+    Pattern:
+      type: object
+      required: [name, description, days, source, updatedAt, updatedBy]
+      properties:
+        name: { type: string }
+        description: { type: [string, 'null'] }
+        days:
+          type: array
+          items: { type: string, description: 'One char per planetary hour: T t r a . l' }
+        source: { type: string, enum: [import, panel] }
+        updatedAt: { type: string, format: date-time }
+        updatedBy: { type: [string, 'null'] }
+    PatternBody:
+      type: object
+      required: [days]
+      properties:
+        name: { type: string, pattern: '^[a-z0-9_]{1,64}$' }
+        description: { type: string }
+        days:
+          type: array
+          minItems: 1
+          maxItems: 14
+          items: { type: string, pattern: '^[Ttra.l]+$' }
+    PatternEnvelope:
+      type: object
+      required: [pattern]
+      properties:
+        pattern: { $ref: '#/components/schemas/Pattern' }
+    ImportReport:
+      type: object
+      required: [created, updated, skipped, errors]
+      properties:
+        created: { type: array, items: { type: string } }
+        updated: { type: array, items: { type: string } }
+        skipped: { type: array, items: { type: string } }
+        errors: { type: array, items: { type: string } }
+    ActivityActions:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: object
+          additionalProperties: { type: array, items: { type: string } }
+    Activity:
+      type: string
+      enum: [work, transmission, meal, mandatory, off]
+    Workplace:
+      type: object
+      required: [villageCode, warehouseId, warehouseCode, scenename, source, updatedAt, updatedBy]
+      properties:
+        villageCode: { type: string }
+        warehouseId: { type: string, format: uuid }
+        warehouseCode: { type: [string, 'null'] }
+        scenename: { type: [string, 'null'] }
+        source: { type: string, enum: [manual] }
+        updatedAt: { type: string, format: date-time }
+        updatedBy: { type: [string, 'null'] }
+    MiningVillage:
+      type: object
+      required: [name, lon, lat, npcs, storekeepers, storekeeperSlots, workplace, factory]
+      properties:
+        name: { type: string }
+        lon: { type: number }
+        lat: { type: number }
+        npcs: { type: integer, description: NPCs this client gave a role there }
+        storekeepers: { type: integer }
+        storekeeperSlots: { type: integer }
+        workplace:
+          oneOf: [{ $ref: '#/components/schemas/Workplace' }, { type: 'null' }]
+        factory:
+          oneOf:
+          - type: object
+            properties:
+              factory: { type: string }
+              road_cost_m: { type: [number, 'null'] }
+              configured: { type: boolean }
+          - type: 'null'
+    TaskKind:
+      type: string
+      enum: [go_to_position, run_action, wait]
+    NewTask:
+      type: object
+      required: [kind]
+      properties:
+        kind: { $ref: '#/components/schemas/TaskKind' }
+        params:
+          type: object
+          additionalProperties: true
+          description: |
+            go_to_position: {position: {x,y,z}, uuid?, hold_s? (60), timeout_s? (300)};
+            run_action: {action, config?, duration_s? (300)}; wait: {seconds}
+        forceOnline: { type: boolean, default: false, description: Bring the NPC in game even off its hours }
+    Task:
+      type: object
+      required: [id, npcId, kind, params, forceOnline, status, error, createdBy, createdAt, startedAt, finishedAt]
+      properties:
+        id: { type: integer, format: int64 }
+        npcId: { type: string, format: uuid }
+        kind: { $ref: '#/components/schemas/TaskKind' }
+        params: { type: object, additionalProperties: true }
+        forceOnline: { type: boolean }
+        status: { type: string, enum: [pending, running, done, failed, timeout, cancelled] }
+        error: { type: [string, 'null'] }
+        createdBy: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        startedAt: { type: [string, 'null'], format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time }
+    TaskEnvelope:
+      type: object
+      required: [task]
+      properties:
+        task: { $ref: '#/components/schemas/Task' }
+    LogLine:
+      type: object
+      required: [seq, ts, level, target, message, fields]
+      properties:
+        seq: { type: integer }
+        ts: { type: string, format: date-time }
+        level: { type: string, enum: [ERROR, WARN, INFO, DEBUG, TRACE] }
+        target: { type: string }
+        message: { type: string }
+        fields: { type: object, additionalProperties: true }
     Saved:
       type: object
       properties:

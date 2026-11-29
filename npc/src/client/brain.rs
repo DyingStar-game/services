@@ -95,8 +95,9 @@ pub struct Shared {
     /// Role templates (`config/roles.yaml`): set, the NPCs without a definition
     /// are given a role.
     pub roles: Option<Arc<RoleTemplates>>,
-    /// Shift patterns (`config/schedules.yaml`) of the roles.
-    pub schedule: Arc<Schedule>,
+    /// Shift patterns (`config/schedules.yaml`, or as edited since: `client::operator`)
+    /// of the roles; swapped whole when edited.
+    pub schedule: std::sync::RwLock<Arc<Schedule>>,
     /// Who works at which depot, for the reception election (as the service).
     pub workforce: DepotWorkforce,
     /// Minds by name (`config/minds/<name>.yaml`): a definition's `mind:`, or
@@ -110,13 +111,30 @@ pub struct Shared {
     pub models: super::models::Models,
     /// What the client's API shows (`client::api`).
     pub board: super::Board,
+    /// What was set by hand for some NPCs over their role (`client::overrides`).
+    pub overrides: std::sync::RwLock<HashMap<Uuid, serde_json::Map<String, Value>>>,
 }
 
 impl Shared {
-    /// What an NPC's role makes of it.
-    pub fn fields(&self, a: &Assignment) -> Option<RoleFields> {
+    /// The shift patterns in force.
+    pub fn schedule(&self) -> Arc<Schedule> {
+        Arc::clone(&self.schedule.read().unwrap())
+    }
+
+    /// What NPC `npc`'s role makes of it, with what was set by hand over it.
+    pub fn fields(&self, npc: Uuid, a: &Assignment) -> Option<RoleFields> {
+        let mut f = self.role_fields(a)?;
+        if let Some(o) = self.overrides.read().unwrap().get(&npc) {
+            super::overrides::apply(&mut f, o);
+        }
+        Some(f)
+    }
+
+    /// What a role makes of an NPC.
+    fn role_fields(&self, a: &Assignment) -> Option<RoleFields> {
         let roles = self.roles.as_ref()?;
-        let known = |p: String| self.schedule.has_pattern(&p).then_some(p);
+        let schedule = self.schedule();
+        let known = |p: String| schedule.has_pattern(&p).then_some(p);
         match (a.role.as_str(), &a.village, a.slot, &a.depot) {
             ("storekeeper", Some(village), Some(slot), Some(depot)) => {
                 let planet = WorldData::shared().map(|w| w.config.planet.clone()).unwrap_or_default();
@@ -149,6 +167,12 @@ impl Shared {
             .filter(|(_, m)| *m <= DEPOT_RANGE_M)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(d, _)| (d.uuid.to_string(), d.scenename.clone()));
+        // A warehouse set by hand for its village wins over the nearest seen.
+        let set = match &village {
+            Some(v) => self.store.workplace(v).await?,
+            None => None,
+        };
+        let depot = set.map(|w| (w.warehouse_id.to_string(), w.scenename)).or(depot);
         if village.is_some() && depot.is_none() {
             // Its warehouse is not seen yet: a villager this time, asked again next session.
             return Ok(Some(Assignment {
@@ -205,6 +229,8 @@ struct Life {
     last_action: Option<&'static str>,
     /// Its mind, if it has one: it then decides instead of the priorities.
     mind: Option<MindLife>,
+    /// A manual task under way (`client::tasks`): `(id, label, run)`.
+    task: Option<(i64, String, JoinHandle<()>)>,
 }
 
 /// Where a service call's answer goes: `(status, body)`, or why it failed.
@@ -268,6 +294,9 @@ impl MindLife {
 
 impl Life {
     fn halt(&mut self) {
+        if let Some((_, _, h)) = self.task.take() {
+            h.abort();
+        }
         if let Some(r) = self.slot.take() {
             r.handle.abort();
         }
@@ -348,7 +377,7 @@ impl Brain {
         // The role kept from an earlier session, if any.
         let mut fields = match &self.source {
             Source::Assigned => match self.shared.store.assignment(npc).await {
-                Ok(a) => a.and_then(|a| self.shared.fields(&a)),
+                Ok(a) => a.and_then(|a| self.shared.fields(npc, &a)),
                 Err(e) => {
                     warn!(error = %e, "cannot read the NPC's role");
                     None
@@ -534,6 +563,10 @@ impl Brain {
                     if held {
                         continue;
                     }
+                    // A task given by hand comes before its own life.
+                    if self.manual_task(l, &sender).await {
+                        continue;
+                    }
                     let now = clock.map(|c| c.now());
                     let mut allowed = None;
                     let mut role = DepotRole::Uncoordinated;
@@ -557,6 +590,25 @@ impl Brain {
                             }
                         }
                         Source::Assigned => {
+                            // Its role or what was set by hand over it changed: taken now.
+                            if self.shared.board.reconfigured.lock().unwrap().remove(&npc) {
+                                match self.shared.store.assignment(npc).await {
+                                    Ok(Some(a)) => {
+                                        fields = self.shared.fields(npc, &a);
+                                        if let Some(f) = &fields {
+                                            info!(role = %a.role, village = ?a.village, slot = ?a.slot, "configuration changed");
+                                            self.take_role(l, f);
+                                        }
+                                    }
+                                    Ok(None) => {
+                                        info!("role forgotten; given again");
+                                        fields = None;
+                                        l.unassigned = true;
+                                        l.since = Instant::now();
+                                    }
+                                    Err(e) => warn!(error = %e, "cannot read the NPC's role"),
+                                }
+                            }
                             // First spawn: once it knows where it stands, it gets a role.
                             if l.unassigned && l.since.elapsed() >= SETTLE {
                                 if let Some((pos, depots)) = crate::depot::seen_from_here(&l.world) {
@@ -564,7 +616,7 @@ impl Brain {
                                     match self.shared.assign(npc, pos, &depots).await {
                                         Ok(Some(a)) => {
                                             info!(role = %a.role, village = ?a.village, slot = ?a.slot, "role given");
-                                            fields = self.shared.fields(&a);
+                                            fields = self.shared.fields(npc, &a);
                                             if let Some(f) = &fields {
                                                 self.take_role(l, f);
                                             }
@@ -576,8 +628,9 @@ impl Brain {
                             }
                             // Nothing is done before the time is known.
                             let Some(t) = now else { continue };
-                            if let Some(pattern) = l.spec.schedule.clone().filter(|p| self.shared.schedule.has_pattern(p)) {
-                                let s = &self.shared.schedule;
+                            let schedule = self.shared.schedule();
+                            if let Some(pattern) = l.spec.schedule.clone().filter(|p| schedule.has_pattern(p)) {
+                                let s = &schedule;
                                 allowed = s.allowed_actions_at(&pattern, t);
                                 let a = s.activity_at(&pattern, t);
                                 if a != activity {
@@ -616,7 +669,11 @@ impl Brain {
                     }
                 }
                 _ = state_tick.tick() => {
-                    let action = life.as_ref().map(|l| l.slot.as_ref().map_or("idle", |r| r.name).to_string());
+                    let action = life.as_ref().map(|l| match (&l.task, &l.slot) {
+                        (Some((_, label, _)), _) => label.clone(),
+                        (None, Some(r)) => r.name.to_string(),
+                        (None, None) => "idle".to_string(),
+                    });
                     let status = life
                         .as_ref()
                         .and_then(|l| serde_json::to_value(l.state.status()).ok())
@@ -715,6 +772,7 @@ impl Brain {
             role: None,
             last_action: None,
             mind: mind.map(|(m, r)| MindLife::new(m, r, kept, player_id, self.traits())),
+            task: None,
         };
         if matches!(self.source, Source::Assigned) {
             self.settle_in(&mut l);
@@ -979,6 +1037,59 @@ impl Brain {
             depot_role: role,
             npc_id: l.id,
         }
+    }
+
+    /// Play its manual task, if it has one: true while the task holds it (or
+    /// waits for the NPC to settle), so its own life waits.
+    async fn manual_task(&self, l: &mut Life, sender: &HorizonSender) -> bool {
+        let board = &self.shared.board;
+        if let Some((id, _, h)) = &l.task {
+            if h.is_finished() {
+                l.task = None;
+            } else if board.cancelled.lock().unwrap().remove(id) {
+                info!(task = id, "manual task cancelled");
+                l.halt();
+                l.state.set_status(NpcStatus::Idle);
+            } else {
+                self.chat_aside(l, sender, None);
+                return true;
+            }
+        }
+        if !board.tasks.lock().unwrap().contains(&self.npc) {
+            return false;
+        }
+        // Not before it knows where it stands.
+        if l.since.elapsed() < SETTLE || l.world.my_position().is_none() {
+            return true;
+        }
+        let task = match self.shared.store.next_task(self.npc).await {
+            Ok(Some(t)) => t,
+            Ok(None) => {
+                board.tasks.lock().unwrap().remove(&self.npc);
+                return false;
+            }
+            Err(e) => {
+                warn!(error = %e, "cannot read its tasks");
+                return false;
+            }
+        };
+        match self.shared.store.start_task(task.id).await {
+            Ok(true) => {}
+            // Cancelled meanwhile: the next one, at the next tick.
+            Ok(false) => return true,
+            Err(e) => {
+                warn!(error = %e, "cannot start its task");
+                return false;
+            }
+        }
+        // What it was doing stops; its mind plans again after.
+        l.halt();
+        let ctx = self.context(l, sender, None, DepotRole::Uncoordinated);
+        let label = super::tasks::label(&task);
+        let (id, spec, store) = (task.id, l.spec.clone(), Arc::clone(&self.shared.store));
+        let h = tokio::spawn(super::tasks::execute(task, ctx, spec, store).in_current_span());
+        l.task = Some((id, label, h));
+        true
     }
 
     /// While something else holds the NPC, it still answers aloud.
