@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { api, type MindCatalog } from '../api';
 import { t, tx, type Key } from '../i18n';
 import { explain } from '../labels';
-import { dropDraft } from '../router';
 import { History } from '../ui/History';
 import { Notice, type Message } from '../ui/Notice';
 import { Tabs } from '../ui/Tabs';
@@ -71,7 +70,6 @@ export default function MindEditor({ name, fresh, onClose }: { name: string; fre
       setFrom('own');
       setDirty(false);
       setNote('');
-      dropDraft('minds', name);
       setMessage({ text: t('mind.savedVersionNpcsMind', { version: r.version }) });
     } catch (e) {
       setMessage({ text: explain(e), bad: true });

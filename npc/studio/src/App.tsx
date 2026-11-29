@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError, api, setToken, type Status } from './api';
 import Hub from './pages/Hub';
 import NpcPage from './pages/NpcPage';
-import Dialogues from './pages/Dialogues';
-import Minds from './pages/Minds';
+import Roles from './pages/Roles';
 import Characters from './pages/Characters';
 import Templates from './pages/Templates';
 import { LANGS, setLang, t, useLang, type Key } from './i18n';
@@ -15,11 +14,7 @@ const NAV: [Route['page'], Key][] = [
   ['characters', 'characters.title'],
   ['templates', 'templates.title'],
 ];
-/** Shared behaviours, for those who reuse them across characters and roles. */
-const ADVANCED: [Route['page'], Key][] = [
-  ['minds', 'common.minds'],
-  ['dialogues', 'common.dialogues'],
-];
+
 
 export default function App() {
   return (
@@ -90,20 +85,12 @@ function Studio() {
             {t(label)}
           </a>
         ))}
-        <div className="nav-group" id="nav-advanced">
-          {t('app.advanced')}
-        </div>
-        {ADVANCED.map(([page, label]) => (
-          <a
-            key={page}
-            href={href({ page } as Route)}
-            className={`sub ${section === page ? 'on' : ''}`}
-            aria-current={section === page ? 'page' : undefined}
-            aria-describedby="nav-advanced"
-          >
-            {t(label)}
+        {/* A client that plays roles (the cluster's): their minds. */}
+        {status?.roles && (
+          <a href={href({ page: 'roles' })} className={section === 'roles' ? 'on' : ''} aria-current={section === 'roles' ? 'page' : undefined}>
+            {t('roles.title')}
           </a>
-        ))}
+        )}
         <div className="grow" />
         <div className="state" role="status">
           {status && (
@@ -129,8 +116,7 @@ function Studio() {
         {route.page === 'npc' && <NpcPage id={route.id} />}
         {route.page === 'characters' && <Characters name={route.name} dialogue={route.dialogue} />}
         {route.page === 'templates' && <Templates />}
-        {route.page === 'minds' && <Minds name={route.name} />}
-        {route.page === 'dialogues' && <Dialogues name={route.name} />}
+        {route.page === 'roles' && <Roles name={route.name} />}
       </main>
     </div>
   );

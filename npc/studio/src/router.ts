@@ -10,7 +10,8 @@ export type Route =
   | { page: 'npc'; id: string }
   | { page: 'characters'; name?: string; dialogue?: string }
   | { page: 'templates' }
-  | { page: 'minds' | 'dialogues'; name?: string };
+  /** The roles' minds (villager, storekeeper), on a client that plays roles. */
+  | { page: 'roles'; name?: string };
 
 export function parse(hash: string): Route {
   const parts = hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
@@ -20,7 +21,10 @@ export function parse(hash: string): Route {
   if (page === 'characters' || page === 'definitions')
     return sub === 'dialogues' && subArg ? { page: 'characters', name: arg, dialogue: subArg } : { page: 'characters', name: arg || undefined };
   if (page === 'templates') return { page: 'templates' };
-  if (page === 'minds' || page === 'dialogues') return { page, name: arg || undefined };
+  // Minds and dialogues are inside their characters now; the old addresses of minds lead
+  // to the roles', those of dialogues to the characters.
+  if (page === 'roles' || page === 'minds') return { page: 'roles', name: arg || undefined };
+  if (page === 'dialogues') return { page: 'characters' };
   return { page: 'npcs' };
 }
 
@@ -89,19 +93,9 @@ export function useLeaveGuard(dirty: boolean, ask: Guard) {
   }, [dirty, ask]);
 }
 
-// A new behaviour, not saved yet: its first form waits here for its editor.
-const drafts = new Map<string, unknown>();
-export const keepDraft = (kind: Kind, name: string, form: unknown) => drafts.set(`${kind}/${name}`, form);
-export const takeDraft = <F>(kind: Kind, name: string): F | null => {
-  const f = drafts.get(`${kind}/${name}`) as F | undefined;
-  return f ?? null;
-};
-export const dropDraft = (kind: Kind, name: string) => drafts.delete(`${kind}/${name}`);
-
 /** For the tests: start again from an address. */
 export function resetRouter(hash = '') {
   guard = null;
-  drafts.clear();
   history.replaceState(null, '', hash || location.pathname);
   current = hash;
   shown = hash;

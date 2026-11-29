@@ -16,8 +16,8 @@ const saved = { name: 'x', version: 5 };
 describe('the editors', () => {
   beforeEach(() => resetRouter());
 
-  it('saves a mind with its note, as a new version', async () => {
-    resetRouter('#/minds/villager');
+  it("saves a role's mind with its note, as a new version", async () => {
+    resetRouter('#/roles/villager');
     const api = mockApi({ ...answers, 'PUT /api/content/minds/villager': saved });
     render(<App />);
     const about = (await screen.findAllByPlaceholderText('aller manger'))[0];
@@ -35,7 +35,7 @@ describe('the editors', () => {
   });
 
   it("says why a dialogue's first line cannot be deleted, in a dialog", async () => {
-    resetRouter('#/dialogues/accueil');
+    resetRouter('#/characters/canteen_keeper/dialogues/accueil');
     mockApi(answers);
     render(<App />);
     fireEvent.change(await screen.findByLabelText('Réplique'), { target: { value: 'accueil' } });
@@ -46,7 +46,7 @@ describe('the editors', () => {
   });
 
   it('adds a line after another, linked by a player answer', async () => {
-    resetRouter('#/dialogues/accueil');
+    resetRouter('#/characters/canteen_keeper/dialogues/accueil');
     mockApi(answers);
     render(<App />);
     fireEvent.change(await screen.findByLabelText('Réplique'), { target: { value: 'boulot' } });

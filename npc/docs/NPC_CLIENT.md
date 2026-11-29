@@ -385,7 +385,9 @@ ses dialogues, édités ensemble (un esprit partagé devient sa copie au premier
 enregistrement). Un **modèle** (`templates`, nouvelle sorte de contenu du client, jamais
 jouée : définition + esprit + dialogues en un texte, `client::content::TemplateFile`) sert à
 créer un personnage : le client en livre un par définition fournie, le propriétaire
-enregistre les siens. Les esprits et dialogues partagés restent sous « Avancé ».
+enregistre les siens. Rien n'est partagé à l'écran : l'esprit et les dialogues d'un personnage ne se voient
+que dans lui (un dialogue retiré est supprimé à l'enregistrement) ; seuls les esprits des
+rôles ont leur page (« Rôles »), sur un client qui joue des rôles.
 
 Cinquième lot (fait, 2026-11-29) : **la page d'un PNJ** (`#/npcs/<id>`) : ce qu'il fait,
 ses journaux (suivis, filtrés par niveau) et ses tâches (en donner, en annuler), par les

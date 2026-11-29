@@ -6,7 +6,7 @@ import { blank, type DialogueFile } from '../dialogue/model';
 import { explain, status as statusLabel } from '../labels';
 import { BenchPanel } from '../mind/Bench';
 import { Goals } from '../mind/Goals';
-import { checkMind, type MindForm } from '../mind/model';
+import { blankMind, checkMind, type MindForm } from '../mind/model';
 import { Advanced } from '../mind/More';
 import { Needs, Traits } from '../mind/Needs';
 import { Rules } from '../mind/Rules';
@@ -64,6 +64,8 @@ export default function CharacterEditor({ name, onClose }: { name: string; onClo
   const [mindCatalog, setMindCatalog] = useState<MindCatalog | null>(null);
   const [minds, setMinds] = useState<ContentItem[]>([]);
   const [missing, setMissing] = useState<string | null>(null);
+  /** Its dialogues taken out: deleted once it is saved without them. */
+  const [dropped, setDropped] = useState<string[]>([]);
   const dialogs = useDialogs();
   const dirty = dirtyDef || dirtyMind;
   useUnsavedGuard(dirty);
@@ -136,6 +138,9 @@ export default function CharacterEditor({ name, onClose }: { name: string; onClo
         setVersion(r.version);
       }
       setNote('');
+      // Its dialogues taken out are its own: they go, now that it no longer names them.
+      for (const id of dropped) await api.remove('dialogues', id).catch(() => undefined);
+      setDropped([]);
       await load();
       setMessage({ text: t('character.saved') });
     } catch (e) {
@@ -143,16 +148,17 @@ export default function CharacterEditor({ name, onClose }: { name: string; onClo
     }
   };
 
-  /** Its mind starts as a copy of another (kept at the first save). */
-  const giveMind = async (from: string) => {
-    try {
-      const m = await api.get<MindForm>('minds', from);
-      if (!m.form) return;
-      setMind({ from, form: m.form, own: false, usedBy: [] });
-      setDirtyMind(true);
-    } catch (e) {
-      setMessage({ text: explain(e), bad: true });
-    }
+  /** A basic behaviour (hunger, curiosity, eat, wander), its own once saved. */
+  const giveMind = () => {
+    setMind({ from: name, form: blankMind(), own: false, usedBy: [] });
+    setDirtyMind(true);
+  };
+
+  const dropDialogue = async (id: string) => {
+    const ok = await dialogs.confirm({ title: t('character.deleteDialogueTitle', { id }), body: t('character.deleteDialogueBody'), confirm: t('common.delete'), danger: true });
+    if (!ok) return;
+    setDropped((x) => [...x, id]);
+    set({ dialogues: (d.dialogues ?? []).filter((x) => x !== id) });
   };
 
   const dropMind = async () => {
@@ -336,17 +342,9 @@ export default function CharacterEditor({ name, onClose }: { name: string; onClo
           ) : (
             <div className="panel">
               <p>{t('character.noMind')}</p>
-              <label>
-                {t('character.giveMindFrom')}
-                <select value="" onChange={(e) => e.target.value && void giveMind(e.target.value)}>
-                  <option value="">{t('character.chooseMind')}</option>
-                  {minds.map((m) => (
-                    <option key={m.name} value={m.name}>
-                      {m.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <button type="button" className="primary" onClick={giveMind}>
+                {t('character.giveMind')}
+              </button>
             </div>
           ))}
         {tab === 'dialogues' && (
@@ -357,8 +355,8 @@ export default function CharacterEditor({ name, onClose }: { name: string; onClo
               {(d.dialogues ?? []).map((id) => (
                 <li key={id}>
                   <a href={href({ page: 'characters', name, dialogue: id })}>{id}</a>
-                  <button type="button" className="danger small" aria-label={t('character.detachOf', { id })} onClick={() => set({ dialogues: (d.dialogues ?? []).filter((x) => x !== id) })}>
-                    {t('character.detach')}
+                  <button type="button" className="danger small" aria-label={t('character.deleteDialogueOf', { id })} onClick={() => void dropDialogue(id)}>
+                    {t('common.delete')}
                   </button>
                 </li>
               ))}
@@ -374,22 +372,6 @@ export default function CharacterEditor({ name, onClose }: { name: string; onClo
               <button type="button" className="primary" onClick={() => void newDialogue()}>
                 {t('character.newDialogue')}
               </button>
-              <label className="inline">
-                {t('character.attachExisting')}
-                <select
-                  value=""
-                  onChange={(e) => e.target.value && set({ dialogues: [...(d.dialogues ?? []), e.target.value] })}
-                >
-                  <option value="">{t('character.chooseDialogue')}</option>
-                  {(catalog?.dialogues ?? [])
-                    .filter((x) => !(d.dialogues ?? []).includes(x))
-                    .map((x) => (
-                      <option key={x} value={x}>
-                        {x}
-                      </option>
-                    ))}
-                </select>
-              </label>
             </div>
             {dirtyDef && <p className="muted small">{t('character.saveToKeep')}</p>}
           </div>

@@ -31,11 +31,12 @@ describe('the studio', () => {
     expect(screen.getByRole('link', { name: 'Mes PNJ' }).getAttribute('aria-current')).toBe('page');
   });
 
-  it('opens a dialogue on its canvas and its lines in the inspector, from its address', async () => {
+  it("opens a character's dialogue on its canvas and its lines in the inspector", async () => {
+    resetRouter('#/characters/canteen_keeper');
     render(<App />);
-    go('Dialogues');
+    fireEvent.click(await screen.findByRole('tab', { name: 'Dialogues' }));
     fireEvent.click(await screen.findByRole('link', { name: 'accueil' }));
-    await waitFor(() => expect(location.hash).toBe('#/dialogues/accueil'));
+    await waitFor(() => expect(location.hash).toBe('#/characters/canteen_keeper/dialogues/accueil'));
     await screen.findByText('« Bonjour voyageur »');
     expect(screen.getByText('« Va voir le chef. »')).toBeTruthy();
     expect(screen.getByText('Le dialogue s’ouvre quand le joueur dit')).toBeTruthy();
@@ -46,8 +47,8 @@ describe('the studio', () => {
     expect(screen.getAllByText(/Cette réplique est vide/).length).toBeGreaterThan(0);
   });
 
-  it('edits a mind and its bench tells which goal wins and the plan', async () => {
-    resetRouter('#/minds/villager');
+  it("edits a role's mind and its bench tells which goal wins and the plan", async () => {
+    resetRouter('#/roles/villager');
     render(<App />);
     await screen.findByText('Il choisit : aller manger');
     expect(screen.getByText('marcher jusqu’à canteen')).toBeTruthy();

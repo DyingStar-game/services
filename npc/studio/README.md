@@ -15,7 +15,9 @@ reprendre, formulaires guidés, messages en langage courant, réglages avancés 
 - **Modèles** : des personnages tout prêts (livrés : un par définition fournie, avec son
   esprit et ses dialogues ; ou les vôtres : « Enregistrer comme modèle »). Créer un
   personnage part d'un modèle ou de rien.
-- **Avancé** : les esprits et dialogues partagés (ceux des rôles), en bibliothèque.
+- **Rôles** (seulement sur un client qui joue des rôles, celui du cluster) : les
+  comportements des villageois et magasiniers. Ailleurs, rien n'est partagé : l'esprit et
+  les dialogues d'un personnage ne se voient que dans ce personnage.
 - Partout : versions (comparer, rétablir), l'adresse suit l'écran
   (`#/characters/maija_walter`), quitter sans enregistrer demande d'abord.
 

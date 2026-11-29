@@ -102,6 +102,46 @@ describe('characters', () => {
     expect((put.body as { form: { mind: unknown } }).form.mind).toBeTruthy();
   });
 
+  it('has a short menu: roles only on a client that plays them', async () => {
+    const status = answers['GET /api/status'] as Record<string, unknown>;
+    mockApi({ ...world, 'GET /api/status': { ...status, roles: false } });
+    render(<App />);
+    const nav = await screen.findByRole('navigation');
+    await within(nav).findByText('Connecté au jeu');
+    expect(within(nav).getAllByRole('link').map((a) => a.textContent)).toEqual(['Mes PNJ', 'Personnages', 'Modèles']);
+  });
+
+  it('gives a character a basic behaviour, and deletes its dialogue once saved', async () => {
+    resetRouter('#/characters/lea_morel');
+    const api = mockApi({
+      ...world,
+      'GET /api/content/definitions/lea_morel': {
+        kind: 'definition', name: 'lea_morel', from: 'own', version: 1, template: false, yaml: '',
+        form: { ...lea, mind: undefined, dialogues: ['lea_morel_bonjour'] },
+      },
+      'DELETE /api/content/dialogues/lea_morel_bonjour': null,
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Comportement' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Lui donner un comportement de base' }));
+    expect(await screen.findByText(/à l’enregistrement, ce personnage en aura sa propre copie/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Dialogues' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Supprimer le dialogue lea_morel_bonjour' }));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Supprimer' }));
+    expect(screen.queryByRole('combobox', { name: /existant/ })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'lea_morel_bonjour' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() =>
+      expect(api.writes().map((w) => w.call)).toEqual([
+        'PUT /api/content/minds/lea_morel',
+        'PUT /api/content/definitions/lea_morel',
+        'DELETE /api/content/dialogues/lea_morel_bonjour',
+      ]),
+    );
+    const def = api.writes()[1].body as { form: { dialogues: string[]; mind: string } };
+    expect(def.form).toMatchObject({ dialogues: [], mind: 'lea_morel' });
+  });
+
   it("lists the owner's characters, not the shipped templates", async () => {
     mockApi(world);
     render(<App />);

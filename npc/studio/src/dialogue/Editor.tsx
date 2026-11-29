@@ -30,7 +30,6 @@ import {
   type NodeDef,
 } from './model';
 import { t } from '../i18n';
-import { dropDraft } from '../router';
 import { useDialogs } from '../ui/dialogs';
 import { History } from '../ui/History';
 import { Notice, type Message } from '../ui/Notice';
@@ -198,7 +197,6 @@ function EditorInner({ name, fresh, onClose }: { name: string; fresh: DialogueFi
       setFrom('own');
       setDirty(false);
       setNote('');
-      dropDraft('dialogues', name);
       setMessage({ text: t('dialogue.savedVersionNpcsGame', { version: r.version }) });
     } catch (e) {
       setMessage({ text: explain(e), bad: true });
