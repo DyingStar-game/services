@@ -23,8 +23,10 @@ RUN mkdir -p src/bin && echo 'fn main() {}' | tee src/main.rs > src/bin/npc-clie
 RUN cargo build --release && rm -rf src
 
 # Copy real source and rebuild. The migrations are embedded at compile time
-# (`sqlx::migrate!`).
+# (`sqlx::migrate!`), and so are the docs the client's MCP server serves
+# (`include_str!` in src/client/api/mcp.rs).
 COPY migrations ./migrations
+COPY docs ./docs
 COPY src ./src
 COPY --from=studio /studio/dist ./studio/dist
 RUN touch src/lib.rs src/main.rs src/bin/npc-client.rs && cargo build --release
