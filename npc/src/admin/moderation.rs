@@ -75,6 +75,21 @@ pub struct DialogueBody {
     pub reason: Option<String>,
 }
 
+/// One dialogue for many remote NPCs: those listed, or every one connected.
+/// Who among them uses it (a role, a place) is said by the tree's own `when:`
+/// (`role.*`, `at.*`), weighed by each client.
+#[derive(Debug, Deserialize)]
+pub struct DialogueToMany {
+    pub yaml: String,
+    /// Empty or absent: every remote NPC connected now.
+    #[serde(default)]
+    pub npcs: Vec<Uuid>,
+    pub reason: Option<String>,
+}
+
+/// NPCs one broadcast may reach.
+const MAX_BROADCAST: usize = 2000;
+
 #[derive(Debug, Deserialize)]
 pub struct MemoryQuery {
     pub filter: Option<String>,
@@ -415,6 +430,30 @@ pub async fn dialogue(
         Some(out) => Ok(answer(&order, out)),
         None => Err(NpcError::NotFound("remote NPC".into())),
     }
+}
+
+/// A game master gives one dialogue to many remote NPCs at once.
+pub async fn dialogue_to_many(
+    State(st): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    Json(b): Json<DialogueToMany>,
+) -> Result<Json<Value>> {
+    crate::dialogue::Dialogue::parse(&b.yaml)?;
+    let targets: Vec<Uuid> = if b.npcs.is_empty() { st.remotes.list().into_iter().map(|(id, _)| id).collect() } else { b.npcs };
+    if targets.len() > MAX_BROADCAST {
+        return Err(NpcError::BadRequest(format!("at most {MAX_BROADCAST} NPCs at once")));
+    }
+    let mut sent = Vec::new();
+    let mut absent = Vec::new();
+    for id in targets {
+        let kind = OrderKind::Dialogue { yaml: Some(b.yaml.clone()), open: None, player: None };
+        let order = make(&caller, kind, b.reason.clone())?;
+        match relay(&st, &caller, id, &order).await? {
+            Some(out) => sent.push(json!({ "npc": id, "orderId": order.order_id, "outcome": out.as_str() })),
+            None => absent.push(id),
+        }
+    }
+    Ok(Json(json!({ "sent": sent, "absent": absent })))
 }
 
 fn remote(st: &AppState, id: Uuid) -> Result<Arc<crate::gateway::remote::Remote>> {

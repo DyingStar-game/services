@@ -17,9 +17,14 @@ storekeeper:
     - go_to_meal
     - mandatory_activity
     - go_home
+    - llm_turn
   action_config:
     depot_store_reception_to_temp_area: { boxes_type_allowed: ["hauling_box.tscn"] }
     depot_store_item: { stand_distance_m: 1.0 }
+    llm:
+      persona: "Magasinier de l'entrepôt d'un village minier de Tarsis. Tu parles du travail sans détour, en phrases courtes."
+      tools: [say, no_op, remember, befriend]
+      vehicle: false
   # Positions LOCAL to the village's cargo_depot (its uuid is the anchor of
   # place_where_work / meal_place / mandatory_place), one per slot. Keyed by the
   # depot scene file (universesimulator `scenename`); `default` for any other.
@@ -53,5 +58,12 @@ villager:
   action_profile:
     - detect_player_and_greet
     - take_a_walk
+    # La parole, quand un modèle est là (LLM_ENABLED) ; inerte sinon.
+    - llm_turn
   action_config:
     take_a_walk: { radius_m: 40.0, pause_s: 30, max_distance_m: 150.0 }
+    llm:
+      persona: "Habitant d'un village minier de Tarsis. Tu parles simplement, en phrases courtes, et tu tutoies."
+      # Parler, retenir, promettre ce que son esprit offre, s'en dédire, nouer une amitié.
+      tools: [say, no_op, remember, promise, renounce, befriend]
+      vehicle: false

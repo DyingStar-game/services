@@ -569,6 +569,20 @@ impl LlmTurn {
         Ok(true)
     }
 
+    /// Engager la conversation avec `to`, que son esprit est allé voir. `true` : il a parlé.
+    async fn open_talk(&self, ctx: &ActionContext, to: &str) -> Result<bool> {
+        let name = perceive(&ctx.world, Instant::now())
+            .player(to)
+            .and_then(|p| p.name.clone())
+            .map(|n| crate::llm::validate::sanitize_text(&n))
+            .unwrap_or_else(|| "cette personne".into());
+        let brief = format!(
+            "\nTu es allé voir {name} pour bavarder. Engage la conversation en une phrase, avec ta façon de \
+             parler : une nouvelle du village, une question sur sa journée, ce qui te passe par la tête."
+        );
+        self.formulate(ctx, to, brief, json!({ "to": to }), "llm_open").await
+    }
+
     /// Sa persona, et sa façon de parler tirée de ses dialogues (ton, exemples).
     fn persona(&self, cfg: &LlmConfig) -> String {
         let mut p = cfg.persona.clone().unwrap_or_default();
@@ -972,6 +986,10 @@ impl Action for LlmTurn {
         if ctx.send.is_silenced() {
             return false;
         }
+        // A conversation its mind wants opened.
+        if ctx.state.get(crate::mind::social::OPEN_KEY).is_some() {
+            return true;
+        }
         let cooled = self
             .last_chat
             .lock()
@@ -986,6 +1004,13 @@ impl Action for LlmTurn {
     /// l'action en cours n'est pas la nôtre), puis `say` seulement.
     async fn run_chat(&self, ctx: &mut ActionContext) -> Result<()> {
         *self.last_chat.lock().unwrap() = Some(Instant::now());
+        // Its mind went to talk to someone: it opens, in its own voice.
+        if let Some(to) = ctx.state.get(crate::mind::social::OPEN_KEY).and_then(|v| v.as_str().map(str::to_string)) {
+            if self.open_talk(ctx, &to).await? {
+                ctx.state.remove(crate::mind::social::OPEN_KEY);
+            }
+            return Ok(());
+        }
         let heard = perceive(&ctx.world, Instant::now());
         for h in self.unseen(&heard) {
             ctx.state.talk_for(CONVERSATION_HOLD);
@@ -1866,6 +1891,21 @@ mod tests {
         assert!(said["data"]["text"].as_str().unwrap().contains("après manger"));
         let p = crate::mind::promise::of(&c.state, "rejoindre").expect("promised");
         assert_eq!(p.to, ALICE);
+    }
+
+    #[tokio::test]
+    async fn its_model_opens_the_conversation_its_mind_went_for() {
+        let (rt, fake) = runtime(&[r#"{"tool":"say","text":"Salut Alice, t'as vu le nouveau puits ?"}"#], true);
+        let a = action(Some(json!({})), Some(rt));
+        let w = world_with_alice(1002.0);
+        let (mut c, mut rx) = ctx(Arc::clone(&w));
+        c.state.set(crate::mind::social::OPEN_KEY, json!(ALICE));
+        assert!(a.chat_while_busy(&c), "the mind's request");
+        a.run_chat(&mut c).await.unwrap();
+        assert_eq!(rx.try_recv().unwrap()["data"]["text"], "Salut Alice, t'as vu le nouveau puits ?");
+        assert!(c.state.get(crate::mind::social::OPEN_KEY).is_none(), "done: no written line on top");
+        let user = fake.seen.lock().unwrap()[0].messages[1].content.clone();
+        assert!(user.contains("Engage la conversation"), "{user}");
     }
 
     #[tokio::test]

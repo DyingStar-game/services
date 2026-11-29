@@ -34,6 +34,8 @@ pub const WALK_TIMEOUT: Duration = Duration::from_secs(120);
 /// An `action:` step's longest run.
 const FOCUS: Duration = Duration::from_secs(300);
 const POLL: Duration = Duration::from_millis(250);
+/// The model has this long to open a conversation, before a written line does.
+const OPEN_WAIT: Duration = Duration::from_secs(8);
 /// What is said, met, by a mind without a model.
 const SMALL_TALK: [&str; 4] = ["Salut !", "Ça va ?", "Belle journée, hein.", "Quoi de neuf ?"];
 /// … and what is answered.
@@ -231,7 +233,17 @@ pub async fn run(
             // answers by itself (`llm_turn`).
             let spoken_to = ctx.world.players.get(&who).is_some_and(|p| p.conversation.is_some());
             let has_voice = spec.llm.is_some() && spec.action_profile.iter().any(|a| a == "llm_turn");
-            if !(spoken_to && has_voice) {
+            // Its own model opens the conversation, in its voice; silent, a written line.
+            let mut opened = false;
+            if has_voice && !spoken_to {
+                ctx.state.set(super::social::OPEN_KEY, json!(who));
+                let deadline = Instant::now() + OPEN_WAIT;
+                while Instant::now() < deadline && ctx.state.get(super::social::OPEN_KEY).is_some() {
+                    time::sleep(POLL).await;
+                }
+                opened = ctx.state.remove(super::social::OPEN_KEY).is_none();
+            }
+            if !opened && !(spoken_to && has_voice) {
                 let lines = if spoken_to { &SMALL_TALK_BACK } else { &SMALL_TALK };
                 let line = lines[ctx.rng.gen_range(0..lines.len())];
                 ctx.send

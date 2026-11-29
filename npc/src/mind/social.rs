@@ -13,6 +13,9 @@ use std::{
 pub const LAPSE: Duration = Duration::from_secs(60);
 /// Whom an invitation designates, in a step (`meet: invitant`).
 pub const INVITER: &str = "invitant";
+/// In the NPC's state: whom its model is to open a conversation with
+/// (`llm_turn`), removed once it has.
+pub const OPEN_KEY: &str = "chat:open";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Invite {

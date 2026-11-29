@@ -75,6 +75,12 @@ la première réplique). Le dialogue est vérifié par l'API puis relayé par la
 comme un ordre (`mod_dialogue`) ; le journal de modération n'en garde que la taille.
 Pour une ouverture en direct, donner un `say` au premier nœud.
 
+**À plusieurs PNJ** : `POST /api/admin/remote-npcs/dialogue` avec `yaml` et `npcs` (liste
+d'ids ; vide = tous les PNJ distants connectés). La réponse dit à qui il est parti
+(`sent`, avec le résultat de chaque ordre) et qui n'était pas là (`absent`). Pour viser un
+rôle ou un lieu, le dialogue le dit lui-même : `when: [role.storekeeper]`,
+`when: [at.cantine]` dans `start` ; chaque client le pèse, la gateway n'en sait rien.
+
 ## 4. Où sont les dialogues
 
 - `config/dialogues/*.yaml` (`NPC_DIALOGUES`), chargés et vérifiés au démarrage du
@@ -87,6 +93,6 @@ Pour une ouverture en direct, donner un `say` au premier nœud.
 | Sujet | Idée |
 |---|---|
 | Rechargement à chaud | relire `config/dialogues` sans redémarrer le client |
-| MJ, suite | panneau d'admin pour écrire et envoyer ; envoi à tous les PNJ d'un rôle ou d'un lieu |
+| MJ, suite | panneau d'admin pour écrire et envoyer (l'envoi à plusieurs PNJ existe : §3) |
 | Outil d'édition | éditeur graphique d'arbres (Studio), sur ce format |
 | Relations | mémoriser ce qui s'est dit avec chaque joueur (SQLite), au-delà de `once` |
