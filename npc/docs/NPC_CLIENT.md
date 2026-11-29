@@ -210,6 +210,16 @@ Limites à assumer :
 | `npc-client check def.yaml` | validation seule (utile en CI) |
 | Intégré au Studio | lancement et observation d'un PNJ depuis l'interface |
 
+Connexion à la gateway (`NPC_GATEWAY_URL`, plusieurs séparées par des virgules, essayées
+dans l'ordre) :
+
+- `https://<hôte>:<port>/gateway/control` : **WebTransport** (HTTP/3), positions en
+  datagrammes. Le chemin est obligatoire (sans lui, la session est refusée).
+  `NPC_GATEWAY_INSECURE=1` accepte un certificat auto-signé (développement seulement).
+  Vérifié le 2026-11-29 : client maison, 4 PNJ, ~350 datagrammes par PNJ et par minute,
+  aller-retour d'un acte 1 ms.
+- `wss://<hôte>/gateway/control` (ou `ws://` en local) : WebSocket.
+
 ---
 
 ## 5. Format de définition d'un PNJ
