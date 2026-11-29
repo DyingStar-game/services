@@ -189,8 +189,9 @@ function EditorInner({ name, fresh, onClose }: { name: string; fresh: DialogueFi
             onEdgeClick={(_, e) => setSelected((e.data as { from?: string })?.from ?? START)}
             deleteKeyCode={['Delete']}
             fitView
+            colorMode="dark"
           >
-            <Background />
+            <Background color="#2a2a3a" />
             <Controls />
           </ReactFlow>
           <div className="hint">
