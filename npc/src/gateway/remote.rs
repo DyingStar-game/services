@@ -208,7 +208,12 @@ impl Remote {
             | ClientMessage::Act { .. }
             | ClientMessage::Skill { .. }
             | ClientMessage::Cancel { .. }
-            | ClientMessage::Call { .. } => {}
+            | ClientMessage::Call { .. }
+            // Management requests go on a channel of their own (`manage`).
+            | ClientMessage::Declare { .. }
+            | ClientMessage::Release { .. }
+            | ClientMessage::Export { .. }
+            | ClientMessage::Claim { .. } => {}
             ClientMessage::State { action, muted, last_say, model_latency_ms, status } => {
                 view.state = Some(json!({
                     "action": action.as_deref().map(bound_text),
@@ -288,7 +293,8 @@ pub async fn listen_webtransport(st: AppState, endpoint: Arc<wtransport::Endpoin
 }
 
 enum Welcome {
-    Roster(ServerMessage),
+    /// The token's NPCs; the channel then serves its client's requests.
+    Manage(db::gateway_tokens::Token),
     Play {
         id: Uuid,
         view: RemoteView,
@@ -296,7 +302,6 @@ enum Welcome {
         planet: Option<String>,
         spec: NpcSpec,
         vehicles: bool,
-        house: bool,
         services: super::services::Grants,
     },
 }
@@ -311,16 +316,7 @@ async fn welcome(st: &AppState, hello: ClientMessage) -> std::result::Result<Wel
     let ClientMessage::Hello { version, capabilities, key, npc, .. } = hello else { return bad("hello expected") };
     let pool = st.mgr.pool();
     let Ok(Some(token)) = db::gateway_tokens::by_key(pool, &key).await else { return bad("unknown key") };
-    let Some(id) = npc else {
-        let Ok(npcs) = db::gateway_tokens::roster(pool, &token).await else { return bad("unavailable") };
-        let mut roster = Vec::with_capacity(npcs.len());
-        for (id, name) in npcs {
-            let Ok(row) = db::npcs::require(pool, id).await else { continue };
-            let (_, _, clock) = st.mgr.svc.clock_for(row.planet.as_deref()).await;
-            roster.push(RosterNpc { id, name, clock: GameClock::read(&clock) });
-        }
-        return Ok(Welcome::Roster(ServerMessage::Roster { npcs: roster, max_npcs: token.max_npcs as u32 }));
-    };
+    let Some(id) = npc else { return Ok(Welcome::Manage(token)) };
     if !matches!(db::gateway_tokens::plays(pool, &key, id).await, Ok(true)) {
         return bad("this token does not play this NPC");
     }
@@ -341,9 +337,108 @@ async fn welcome(st: &AppState, hello: ClientMessage) -> std::result::Result<Wel
         planet: row.planet,
         spec,
         vehicles: token.vehicles,
-        house: token.house,
         services: token.services.0,
     })
+}
+
+/// A token's NPCs as its client sees them.
+async fn roster_npc(st: &AppState, id: Uuid, name: String, may_play: bool) -> RosterNpc {
+    let planet = db::npcs::get(st.mgr.pool(), id).await.ok().flatten().and_then(|r| r.planet);
+    let (_, _, clock) = st.mgr.svc.clock_for(planet.as_deref()).await;
+    RosterNpc { id, name, clock: GameClock::read(&clock), may_play }
+}
+
+/// Requests a client may make on one management channel.
+const MAX_REQUESTS: usize = 200;
+/// A management channel left quiet this long is closed.
+const MANAGE_IDLE: Duration = Duration::from_secs(30);
+
+/// The token's NPCs, then its client's requests: declare, release, export,
+/// claim. Each is checked against the token (its NPCs, its limit).
+async fn manage(st: &AppState, token: &db::gateway_tokens::Token, l: &mut Link<ClientMessage, ServerMessage>) {
+    let Ok(npcs) = db::gateway_tokens::roster(st.mgr.pool(), token).await else {
+        let _ = l.tx.send(ServerMessage::Refused { reason: "unavailable".into() }).await;
+        return;
+    };
+    let mut roster = Vec::with_capacity(npcs.len());
+    for (id, name, may_play) in npcs {
+        roster.push(roster_npc(st, id, name, may_play).await);
+    }
+    if l.tx.send(ServerMessage::Roster { npcs: roster, max_npcs: token.max_npcs as u32 }).await.is_err() {
+        return;
+    }
+    let by = format!("token {}", token.label);
+    for _ in 0..MAX_REQUESTS {
+        let Ok(Some(msg)) = time::timeout(MANAGE_IDLE, l.rx.recv()).await else { return };
+        let (request_id, outcome) = match msg {
+            ClientMessage::Declare { request_id, declaration } => {
+                let r = crate::npc::provision::declare(&st.mgr, token.id, &declaration, &by).await;
+                (request_id, match r {
+                    Ok(row) => Ok((Some(roster_npc(st, row.id, row.display_name, true).await), None)),
+                    Err(e) => Err(e.to_string()),
+                })
+            }
+            ClientMessage::Release { request_id, npc } => {
+                st.remotes.close(npc);
+                let r = crate::npc::provision::release(&st.mgr, token.id, npc).await;
+                (request_id, r.map(|()| (None, None)).map_err(|e| e.to_string()))
+            }
+            ClientMessage::Export { request_id, npc } => {
+                let mine = matches!(db::gateway_tokens::owner(st.mgr.pool(), npc).await, Ok(Some(t)) if t == token.id);
+                (request_id, if mine {
+                    st.mgr.events().info(npc, "export", format!("handed over by {by}"), None);
+                    Ok((None, Some(st.transfers.export(npc, token.id))))
+                } else {
+                    Err(format!("NPC {npc} is not this token's"))
+                })
+            }
+            ClientMessage::Claim { request_id, code } => (request_id, claim(st, token, &code, &by).await),
+            _ => {
+                let _ = l.tx.send(ServerMessage::Refused { reason: "not on a management channel".into() }).await;
+                return;
+            }
+        };
+        let answer = match outcome {
+            Ok((npc, code)) => ServerMessage::Answer { request_id, npc, code, error: None },
+            Err(e) => ServerMessage::Answer { request_id, npc: None, code: None, error: Some(e) },
+        };
+        if l.tx.send(answer).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// Take the NPC a code hands over, within this token's limit. Its former
+/// client loses it at once.
+async fn claim(
+    st: &AppState,
+    token: &db::gateway_tokens::Token,
+    code: &str,
+    by: &str,
+) -> std::result::Result<(Option<RosterNpc>, Option<String>), String> {
+    let (npc, from) = st.transfers.claim(code).ok_or("unknown or expired code")?;
+    let pool = st.mgr.pool();
+    let moved = async {
+        if db::gateway_tokens::owner(pool, npc).await? != Some(from) {
+            return Err(crate::error::NpcError::Conflict("this NPC changed hands meanwhile".into()));
+        }
+        let mut tx = pool.begin().await?;
+        db::gateway_tokens::take(&mut tx, token.id, npc).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    .await;
+    if let Err(e) = moved {
+        // Over its limit, say: the code stays good for another try.
+        if matches!(e, crate::error::NpcError::Conflict(_)) {
+            st.transfers.restore(code.to_string(), npc, from);
+        }
+        return Err(e.to_string());
+    }
+    st.remotes.close(npc);
+    st.mgr.events().info(npc, "claimed", format!("taken over by {by}"), Some(json!({ "from": from, "to": token.id })));
+    let row = db::npcs::require(pool, npc).await.map_err(|e| e.to_string())?;
+    Ok((Some(roster_npc(st, npc, row.display_name, true).await), None))
 }
 
 /// May this NPC be in game now? Checked once registered, so a decision taken
@@ -354,8 +449,11 @@ async fn allowed(st: &AppState, id: Uuid, still_plays: bool) -> Result<std::resu
     if m.banned || m.quarantined {
         return Ok(Err("barred by moderation"));
     }
-    if !still_plays || !db::npcs::require(pool, id).await?.enabled || !db::settings::get(pool).await?.npcs_enabled {
-        return Ok(Err("this NPC is disabled"));
+    if !still_plays {
+        return Ok(Err("this NPC is no longer this token's"));
+    }
+    if !db::settings::get(pool).await?.npcs_enabled {
+        return Ok(Err("NPCs are switched off"));
     }
     Ok(Ok(m.mute()))
 }
@@ -366,13 +464,13 @@ async fn serve(st: AppState, mut l: Link<ClientMessage, ServerMessage>) {
         ClientMessage::Hello { key, .. } => key.clone(),
         _ => String::new(),
     };
-    let (id, view, login, planet, spec, vehicles, house, services) = match welcome(&st, hello).await {
-        Ok(Welcome::Roster(r)) => {
-            let _ = l.tx.send(r).await;
+    let (id, view, login, planet, spec, vehicles, services) = match welcome(&st, hello).await {
+        Ok(Welcome::Manage(token)) => {
+            manage(&st, &token, &mut l).await;
             return;
         }
-        Ok(Welcome::Play { id, view, login, planet, spec, vehicles, house, services }) => {
-            (id, view, login, planet, spec, vehicles, house, services)
+        Ok(Welcome::Play { id, view, login, planet, spec, vehicles, services }) => {
+            (id, view, login, planet, spec, vehicles, services)
         }
         Err(reason) => {
             warn!(%reason, "gateway client refused");

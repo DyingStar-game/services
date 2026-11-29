@@ -5,8 +5,8 @@ info:
   description: |
     Admin API of the NPC service: the NPCs' identities (stored in PostgreSQL, one Keycloak user
     per NPC in group `npcs` with realm role `npc`), the global switch and events. Used by the
-    adminpanel BFF. The NPCs are played by clients through the gateway (the house client in the
-    cluster for those no other client holds); moderation, gateway tokens and the clients' NPCs
+    adminpanel BFF. The NPCs are played by clients through the gateway (the project's own client in the
+    cluster among them); moderation, gateway tokens and the clients' NPCs
     are described in `docs/NPC_GATEWAY.md`.
 
     Authentication (Keycloak): `/api/admin/*` needs a staff bearer token with a moderation role
@@ -15,8 +15,8 @@ info:
 
     Errors: `{ "error": "<CODE>", "message": "<text>" }`.
 
-    An NPC may play when the global switch is on and its own `enabled` is set; its client brings
-    it in at its next roster. Disabling it takes it out of game at once. `live` is what its
+    NPCs are declared by their clients (within their token's limit), which decide when they play
+    while the global switch is on; moderation takes one out of game at once. `live` is what its
     client reports.
 servers:
 - url: http://localhost:9400
@@ -85,7 +85,7 @@ paths:
       operationId: listNpcs
       summary: The NPCs with their live status (as their clients report it)
       parameters:
-      - { name: enabled, in: query, schema: { type: boolean } }
+      - { name: token, in: query, schema: { $ref: '#/components/schemas/Uuid' }, description: The NPCs of one token }
       - { name: online, in: query, schema: { type: boolean }, description: In game right now }
       - { name: q, in: query, schema: { type: string }, description: Substring of the display name or login }
       - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 100 } }
@@ -104,57 +104,24 @@ paths:
                     items: { $ref: '#/components/schemas/Npc' }
                   total: { type: integer }
         '400': { $ref: '#/components/responses/Error' }
-    post:
-      tags: [NPCs]
-      operationId: createNpcs
-      summary: Create NPCs (generated names, Keycloak accounts)
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateNpcs'
-      responses:
-        '201':
-          description: Created (`errors` lists the NPCs that could not be created)
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [created, errors]
-                properties:
-                  created:
-                    type: array
-                    items: { $ref: '#/components/schemas/Npc' }
-                  errors:
-                    type: array
-                    items: { type: string }
-        '400': { $ref: '#/components/responses/Error' }
-        '403': { $ref: '#/components/responses/Error' }
-        '409': { $ref: '#/components/responses/Error' }
-        '502': { $ref: '#/components/responses/Error' }
 
-  /api/admin/npcs/bulk:
+  /api/admin/npcs/bulk-delete:
     post:
       tags: [NPCs]
-      operationId: bulkNpcs
-      summary: Spawn, despawn or delete several NPCs (by ids or by count)
-      description: |
-        With `count`, `spawn` picks the oldest disabled NPCs; `despawn` and `delete` pick the most
-        recent enabled ones. Despawned and deleted NPCs leave the game at once.
+      operationId: bulkDeleteNpcs
+      summary: Delete several NPCs (accounts and rows; they leave the game at once)
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [action]
+              required: [ids]
               properties:
-                action: { type: string, enum: [spawn, despawn, delete] }
                 ids:
                   type: array
+                  maxItems: 1000
                   items: { $ref: '#/components/schemas/Uuid' }
-                count: { type: integer, minimum: 1, maximum: 1000 }
       responses:
         '200':
           description: OK
@@ -162,9 +129,9 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [affected, errors]
+                required: [deleted, errors]
                 properties:
-                  affected:
+                  deleted:
                     type: array
                     items: { $ref: '#/components/schemas/Uuid' }
                   errors:
@@ -191,11 +158,11 @@ paths:
     patch:
       tags: [NPCs]
       operationId: patchNpc
-      summary: Edit an NPC's identity
+      summary: Edit an NPC's identity (names, planet, notes)
       description: |
         Absent fields are left unchanged; `null` clears a nullable field. A rename is propagated to
-        Keycloak and shows in Horizon at the next connection. Disabled, it leaves the game at once.
-        What it does (role, shifts, workplace, model) is its client's.
+        Keycloak and shows in Horizon at the next connection. What it does (role, shifts,
+        workplace, model) and when it plays are its client's.
       requestBody:
         required: true
         content:
@@ -222,38 +189,6 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '502': { $ref: '#/components/responses/Error' }
-
-  /api/admin/npcs/{id}/spawn:
-    parameters:
-    - $ref: '#/components/parameters/npcId'
-    post:
-      tags: [NPCs]
-      operationId: spawnNpc
-      summary: Enable one NPC
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/NpcEnvelope' }
-        '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
-
-  /api/admin/npcs/{id}/despawn:
-    parameters:
-    - $ref: '#/components/parameters/npcId'
-    post:
-      tags: [NPCs]
-      operationId: despawnNpc
-      summary: Disable one NPC
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/NpcEnvelope' }
-        '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
 
   /api/admin/npcs/{id}/reset-credentials:
     parameters:
@@ -425,7 +360,7 @@ components:
           - type: 'null'
     Npc:
       type: object
-      required: [id, login, firstName, lastName, displayName, enabled, planet, kcState, kcError, lastSeenAt,
+      required: [id, login, firstName, lastName, displayName, tokenId, planet, kcState, kcError, lastSeenAt,
         notes, createdBy, createdAt, updatedAt, live]
       properties:
         id:
@@ -435,7 +370,9 @@ components:
         firstName: { type: string }
         lastName: { type: string }
         displayName: { type: string, description: Shown in game (preferred_username) }
-        enabled: { type: boolean, description: May play (with the global switch on) }
+        tokenId:
+          oneOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }]
+          description: The token whose client declared it
         planet: { type: [string, 'null'], description: Its planet (its clock); null = the service default }
         kcState: { type: string, enum: [ready, error] }
         kcError: { type: [string, 'null'] }
@@ -451,21 +388,12 @@ components:
       required: [npc]
       properties:
         npc: { $ref: '#/components/schemas/Npc' }
-    CreateNpcs:
-      type: object
-      properties:
-        count: { type: integer, minimum: 1, maximum: 50, default: 1 }
-        enabled: { type: boolean, default: false, description: May play right away }
-        planet: { type: string, description: Its planet; absent = the service default }
-        firstName: { type: string, description: Imposed name (count must be 1) }
-        lastName: { type: string }
     NpcPatch:
       type: object
       additionalProperties: false
       properties:
         firstName: { type: string, minLength: 1, maxLength: 64 }
         lastName: { type: string, minLength: 1, maxLength: 64 }
-        enabled: { type: boolean }
         planet: { type: [string, 'null'] }
         notes: { type: [string, 'null'] }
     Event:

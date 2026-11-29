@@ -1,0 +1,217 @@
+diff --git a/service-npc/templates/_helpers.tpl b/service-npc/templates/_helpers.tpl
+index 0e05e3d..26d034d 100644
+--- a/service-npc/templates/_helpers.tpl
++++ b/service-npc/templates/_helpers.tpl
+@@ -67,3 +67,10 @@ Secret holding the certificate of the gateway's WebTransport listener.
+ {{- define "service-npc.gatewaySecret" -}}
+ {{- default (printf "%s-gateway-tls" (include "service-npc.fullname" .)) .Values.gateway.webTransport.tlsSecretName }}
+ {{- end }}
++
++{{/*
++Secret holding the cluster client's token key (clusterClient).
++*/}}
++{{- define "service-npc.clusterKeySecret" -}}
++{{- default (printf "%s-cluster-key" (include "service-npc.fullname" .)) .Values.clusterClient.existingSecret }}
++{{- end }}
+diff --git a/service-npc/templates/cluster-client-deployment.yaml b/service-npc/templates/cluster-client-deployment.yaml
+new file mode 100644
+index 0000000..b6f7a10
+--- /dev/null
++++ b/service-npc/templates/cluster-client-deployment.yaml
+@@ -0,0 +1,82 @@
++{{- if .Values.clusterClient.enabled }}
++# The cluster client: the npc-client the project runs, an NPC client like any
++# other. It declares the NPCs of its roles (population) and gives them their
++# roles from the shipped templates (npc/docs/MIGRATION_CLIENT_CLUSTER.md in the
++# services repo). It keeps what it knows of its NPCs (roles, notes) in its own
++# SQLite file. One replica: its NPCs share the depot election, the garage locks
++# and that file.
++apiVersion: apps/v1
++kind: Deployment
++metadata:
++  name: {{ include "service-npc.fullname" . }}-cluster-client
++  labels:
++    {{- include "service-npc.labels" . | nindent 4 }}
++    app.kubernetes.io/component: cluster-client
++spec:
++  replicas: 1
++  strategy:
++    type: Recreate
++  selector:
++    # Not the service's labels: its Service must not reach these pods.
++    matchLabels:
++      app.kubernetes.io/name: {{ include "service-npc.name" . }}-cluster-client
++      app.kubernetes.io/instance: {{ .Release.Name }}
++  template:
++    metadata:
++      labels:
++        app.kubernetes.io/name: {{ include "service-npc.name" . }}-cluster-client
++        app.kubernetes.io/instance: {{ .Release.Name }}
++    spec:
++      {{- with .Values.imagePullSecrets }}
++      imagePullSecrets:
++        {{- toYaml . | nindent 8 }}
++      {{- end }}
++      containers:
++        - name: cluster-client
++          image: "{{ .Values.clusterClient.image.repository }}:{{ .Values.clusterClient.image.tag | default .Chart.AppVersion }}"
++          imagePullPolicy: {{ .Values.clusterClient.image.pullPolicy }}
++          # No definition: it keeps `population` NPCs and gives them their roles.
++          args: ["run"]
++          env:
++            # In the cluster, straight to the service (the admin API is not
++            # exposed by this either: the client only speaks the gateway).
++            - name: NPC_GATEWAY_URL
++              value: "ws://{{ include "service-npc.fullname" . }}:{{ .Values.service.port }}/gateway/control"
++            - name: NPC_GATEWAY_KEY
++              valueFrom:
++                secretKeyRef:
++                  name: {{ include "service-npc.clusterKeySecret" . }}
++                  key: key
++            - name: NPC_ROLES
++              value: config/roles.yaml
++            - name: NPC_SCHEDULES
++              value: config/schedules.yaml
++            - name: NPC_POPULATION
++              value: {{ .Values.clusterClient.population | quote }}
++            # Its store: client.sqlite (roles given, notes).
++            - name: NPC_MEMORY_DIR
++              value: /data
++            - name: RUST_LOG
++              value: {{ .Values.clusterClient.rustLog | quote }}
++            {{- with .Values.clusterClient.env }}
++            {{- toYaml . | nindent 12 }}
++            {{- end }}
++          {{- with .Values.clusterClient.resources }}
++          resources:
++            {{- toYaml . | nindent 12 }}
++          {{- end }}
++          volumeMounts:
++            - name: data
++              mountPath: /data
++      securityContext:
++        # The image's user owns the volume.
++        fsGroup: 1001
++      volumes:
++        - name: data
++          {{- if .Values.clusterClient.persistence.enabled }}
++          persistentVolumeClaim:
++            claimName: {{ include "service-npc.fullname" . }}-cluster-client
++          {{- else }}
++          emptyDir: {}
++          {{- end }}
++{{- end }}
+diff --git a/service-npc/templates/cluster-client-pvc.yaml b/service-npc/templates/cluster-client-pvc.yaml
+new file mode 100644
+index 0000000..5f9bdd3
+--- /dev/null
++++ b/service-npc/templates/cluster-client-pvc.yaml
+@@ -0,0 +1,17 @@
++{{- if and .Values.clusterClient.enabled .Values.clusterClient.persistence.enabled }}
++# The cluster client's store: the NPCs it declared, the roles it gave, their notes.
++apiVersion: v1
++kind: PersistentVolumeClaim
++metadata:
++  name: {{ include "service-npc.fullname" . }}-cluster-client
++  labels:
++    {{- include "service-npc.labels" . | nindent 4 }}
++spec:
++  accessModes: ["ReadWriteOnce"]
++  {{- with .Values.clusterClient.persistence.storageClass }}
++  storageClassName: {{ . }}
++  {{- end }}
++  resources:
++    requests:
++      storage: {{ .Values.clusterClient.persistence.size }}
++{{- end }}
+diff --git a/service-npc/templates/cluster-key-secret.yaml b/service-npc/templates/cluster-key-secret.yaml
+new file mode 100644
+index 0000000..f166723
+--- /dev/null
++++ b/service-npc/templates/cluster-key-secret.yaml
+@@ -0,0 +1,13 @@
++{{- if and .Values.clusterClient.enabled (not .Values.clusterClient.existingSecret) }}
++# Key of the cluster client's token. The service sets the token from it at
++# start (GATEWAY_CLUSTER_KEY), the cluster client opens the gateway with it.
++apiVersion: v1
++kind: Secret
++metadata:
++  name: {{ include "service-npc.clusterKeySecret" . }}
++  labels:
++    {{- include "service-npc.labels" . | nindent 4 }}
++type: Opaque
++stringData:
++  key: {{ required "clusterClient.key (npcgw_…, 38+ characters) or clusterClient.existingSecret" .Values.clusterClient.key | quote }}
++{{- end }}
+diff --git a/service-npc/templates/deployment.yaml b/service-npc/templates/deployment.yaml
+index d96d503..69ac355 100644
+--- a/service-npc/templates/deployment.yaml
++++ b/service-npc/templates/deployment.yaml
+@@ -145,6 +145,13 @@ spec:
+             - name: GATEWAY_WT_KEY
+               value: /app/gateway-tls/tls.key
+             {{- end }}
++            {{- if .Values.clusterClient.enabled }}
++            - name: GATEWAY_CLUSTER_KEY
++              valueFrom:
++                secretKeyRef:
++                  name: {{ include "service-npc.clusterKeySecret" . }}
++                  key: key
++            {{- end }}
+             {{- with .Values.env }}
+             {{- toYaml . | nindent 12 }}
+             {{- end }}
+diff --git a/service-npc/values-dev.yaml b/service-npc/values-dev.yaml
+index 00c81b6..2f79f8e 100644
+--- a/service-npc/values-dev.yaml
++++ b/service-npc/values-dev.yaml
+@@ -84,3 +84,11 @@ gateway:
+       issuerName: local-selfsigned-issuer
+       dnsNames:
+         - npc.dyingstar.local
++
++# The cluster client plays the project's NPCs (dev key, committed).
++clusterClient:
++  enabled: true
++  key: "npcgw_CUstuj1X_d_zkiA2_XdUXC9Fj_ThOO4yOcu9lqs-7wE"
++  env:
++    - name: LLM_ENABLED
++      value: "false"
+diff --git a/service-npc/values.yaml b/service-npc/values.yaml
+index 5ae0649..2dbf10a 100644
+--- a/service-npc/values.yaml
++++ b/service-npc/values.yaml
+@@ -93,6 +93,33 @@ gateway:
+       issuerKind: ClusterIssuer
+       dnsNames: []
+ 
++
++# The cluster client: the npc-client the project runs, an NPC client like any
++# other. It declares the NPCs of its roles itself (`population`) and gives them
++# their roles from the shipped templates (npc/docs/MIGRATION_CLIENT_CLUSTER.md
++# in the services repo). The service plays no NPC: without it, none of the
++# project's NPCs is in game.
++clusterClient:
++  enabled: false
++  image:
++    repository: harbor.dyingstar-game.space/dyingstar/npc-client
++    tag: ""
++    pullPolicy: IfNotPresent
++  # Key of its token (npcgw_ then 32+ random characters), set by the service at
++  # start. Prefer existingSecret (key `key`) outside dev.
++  key: ""
++  existingSecret: ""
++  # How many NPCs it keeps for the roles (storekeepers, villagers).
++  population: 40
++  rustLog: "info,npc=info"
++  # Its store (client.sqlite: the NPCs it declared, the roles it gave, their notes).
++  persistence:
++    enabled: true
++    size: 1Gi
++    storageClass: ""
++  # The model the NPCs speak with (LLM_ENABLED, LLM_BASE_URL, LLM_MODEL…).
++  env: []
++  resources: {}
+ resources: {}
+   # limits:
+   #   cpu: 100m

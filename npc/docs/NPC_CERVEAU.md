@@ -12,7 +12,7 @@ l'arbitrage par priorités du registre d'actions. Lot F de
 - échelle : **des centaines de PNJ par client**.
 
 Le module vit dans `src/mind/`, pur (sans Horizon ni base), et tourne dans le client
-(PNJ distants et client maison). Le LLM reste au dialogue.
+(tous les clients PNJ, celui du cluster compris). Le LLM reste au dialogue.
 
 ## 1. Les quatre étages
 
@@ -143,7 +143,7 @@ tasks:
 | 9 | Promesses gardées dans le SQLite du client, outil `renounce` | fait, testé |
 | 10 | Bavardage à deux : invitation, le partenaire s'arrête et répond (`mind/social.rs`, `invited`, `meet: invitant`) | fait, essai réel |
 | 10 bis | Bavardage entre clients différents : l'invitation est un acte (`npc_invite`, PNJ en vue, à 40 m), la gateway la remet au client de l'autre (`invited`), sans rien garder | fait, essai réel |
-| 13 | Voix du client maison : villageois et magasiniers ont `llm_turn` (persona par rôle, `config/roles.yaml`) ; quand l'esprit va bavarder, le modèle ouvre la conversation (`chat:open`, 8 s, sinon une réplique écrite) | fait, vérifié en jeu |
+| 13 | Voix des PNJ de rôle (client du cluster) : villageois et magasiniers ont `llm_turn` (persona par rôle, `config/roles.yaml`) ; quand l'esprit va bavarder, le modèle ouvre la conversation (`chat:open`, 8 s, sinon une réplique écrite) | fait, vérifié en jeu |
 | 12 | Services du jeu : savoir pour parler (corporations, amis, demandes d'amitié, argent, biens) et relations (amis préférés pour bavarder, demandes acceptées selon le caractère, outil `befriend`), par le relais de la gateway (`gateway/services.rs`, `mind/knowledge.rs`) | fait ; en jeu, attend les audiences de `npc-login` dans Keycloak |
 | 11 | Personnalité : traits tirés par PNJ dans des fourchettes (déterministe, d'après son id), surchargeables par sa définition, dits au modèle (« Ton caractère : … ») | fait, testé |
 

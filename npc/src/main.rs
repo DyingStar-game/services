@@ -41,9 +41,9 @@ async fn main() -> anyhow::Result<()> {
 
     info!(?config, "Starting NPC service");
     let pool = db::connection::init(&config.database_url).await?;
-    if let Some(key) = &config.gateway_house_key {
-        let t = db::gateway_tokens::ensure_house(&pool, key).await?;
-        info!(token = %t.id, "house token set: its client plays the NPCs no other client holds");
+    if let Some(key) = &config.gateway_cluster_key {
+        let t = db::gateway_tokens::ensure_provisioned(&pool, key).await?;
+        info!(token = %t.id, "the cluster client's token is set");
     }
 
     // Planetary clock parameters (process-wide anchor for the time-scale hook).
@@ -131,6 +131,7 @@ async fn main() -> anyhow::Result<()> {
         auth: Arc::new(Auth::new(&config, http)),
         remotes: Default::default(),
         relay: Arc::new(relay),
+        transfers: Default::default(),
     };
     if let Some(bind) = config.gateway_wt_bind {
         let endpoint = webtransport_endpoint(&config, bind).await?;

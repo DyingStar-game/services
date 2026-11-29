@@ -30,7 +30,7 @@ pub type Grants = BTreeMap<String, Access>;
 
 pub const SERVICES: [&str; 5] = ["social", "economie", "inventory", "market", "mission"];
 
-/// Every service, to act in: the house token's.
+/// Every service, to act in: the cluster client's token.
 pub fn all() -> Grants {
     SERVICES.iter().map(|s| (s.to_string(), Access::Write)).collect()
 }

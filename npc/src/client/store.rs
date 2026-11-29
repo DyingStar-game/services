@@ -56,7 +56,26 @@ CREATE TABLE IF NOT EXISTS promises (
     npc_id   TEXT PRIMARY KEY,
     promises TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS declared (
+    npc_id      TEXT PRIMARY KEY,
+    definition  TEXT NOT NULL
+);
 ";
+
+/// What an NPC is, as one client hands it to another (`npc-client export`):
+/// its memory, its needs, its promises. Its role is not carried: the client
+/// that takes it gives it one of its own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Package {
+    pub format_version: u32,
+    pub npc: Uuid,
+    pub name: String,
+    /// The gateway's transfer code, to claim it with.
+    pub code: String,
+    pub memories: Vec<Note>,
+    pub needs: Option<std::collections::HashMap<String, f64>>,
+    pub promises: Vec<crate::mind::promise::Promise>,
+}
 
 /// A note, as the moderation's queries show it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -317,6 +336,74 @@ impl Store {
 }
 
 impl Store {
+    /// The NPCs this client declared for its definitions: `(npc, definition)`.
+    pub async fn declared(&self) -> Result<Vec<(Uuid, String)>> {
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT npc_id, definition FROM declared").fetch_all(&self.pool).await.map_err(db_err)?;
+        Ok(rows.into_iter().filter_map(|(n, d)| Some((n.parse().ok()?, d))).collect())
+    }
+
+    pub async fn declare(&self, npc: Uuid, definition: &str) -> Result<()> {
+        sqlx::query("INSERT INTO declared (npc_id, definition) VALUES (?, ?) ON CONFLICT (npc_id) DO UPDATE SET definition = excluded.definition")
+            .bind(npc.to_string())
+            .bind(definition)
+            .execute(&self.pool)
+            .await
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// Everything kept of an NPC, for another client.
+    pub async fn package(&self, npc: Uuid, name: &str, code: &str) -> Result<Package> {
+        let rows = sqlx::query("SELECT * FROM memories WHERE npc_id = ? ORDER BY id")
+            .bind(npc.to_string())
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_err)?;
+        let memories = rows.iter().map(Self::note).collect();
+        Ok(Package {
+            format_version: 1,
+            npc,
+            name: name.to_string(),
+            code: code.to_string(),
+            memories,
+            needs: self.needs(npc).await?,
+            promises: self.promises(npc).await?,
+        })
+    }
+
+    /// Take in what another client kept of an NPC (its memory, needs, promises).
+    pub async fn unpack(&self, p: &Package) -> Result<()> {
+        for m in &p.memories {
+            sqlx::query("INSERT INTO memories (npc_id, at, subject, subject_name, note, importance) VALUES (?, ?, ?, ?, ?, ?)")
+                .bind(p.npc.to_string())
+                .bind(m.at.format(&time::format_description::well_known::Rfc3339).unwrap_or_default())
+                .bind(&m.subject)
+                .bind(&m.subject_name)
+                .bind(&m.note)
+                .bind(i64::from(m.importance))
+                .execute(&self.pool)
+                .await
+                .map_err(db_err)?;
+        }
+        if let Some(n) = &p.needs {
+            self.save_needs(p.npc, n).await?;
+        }
+        self.save_promises(p.npc, &p.promises).await
+    }
+
+    /// Forget an NPC entirely: it is no longer this client's.
+    pub async fn drop_npc(&self, npc: Uuid) -> Result<()> {
+        for table in ["memories", "assignments", "needs", "promises", "declared"] {
+            sqlx::query(&format!("DELETE FROM {table} WHERE npc_id = ?"))
+                .bind(npc.to_string())
+                .execute(&self.pool)
+                .await
+                .map_err(db_err)?;
+        }
+        Ok(())
+    }
+
     /// An NPC's needs as last kept, by name.
     pub async fn needs(&self, npc: Uuid) -> Result<Option<std::collections::HashMap<String, f64>>> {
         let v: Option<String> = sqlx::query_scalar("SELECT needs FROM needs WHERE npc_id = ?")
@@ -523,5 +610,24 @@ mod tests {
         drop(m);
         let m = Store::open(&dir.join("client.sqlite")).await.unwrap();
         assert_eq!(m.recall(npc, Some("alice"), 5).await.unwrap().len(), 1, "kept across a restart");
+    }
+
+    #[tokio::test]
+    async fn an_npc_goes_from_one_client_to_another_with_its_memory() {
+        let (a, b) = (Store::in_memory().await.unwrap(), Store::in_memory().await.unwrap());
+        let npc = Uuid::new_v4();
+        a.remember(npc, None, &MemoryNote { text: "le puits nord s'est effondré".into(), importance: 3 }).await.unwrap();
+        a.save_needs(npc, &[("faim".to_string(), 40.0)].into()).await.unwrap();
+        a.declare(npc, "Gardes").await.unwrap();
+        a.assign(npc, Some("M0012"), 5, None).await.unwrap();
+        let p = a.package(npc, "Zoé Vernier", "npcxfer_x").await.unwrap();
+        assert_eq!((p.memories.len(), p.code.as_str()), (1, "npcxfer_x"));
+        let p: Package = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        b.unpack(&p).await.unwrap();
+        assert_eq!(b.list(npc, None, None).await.unwrap().0[0].note, "le puits nord s'est effondré");
+        assert_eq!(b.needs(npc).await.unwrap().unwrap()["faim"], 40.0);
+        assert!(b.assignment(npc).await.unwrap().is_none(), "its role is the new client's to give");
+        a.drop_npc(npc).await.unwrap();
+        assert!(a.declared().await.unwrap().is_empty() && a.list(npc, None, None).await.unwrap().0.is_empty());
     }
 }

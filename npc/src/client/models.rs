@@ -1,5 +1,5 @@
 //! Which model each NPC speaks with, by NPC (`config/models.yaml`, `NPC_MODELS`):
-//! the house client's NPCs have no definition of their own, their role gives
+//! the NPCs a client keeps for its roles have no definition of their own, their role gives
 //! the model; this file names a different one for some of them. It wins over
 //! a definition's and a role's `llm:` block.
 //!

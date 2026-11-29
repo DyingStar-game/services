@@ -14,7 +14,7 @@ use super::{
 };
 
 /// Bumped on any incompatible change; the gateway refuses other majors.
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// Largest frame either side accepts. A view is cut into deltas well under it
 /// (`view::DELTA_BUDGET`).
@@ -28,7 +28,9 @@ pub const MAX_TEXT: usize = 2000;
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMessage {
     /// First message: a gateway token's key, and which of its NPCs this channel
-    /// plays. Without one, the answer is the token's `Roster` and the end.
+    /// plays. Without one, the answer is the token's `Roster`, and the channel
+    /// then serves `Declare`, `Release`, `Export` and `Claim` until the client
+    /// closes it.
     Hello { version: String, protocol: u32, capabilities: Vec<String>, key: String, npc: Option<Uuid> },
     State {
         action: Option<String>,
@@ -49,6 +51,15 @@ pub enum ClientMessage {
     /// One of the game's services, as the NPC (`gateway::services`); answered
     /// by `CallResult`, several may be under way.
     Call { call_id: u64, call: super::services::ServiceCall },
+    /// A new NPC for this token, within its limit (`npc::provision`).
+    Declare { request_id: u64, declaration: crate::npc::provision::Declaration },
+    /// Let one of its NPCs go for good (its account is deleted).
+    Release { request_id: u64, npc: Uuid },
+    /// Hand one of its NPCs to another client: a code, valid a while, that
+    /// the other client claims. Its data travel between the clients.
+    Export { request_id: u64, npc: Uuid },
+    /// Take an NPC another client exported.
+    Claim { request_id: u64, code: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -56,8 +67,11 @@ pub enum ClientMessage {
 pub enum ServerMessage {
     /// Final: coming back will not help.
     Refused { reason: String },
-    /// The NPCs this token may play now, and how many at most.
+    /// The NPCs this token holds, and how many at most.
     Roster { npcs: Vec<RosterNpc>, max_npcs: u32 },
+    /// To `Declare`, `Release`, `Export`, `Claim`: the NPC concerned, the
+    /// transfer code, or why not.
+    Answer { request_id: u64, npc: Option<RosterNpc>, code: Option<String>, error: Option<String> },
     /// What time it is where the NPC lives. What to do of it is its client's.
     Clock(GameClock),
     /// In game as this player. Sent again whenever the session restarts: what
@@ -92,6 +106,13 @@ pub struct RosterNpc {
     pub id: Uuid,
     pub name: String,
     pub clock: GameClock,
+    /// It may be in game now (global switch on, not barred by moderation).
+    #[serde(default = "yes")]
+    pub may_play: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Planetary time, and how to carry it on.

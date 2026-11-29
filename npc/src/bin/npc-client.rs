@@ -1,7 +1,12 @@
-//! `npc-client run [<definition.yaml>…]` | `npc-client check <definition.yaml>…`.
+//! `npc-client` (`docs/NPC_CLIENT.md`):
 //!
-//! Without a definition, `run` plays the NPCs it gives a role to itself
-//! (`NPC_ROLES`, `NPC_SCHEDULES`): the house client, in the cluster.
+//! - `run [<definition.yaml>…]`: declare the NPCs the definitions (and
+//!   `NPC_POPULATION`, with `NPC_ROLES`) ask for, and play them;
+//! - `check <definition.yaml>…`: validate definitions;
+//! - `release <npc-id>`: let one of its NPCs go for good;
+//! - `export <npc-id> <file>`: hand an NPC to another client (a package with
+//!   its memory and a transfer code);
+//! - `import <file> [<definition-name>]`: take an NPC another client exported.
 
 use std::path::{Path, PathBuf};
 
@@ -11,8 +16,58 @@ use npc::{
     llm::LlmSettings,
 };
 use tracing_subscriber::EnvFilter;
+use uuid::Uuid;
 
-const USAGE: &str = "usage: npc-client run [<definition.yaml>…] | npc-client check <definition.yaml>…";
+const USAGE: &str = "usage: npc-client run [<definition.yaml>…] | check <definition.yaml>… \
+                     | release <npc-id> | export <npc-id> <file> | import <file> [<definition-name>]";
+
+fn config(paths: &[String]) -> anyhow::Result<ClientConfig> {
+    let var = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty());
+    let gateway_urls: Vec<String> = var("NPC_GATEWAY_URL")
+        .context("NPC_GATEWAY_URL is not set (https://… for WebTransport, ws(s)://…; comma separated)")?
+        .split(',')
+        .map(|u| u.trim().to_string())
+        .collect();
+    if gateway_urls.iter().any(|u| u.starts_with("ws://") && !u.contains("//localhost") && !u.contains("//127.")) {
+        tracing::warn!("ws:// sends the gateway key in clear; use wss:// or https://");
+    }
+    let memory_dir = var("NPC_MEMORY_DIR").map(PathBuf::from).unwrap_or_else(|| match paths.first() {
+        Some(p) => Path::new(p).with_file_name("memory"),
+        None => PathBuf::from("memory"),
+    });
+    Ok(ClientConfig {
+        llm: LlmSettings::from_env(),
+        gateway_urls,
+        wt_insecure: var("NPC_GATEWAY_INSECURE").is_some_and(|v| v == "true" || v == "1"),
+        key: var("NPC_GATEWAY_KEY").context("NPC_GATEWAY_KEY is not set")?,
+        memory_dir,
+        // With role templates, it gives roles to the NPCs it keeps for them.
+        roles: var("NPC_ROLES").map(PathBuf::from),
+        schedules: var("NPC_SCHEDULES").map(PathBuf::from).unwrap_or_else(|| "config/schedules.yaml".into()),
+        minds: var("NPC_MINDS").map(PathBuf::from).unwrap_or_else(|| "config/minds".into()),
+        dialogues: var("NPC_DIALOGUES").map(PathBuf::from).unwrap_or_else(|| "config/dialogues".into()),
+        models: var("NPC_MODELS").map(PathBuf::from).unwrap_or_else(|| "config/models.yaml".into()),
+        population: var("NPC_POPULATION").map(|v| v.parse()).transpose().context("NPC_POPULATION")?.unwrap_or(0),
+    })
+}
+
+fn definitions(paths: &[String]) -> anyhow::Result<Vec<Definition>> {
+    let mut defs: Vec<Definition> = Vec::new();
+    for path in paths {
+        let yaml = std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
+        let d = Definition::parse(&yaml).with_context(|| path.clone())?;
+        // Its declared NPCs are kept under its name.
+        if d.npc.is_none() && defs.iter().any(|o| o.npc.is_none() && o.name == d.name) {
+            bail!("{path}: another definition is named {}", d.name);
+        }
+        defs.push(d);
+    }
+    Ok(defs)
+}
+
+fn npc_id(s: Option<&String>) -> anyhow::Result<Uuid> {
+    s.context(USAGE)?.parse().context("an NPC id (uuid)")
+}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -21,56 +76,35 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "npc=info".into()))
         .init();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let Some((cmd, paths)) = args.split_first().filter(|(c, p)| *c == "run" || !p.is_empty()) else { bail!(USAGE) };
-
-    let mut defs = Vec::new();
-    for path in paths {
-        let yaml = std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
-        defs.push(Definition::parse(&yaml).with_context(|| path.clone())?);
-    }
-    if defs.iter().filter(|d| d.npc.is_none()).count() > 1 {
-        bail!("several definitions without `npc`: only one can be for all NPCs");
-    }
+    let Some((cmd, rest)) = args.split_first() else { bail!(USAGE) };
     match cmd.as_str() {
-        "check" => paths.iter().for_each(|p| println!("{p}: valid")),
+        "check" if !rest.is_empty() => {
+            definitions(rest)?;
+            rest.iter().for_each(|p| println!("{p}: valid"));
+        }
         "run" => {
-            let var = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty());
-            let gateway_urls: Vec<String> = var("NPC_GATEWAY_URL")
-                .context("NPC_GATEWAY_URL is not set (https://… for WebTransport, ws(s)://…; comma separated)")?
-                .split(',')
-                .map(|u| u.trim().to_string())
-                .collect();
-            if gateway_urls.iter().any(|u| u.starts_with("ws://") && !u.contains("//localhost") && !u.contains("//127.")) {
-                tracing::warn!("ws:// sends the gateway key in clear; use wss:// or https://");
-            }
-            let key = var("NPC_GATEWAY_KEY").context("NPC_GATEWAY_KEY is not set")?;
-            let wt_insecure = var("NPC_GATEWAY_INSECURE").is_some_and(|v| v == "true" || v == "1");
-            let memory_dir = var("NPC_MEMORY_DIR").map(PathBuf::from).unwrap_or_else(|| match paths.first() {
-                Some(p) => Path::new(p).with_file_name("memory"),
-                None => PathBuf::from("memory"),
-            });
-            // The house client gives roles to the NPCs it has no definition for.
-            let roles = var("NPC_ROLES").map(PathBuf::from);
-            let schedules = var("NPC_SCHEDULES").map(PathBuf::from).unwrap_or_else(|| "config/schedules.yaml".into());
-            let minds = var("NPC_MINDS").map(PathBuf::from).unwrap_or_else(|| "config/minds".into());
-            let dialogues = var("NPC_DIALOGUES").map(PathBuf::from).unwrap_or_else(|| "config/dialogues".into());
-            let models = var("NPC_MODELS").map(PathBuf::from).unwrap_or_else(|| "config/models.yaml".into());
-            let cfg = ClientConfig {
-                llm: LlmSettings::from_env(),
-                gateway_urls,
-                wt_insecure,
-                key,
-                memory_dir,
-                roles,
-                schedules,
-                minds,
-                dialogues,
-                models,
-            };
+            let defs = definitions(rest)?;
+            let cfg = config(rest)?;
             tokio::select! {
                 r = client::run(cfg, defs) => r?,
                 _ = tokio::signal::ctrl_c() => {}
             }
+        }
+        "release" => {
+            let npc = npc_id(rest.first())?;
+            client::release(&config(&[])?, npc).await?;
+            println!("{npc}: released");
+        }
+        "export" => {
+            let npc = npc_id(rest.first())?;
+            let file = rest.get(1).context(USAGE)?;
+            let code_until = client::export(&config(&[])?, npc, Path::new(file)).await?;
+            println!("{npc}: exported to {file}; the other client imports it within {code_until} minutes");
+        }
+        "import" => {
+            let file = rest.first().context(USAGE)?;
+            let npc = client::import(&config(&[])?, Path::new(file), rest.get(1).map(String::as_str)).await?;
+            println!("{} ({}): now this client's", npc.name, npc.id);
         }
         _ => bail!(USAGE),
     }

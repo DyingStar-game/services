@@ -1,6 +1,6 @@
 use axum::{
     Router, middleware,
-    routing::{delete, get, patch, post},
+    routing::{get, patch, post},
 };
 use tower_http::trace::TraceLayer;
 
@@ -10,11 +10,9 @@ use crate::{auth, state::AppState};
 pub fn build_router(st: AppState) -> Router {
     let admin = Router::new()
         .route("/settings", get(misc::settings).put(misc::set_settings))
-        .route("/npcs", get(npcs::list).post(npcs::create))
-        .route("/npcs/bulk", post(npcs::bulk))
+        .route("/npcs", get(npcs::list))
+        .route("/npcs/bulk-delete", post(npcs::bulk_delete))
         .route("/npcs/{id}", get(npcs::get).patch(npcs::patch).delete(npcs::delete))
-        .route("/npcs/{id}/spawn", post(npcs::spawn))
-        .route("/npcs/{id}/despawn", post(npcs::despawn))
         .route("/npcs/{id}/reset-credentials", post(npcs::reset_credentials))
         .route("/npcs/{id}/events", get(npcs::npc_events))
         .route("/npcs/{id}/moderation", get(moderation::status))
@@ -27,8 +25,6 @@ pub fn build_router(st: AppState) -> Router {
         .route("/gateway-tokens", get(gateway_tokens::list).post(gateway_tokens::create))
         .route("/gateway-tokens/{id}", patch(gateway_tokens::patch).delete(gateway_tokens::delete))
         .route("/gateway-tokens/{id}/rotate", post(gateway_tokens::rotate))
-        .route("/gateway-tokens/{id}/npcs", post(gateway_tokens::attach))
-        .route("/gateway-tokens/{id}/npcs/{npc}", delete(gateway_tokens::detach))
         .route("/npcs/{id}/remote/forget", post(moderation::forget))
         .route("/npcs/{id}/remote/dialogue", post(moderation::dialogue))
         .route("/remote-npcs/dialogue", post(moderation::dialogue_to_many))

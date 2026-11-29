@@ -2,11 +2,11 @@
 # Drive the NPCs through the admin API (the adminpanel does the same).
 #
 #   npcctl status            # global switch + counts
-#   npcctl on | off          # global switch: connect / disconnect the NPCs
-#   npcctl create 10         # create 10 NPCs (generated names, Keycloak accounts)
-#   npcctl spawn 20          # enable 20 more (oldest disabled first)
-#   npcctl despawn 5         # disable 5 (most recent first)
-#   npcctl list              # login, name, planet, enabled, in game
+#   npcctl on | off          # global switch: the NPCs may play / none
+#   npcctl list              # login, name, planet, token, in game
+#   npcctl tokens            # the clients' tokens: label, NPCs held / limit, in game
+#
+# NPCs are declared by their clients (`npc-client`), not here.
 #
 # NPC_ADMIN_URL overrides the API base (default http://localhost:9400).
 # NPC_TOKEN: a staff access token (admin/supervisor). Without it, the dev
@@ -20,7 +20,6 @@ usage() {
     exit 1
 }
 
-is_count() { [[ "${1:-}" =~ ^[0-9]+$ ]]; }
 
 auth=()
 if [[ -n "${NPC_TOKEN:-}" ]]; then
@@ -39,15 +38,16 @@ case "${1:-}" in
     status)  call GET /settings ;;
     on)      call PUT /settings '{"npcsEnabled":true}' ;;
     off)     call PUT /settings '{"npcsEnabled":false}' ;;
-    create)  is_count "${2:-}" || usage; call POST /npcs "{\"count\":$2}" ;;
-    spawn)   is_count "${2:-}" || usage; call POST /npcs/bulk "{\"action\":\"spawn\",\"count\":$2}" ;;
-    despawn) is_count "${2:-}" || usage; call POST /npcs/bulk "{\"action\":\"despawn\",\"count\":$2}" ;;
     list)
         call GET '/npcs?limit=1000' | python3 -c '
 import json, sys
 for n in json.load(sys.stdin)["items"]:
-    state = "on" if n["enabled"] else "off"
     game = "in game" if n["live"]["connected"] else ""
-    print(f"{n['"'"'login'"'"']:14} {n['"'"'displayName'"'"']:24} {n.get('"'"'planet'"'"') or '"'"'-'"'"':10} {state:4} {game}")' ;;
+    print(f"{n['"'"'login'"'"']:14} {n['"'"'displayName'"'"']:24} {n.get('"'"'planet'"'"') or '"'"'-'"'"':10} {(n.get('"'"'tokenId'"'"') or '"'"'-'"'"')[:8]:8} {game}")' ;;
+    tokens)
+        call GET /gateway-tokens | python3 -c '
+import json, sys
+for t in json.load(sys.stdin)["items"]:
+    print(f"{t['"'"'id'"'"'][:8]} {t['"'"'label'"'"']:20} {len(t['"'"'npcs'"'"']):>4}/{t['"'"'maxNpcs'"'"']:<4} in game: {t['"'"'connected'"'"']}")' ;;
     *) usage ;;
 esac

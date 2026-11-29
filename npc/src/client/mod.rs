@@ -1,16 +1,23 @@
 //! `npc-client` (`docs/NPC_CLIENT.md`): the brains of one or several NPCs on
-//! their owner's machine, with the owner's model and memory. Everything the NPCs
-//! do or perceive goes through the gateway, which holds their game sessions and
-//! says which of them this token may play.
+//! their owner's machine, with the owner's model and memory. The client
+//! declares the NPCs it plays (within its token's limit) and decides when they
+//! play; everything they do or perceive goes through the gateway, which holds
+//! their game sessions and moderates them.
 
 pub mod brain;
 pub mod connect;
 pub mod definition;
+pub mod manage;
 pub mod models;
 pub mod routine;
 pub mod store;
 
-use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use tokio::{task::JoinHandle, time};
 use tracing::{Instrument, info, info_span, warn};
@@ -20,7 +27,7 @@ use crate::{
     error::{NpcError, Result},
     events::EventSink,
     gateway::{
-        control::{ClientMessage, PROTOCOL_VERSION, RosterNpc, ServerMessage},
+        control::{ClientMessage, RosterNpc, ServerMessage},
         link::Link,
     },
     llm::{LlmRuntime, LlmSettings},
@@ -30,7 +37,6 @@ use definition::Definition;
 const RETRY: Duration = Duration::from_secs(5);
 /// How often the token's NPCs are asked for again.
 const ROSTER_EVERY: Duration = Duration::from_secs(60);
-const ROSTER_TIMEOUT: Duration = Duration::from_secs(10);
 /// An NPC turned away is left alone this long.
 const AFTER_REFUSAL: Duration = Duration::from_secs(300);
 /// Between two arrivals, so a large token does not enter all at once.
@@ -47,7 +53,7 @@ pub struct ClientConfig {
     /// memory files taken in from there.
     pub memory_dir: PathBuf,
     /// Role templates (`config/roles.yaml`): set, the NPCs without a definition
-    /// are given a role by the client, as the service did (house client).
+    /// are given a role by the client, as the service did (the cluster client).
     pub roles: Option<PathBuf>,
     /// The roles' shift patterns (`config/schedules.yaml`).
     pub schedules: PathBuf,
@@ -57,6 +63,9 @@ pub struct ClientConfig {
     pub dialogues: PathBuf,
     /// A model of its own for some NPCs (`config/models.yaml`); absent = none.
     pub models: PathBuf,
+    /// With role templates: how many NPCs it keeps for the roles (storekeepers,
+    /// villagers), besides those of its definitions (`NPC_POPULATION`).
+    pub population: u32,
 }
 
 /// Every dialogue of `dir`, by its id.
@@ -97,12 +106,69 @@ pub fn load_minds(dir: &std::path::Path) -> Result<HashMap<String, Arc<crate::mi
     Ok(out)
 }
 
-/// The definition an NPC is played with: its own, else the one for all.
-pub fn definition_for<'a>(defs: &'a [Definition], npc: &RosterNpc) -> Option<&'a Definition> {
+/// The definition an NPC is played with: the one that names it, else the one
+/// it was declared for.
+pub fn definition_for<'a>(defs: &'a [Definition], npc: &RosterNpc, declared: &HashMap<Uuid, String>) -> Option<&'a Definition> {
     let id = npc.id.to_string();
-    defs.iter()
-        .find(|d| d.npc.as_deref().is_some_and(|n| n == id || n == npc.name))
-        .or_else(|| defs.iter().find(|d| d.npc.is_none()))
+    defs.iter().find(|d| d.npc.as_deref().is_some_and(|n| n == id || n == npc.name)).or_else(|| {
+        let key = declared.get(&npc.id)?;
+        defs.iter().find(|d| d.npc.is_none() && &d.name == key)
+    })
+}
+
+/// Keep the NPCs its definitions and its population ask for: declare the
+/// missing ones, within the token's limit, and forget those no longer its own.
+async fn keep_declared(m: &mut manage::Manager, shared: &brain::Shared, defs: &[Definition], population: u32) -> Result<()> {
+    let held: HashSet<Uuid> = m.npcs.iter().map(|n| n.id).collect();
+    let mut declared = shared.store.declared().await?;
+    for (npc, _) in declared.iter().filter(|(n, _)| !held.contains(n)) {
+        info!(%npc, "no longer this client's NPC: forgotten");
+        shared.store.drop_npc(*npc).await?;
+    }
+    declared.retain(|(n, _)| held.contains(n));
+    let mut room = (m.max as usize).saturating_sub(m.npcs.len());
+    let mut wanted: Vec<(String, crate::npc::provision::Declaration)> = Vec::new();
+    for d in defs.iter().filter(|d| d.npc.is_none()) {
+        let want = d.count.unwrap_or(1) as usize;
+        let have = declared.iter().filter(|(_, k)| k == &d.name).count();
+        for _ in have..want {
+            let declaration = if want == 1 {
+                let (first_name, last_name) = manage::split_name(&d.name);
+                crate::npc::provision::Declaration { first_name, last_name, planet: None }
+            } else {
+                Default::default()
+            };
+            wanted.push((d.name.clone(), declaration));
+        }
+    }
+    if shared.roles.is_some() {
+        let named = |n: &RosterNpc| defs.iter().any(|d| d.npc.as_deref().is_some_and(|x| x == n.id.to_string() || x == n.name));
+        let for_roles = m.npcs.iter().filter(|n| !named(n) && !declared.iter().any(|(id, _)| *id == n.id)).count();
+        for _ in for_roles..population as usize {
+            wanted.push((String::new(), Default::default()));
+        }
+    }
+    for (definition, declaration) in wanted {
+        if room == 0 {
+            warn!(max = m.max, "the token's limit is reached: some NPCs are not declared");
+            break;
+        }
+        match m.declare(declaration).await {
+            Ok(npc) => {
+                info!(npc = %npc.name, id = %npc.id, definition = %definition, "NPC declared");
+                if !definition.is_empty() {
+                    shared.store.declare(npc.id, &definition).await?;
+                }
+                m.npcs.push(npc);
+                room -= 1;
+            }
+            Err(e) => {
+                warn!(error = %e, definition = %definition, "NPC not declared");
+                break;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Play the token's NPCs. Returns only when the gateway refuses the token.
@@ -174,8 +240,8 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
     let mut playing: HashMap<Uuid, Playing> = HashMap::new();
     let mut undefined: Vec<Uuid> = Vec::new();
     loop {
-        let (npcs, max) = match roster(&cfg).await {
-            Ok(r) => r,
+        let mut m = match manage::Manager::open(&cfg).await {
+            Ok(m) => m,
             Err(e @ NpcError::Forbidden(_)) => return Err(e),
             Err(e) => {
                 warn!(error = %e, "gateway unreachable");
@@ -183,13 +249,19 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
                 continue;
             }
         };
-        // Gone from the token: the gateway has closed them already.
-        playing.retain(|id, _| npcs.iter().any(|n| n.id == *id));
-        for npc in npcs {
+        if let Err(e) = keep_declared(&mut m, &shared, &defs, cfg.population).await {
+            warn!(error = %e, "cannot keep its NPCs declared");
+        }
+        let (npcs, max) = (std::mem::take(&mut m.npcs), m.max);
+        drop(m);
+        let declared: HashMap<Uuid, String> = shared.store.declared().await.unwrap_or_default().into_iter().collect();
+        // Gone from the token, or barred now: the gateway has closed them already.
+        playing.retain(|id, _| npcs.iter().any(|n| n.id == *id && n.may_play));
+        for npc in npcs.into_iter().filter(|n| n.may_play) {
             if playing.get(&npc.id).is_some_and(|p| !p.0.is_finished()) {
                 continue;
             }
-            let source = match definition_for(&defs, &npc) {
+            let source = match definition_for(&defs, &npc, &declared) {
                 Some(def) => {
                     // Off its hours, it has no business in game.
                     let off = def.schedule.as_ref().is_some_and(|t| {
@@ -205,7 +277,7 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
                     }
                     brain::Source::Defined(Box::new(def))
                 }
-                None if shared.roles.is_some() => {
+                None if shared.roles.is_some() && !declared.contains_key(&npc.id) => {
                     // Off its shift by its role: not now.
                     if off_shift(&shared, &npc).await {
                         continue;
@@ -240,6 +312,48 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
     }
 }
 
+async fn store_of(cfg: &ClientConfig) -> Result<store::Store> {
+    store::Store::open(&cfg.memory_dir.join("client.sqlite")).await
+}
+
+/// Let one of its NPCs go for good: the gateway deletes it, the client forgets it.
+pub async fn release(cfg: &ClientConfig, npc: Uuid) -> Result<()> {
+    manage::Manager::open(cfg).await?.release(npc).await?;
+    store_of(cfg).await?.drop_npc(npc).await
+}
+
+/// Hand an NPC to another client: a package (its memory, needs, promises, and
+/// the gateway's transfer code) written to `file`. It stays this client's until
+/// claimed. Returns how many minutes the code holds.
+pub async fn export(cfg: &ClientConfig, npc: Uuid, file: &std::path::Path) -> Result<u64> {
+    let mut m = manage::Manager::open(cfg).await?;
+    let name = m.npcs.iter().find(|n| n.id == npc).map(|n| n.name.clone()).ok_or_else(|| NpcError::NotFound(format!("NPC {npc} of this token")))?;
+    let code = m.export(npc).await?;
+    let package = store_of(cfg).await?.package(npc, &name, &code).await?;
+    std::fs::write(file, serde_json::to_vec_pretty(&package)?)?;
+    Ok(crate::gateway::transfer::VALID.as_secs() / 60)
+}
+
+/// Take an NPC another client exported (`file`): the gateway moves it to this
+/// client's token, its memory comes in. `definition`: the one it is played with
+/// (without one, it gets a role, with role templates).
+pub async fn import(cfg: &ClientConfig, file: &std::path::Path, definition: Option<&str>) -> Result<RosterNpc> {
+    let package: store::Package = serde_json::from_slice(&std::fs::read(file)?)?;
+    if package.format_version != 1 {
+        return Err(NpcError::BadRequest(format!("package format {} unknown", package.format_version)));
+    }
+    let npc = manage::Manager::open(cfg).await?.claim(&package.code).await?;
+    if npc.id != package.npc {
+        return Err(NpcError::Conflict("the code is for another NPC than the package".into()));
+    }
+    let store = store_of(cfg).await?;
+    store.unpack(&package).await?;
+    if let Some(d) = definition {
+        store.declare(npc.id, d).await?;
+    }
+    Ok(npc)
+}
+
 struct Playing(JoinHandle<()>);
 
 impl Drop for Playing {
@@ -248,7 +362,7 @@ impl Drop for Playing {
     }
 }
 
-async fn open(cfg: &ClientConfig) -> Result<Link<ServerMessage, ClientMessage>> {
+pub(crate) async fn open(cfg: &ClientConfig) -> Result<Link<ServerMessage, ClientMessage>> {
     let mut last = NpcError::Config("no gateway URL".into());
     for url in &cfg.gateway_urls {
         match connect::open(url, cfg).await {
@@ -268,24 +382,6 @@ async fn off_shift(shared: &brain::Shared, npc: &RosterNpc) -> bool {
     let Some(pattern) = shared.fields(&a).and_then(|f| f.schedule) else { return false };
     let now = routine::Clock::new(npc.clock).now();
     shared.schedule.activity_at(&pattern, now) == Some(crate::schedule::Activity::Off)
-}
-
-async fn roster(cfg: &ClientConfig) -> Result<(Vec<RosterNpc>, u32)> {
-    let mut link = open(cfg).await?;
-    let hello = ClientMessage::Hello {
-        version: env!("CARGO_PKG_VERSION").into(),
-        protocol: PROTOCOL_VERSION,
-        capabilities: Vec::new(),
-        key: cfg.key.clone(),
-        npc: None,
-    };
-    let lost = || NpcError::WebSocket("no roster from the gateway".into());
-    link.tx.send(hello).await.map_err(|_| lost())?;
-    match time::timeout(ROSTER_TIMEOUT, link.rx.recv()).await {
-        Ok(Some(ServerMessage::Roster { npcs, max_npcs })) => Ok((npcs, max_npcs)),
-        Ok(Some(ServerMessage::Refused { reason })) => Err(NpcError::Forbidden(reason)),
-        _ => Err(lost()),
-    }
 }
 
 /// Play one NPC, reconnecting as needed.
@@ -315,23 +411,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_npc_has_its_own_definition_or_the_common_one() {
-        let def = |npc: &str| {
-            Definition::parse(&format!("format_version: 1\nname: D\naction_profile: []\n{npc}")).unwrap()
+    fn an_npc_has_the_definition_that_names_it_or_it_was_declared_for() {
+        let def = |name: &str, npc: &str| {
+            Definition::parse(&format!("format_version: 1\nname: {name}\naction_profile: []\n{npc}")).unwrap()
         };
         let id = Uuid::new_v4();
         let npc = RosterNpc {
             id,
             name: "Zoé Vernier".into(),
             clock: crate::gateway::control::GameClock { day: 0, hour: 0.0, rotation_h: 25.0, rota_days: 5, rate: 1.0 },
+            may_play: true,
         };
-        let own = [def(""), def(&format!("npc: {id}"))];
-        assert_eq!(definition_for(&own, &npc).unwrap().npc, Some(id.to_string()));
-        let named = [def("npc: Zoé Vernier"), def("")];
-        assert!(definition_for(&named, &npc).unwrap().npc.is_some());
-        let common = [def("npc: Autre"), def("")];
-        assert!(definition_for(&common, &npc).unwrap().npc.is_none());
-        assert!(definition_for(&[def("npc: Autre")], &npc).is_none());
+        let none = HashMap::new();
+        let own = [def("D", ""), def("D", &format!("npc: {id}"))];
+        assert_eq!(definition_for(&own, &npc, &none).unwrap().npc, Some(id.to_string()));
+        let named = [def("D", "npc: Zoé Vernier"), def("D", "")];
+        assert!(definition_for(&named, &npc, &none).unwrap().npc.is_some());
+        let mine = [def("Autre", "npc: Autre"), def("Gardes", "count: 3")];
+        assert!(definition_for(&mine, &npc, &none).is_none(), "declared for none");
+        let declared = HashMap::from([(id, "Gardes".to_string())]);
+        assert_eq!(definition_for(&mine, &npc, &declared).unwrap().name, "Gardes");
+        assert!(Definition::parse("format_version: 1\nname: D\naction_profile: []\nnpc: X\ncount: 2").is_err());
     }
 }
-

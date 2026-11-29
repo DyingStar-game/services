@@ -208,7 +208,22 @@ Limites à assumer :
 |---|---|
 | `npc-client run def.yaml` | sans interface, pour un serveur ou un conteneur |
 | `npc-client check def.yaml` | validation seule (utile en CI) |
+| `npc-client release <id>` | relâcher un de ses PNJ (compte supprimé) |
+| `npc-client export <id> <fichier>` | céder un PNJ : paquet (mémoire, besoins, promesses) et code de transfert, valable 15 min |
+| `npc-client import <fichier> [définition]` | prendre un PNJ cédé par un autre client |
 | Intégré au Studio | lancement et observation d'un PNJ depuis l'interface |
+
+**Ses PNJ, c'est le client qui les déclare** (2026-11-29). À chaque tour (60 s), il
+ouvre le canal de gestion, lit la liste des PNJ de son jeton, puis :
+
+- une définition avec `npc:` joue ce PNJ-là (déjà au jeton, réclamé par exemple) ;
+- une définition sans `npc:` garde `count` PNJ (1 par défaut) : le client déclare ceux
+  qui manquent, sous son `name` s'il n'y en a qu'un, avec des noms générés sinon, et
+  retient dans son SQLite lesquels sont à elle ;
+- avec des gabarits de rôles (`NPC_ROLES`), `NPC_POPULATION` dit combien de PNJ il garde
+  pour les rôles (magasiniers, villageois) : le client du cluster ;
+- un PNJ qui n'est plus à son jeton (cédé, supprimé) est oublié ; seuls ceux que la
+  gateway laisse jouer (interrupteur global, modération) entrent en jeu.
 
 Connexion à la gateway (`NPC_GATEWAY_URL`, plusieurs séparées par des virgules, essayées
 dans l'ordre) :
@@ -216,7 +231,7 @@ dans l'ordre) :
 - `https://<hôte>:<port>/gateway/control` : **WebTransport** (HTTP/3), positions en
   datagrammes. Le chemin est obligatoire (sans lui, la session est refusée).
   `NPC_GATEWAY_INSECURE=1` accepte un certificat auto-signé (développement seulement).
-  Vérifié le 2026-11-29 : client maison, 4 PNJ, ~350 datagrammes par PNJ et par minute,
+  Vérifié le 2026-11-29 : client du cluster, 4 PNJ, ~350 datagrammes par PNJ et par minute,
   aller-retour d'un acte 1 ms.
 - `wss://<hôte>/gateway/control` (ou `ws://` en local) : WebSocket.
 

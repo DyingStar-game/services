@@ -1,4 +1,5 @@
-//! `gateway_tokens`: what opens the gateway, for which NPCs, and how many.
+//! `gateway_tokens`: what opens the gateway, and the NPCs each token's client
+//! declared (`gateway_token_npcs`), within its limit.
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use rand::{RngCore, rngs::OsRng};
@@ -22,9 +23,9 @@ pub struct Token {
     pub max_npcs: i32,
     /// Vehicle skills are granted to them.
     pub vehicles: bool,
-    /// The project's own client: plays every enabled NPC no other token holds,
-    /// and is trusted with what the service did itself (`docs/MIGRATION_CLIENT_MAISON.md`).
-    pub house: bool,
+    /// Its key is set by the service at start (`GATEWAY_CLUSTER_KEY`): the client
+    /// the project runs in the cluster. Nothing more than that.
+    pub provisioned: bool,
     /// The game's services its NPCs may use, and how (`gateway::services`).
     pub services: sqlx::types::Json<crate::gateway::services::Grants>,
     pub created_by: Option<String>,
@@ -32,7 +33,7 @@ pub struct Token {
     pub created_at: OffsetDateTime,
 }
 
-const COLS: &str = "id, label, max_npcs, vehicles, house, services, created_by, created_at";
+const COLS: &str = "id, label, max_npcs, vehicles, provisioned, services, created_by, created_at";
 
 fn hash(key: &str) -> Vec<u8> {
     Sha256::digest(key.as_bytes()).to_vec()
@@ -92,25 +93,12 @@ pub async fn get(pool: &PgPool, id: Uuid) -> Result<Token> {
         .ok_or_else(|| missing(id))
 }
 
-/// The NPCs a token plays: those attached to it, or for the house token those
-/// attached to none.
-pub async fn played_by(pool: &PgPool, t: &Token) -> Result<Vec<Uuid>> {
-    if !t.house {
-        return npcs(pool, t.id).await;
-    }
-    Ok(sqlx::query_scalar(
-        "SELECT id FROM npcs n WHERE NOT EXISTS (SELECT 1 FROM gateway_token_npcs g WHERE g.npc_id = n.id) ORDER BY id",
-    )
-    .fetch_all(pool)
-    .await?)
-}
-
 pub async fn all(pool: &PgPool) -> Result<Vec<Token>> {
     Ok(sqlx::query_as(&format!("SELECT {COLS} FROM gateway_tokens ORDER BY created_at")).fetch_all(pool).await?)
 }
 
-/// Change the limit or the vehicle grant. The limit never goes below what is
-/// already attached: detach first, so it is clear which NPCs go.
+/// Change the limit, the vehicle grant or the services. The limit never goes
+/// below what its client declared: its client releases some first.
 pub async fn update(
     pool: &PgPool,
     id: Uuid,
@@ -123,7 +111,7 @@ pub async fn update(
     let max = checked(max_npcs.unwrap_or(t.max_npcs))?;
     let attached = count(&mut tx, id).await?;
     if attached > i64::from(max) {
-        return Err(NpcError::Conflict(format!("{attached} NPCs are attached to this token; detach some first")));
+        return Err(NpcError::Conflict(format!("this token's client declared {attached} NPCs; it releases some first")));
     }
     let t = sqlx::query_as(&format!(
         "UPDATE gateway_tokens SET max_npcs = $2, vehicles = $3, services = $4 WHERE id = $1 RETURNING {COLS}"
@@ -152,16 +140,16 @@ pub async fn rotate(pool: &PgPool, id: Uuid) -> Result<String> {
     Ok(key)
 }
 
-/// The house token, with this key: created, or its key replaced. Idempotent,
+/// The cluster's token, with this key: created, or its key replaced. Idempotent,
 /// so the service can set it at every start from a secret.
-pub async fn ensure_house(pool: &PgPool, key: &str) -> Result<Token> {
+pub async fn ensure_provisioned(pool: &PgPool, key: &str) -> Result<Token> {
     if !key.starts_with(PREFIX) || key.len() < PREFIX.len() + 32 {
-        return Err(NpcError::Config(format!("the house key must start with '{PREFIX}' and be long enough")));
+        return Err(NpcError::Config(format!("GATEWAY_CLUSTER_KEY must start with '{PREFIX}' and be long enough")));
     }
     Ok(sqlx::query_as(&format!(
-        "INSERT INTO gateway_tokens (label, key_hash, max_npcs, vehicles, house, services, created_by)
-         VALUES ('house', $1, $2, TRUE, TRUE, $3, 'service')
-         ON CONFLICT (house) WHERE house DO UPDATE SET key_hash = EXCLUDED.key_hash, services = EXCLUDED.services
+        "INSERT INTO gateway_tokens (label, key_hash, max_npcs, vehicles, provisioned, services, created_by)
+         VALUES ('cluster', $1, $2, TRUE, TRUE, $3, 'service')
+         ON CONFLICT (provisioned) WHERE provisioned DO UPDATE SET key_hash = EXCLUDED.key_hash
          RETURNING {COLS}"
     ))
     .bind(hash(key))
@@ -171,25 +159,7 @@ pub async fn ensure_house(pool: &PgPool, key: &str) -> Result<Token> {
     .await?)
 }
 
-/// A house token, with a new key shown once. Refused if there is one already.
-pub async fn create_house(pool: &PgPool, by: &str) -> Result<(Token, String)> {
-    let key = new_key();
-    let t = sqlx::query_as(&format!(
-        "INSERT INTO gateway_tokens (label, key_hash, max_npcs, vehicles, house, services, created_by)
-         VALUES ('house', $1, $2, TRUE, TRUE, $3, $4)
-         ON CONFLICT (house) WHERE house DO NOTHING RETURNING {COLS}"
-    ))
-    .bind(hash(&key))
-    .bind(MAX_NPCS)
-    .bind(sqlx::types::Json(crate::gateway::services::all()))
-    .bind(by)
-    .fetch_optional(pool)
-    .await?
-    .ok_or_else(|| NpcError::Conflict("there is a house token already".into()))?;
-    Ok((t, key))
-}
-
-/// Its NPCs go back to the service.
+/// The token only: the caller deletes its NPCs first.
 pub async fn delete(pool: &PgPool, id: Uuid) -> Result<()> {
     let r = sqlx::query("DELETE FROM gateway_tokens WHERE id = $1").bind(id).execute(pool).await?;
     if r.rows_affected() == 0 {
@@ -198,45 +168,30 @@ pub async fn delete(pool: &PgPool, id: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// Attach NPCs, all or none. Refused past the token's limit, or when one is
-/// already played by another token.
-pub async fn attach(pool: &PgPool, id: Uuid, npcs: &[Uuid]) -> Result<()> {
-    let mut tx = pool.begin().await?;
-    let t = lock(&mut tx, id).await?;
-    if t.house {
-        return Err(NpcError::BadRequest("the house token plays every NPC no other token holds".into()));
+/// `npc` now belongs to token `id`, within its limit: a new NPC its client
+/// declared, or one another client handed over. In the caller's transaction.
+pub async fn take(tx: &mut sqlx::PgConnection, id: Uuid, npc: Uuid) -> Result<()> {
+    let t = lock(&mut *tx, id).await?;
+    if count(&mut *tx, id).await? >= i64::from(t.max_npcs) {
+        return Err(NpcError::Conflict(format!("this token may hold {} NPCs", t.max_npcs)));
     }
-    for npc in npcs {
-        let holder: Option<Uuid> = sqlx::query_scalar(
-            "INSERT INTO gateway_token_npcs (npc_id, token_id) VALUES ($1, $2)
-             ON CONFLICT (npc_id) DO UPDATE SET npc_id = EXCLUDED.npc_id RETURNING token_id",
-        )
-        .bind(npc)
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?;
-        if holder != Some(id) {
-            return Err(NpcError::Conflict(format!("NPC {npc} is already attached to another token")));
-        }
-    }
-    let n = count(&mut tx, id).await?;
-    if n > i64::from(t.max_npcs) {
-        return Err(NpcError::Conflict(format!("this token may play {} NPCs, {n} asked", t.max_npcs)));
-    }
-    tx.commit().await?;
+    sqlx::query(
+        "INSERT INTO gateway_token_npcs (npc_id, token_id) VALUES ($1, $2)
+         ON CONFLICT (npc_id) DO UPDATE SET token_id = EXCLUDED.token_id",
+    )
+    .bind(npc)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     Ok(())
 }
 
-pub async fn detach(pool: &PgPool, id: Uuid, npc: Uuid) -> Result<()> {
-    let r = sqlx::query("DELETE FROM gateway_token_npcs WHERE token_id = $1 AND npc_id = $2")
-        .bind(id)
+/// The token an NPC belongs to.
+pub async fn owner(pool: &PgPool, npc: Uuid) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar("SELECT token_id FROM gateway_token_npcs WHERE npc_id = $1")
         .bind(npc)
-        .execute(pool)
-        .await?;
-    if r.rows_affected() == 0 {
-        return Err(NpcError::NotFound(format!("NPC {npc} on this token")));
-    }
-    Ok(())
+        .fetch_optional(pool)
+        .await?)
 }
 
 async fn lock(tx: &mut sqlx::PgConnection, id: Uuid) -> Result<Token> {
@@ -264,13 +219,11 @@ pub async fn by_key(pool: &PgPool, key: &str) -> Result<Option<Token>> {
         .await?)
 }
 
-/// Does `key` play `npc`? The house token plays those no other token holds.
+/// Does `key` hold `npc`?
 pub async fn plays(pool: &PgPool, key: &str, npc: Uuid) -> Result<bool> {
     Ok(sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM gateway_token_npcs n JOIN gateway_tokens t ON t.id = n.token_id
-                        WHERE t.key_hash = $1 AND n.npc_id = $2)
-             OR EXISTS (SELECT 1 FROM gateway_tokens t WHERE t.key_hash = $1 AND t.house
-                        AND NOT EXISTS (SELECT 1 FROM gateway_token_npcs n WHERE n.npc_id = $2))",
+                        WHERE t.key_hash = $1 AND n.npc_id = $2)",
     )
     .bind(hash(key))
     .bind(npc)
@@ -278,7 +231,7 @@ pub async fn plays(pool: &PgPool, key: &str, npc: Uuid) -> Result<bool> {
     .await?)
 }
 
-/// NPCs attached to a token.
+/// The NPCs a token holds.
 pub async fn npcs(pool: &PgPool, id: Uuid) -> Result<Vec<Uuid>> {
     Ok(sqlx::query_scalar("SELECT npc_id FROM gateway_token_npcs WHERE token_id = $1 ORDER BY npc_id")
         .bind(id)
@@ -286,22 +239,18 @@ pub async fn npcs(pool: &PgPool, id: Uuid) -> Result<Vec<Uuid>> {
         .await?)
 }
 
-/// Those of them that may be in game now, with their names. Nobody while the
-/// global switch is off, as for the NPCs the service runs.
-pub async fn roster(pool: &PgPool, t: &Token) -> Result<Vec<(Uuid, String)>> {
-    let mine = if t.house {
-        "NOT EXISTS (SELECT 1 FROM gateway_token_npcs g WHERE g.npc_id = n.id)"
-    } else {
-        "EXISTS (SELECT 1 FROM gateway_token_npcs g WHERE g.npc_id = n.id AND g.token_id = $1)"
-    };
-    Ok(sqlx::query_as(&format!(
-        "SELECT n.id, n.display_name FROM npcs n
+/// The NPCs a token holds, with their names, and whether each may be in game
+/// now: nobody while the global switch is off, nor one barred by moderation.
+pub async fn roster(pool: &PgPool, t: &Token) -> Result<Vec<(Uuid, String, bool)>> {
+    Ok(sqlx::query_as(
+        "SELECT n.id, n.display_name,
+                COALESCE((SELECT npcs_enabled FROM settings LIMIT 1), FALSE)
+                AND NOT COALESCE(m.quarantined, FALSE) AND NOT COALESCE(m.banned, FALSE)
+         FROM gateway_token_npcs g JOIN npcs n ON n.id = g.npc_id
          LEFT JOIN npc_moderation m ON m.npc_id = n.id
-         WHERE {mine} AND n.enabled
-           AND COALESCE((SELECT npcs_enabled FROM settings LIMIT 1), FALSE)
-           AND NOT COALESCE(m.quarantined, FALSE) AND NOT COALESCE(m.banned, FALSE)
-         ORDER BY n.id"
-    ))
+         WHERE g.token_id = $1
+         ORDER BY n.id",
+    )
     .bind(t.id)
     .fetch_all(pool)
     .await?)
@@ -314,8 +263,8 @@ mod tests {
     async fn npc(pool: &PgPool, name: &str) -> Uuid {
         let id = Uuid::new_v4();
         sqlx::query(
-            "INSERT INTO npcs (id, login, password_enc, first_name, last_name, display_name, enabled)
-             VALUES ($1, $2, '\\x00', 'a', 'b', $2, TRUE)",
+            "INSERT INTO npcs (id, login, password_enc, first_name, last_name, display_name)
+             VALUES ($1, $2, '\\x00', 'a', 'b', $2)",
         )
         .bind(id)
         .bind(name)
@@ -325,66 +274,71 @@ mod tests {
         id
     }
 
+    async fn give(pool: &PgPool, t: Uuid, npc: Uuid) -> Result<()> {
+        let mut tx = pool.begin().await?;
+        take(&mut tx, t, npc).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     #[tokio::test]
-    async fn a_token_plays_its_npcs_up_to_its_limit() {
+    async fn a_token_holds_its_npcs_up_to_its_limit() {
         let Some(pool) = crate::db::testdb::fresh().await else { return };
         let (a, b, c) = (npc(&pool, "a").await, npc(&pool, "b").await, npc(&pool, "c").await);
         let (t, key) = create(&pool, "farm", 2, true, &Default::default(), "adm").await.unwrap();
         assert!(create(&pool, "x", 0, true, &Default::default(), "adm").await.is_err());
-        assert!(attach(&pool, t.id, &[a, b, c]).await.is_err(), "over the limit");
-        assert!(npcs(&pool, t.id).await.unwrap().is_empty(), "all or none");
-        attach(&pool, t.id, &[a, b]).await.unwrap();
-        attach(&pool, t.id, &[a]).await.unwrap();
-        assert!(attach(&pool, t.id, &[c]).await.is_err());
-        assert!(update(&pool, t.id, Some(1), None, None).await.is_err(), "below what is attached");
+        give(&pool, t.id, a).await.unwrap();
+        give(&pool, t.id, b).await.unwrap();
+        assert!(give(&pool, t.id, c).await.is_err(), "over the limit");
+        assert!(update(&pool, t.id, Some(1), None, None).await.is_err(), "below what it holds");
         assert!(plays(&pool, &key, a).await.unwrap() && !plays(&pool, &key, c).await.unwrap());
-
-        let (u, _) = create(&pool, "other", 5, false, &Default::default(), "adm").await.unwrap();
-        assert!(attach(&pool, u.id, &[c, a]).await.is_err(), "a is taken");
+        assert_eq!(owner(&pool, a).await.unwrap(), Some(t.id));
 
         crate::db::moderation::set_quarantined(&pool, b, true).await.unwrap();
-        assert!(roster(&pool, &t).await.unwrap().is_empty(), "global switch off");
+        let off = roster(&pool, &t).await.unwrap();
+        assert_eq!(off.len(), 2);
+        assert!(off.iter().all(|(_, _, may)| !may), "global switch off: listed, none may play");
         crate::db::settings::set_enabled(&pool, true, None).await.unwrap();
-        assert_eq!(roster(&pool, &t).await.unwrap(), [(a, "a".to_string())]);
+        let may: Vec<(Uuid, bool)> = roster(&pool, &t).await.unwrap().into_iter().map(|(i, _, m)| (i, m)).collect();
+        assert!(may.contains(&(a, true)) && may.contains(&(b, false)), "the quarantined one stays out");
+
+        // Handed over to another client.
+        let (u, other) = create(&pool, "other", 5, false, &Default::default(), "adm").await.unwrap();
+        give(&pool, u.id, a).await.unwrap();
+        assert!(plays(&pool, &other, a).await.unwrap() && !plays(&pool, &key, a).await.unwrap());
+        assert_eq!(npcs(&pool, t.id).await.unwrap(), [b]);
 
         let new = rotate(&pool, t.id).await.unwrap();
-        assert!(by_key(&pool, &key).await.unwrap().is_none() && !plays(&pool, &key, a).await.unwrap());
+        assert!(by_key(&pool, &key).await.unwrap().is_none() && !plays(&pool, &key, b).await.unwrap());
         assert!(by_key(&pool, &new).await.unwrap().is_some_and(|x| x.vehicles && x.max_npcs == 2));
-        detach(&pool, t.id, b).await.unwrap();
         update(&pool, t.id, Some(1), Some(false), None).await.unwrap();
         delete(&pool, t.id).await.unwrap();
     }
 
     #[tokio::test]
-    async fn the_house_token_plays_every_npc_no_other_token_holds() {
+    async fn the_cluster_token_is_set_by_the_service_and_is_a_token_like_another() {
         let Some(pool) = crate::db::testdb::fresh().await else { return };
-        crate::db::settings::set_enabled(&pool, true, None).await.unwrap();
-        let (a, b) = (npc(&pool, "a").await, npc(&pool, "b").await);
-        let (t, _) = create(&pool, "player", 1, false, &Default::default(), "adm").await.unwrap();
-        attach(&pool, t.id, &[a]).await.unwrap();
-
-        assert!(ensure_house(&pool, "npcgw_short").await.is_err());
+        assert!(ensure_provisioned(&pool, "npcgw_short").await.is_err());
         let key = format!("{PREFIX}{}", "k".repeat(40));
-        let h = ensure_house(&pool, &key).await.unwrap();
-        assert_eq!(h.services.0, crate::gateway::services::all(), "the house client may use every service");
-        assert_eq!(ensure_house(&pool, &key).await.unwrap().id, h.id, "idempotent");
-        assert!(create_house(&pool, "adm").await.is_err(), "one house token");
-        assert!(attach(&pool, h.id, &[b]).await.is_err(), "nothing to attach");
-        assert_eq!(roster(&pool, &h).await.unwrap(), [(b, "b".to_string())]);
-        assert!(plays(&pool, &key, b).await.unwrap() && !plays(&pool, &key, a).await.unwrap());
-        assert_eq!(played_by(&pool, &h).await.unwrap(), [b]);
-        delete(&pool, h.id).await.unwrap();
+        let h = ensure_provisioned(&pool, &key).await.unwrap();
+        assert_eq!((h.label.as_str(), h.provisioned), ("cluster", true));
+        assert_eq!(h.services.0, crate::gateway::services::all());
+        assert_eq!(ensure_provisioned(&pool, &key).await.unwrap().id, h.id, "idempotent");
+        let a = npc(&pool, "a").await;
+        assert!(!plays(&pool, &key, a).await.unwrap(), "only what its client declared");
+        give(&pool, h.id, a).await.unwrap();
+        assert!(plays(&pool, &key, a).await.unwrap());
     }
 
     #[tokio::test]
-    async fn simultaneous_attachments_cannot_pass_the_limit() {
+    async fn simultaneous_declarations_cannot_pass_the_limit() {
         let Some(pool) = crate::db::testdb::fresh().await else { return };
         let (t, _) = create(&pool, "farm", 3, false, &Default::default(), "adm").await.unwrap();
         let mut tasks = Vec::new();
         for i in 0..10 {
             let id = npc(&pool, &format!("n{i}")).await;
             let pool = pool.clone();
-            tasks.push(tokio::spawn(async move { attach(&pool, t.id, &[id]).await.is_ok() }));
+            tasks.push(tokio::spawn(async move { give(&pool, t.id, id).await.is_ok() }));
         }
         let mut ok = 0;
         for t in tasks {

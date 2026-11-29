@@ -12,14 +12,13 @@ fn new_npc(n: usize) -> npcs::NewNpc {
         first_name: "Test".into(),
         last_name: format!("N{n}"),
         display_name: format!("Test N{n}"),
-        enabled: n.is_multiple_of(2),
         planet: None,
         created_by: None,
     }
 }
 
 #[tokio::test]
-async fn an_npc_is_an_identity_and_a_planet() {
+async fn an_npc_is_an_identity_a_planet_and_a_holder() {
     let Some(pool) = testdb::fresh().await else { return };
     let ids: Vec<Uuid> = {
         let mut v = Vec::new();
@@ -28,16 +27,13 @@ async fn an_npc_is_an_identity_and_a_planet() {
         }
         v
     };
-    assert_eq!(npcs::counts(&pool).await.unwrap(), (4, 2));
+    assert_eq!(npcs::counts(&pool).await.unwrap(), (4, 0), "held by no token yet");
     let mut row = npcs::require(&pool, ids[1]).await.unwrap();
     row.planet = Some("tarsis_3".into());
     row.notes = Some("n".into());
     let row = npcs::save(&pool, &row).await.unwrap();
     assert_eq!(row.planet.as_deref(), Some("tarsis_3"));
     assert!(npcs::display_name_taken(&pool, "test n1").await.unwrap());
-    let picked = npcs::pick_for_toggle(&pool, true, 1).await.unwrap();
-    assert_eq!(picked, [ids[1]], "the oldest disabled first");
-    assert_eq!(npcs::set_enabled(&pool, &picked, true).await.unwrap(), picked);
     npcs::touch_seen(&pool, ids[0]).await.unwrap();
     assert!(npcs::require(&pool, ids[0]).await.unwrap().last_seen_at.is_some());
     let (found, total) = npcs::list(&pool, &npcs::NpcFilter { q: Some("N3".into()), ..Default::default() }).await.unwrap();

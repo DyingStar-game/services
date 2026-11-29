@@ -1,8 +1,6 @@
-//! What the service keeps of its NPCs now that clients play them: their
-//! identity (a Keycloak account each, the row in `npcs`), their planetary
-//! clock, and what the gateway shares. The service runs no NPC itself: the
-//! house client in the cluster plays those no other client holds
-//! (`docs/MIGRATION_CLIENT_MAISON.md`).
+//! What the service keeps of the NPCs the clients declared: their identity (a
+//! Keycloak account each, the row in `npcs`), their planetary clock, and what
+//! the gateway shares. The service plays no NPC itself.
 
 use std::sync::Arc;
 

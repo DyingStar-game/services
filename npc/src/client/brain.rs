@@ -5,7 +5,7 @@
 //! Two sources of what the NPC is: a definition of its owner's, or a role the
 //! client gives it itself at its first spawn (storekeeper of its village, or
 //! villager), from the same templates and schedules as the service's — the
-//! house client plays the hosted NPCs that way (`docs/MIGRATION_CLIENT_MAISON.md`).
+//! cluster client plays the project's NPCs that way (`docs/MIGRATION_CLIENT_CLUSTER.md`).
 //! Everything the client knows of its NPCs stays in its own store.
 
 use std::{
@@ -343,7 +343,7 @@ impl Brain {
                         None => return End::Lost,
                         Some(ServerMessage::Refused { reason }) => return End::Refused(reason),
                         Some(ServerMessage::Clock(c)) => clock = Some(Clock::new(c)),
-                        Some(ServerMessage::Roster { .. }) => return End::Lost,
+                        Some(ServerMessage::Roster { .. } | ServerMessage::Answer { .. }) => return End::Lost,
                         Some(ServerMessage::Welcome { player_id, vehicles }) => {
                             info!(%player_id, vehicles, "in game");
                             sent.clear();

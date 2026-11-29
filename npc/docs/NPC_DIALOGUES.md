@@ -86,7 +86,7 @@ rôle ou un lieu, le dialogue le dit lui-même : `when: [role.storekeeper]`,
 - `config/dialogues/*.yaml` (`NPC_DIALOGUES`), chargés et vérifiés au démarrage du
   client : un dialogue nommé et absent empêche de démarrer.
 - Un PNJ les reçoit par sa définition (`dialogues: [cantine_menu]`) et par son esprit
-  (`dialogues:` dans `config/minds/<rôle>.yaml`, donc par rôle pour le client maison).
+  (`dialogues:` dans `config/minds/<rôle>.yaml`, donc par rôle pour les PNJ que le client garde pour ses rôles).
 
 ## 5. Reste à faire
 

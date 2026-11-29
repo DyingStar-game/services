@@ -315,7 +315,7 @@ Un PNJ choisit son modèle à trois endroits, du plus général au plus précis 
 1. son rôle (`config/roles.yaml`, `action_config.llm`) ou sa définition (`llm:`) :
    `provider` et `model` ;
 2. pour le client, `config/models.yaml` (`NPC_MODELS`), **par PNJ** (id ou nom) : c'est
-   ainsi qu'on donne un autre modèle à un seul PNJ du client maison ;
+   ainsi qu'on donne un autre modèle à un seul des PNJ qu'un client garde pour ses rôles ;
 3. sans rien : le serveur et le modèle par défaut.
 
 Un `provider` va toujours avec son `model` (`LLM_MODEL` est celui du serveur par

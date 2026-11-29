@@ -1,14 +1,15 @@
 # NPC service
 
-The NPCs' identities and the **gateway** their clients play them through. The
-service plays no NPC itself: a client does, the **house client** in the
-cluster (`npc-client`, `deploy/kubernetes`) for every NPC no other client holds,
-remote clients for the others (`docs/NPC_GATEWAY.md`, `docs/NPC_CLIENT.md`,
-`docs/MIGRATION_CLIENT_MAISON.md`).
+The **NPC gateway**: the NPCs' identities, and the gateway the **NPC clients**
+(`npc-client`) play them through. The service plays no NPC itself. Every
+client declares the NPCs it plays, within its token's limit, and decides when
+they play; the project runs one client in the cluster (`deploy/kubernetes`),
+players run others (`docs/NPC_GATEWAY.md`, `docs/NPC_CLIENT.md`,
+`docs/MIGRATION_CLIENT_CLUSTER.md`).
 
 Every NPC is a **Keycloak user** (group `npcs`, realm role `npc`) stored in
-**PostgreSQL** with its login, sealed password, names, whether it may play and
-its planet. The gateway logs it in and opens its game session on Horizon,
+**PostgreSQL** with its login, sealed password, names, its planet and the token
+that holds it. The gateway logs it in and opens its game session on Horizon,
 relays what it perceives to its client and checks every act the client asks
 for; it also calls the game's services as the NPC (`gateway/services.rs`).
 What an NPC does, its role, shifts, memory and model are its client's.
@@ -68,7 +69,7 @@ Environment (see `.env.example`):
 | `SCENE_LAYOUTS_DIR` | `config/scene_layouts` | Kiosk / door / seat points per scene |
 | `DRIVE_TICK_MS` | `100` | Control period while an NPC drives |
 | `GATEWAY_WT_BIND` / `GATEWAY_WT_CERT` / `GATEWAY_WT_KEY` | _(unset)_ | The gateway's WebTransport listener (UDP) and its certificate |
-| `GATEWAY_HOUSE_KEY` | _(unset)_ | Key of the house token, set at start |
+| `GATEWAY_CLUSTER_KEY` | _(unset)_ | Key of the token of the client the project runs in the cluster, set at start |
 | `RUST_LOG` | `npc=info,tower_http=info` | Logging |
 
 The client's own settings (`LLM_*`, `NPC_MODELS`, `NPC_ROLES`, `NPC_SCHEDULES`…)
@@ -76,24 +77,25 @@ are in `docs/NPC_CLIENT.md`.
 
 ## NPC lifecycle
 
-- **Create** (`POST /api/admin/npcs {count, enabled?, planet?}`): a generated name
-  (first + last from the `fake` crate's locale lists, mostly French, then
-  English, German, Italian, Brazilian; unique), a Keycloak user `npc-<8 hex>` in
-  group `npcs` with a random 32-char password, then the row keyed by the
-  Keycloak user id (= JWT `sub` = Horizon player id). A failed insert deletes
-  the account again.
-- **Play**: an NPC may play when the **global switch** is on
-  (`PUT /api/admin/settings {npcsEnabled}`) and its own `enabled` is set. Its
-  client (the house client unless another token holds it) brings it in; it
-  gets its role, shifts and workplace from its client. Disabling it, the
-  switch, a sanction or giving it to another token takes it out of game now.
+- **Declare**: a client asks the gateway for a new NPC on its management
+  channel (`Declare`), within its token's limit: a name of its choosing (letters,
+  unique) or a generated one (first + last from the `fake` crate's locale
+  lists), a Keycloak user `npc-<8 hex>` in group `npcs` with a random 32-char
+  password, then the row keyed by the Keycloak user id (= JWT `sub` = Horizon
+  player id), held by the token. A failed insert deletes the account again.
+- **Play**: the client brings in the NPCs it wants, when it wants, while the
+  **global switch** is on (`PUT /api/admin/settings {npcsEnabled}`) and
+  moderation does not bar them. The gateway logs each in and holds its session.
+- **Hand over**: its client exports it (`Export`: a code, 15 min) and another
+  claims it (`Claim`), within its own limit; the NPC's data travel between the
+  clients (`npc-client export` / `import`).
+- **Release**: its client lets it go (`Release`): account and row deleted.
 - **Tokens**: an access token is reused while it has 10 min left, then
   refreshed; the password grant only runs when both are gone. A password
   Keycloak rejects (expired by the realm policy, out of step) is reset through
   the admin API and stored, once; repeated failures back off up to 10 min.
-- **Events**: sessions, credentials, moderation, writes to the game's services
-  go to `npc_events`, kept 7 days. Its client keeps its own log.
-- **Delete**: Keycloak user and row; its channel is closed.
+- **Events**: declarations, sessions, transfers, credentials, moderation,
+  writes to the game's services go to `npc_events`, kept 7 days.
 
 ## Admin REST
 
@@ -105,24 +107,23 @@ supervisor), as forwarded by the adminpanel BFF. Public: `GET /healthz` and
 | Method | Path | Purpose |
 |---|---|---|
 | GET / PUT | `/settings` | Global switch + counts |
-| GET / POST | `/npcs` | Identities with live status (filters `enabled`, `online`, `q`) / create N |
-| GET / PATCH / DELETE | `/npcs/{id}` | Detail / edit (names, `enabled`, `planet`, `notes`) / delete |
-| POST | `/npcs/{id}/spawn` · `/despawn` · `/reset-credentials` | One NPC |
-| POST | `/npcs/bulk` | `{action: spawn\|despawn\|delete, ids \| count}` |
+| GET | `/npcs` | The declared NPCs with live status (filters `token`, `online`, `q`) |
+| GET / PATCH / DELETE | `/npcs/{id}` | Detail / edit (names, `planet`, `notes`) / delete |
+| POST | `/npcs/{id}/reset-credentials` | New password |
+| POST | `/npcs/bulk-delete` | `{ids}` |
 | GET | `/npcs/{id}/events` · `/events` | Events |
 | … | `/npcs/{id}/quiet` · `/move` · `/stop` · `/kick` · `/quarantine` · `/ban` · `/moderation` | Moderation (`docs/NPC_GATEWAY.md`) |
 | … | `/npcs/{id}/remote/*` · `/remote-npcs[/dialogue]` | Clients' NPCs: memory, game masters' dialogues |
-| … | `/gateway-tokens[/{id}[/rotate\|/npcs]]` | Who may play which NPCs, with which services |
+| … | `/gateway-tokens[/{id}[/rotate]]` | Clients' tokens: how many NPCs, vehicles, services; deleting one deletes its NPCs |
 | GET | `/debug/routes/{from}/{to}` · `/health/keycloak` | Road route (GeoJSON), Keycloak orphans |
 
 `scripts/npcctl` wraps the common calls (`NPC_ADMIN_URL`, `NPC_TOKEN`):
 
 ```sh
 scripts/npcctl status        # global switch + counts
-scripts/npcctl create 10     # 10 new NPCs
-scripts/npcctl on            # let the enabled NPCs play
-scripts/npcctl spawn 20      # enable 20 more
-scripts/npcctl despawn 5
+scripts/npcctl on            # the NPCs may play
+scripts/npcctl list          # the declared NPCs
+scripts/npcctl tokens        # the clients' tokens
 ```
 
 ## Running

@@ -55,10 +55,15 @@ impl Spot {
 #[serde(deny_unknown_fields)]
 pub struct Definition {
     pub format_version: u32,
-    /// The NPC this definition is for, by id or by its name in the game. Absent:
-    /// every NPC of the token that has no definition of its own.
+    /// The NPC this definition is for, by id or by its name in the game, one
+    /// its token holds already (claimed from another client, say). Absent: the
+    /// client declares its NPCs itself (`count`).
     #[serde(default)]
     pub npc: Option<String>,
+    /// How many NPCs the client keeps for this definition when `npc` is absent:
+    /// one by default, declared under `name`; more get names of their own.
+    #[serde(default)]
+    pub count: Option<u32>,
     pub name: String,
     pub action_profile: Vec<String>,
     /// Without it, where the NPC appeared.
@@ -121,6 +126,12 @@ impl Definition {
         let name = self.name.trim();
         if name.is_empty() || name.chars().count() > MAX_NAME {
             return bad(format!("name must be 1..={MAX_NAME} characters"));
+        }
+        if self.npc.is_some() && self.count.is_some() {
+            return bad("npc and count: one NPC named, or several declared, not both".into());
+        }
+        if self.count.is_some_and(|c| !(1..=crate::db::gateway_tokens::MAX_NPCS as u32).contains(&c)) {
+            return bad(format!("count must be within 1..={}", crate::db::gateway_tokens::MAX_NPCS));
         }
         for a in &self.action_profile {
             if !ACTIONS.contains(&a.as_str()) {

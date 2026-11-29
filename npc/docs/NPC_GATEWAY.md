@@ -9,9 +9,18 @@ migrations `0003` à `0006`), au 2026-11-25.
 > - la gateway tient la session Horizon et le jeton du PNJ ; le client n'a qu'un
 >   **jeton de gateway** (`/api/admin/gateway-tokens`, admin, clé affichée une fois,
 >   renouvelable, révocable), inutilisable ailleurs ;
-> - un jeton joue **plusieurs PNJ, jusqu'à `maxNpcs`** (1 à 500). Les PNJ y sont
->   rattachés nommément, un PNJ à un seul jeton ; la limite est vérifiée en
->   transaction, et ne descend pas sous ce qui est déjà rattaché. Un canal par PNJ ;
+> - **les PNJ sont déclarés par les clients** (décision du 2026-11-29, protocole 7) :
+>   un jeton tient **jusqu'à `maxNpcs`** PNJ (1 à 500), que son client crée sur le
+>   canal de gestion (`Hello` sans PNJ : la liste, puis `Declare`, `Release`,
+>   `Export`, `Claim`). La gateway ne garde d'un PNJ que son compte (id, login, mot
+>   de passe chiffré), son nom, sa planète, son jeton et sa modération ; son nom est
+>   celui que choisit le client (lettres, unique) ou généré. Le client décide quand
+>   ses PNJ jouent ; l'admin garde l'interrupteur global et la modération.
+>   **Céder un PNJ** à un autre client : son client l'exporte (code valable 15 min,
+>   gardé en mémoire), l'autre le réclame dans sa propre limite ; la gateway ne fait
+>   que changer son jeton, ses données (mémoire, besoins, promesses) passent de
+>   client à client (`npc-client export` / `import`). Supprimer un jeton supprime
+>   ses PNJ. Un canal par PNJ ;
 > - le client envoie des **actes typés** (`say`, `go_to`, `face`, `ack_arrived`),
 >   bornés, limités en débit et vérifiés contre ce que le PNJ perçoit ; aucun
 >   message de jeu brut n'est possible ;
@@ -19,15 +28,18 @@ migrations `0003` à `0006`), au 2026-11-25.
 >   `engine`, `drive`, `brake`), une à la fois, annulables, accordées par le jeton
 >   (`vehicles`) ; une conduite coupée (annulation, modération, client
 >   perdu) freine le véhicule ;
-> - il reçoit une **perception filtrée** (personnes à moins de 60 m et leurs
->   repères ; véhicules à moins de 200 m s'ils sont accordés ; **structures** à moins
->   de 1,5 km — bâtiments, dépôts, mine, village — envoyées une fois, avec leur scène,
->   leur nom et leur empreinte au sol, sans leurs propriétés de travail ni le mobilier
->   urbain), en différences à 5 Hz ;
+> - il reçoit une **perception filtrée**, **la même pour tous les clients** (celui
+>   du cluster compris) : personnes à moins de 60 m et leurs repères ; véhicules à
+>   moins de 200 m s'ils sont accordés ; **structures** à moins de 1,5 km — bâtiments,
+>   dépôts, mine, village — envoyées une fois, avec leur scène, leur nom et leur
+>   empreinte au sol, et, **à portée (60 m)**, leurs propriétés de jeu (zones et
+>   emplacements du dépôt, réception, contenu d'une caisse, ce qu'une borne fait
+>   apparaître), comme un joueur sur place ; jamais le mobilier urbain ; en
+>   différences à 5 Hz ;
 > - **services du jeu** (Social, Économie, Inventaire, Marché, Missions) : la gateway
 >   appelle les **routes de joueur** avec le compte du PNJ, sur une liste fermée
 >   (`gateway/services.rs`), selon les droits du jeton (`services`, lecture ou écriture
->   par service ; tout pour le jeton maison), 4 appels à la fois au plus, réponses
+>   par service ; tout pour le jeton du client du cluster), 4 appels à la fois au plus, réponses
 >   bornées ; les écritures sont tracées (route seule), rien n'est gardé. Les jetons des
 >   PNJ (`npc-login`) doivent porter les audiences de ces API
 >   (`deploy/kubernetes/keycloak-npc-audiences.patch`) ;
@@ -35,8 +47,9 @@ migrations `0003` à `0006`), au 2026-11-25.
 >   (emploi du temps) est son affaire ;
 > - silence, déplacement et expulsion sont appliqués par la gateway : un client
 >   modifié ne peut pas les ignorer ;
-> - un PNJ rattaché n'est plus exécuté par le service ; le détacher (ou supprimer le
->   jeton) l'y rend ;
+> - le service ne joue aucun PNJ ; le projet fait tourner un client dans le cluster
+>   (`deploy/kubernetes`), avec un jeton comme les autres dont la clé est posée au
+>   démarrage (`GATEWAY_CLUSTER_KEY`) ;
 > - transports : WebSocket, ou **WebTransport (HTTP/3)** si `GATEWAY_WT_BIND` est
 >   défini ; les positions y vont en datagrammes, répétées de façon fiable toutes
 >   les 2 s. Certificat : `GATEWAY_WT_CERT` / `GATEWAY_WT_KEY`.

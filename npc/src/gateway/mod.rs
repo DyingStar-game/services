@@ -28,6 +28,7 @@ pub mod mute;
 pub mod order;
 pub mod remote;
 pub mod services;
+pub mod transfer;
 pub mod skill;
 pub mod slot;
 pub mod view;

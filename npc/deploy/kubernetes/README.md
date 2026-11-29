@@ -9,18 +9,20 @@ entier, au cas où le patch ne s'appliquerait plus.
 Publier d'abord une image contenant la gateway. Ne jamais exposer le port HTTP entier
 (il porte l'API admin) : seulement le chemin exact `/gateway/control`.
 
-## Client maison
+## Client du cluster
 
-`service-npc-house.patch` (à appliquer **après** le premier) ajoute le client maison :
-un `npc-client` dans le cluster qui joue tous les PNJ sans jeton de joueur et leur
-donne lui-même leurs rôles (`config/roles.yaml`, `config/schedules.yaml`). Ses rôles
-et la mémoire de ses PNJ sont dans son propre SQLite (PVC). La clé du jeton maison
-est dans un Secret partagé : le service crée le jeton à son démarrage
-(`GATEWAY_HOUSE_KEY`). Templates entiers : `house-client-deployment.yaml`,
-`house-client-pvc.yaml`, `house-key-secret.yaml`. Image : cible `client` du Dockerfile,
-à publier sous `dyingstar/npc-client`.
+`service-npc-cluster-client.patch` (à appliquer **après** le premier) ajoute le client
+PNJ que le projet fait tourner dans le cluster : un `npc-client` comme les autres, qui
+déclare lui-même les PNJ de ses rôles (`clusterClient.population`, 40 par défaut) et
+leur donne leurs rôles (`config/roles.yaml`, `config/schedules.yaml`). Les PNJ qu'il a
+déclarés, leurs rôles et leur mémoire sont dans son propre SQLite (PVC). La clé de son
+jeton est dans un Secret partagé : le service pose le jeton à son démarrage
+(`GATEWAY_CLUSTER_KEY`). Templates entiers : `cluster-client-deployment.yaml`,
+`cluster-client-pvc.yaml`, `cluster-key-secret.yaml`. Image : cible `client` du
+Dockerfile, à publier sous `dyingstar/npc-client`. Le service ne joue aucun PNJ :
+déployer les deux ensemble.
 
-    git apply <services>/npc/deploy/kubernetes/service-npc-house.patch
+    git apply <services>/npc/deploy/kubernetes/service-npc-cluster-client.patch
 
 ## Keycloak : audiences des PNJ
 
