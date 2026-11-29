@@ -32,6 +32,7 @@ for f in config/*; do
 done
 cp docs/INSTALL_CLIENT.md "$out/LISEZMOI.md"
 cp client-openapi.yaml "$out/"
+cp scripts/npc-client-local.sh "$out/"
 
 cd dist
 if [[ "$target" == *windows* ]]; then
