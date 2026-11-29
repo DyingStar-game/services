@@ -10,12 +10,12 @@ export function LineCard({ data, selected }: NodeProps) {
     <div className={`line-card ${selected ? 'sel' : ''} ${issues.length ? 'warn' : ''}`}>
       <Handle type="target" position={Position.Top} />
       <div className="title">
-        {first && <span className="badge">{t('début')}</span>}
+        {first && <span className="badge">{t('dialogue.start')}</span>}
         {id.replace(/_/g, ' ')}
-        {node.end && <span className="badge end">{t('fin')}</span>}
+        {node.end && <span className="badge end">{t('dialogue.end')}</span>}
       </div>
       {brief ? (
-        <div className="text brief" title={t('Le modèle formule cette consigne avec la voix du PNJ')}>
+        <div className="text brief" title={t('dialogue.modelWordsInstructionNpc')}>
           ✎ {brief}
         </div>
       ) : (
@@ -30,12 +30,12 @@ export function LineCard({ data, selected }: NodeProps) {
 /** What opens the dialogue. */
 export function StartCard({ data, selected }: NodeProps) {
   const { start } = data as StartData;
-  const words = start.match?.length ? start.match.map((w) => t('« {w} »', { w: w })).join(', ') : null;
+  const words = start.match?.length ? start.match.map((w) => t('dialogue.text', { w: w })).join(', ') : null;
   return (
     <div className={`start-card ${selected ? 'sel' : ''}`}>
-      <div className="title">{t('Quand le joueur…')}</div>
-      <div className="text">{words ? t('dit {words}', { words }) : start.intent ? start.intent : t('à préciser')}</div>
-      {start.once && <div className="muted small">{t('une seule fois par joueur')}</div>}
+      <div className="title">{t('dialogue.whenPlayer')}</div>
+      <div className="text">{words ? t('dialogue.says', { words }) : start.intent ? start.intent : t('dialogue.specified')}</div>
+      {start.once && <div className="muted small">{t('dialogue.oncePerPlayer')}</div>}
       <Handle type="source" position={Position.Bottom} />
     </div>
   );

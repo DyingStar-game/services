@@ -40,25 +40,39 @@ paths:
           description: OK
           content:
             application/json:
+              schema: { $ref: '#/components/schemas/Status' }
+  /api/setup:
+    post:
+      operationId: setup
+      summary: 'First run only: the gateway''s address and the player''s key, kept in npc-client.env'
+      description: |
+        Served while the client has no gateway (`GET /api/status` answers `{ "setup": true }`
+        then). The key is checked with the gateway first; the client then starts on the same
+        address.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [gatewayUrl, key]
+              properties:
+                gatewayUrl: { type: string, description: 'https://…, wss://… or ws://…' }
+                key: { type: string }
+                insecure: { type: boolean, default: false, description: Accept an unverified certificate (development) }
+      responses:
+        '200':
+          description: The gateway knows the key
+          content:
+            application/json:
               schema:
                 type: object
+                required: [npcs, max]
                 properties:
-                  gateway:
-                    type: object
-                    properties:
-                      urls: { type: array, items: { type: string } }
-                      reachable: { type: boolean }
-                  npcs:
-                    type: object
-                    properties:
-                      held: { type: integer }
-                      max: { type: integer }
-                      playing: { type: integer }
-                  paused: { type: integer }
-                  definitions: { type: integer }
-                  roles: { type: boolean, description: It has role templates (storekeepers, villagers) }
-                  population: { type: integer, description: NPCs it keeps for the roles }
-                  model: { type: [string, 'null'], description: Its default model, when a model is enabled }
+                  npcs: { type: integer, description: NPCs the key already holds }
+                  max: { type: integer }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
   /api/definitions:
     get:
       operationId: definitions
@@ -70,18 +84,9 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [items]
                 properties:
-                  items:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        name: { type: string }
-                        npc: { type: [string, 'null'], description: The NPC it names, if any }
-                        count: { type: [integer, 'null'], description: NPCs it keeps (without `npc`) }
-                        mind: { type: [string, 'null'] }
-                        dialogues: { type: array, items: { type: string } }
-                        actionProfile: { type: array, items: { type: string } }
+                  items: { type: array, items: { $ref: '#/components/schemas/DefinitionSummary' } }
   /api/npcs:
     get:
       operationId: listNpcs
@@ -93,6 +98,7 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [items, max]
                 properties:
                   items: { type: array, items: { $ref: '#/components/schemas/Npc' } }
                   max: { type: integer }
@@ -233,18 +239,9 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [items]
                 properties:
-                  items:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        name: { type: string }
-                        template: { type: boolean, description: A template ships with the client }
-                        own:
-                          type: [object, 'null']
-                          properties: { version: { type: integer }, at: { type: string, format: date-time } }
-                        usedBy: { type: array, items: { type: string }, description: 'Who names it: definitions, minds, roles' }
+                  items: { type: array, items: { $ref: '#/components/schemas/BehaviourItem' } }
   /api/content/{kind}/import:
     parameters: [{ $ref: '#/components/parameters/kind' }]
     post:
@@ -274,15 +271,7 @@ paths:
           description: OK
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  name: { type: string }
-                  from: { type: string, enum: [own, template] }
-                  version: { type: [integer, 'null'] }
-                  template: { type: boolean }
-                  yaml: { type: string }
-                  form: { type: [object, 'null'], description: 'A dialogue as written (DialogueFile), with `layout` for the canvas' }
+              schema: { $ref: '#/components/schemas/BehaviourText' }
         '404': { $ref: '#/components/responses/Error' }
     put:
       operationId: saveBehaviour
@@ -320,16 +309,9 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [items]
                 properties:
-                  items:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        version: { type: integer }
-                        at: { type: string, format: date-time }
-                        note: { type: [string, 'null'] }
-                        deleted: { type: boolean }
+                  items: { type: array, items: { $ref: '#/components/schemas/Version' } }
   /api/content/{kind}/{name}/restore:
     parameters: [{ $ref: '#/components/parameters/kind' }, { $ref: '#/components/parameters/name' }]
     post:
@@ -374,7 +356,14 @@ paths:
       responses:
         '200':
           description: 'Each step: what the NPC says (or the brief its model gets), the facts set, where it ends'
-          content: { application/json: { schema: { type: object } } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [steps, facts]
+                properties:
+                  steps: { type: array, items: { $ref: '#/components/schemas/TryStep' } }
+                  facts: { type: object, additionalProperties: { type: number } }
         '400': { $ref: '#/components/responses/Error' }
   /api/minds/try:
     post:
@@ -393,7 +382,47 @@ paths:
                 name: { type: string }
                 form: { type: object }
                 yaml: { type: string }
-                inputs: { type: object, additionalProperties: { type: number }, description: 'need.faim, trait.sociable, nearby.npc, invited, hour…' }
+                inputs: { type: object, additionalProperties: { type: number }, description: 'need.hunger, trait.sociable, nearby.npc, invited, hour…' }
+                event:
+                  type: object
+                  description: What happens, for its rules
+                  properties:
+                    hears: { type: string, description: What a player says }
+                    meets: { type: string, enum: [player, npc] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Bench' }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/minds/catalog:
+    get:
+      operationId: mindCatalog
+      summary: What a mind may be made of (inputs, curves, steps, the game's actions, dialogues), for the editor's lists
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/MindCatalog' } } } }
+  /api/definitions/catalog:
+    get:
+      operationId: definitionCatalog
+      summary: What a definition may be made of (actions, tools, places, minds, dialogues, model servers by name), for the editor's lists
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/DefinitionCatalog' } } } }
+  /api/live:
+    get:
+      operationId: live
+      summary: 'Its NPCs every second (server-sent events, event `npcs`: `{ items, max }`)'
+      description: |
+        A browser's event stream cannot send a header: with a token, give a ticket from
+        `POST /api/live/ticket` as `ticket` (used once, within 30 s). The token itself is never
+        put in an address.
+      parameters: [{ name: ticket, in: query, schema: { type: string } }]
+      responses:
+        '200': { description: Event stream, content: { text/event-stream: { schema: { type: string } } } }
+  /api/live/ticket:
+    post:
+      operationId: liveTicket
+      summary: A ticket for the live view's address, used once within 30 s
       responses:
         '200':
           description: OK
@@ -401,35 +430,10 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [ticket, expiresIn]
                 properties:
-                  goals:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        goal: { type: string }
-                        about: { type: [string, 'null'] }
-                        weight: { type: number }
-                        urgent: { type: boolean }
-                        score: { type: number }
-                        considered: { type: array, items: { type: object, properties: { input: { type: string }, value: { type: number }, score: { type: number } } } }
-                  winner: { type: [string, 'null'] }
-                  plan: { type: [array, 'null'], items: { type: object, properties: { text: { type: string }, label: { type: string } } } }
-                  inputs: { type: object, additionalProperties: { type: number } }
-        '400': { $ref: '#/components/responses/Error' }
-  /api/minds/catalog:
-    get:
-      operationId: mindCatalog
-      summary: What a mind may be made of (inputs, curves, steps, the game's actions, dialogues), for the editor's lists
-      responses:
-        '200': { description: OK, content: { application/json: { schema: { type: object } } } }
-  /api/live:
-    get:
-      operationId: live
-      summary: 'Its NPCs every second (server-sent events, event `npcs`); the token may be given as `access_token`'
-      parameters: [{ name: access_token, in: query, schema: { type: string } }]
-      responses:
-        '200': { description: Event stream, content: { text/event-stream: { schema: { type: string } } } }
+                  ticket: { type: string }
+                  expiresIn: { type: integer, description: Seconds }
   # ─── Operator: shift patterns, workplaces, manual tasks, logs ─────────────
   # The cluster client serves these to the admin panel's BFF (in the cluster
   # only); a player's client to its studio. `X-Npc-Actor` names who changes
@@ -762,10 +766,170 @@ components:
         application/json:
           schema:
             type: object
+            required: [error, message]
             properties:
               error: { type: string }
               message: { type: string }
   schemas:
+    Status:
+      type: object
+      required: [gateway, npcs, paused, definitions, roles, population, model]
+      properties:
+        setup: { type: boolean, description: 'First run: no gateway yet (the only field then; see /api/setup)' }
+        gateway:
+          type: object
+          required: [urls, reachable]
+          properties:
+            urls: { type: array, items: { type: string } }
+            reachable: { type: boolean }
+        npcs:
+          type: object
+          required: [held, max, playing]
+          properties:
+            held: { type: integer }
+            max: { type: integer }
+            playing: { type: integer }
+        paused: { type: integer }
+        definitions: { type: integer }
+        roles: { type: boolean, description: It has role templates (storekeepers, villagers) }
+        population: { type: integer, description: NPCs it keeps for the roles }
+        model: { type: [string, 'null'], description: Its default model, when a model is enabled }
+    DefinitionSummary:
+      type: object
+      required: [name, npc, count, mind, dialogues, actionProfile]
+      properties:
+        name: { type: string }
+        npc: { type: [string, 'null'], description: The NPC it names, if any }
+        count: { type: [integer, 'null'], description: NPCs it keeps (without `npc`) }
+        mind: { type: [string, 'null'] }
+        dialogues: { type: array, items: { type: string } }
+        actionProfile: { type: array, items: { type: string } }
+    BehaviourItem:
+      type: object
+      required: [name, template, own, usedBy]
+      properties:
+        name: { type: string }
+        template: { type: boolean, description: A template ships with the client }
+        own:
+          type: [object, 'null']
+          required: [version, at]
+          properties: { version: { type: integer }, at: { type: string, format: date-time } }
+        usedBy: { type: array, items: { type: string }, description: 'Who names it: definitions, minds, roles' }
+    BehaviourText:
+      type: object
+      required: [kind, name, from, version, template, yaml, form]
+      properties:
+        kind: { type: string, enum: [dialogue, mind, definition] }
+        name: { type: string }
+        from: { type: string, enum: [own, template] }
+        version: { type: [integer, 'null'] }
+        template: { type: boolean }
+        yaml: { type: string }
+        form: { type: [object, 'null'], description: 'A dialogue as written (DialogueFile), with `layout` for the canvas; a mind or a definition as its YAML tree' }
+    Version:
+      type: object
+      required: [version, at, note, deleted]
+      properties:
+        version: { type: integer }
+        at: { type: string, format: date-time }
+        note: { type: [string, 'null'] }
+        deleted: { type: boolean }
+    TryStep:
+      type: object
+      required: [player, intents, npc]
+      properties:
+        player: { type: string }
+        intents: { type: [array, 'null'], items: { type: string }, description: 'The meanings words did not tell apart (the model picks one)' }
+        npc:
+          type: [object, 'null']
+          required: [node, say, brief, ended]
+          properties:
+            node: { type: string }
+            say: { type: [string, 'null'] }
+            brief:
+              type: [object, 'null']
+              required: [brief, facts]
+              properties:
+                brief: { type: string }
+                facts: { type: array, items: { type: string } }
+            ended: { type: boolean }
+        effects: { type: object, additionalProperties: true }
+    Bench:
+      type: object
+      required: [rules, goals, winner, plan, inputs]
+      properties:
+        rules:
+          type: array
+          description: The rules that fired (their urges and facts count in the scores)
+          items:
+            type: object
+            required: [rule, about, effects]
+            properties:
+              rule: { type: string }
+              about: { type: [string, 'null'] }
+              effects: { type: array, items: { type: string }, description: What it does, in words }
+        goals:
+          type: array
+          description: Best first
+          items:
+            type: object
+            required: [goal, about, weight, urgent, score, considered]
+            properties:
+              goal: { type: string }
+              about: { type: [string, 'null'] }
+              weight: { type: number }
+              urgent: { type: boolean }
+              score: { type: number }
+              considered:
+                type: array
+                items:
+                  type: object
+                  required: [input, value, score]
+                  properties: { input: { type: string }, value: { type: number }, score: { type: number } }
+        winner: { type: [string, 'null'] }
+        plan:
+          type: [array, 'null']
+          description: 'The winner''s plan; null with a winner: no method works from here'
+          items:
+            type: object
+            required: [text, label]
+            properties: { text: { type: string }, label: { type: string } }
+        inputs: { type: object, additionalProperties: { type: number }, description: The situation as the mind saw it }
+    MindCatalog:
+      type: object
+      required: [inputs, curves, primitives, actions, dialogues]
+      properties:
+        inputs:
+          type: array
+          items:
+            type: object
+            required: [prefix, named, label]
+            properties:
+              prefix: { type: string }
+              named: { type: boolean }
+              label: { type: string, description: In French (the studio translates the ones it knows) }
+              names: { type: array, items: { type: string } }
+        curves: { type: array, items: { type: string } }
+        primitives: { type: array, items: { type: string } }
+        actions: { type: array, items: { type: string } }
+        dialogues: { type: array, items: { type: string } }
+    DefinitionCatalog:
+      type: object
+      required: [actions, tools, places, minds, dialogues, model, scheduleLetters]
+      properties:
+        actions: { type: array, items: { type: string } }
+        tools: { type: array, items: { type: string } }
+        places: { type: array, items: { type: string } }
+        minds: { type: array, items: { type: string } }
+        dialogues: { type: array, items: { type: string } }
+        model:
+          type: object
+          required: [enabled, default, providers]
+          properties:
+            enabled: { type: boolean }
+            default: { type: string }
+            providers: { type: array, items: { type: string } }
+        scheduleLetters: { type: object, additionalProperties: { type: string }, description: 'Letter -> its meaning, in French' }
     Place:
       type: object
       required: [uuid, position]
@@ -953,11 +1117,13 @@ components:
         fields: { type: object, additionalProperties: true }
     Saved:
       type: object
+      required: [name, version]
       properties:
         name: { type: string }
         version: { type: integer }
     Npc:
       type: object
+      required: [id, name, mayPlay, playing, paused, definition, role, status, goal, doing]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -967,6 +1133,7 @@ components:
         definition: { type: [string, 'null'] }
         role:
           type: [object, 'null']
+          required: [role, village, slot]
           properties:
             role: { type: string }
             village: { type: [string, 'null'] }

@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
-    "test": "vitest run"
+    "build": "npm run api:check && tsc -b && vite build",
+    "test": "vitest run",
+    "api": "openapi-typescript ../client-openapi.yaml -o src/api.gen.ts",
+    "api:check": "openapi-typescript ../client-openapi.yaml -o src/api.gen.ts --check"
   },
   "dependencies": {
     "@xyflow/react": "^12.10.0",
@@ -20,6 +22,7 @@
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.1.0",
     "jsdom": "^27.4.0",
+    "openapi-typescript": "^7.13.0",
     "typescript": "~5.9.3",
     "vite": "^7.2.0",
     "vitest": "^4.0.0"

@@ -8,7 +8,7 @@
 
 mod mcp;
 
-use std::{net::SocketAddr, sync::Arc};
+use std::{collections::HashMap, net::SocketAddr, sync::Arc};
 
 use axum::{
     extract::{Path, Query, Request, State},
@@ -64,12 +64,54 @@ struct Api {
     token: Option<Arc<str>>,
     /// Listening on this machine only: requests must say so (`local_only`).
     loopback: bool,
+    /// The live view's tickets: a browser's event stream cannot send a header, so the page
+    /// asks for a ticket (with its token) and gives it in the stream's address. Used once,
+    /// within `TICKET_TTL`: the token itself never appears in an address.
+    tickets: Tickets,
+}
+
+/// How long a live view's ticket may wait to be used.
+const TICKET_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+/// Tickets kept at most (unused ones are dropped once expired).
+const TICKETS_MAX: usize = 64;
+
+#[derive(Clone, Default)]
+struct Tickets(Arc<std::sync::Mutex<HashMap<String, std::time::Instant>>>);
+
+impl Tickets {
+    /// A new ticket, random (two v4 UUIDs: 244 random bits).
+    fn issue(&self) -> String {
+        let ticket = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let now = std::time::Instant::now();
+        let mut kept = self.0.lock().unwrap();
+        kept.retain(|_, at| now.duration_since(*at) < TICKET_TTL);
+        if kept.len() >= TICKETS_MAX {
+            // The oldest goes: a page asking in a loop cannot grow the list.
+            if let Some(oldest) = kept.iter().min_by_key(|(_, at)| **at).map(|(k, _)| k.clone()) {
+                kept.remove(&oldest);
+            }
+        }
+        kept.insert(ticket.clone(), now);
+        ticket
+    }
+
+    /// The ticket was issued, has not expired, and is now used.
+    fn redeem(&self, ticket: &str) -> bool {
+        let issued = self.0.lock().unwrap().remove(ticket);
+        issued.is_some_and(|at| at.elapsed() < TICKET_TTL)
+    }
 }
 
 /// Serve the API until the client stops. A port already taken leaves the
 /// client playing, without its API.
 pub async fn serve(api: ApiConfig, cfg: Arc<ClientConfig>, shared: Arc<Shared>) {
-    let state = Api { cfg, shared, token: api.token.map(Arc::from), loopback: api.bind.ip().is_loopback() };
+    let state = Api {
+        cfg,
+        shared,
+        token: api.token.map(Arc::from),
+        loopback: api.bind.ip().is_loopback(),
+        tickets: Tickets::default(),
+    };
     let listener = match tokio::net::TcpListener::bind(api.bind).await {
         Ok(l) => l,
         Err(e) => {
@@ -250,53 +292,26 @@ async fn auth(State(api): State<Api>, req: Request, next: Next) -> std::result::
         return Err(StatusCode::FORBIDDEN);
     }
     if let Some(token) = &api.token {
-        // A browser's event stream cannot send a header: the live view gives it
-        // in its address (`access_token`).
-        let in_query = (req.uri().path() == "/api/live")
+        // A browser's event stream cannot send a header: the live view gives a
+        // ticket, asked for with the token, in its address.
+        let ticket = (req.uri().path() == "/api/live")
             .then(|| req.uri().query())
             .flatten()
-            .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("access_token=")))
-            .map(urlencoding_decode);
+            .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("ticket=")));
+        if ticket.is_some_and(|t| api.tickets.redeem(t)) {
+            return Ok(next.run(req).await);
+        }
         let given = req
             .headers()
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
-            .map(str::to_string)
-            .or(in_query)
             .unwrap_or_default();
         if !same(given.as_bytes(), token.as_bytes()) {
             return Err(StatusCode::UNAUTHORIZED);
         }
     }
     Ok(next.run(req).await)
-}
-
-/// `%xx` and `+` back to text (a token in an address).
-fn urlencoding_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        let hex = (b[i] == b'%' && i + 2 < b.len())
-            .then(|| std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()))
-            .flatten();
-        match (hex, b[i]) {
-            (Some(v), _) => {
-                out.push(v);
-                i += 3;
-            }
-            (None, b'+') => {
-                out.push(b' ');
-                i += 1;
-            }
-            (None, c) => {
-                out.push(c);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn roster(api: &Api) -> (Vec<RosterNpc>, u32) {
@@ -513,7 +528,20 @@ mod tests {
         assert!(at("0.0.0.0:9500", Some("court")).is_err(), "too short");
         assert!(at("0.0.0.0:9500", Some("un-jeton-assez-long")).is_ok());
         assert!(same(b"abc", b"abc") && !same(b"abc", b"abd") && !same(b"abc", b"ab"));
-        assert_eq!(urlencoding_decode("un%2Djeton+long%"), "un-jeton long%");
+    }
+
+    #[test]
+    fn a_live_ticket_is_used_once_and_only_if_issued() {
+        let tickets = Tickets::default();
+        let t = tickets.issue();
+        assert_eq!(t.len(), 64);
+        assert!(!tickets.redeem("made-up"));
+        assert!(tickets.redeem(&t));
+        assert!(!tickets.redeem(&t), "used once");
+        for _ in 0..(TICKETS_MAX + 10) {
+            tickets.issue();
+        }
+        assert!(tickets.0.lock().unwrap().len() <= TICKETS_MAX);
     }
 
     #[test]
@@ -550,6 +578,7 @@ fn studio(_: Api) -> Router<Api> {
         .route("/api/minds/catalog", get(mind_catalog))
         .route("/api/definitions/catalog", get(definition_catalog))
         .route("/api/live", get(live))
+        .route("/api/live/ticket", post(live_ticket))
 }
 
 use super::content::{self, Kind};
@@ -884,6 +913,11 @@ async fn dialogue_try(Json(b): Json<TryBody>) -> Result<Json<Value>> {
     Ok(Json(json!({ "steps": out, "facts": facts })))
 }
 
+/// A ticket for the live view's address (`/api/live?ticket=…`), used once within 30 s.
+async fn live_ticket(State(api): State<Api>) -> Json<Value> {
+    Json(json!({ "ticket": api.tickets.issue(), "expiresIn": TICKET_TTL.as_secs() }))
+}
+
 /// What the Hub shows, every second (server-sent events).
 async fn live(
     State(api): State<Api>,
@@ -985,6 +1019,6 @@ async fn definition_catalog(State(api): State<Api>) -> Json<Value> {
             "default": llm.default_model,
             "providers": std::iter::once(crate::llm::DEFAULT_PROVIDER.to_string()).chain(llm.providers.keys().cloned()).collect::<Vec<_>>(),
         },
-        "scheduleLetters": { "T": "work", "t": "relève", "r": "meal", "a": "activités obligatoires", ".": "repos", "l": "loisirs" },
+        "scheduleLetters": { "T": "travail", "t": "relève", "r": "repas", "a": "activités obligatoires", ".": "repos", "l": "loisirs" },
     }))
 }

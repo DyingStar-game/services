@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { explain } from '../labels';
 import type { MindForm } from '../mind/model';
@@ -14,13 +14,26 @@ import {
   type Llm,
   type Spot,
 } from './model';
-import { t, tx } from '../i18n';
+import { fromServer, t, tx, type Key } from '../i18n';
+import { dropDraft } from '../router';
+import { History } from '../ui/History';
+import { Notice, type Message } from '../ui/Notice';
+import { useUnsavedGuard } from '../ui/useUnsaved';
 
-const PLACES: [keyof DefinitionForm, string][] = [
-  ['home', tx('Sa maison')],
-  ['work_place', tx('Son travail')],
-  ['meal_place', tx('Où il mange')],
-  ['mandatory_place', tx('Ses activités obligatoires')],
+const DEFAULT_LETTERS: Record<string, Key> = {
+  T: tx('definition.letterWork'),
+  t: tx('definition.handover'),
+  r: tx('definition.meal'),
+  a: tx('definition.letterMandatory'),
+  '.': tx('definition.rest'),
+  l: tx('definition.leisure'),
+};
+
+const PLACES: [keyof DefinitionForm, Key][] = [
+  ['home', tx('definition.home')],
+  ['work_place', tx('definition.work')],
+  ['meal_place', tx('definition.whereEats')],
+  ['mandatory_place', tx('definition.mandatoryActivities')],
 ];
 
 /** One NPC (or several alike): who, its voice, its mind, its places, its days. */
@@ -30,22 +43,29 @@ export default function DefinitionEditor({ name, fresh, onClose }: { name: strin
   const [version, setVersion] = useState<number | null>(null);
   const [dirty, setDirty] = useState(!!fresh);
   const [note, setNote] = useState('');
-  const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [message, setMessage] = useState<Message>(null);
+  const [history, setHistory] = useState(false);
   const [catalog, setCatalog] = useState<DefinitionCatalog | null>(null);
   const [mindTraits, setMindTraits] = useState<string[]>([]);
 
-  useEffect(() => {
-    if (!fresh)
-      api.get<DefinitionForm>('definitions', name).then(
+  const load = useCallback(
+    (v?: number) =>
+      api.get<DefinitionForm>('definitions', name, v).then(
         (r) => {
           setD(r.form);
           setFrom(r.from);
           setVersion(r.version);
+          setDirty(false);
         },
         (e) => setMessage({ text: explain(e), bad: true }),
-      );
+      ),
+    [name],
+  );
+  useEffect(() => {
+    if (!fresh) void load();
     api.definitionCatalog().then(setCatalog, () => {});
-  }, [name, fresh]);
+  }, [fresh, load]);
+  useUnsavedGuard(dirty);
 
   // The traits of its mind, to set its own.
   useEffect(() => {
@@ -63,7 +83,7 @@ export default function DefinitionEditor({ name, fresh, onClose }: { name: strin
   const issues = useMemo(() => (d ? checkDefinition(d) : []), [d]);
   const blocking = issues.filter((i) => i.blocking);
 
-  if (!d) return <section className="muted">{message ? message.text : t('Chargement…')}</section>;
+  if (!d) return <section className="muted">{message ? message.text : t('common.loading')}</section>;
   const set = (patch: Partial<DefinitionForm>) => change({ ...d, ...patch });
   const setLlm = (patch: Partial<Llm>) => set({ llm: { ...(d.llm ?? {}), ...patch } });
   const toggle = (list: string[], x: string, on: boolean) => (on ? [...new Set([...list, x])] : list.filter((y) => y !== x));
@@ -75,10 +95,11 @@ export default function DefinitionEditor({ name, fresh, onClose }: { name: strin
       setFrom('own');
       setDirty(false);
       setNote('');
+      dropDraft('definitions', name);
       setMessage({
         text: d.npc
-          ? t('Enregistré (version {version}). Un PNJ déjà en jeu la prend à sa prochaine entrée.', { version: r.version })
-          : t('Enregistré (version {version}). Le client crée ses PNJ dans quelques instants ; un PNJ déjà en jeu la prend à sa prochaine entrée.', { version: r.version }),
+          ? t('definition.savedVersionNpcAlready', { version: r.version })
+          : t('definition.savedVersionClientCreates', { version: r.version }),
       });
     } catch (e) {
       setMessage({ text: explain(e), bad: true });
@@ -88,20 +109,35 @@ export default function DefinitionEditor({ name, fresh, onClose }: { name: strin
   return (
     <section className="editor">
       <header className="bar">
-        <button onClick={() => (!dirty || confirm(t('Quitter sans enregistrer vos modifications ?'))) && onClose()}>{t('← Définitions')}</button>
+        <button type="button" onClick={onClose}>
+          {t('definition.definitions')}
+        </button>
         <h1>{d.name || name}</h1>
-        {from === 'template' && <span className="tag">{t('modèle')}</span>}
-        {version && <span className="tag mine">{t('version')} {version}</span>}
-        {dirty && <span className="tag warn">{t('non enregistré')}</span>}
+        {from === 'template' && <span className="tag">{t('common.template')}</span>}
+        {version && <span className="tag mine">{t('common.version')} {version}</span>}
+        {dirty && <span className="tag warn">{t('common.notSaved')}</span>}
         <div className="grow" />
-        <input className="note" placeholder={t('Note pour cette version (facultatif)')} value={note} onChange={(e) => setNote(e.target.value)} />
+        <button type="button" aria-expanded={history} onClick={() => setHistory((h) => !h)}>
+          {history ? t('editor.hideVersions') : t('editor.versions')}
+        </button>
+        <input className="note" aria-label={t('editor.note')} placeholder={t('editor.note')} value={note} onChange={(e) => setNote(e.target.value)} />
         <button className="primary" disabled={!dirty || blocking.length > 0} title={blocking.map((b) => b.text).join('\n')} onClick={save}>
-          {t('Enregistrer')}
+          {t('common.save')}
         </button>
       </header>
-      {message && (
-        <div className={`notice ${message.bad ? 'bad' : ''}`} onClick={() => setMessage(null)}>
-          {message.text}
+      <Notice message={message} onClose={() => setMessage(null)} />
+      {history && (
+        <div className="panel wide">
+          <History
+            kind="definitions"
+            name={name}
+            current={version}
+            dirty={dirty}
+            onRestored={async (v) => {
+              await load(v);
+              setMessage({ text: t('history.restored', { version: v }) });
+            }}
+          />
         </div>
       )}
       {issues.map((i) => (
@@ -111,35 +147,35 @@ export default function DefinitionEditor({ name, fresh, onClose }: { name: strin
       ))}
       <div className="sheet definition">
         <section className="card-edit">
-          <h2>{t('Qui')}</h2>
+          <h2>{t('definition.who')}</h2>
           <label>
-            {t('Son nom en jeu')}
+            {t('definition.nameGame')}
             <input value={d.name} onChange={(e) => set({ name: e.target.value })} />
           </label>
-          <div className="seg">
-            <button className={!d.npc ? 'on' : ''} onClick={() => set({ npc: undefined, count: d.count ?? 1 })}>
-              {t('Le client crée ce PNJ')}
+          <div className="seg" role="group">
+            <button type="button" aria-pressed={!d.npc} className={!d.npc ? 'on' : ''} onClick={() => set({ npc: undefined, count: d.count ?? 1 })}>
+              {t('definition.clientCreatesNpc')}
             </button>
-            <button className={d.npc ? 'on' : ''} onClick={() => set({ npc: d.name, count: undefined })}>
-              {t('Un PNJ que j’ai déjà')}
+            <button type="button" aria-pressed={!!d.npc} className={d.npc ? 'on' : ''} onClick={() => set({ npc: d.name, count: undefined })}>
+              {t('definition.npcIAlreadyHave')}
             </button>
           </div>
           {d.npc ? (
             <label>
-              {t('Son nom ou son identifiant')}
+              {t('definition.nameId')}
               <input value={d.npc} onChange={(e) => set({ npc: e.target.value })} />
             </label>
           ) : (
             <label>
-              {t('Combien')}
+              {t('definition.howMany')}
               <input type="number" min={1} max={500} value={d.count ?? 1} onChange={(e) => set({ count: Number(e.target.value) })} />
-              <small>{t('Un seul porte ce nom ; au-delà, chacun reçoit le sien.')}</small>
+              <small>{t('definition.onlyOneBearsName')}</small>
             </label>
           )}
         </section>
 
         <section className="card-edit">
-          <h2>{t('Sa voix')}</h2>
+          <h2>{t('definition.voice')}</h2>
           <label className="check">
             <input
               type="checkbox"
@@ -150,38 +186,38 @@ export default function DefinitionEditor({ name, fresh, onClose }: { name: strin
                   : set({ llm: undefined, action_profile: toggle(d.action_profile, 'llm_turn', false) })
               }
             />{' '}
-            {t('Il parle avec un modèle de langage')}
+            {t('definition.speaksLanguageModel')}
           </label>
           {d.llm && (
             <>
               <label>
-                {t('Qui il est')}
+                {t('definition.whoItIs')}
                 <textarea
                   rows={4}
                   value={d.llm.persona ?? ''}
-                  placeholder={t('Cantinière du village, sert les repas des mineurs. Parle peu, avec chaleur.')}
+                  placeholder={t('definition.villageCanteenKeeperServes')}
                   onChange={(e) => setLlm({ persona: e.target.value || undefined })}
                 />
-                <small>{t('Trois à cinq traits, son ton, ce qu’il sait. Le modèle parle en son nom.')}</small>
+                <small>{t('definition.threeFiveTraitsTone')}</small>
               </label>
               <div className="row">
                 <label>
-                  {t('Serveur de modèles')}
+                  {t('definition.modelServer')}
                   <select value={d.llm.provider ?? 'default'} onChange={(e) => setLlm({ provider: e.target.value === 'default' ? undefined : e.target.value })}>
                     {(catalog?.model.providers ?? ['default']).map((p) => (
                       <option key={p} value={p}>
-                        {p === 'default' ? t('celui du client') : p}
+                        {p === 'default' ? t('definition.client') : p}
                       </option>
                     ))}
                   </select>
                 </label>
                 <label>
-                  {t('Modèle')}
-                  <input value={d.llm.model ?? ''} placeholder={catalog?.model.default || t('celui du client')} onChange={(e) => setLlm({ model: e.target.value || undefined })} />
+                  {t('definition.model')}
+                  <input value={d.llm.model ?? ''} placeholder={catalog?.model.default || t('definition.client')} onChange={(e) => setLlm({ model: e.target.value || undefined })} />
                 </label>
               </div>
-              {catalog && !catalog.model.enabled && <small className="warn">{t('Ce client n’a pas de modèle activé (LLM_ENABLED) : il parlera avec ses répliques écrites.')}</small>}
-              <div className="label">{t('Ce qu’il peut faire en parlant')}</div>
+              {catalog && !catalog.model.enabled && <small className="warn">{t('definition.clientHasNoModel')}</small>}
+              <div className="label">{t('definition.whatCanDoWhile')}</div>
               <div className="checks">
                 {(catalog?.tools ?? Object.keys(TOOL_LABELS)).map((tool) => (
                   <label key={tool} className="check">
@@ -195,9 +231,9 @@ export default function DefinitionEditor({ name, fresh, onClose }: { name: strin
         </section>
 
         <section className="card-edit">
-          <h2>{t('Son esprit')}</h2>
+          <h2>{t('definition.mind')}</h2>
           <select value={d.mind ?? ''} onChange={(e) => set({ mind: e.target.value || undefined })}>
-            <option value="">{t('aucun : il suit seulement ce qu’il sait faire')}</option>
+            <option value="">{t('definition.noneOnlyFollowsWhat')}</option>
             {(catalog?.minds ?? []).map((m) => (
               <option key={m} value={m}>
                 {m}
@@ -219,7 +255,7 @@ export default function DefinitionEditor({ name, fresh, onClose }: { name: strin
                       set({ traits });
                     }}
                   />{' '}
-                  {trait} : {own === undefined ? t('tiré par l’esprit') : own.toFixed(2)}
+                  {trait} : {own === undefined ? t('definition.drawnMind') : own.toFixed(2)}
                 </label>
                 {own !== undefined && (
                   <input type="range" min={0} max={1} step={0.05} value={own} onChange={(e) => set({ traits: { ...d.traits, [trait]: Number(e.target.value) } })} />
@@ -230,7 +266,7 @@ export default function DefinitionEditor({ name, fresh, onClose }: { name: strin
         </section>
 
         <section className="card-edit">
-          <h2>{t('Ses dialogues')}</h2>
+          <h2>{t('definition.dialogues')}</h2>
           <div className="checks">
             {(catalog?.dialogues ?? []).map((x) => (
               <label key={x} className="check">
@@ -241,8 +277,8 @@ export default function DefinitionEditor({ name, fresh, onClose }: { name: strin
         </section>
 
         <section className="card-edit">
-          <h2>{t('Ses lieux')}</h2>
-          <p className="muted small">{t('Un genre de lieu : il va au plus proche de ce genre qu’il voit.')}</p>
+          <h2>{t('definition.places')}</h2>
+          <p className="muted small">{t('definition.kindPlaceGoesNearest')}</p>
           {PLACES.map(([k, label]) => {
             const v = d[k] as Spot | undefined;
             return (
@@ -250,14 +286,14 @@ export default function DefinitionEditor({ name, fresh, onClose }: { name: strin
                 {t(label)}
                 {v !== undefined && typeof v !== 'string' ? (
                   <span className="muted small">
-                    {t('une position fixe (réglée dans le fichier)')}{' '}
+                    {t('definition.fixedPositionSetFile')}{' '}
                     <button className="small" onClick={() => set({ [k]: undefined })}>
-                      {t('Oublier')}
+                      {t('definition.forget')}
                     </button>
                   </span>
                 ) : (
                   <select value={(v as string) ?? ''} onChange={(e) => set({ [k]: e.target.value || undefined })}>
-                    <option value="">{k === 'home' ? t('là où il apparaît') : 'aucun'}</option>
+                    <option value="">{k === 'home' ? t('definition.whereAppears') : 'aucun'}</option>
                     {(catalog?.places ?? []).map((p) => (
                       <option key={p} value={p}>
                         {p}
@@ -271,9 +307,9 @@ export default function DefinitionEditor({ name, fresh, onClose }: { name: strin
         </section>
 
         <section className="card-edit">
-          <h2>{t('Son emploi du temps')}</h2>
+          <h2>{t('definition.timetable')}</h2>
           <label className="check">
-            <input type="checkbox" checked={!!d.schedule} onChange={(e) => set({ schedule: e.target.checked ? { days: [offDay()] } : undefined })} /> {t('Il a des horaires')}
+            <input type="checkbox" checked={!!d.schedule} onChange={(e) => set({ schedule: e.target.checked ? { days: [offDay()] } : undefined })} /> {t('definition.hasHours')}
           </label>
           {d.schedule && <Timetable days={d.schedule.days} letters={catalog?.scheduleLetters} onChange={(days) => set({ schedule: { ...d.schedule!, days } })} />}
           {d.schedule && (
@@ -283,13 +319,13 @@ export default function DefinitionEditor({ name, fresh, onClose }: { name: strin
                 checked={d.schedule.leave_when_off ?? true}
                 onChange={(e) => set({ schedule: { ...d.schedule!, leave_when_off: e.target.checked } })}
               />{' '}
-              {t('Il quitte le jeu une fois rentré, hors de ses heures')}
+              {t('definition.leavesGameOnceHome')}
             </label>
           )}
         </section>
 
         <section className="card-edit">
-          <h2>{t('Ce qu’il sait faire')}</h2>
+          <h2>{t('definition.whatCanDo')}</h2>
           <div className="checks">
             {(catalog?.actions ?? Object.keys(ACTION_LABELS)).map((a) => (
               <label key={a} className="check">
@@ -306,10 +342,10 @@ export default function DefinitionEditor({ name, fresh, onClose }: { name: strin
 
 /** One line per day of the rota, one cell per planetary hour; a click changes the activity. */
 function Timetable({ days, letters, onChange }: { days: string[]; letters?: Record<string, string>; onChange: (days: string[]) => void }) {
-  // The client's words (French) are keys of the interface's texts.
-  const legend = Object.fromEntries(
-    Object.entries(letters ?? { T: tx('travail'), t: tx('relève'), r: tx('repas'), a: tx('activités obligatoires'), '.': tx('repos'), l: tx('loisirs') }).map(([k, v]) => [k, t(v)]),
-  );
+  // The client's words are French: shown in the interface language when known.
+  const legend: Record<string, string> = letters
+    ? Object.fromEntries(Object.entries(letters).map(([k, v]) => [k, fromServer(v)]))
+    : Object.fromEntries(Object.entries(DEFAULT_LETTERS).map(([k, v]) => [k, t(v)]));
   return (
     <div className="timetable">
       <div className="hours">
@@ -320,7 +356,7 @@ function Timetable({ days, letters, onChange }: { days: string[]; letters?: Reco
       </div>
       {days.map((day, i) => (
         <div key={i} className="day">
-          <span className="muted small">{t('jour')} {i + 1}</span>
+          <span className="muted small">{t('definition.day')} {i + 1}</span>
           {[...day.padEnd(HOURS, '.').slice(0, HOURS)].map((c, h) => (
             <button
               key={h}
@@ -331,13 +367,13 @@ function Timetable({ days, letters, onChange }: { days: string[]; letters?: Reco
               {c === '.' ? '' : c}
             </button>
           ))}
-          <button className="icon" title={t('Retirer ce jour')} onClick={() => onChange(days.filter((_, j) => j !== i))}>
-            {t('×')}
+          <button className="icon" title={t('definition.removeDay')} onClick={() => onChange(days.filter((_, j) => j !== i))}>
+            {t('common.text')}
           </button>
         </div>
       ))}
       <button className="small" onClick={() => onChange([...days, days[days.length - 1] ?? offDay()])}>
-        {t('+ Jour')}
+        {t('definition.addDay')}
       </button>
       <div className="legend small muted">
         {Object.entries(legend).map(([k, v]) => (
@@ -345,7 +381,7 @@ function Timetable({ days, letters, onChange }: { days: string[]; letters?: Reco
             <span className={`cell c-${k === '.' ? 'off' : k}`}>{k === '.' ? '' : k}</span> {v}
           </span>
         ))}
-        <span>{t('— cliquez une case pour changer l’activité de cette heure.')}</span>
+        <span>{t('definition.clickCellChangeHour')}</span>
       </div>
     </div>
   );

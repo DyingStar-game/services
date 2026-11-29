@@ -1,5 +1,5 @@
 
-import { t, tx } from '../i18n';
+import { t, tx, type Key } from '../i18n';
 // A mind as written (`config/minds/*.yaml`, docs/NPC_CERVEAU.md): its needs,
 // its character, its goals and how it reaches them.
 
@@ -39,11 +39,11 @@ export type MindForm = {
 };
 
 export type TriggerKind = 'hears' | 'meets_player' | 'meets_npc' | 'becomes';
-export const TRIGGERS: [TriggerKind, string][] = [
-  ['meets_player', tx('un joueur arrive près de lui')],
-  ['meets_npc', tx('un autre PNJ arrive près de lui')],
-  ['hears', tx('un joueur dit…')],
-  ['becomes', tx('une condition devient vraie')],
+export const TRIGGERS: [TriggerKind, Key][] = [
+  ['meets_player', tx('mind.playerComesNear')],
+  ['meets_npc', tx('mind.anotherNpcComesNear')],
+  ['hears', tx('mind.playerSays')],
+  ['becomes', tx('mind.conditionBecomesTrue')],
 ];
 
 export function triggerKind(t: Trigger): TriggerKind {
@@ -66,11 +66,11 @@ export function makeTrigger(k: TriggerKind): Trigger {
 }
 
 export type EffectKind = 'say' | 'dialogue' | 'want' | 'set';
-export const EFFECTS: [EffectKind, string][] = [
-  ['say', tx('il dit')],
-  ['dialogue', tx('il ouvre un dialogue')],
-  ['want', tx('il a envie de')],
-  ['set', tx('il retient')],
+export const EFFECTS: [EffectKind, Key][] = [
+  ['say', tx('mind.says')],
+  ['dialogue', tx('mind.opensDialogue')],
+  ['want', tx('mind.wants')],
+  ['set', tx('mind.remembers')],
 ];
 
 export const effectKind = (e: RuleEffect): EffectKind => Object.keys(e)[0] as EffectKind;
@@ -92,11 +92,11 @@ export function makeEffect(k: EffectKind, m: MindForm): RuleEffect {
 export function blankMind(): MindForm {
   return {
     format_version: 1,
-    needs: { hunger: { start: 20, per_hour: 4, high: t('tu as faim') } },
-    traits: { curious: { min: 0.2, max: 0.9, high: t('curieux de tout'), low: t('casanier') } },
+    needs: { hunger: { start: 20, per_hour: 4, high: t('mind.hungry') } },
+    traits: { curious: { min: 0.2, max: 0.9, high: t('mind.curiousAboutEverything'), low: t('mind.homebody') } },
     goals: {
-      eat: { about: t('aller manger'), consider: [{ input: 'need.hunger', curve: { logistic: { mid: 65, steep: 0.15 } } }], task: 'eat' },
-      wander: { weight: 0.2, about: t('flâner'), consider: [{ input: 'trait.curious', curve: 'linear' }], task: 'wander' },
+      eat: { about: t('common.goEat'), consider: [{ input: 'need.hunger', curve: { logistic: { mid: 65, steep: 0.15 } } }], task: 'eat' },
+      wander: { weight: 0.2, about: t('common.wander'), consider: [{ input: 'trait.curious', curve: 'linear' }], task: 'wander' },
     },
     tasks: {
       eat: [{ do: [{ walk_to: 'canteen' }, { wait: 900 }] }],
@@ -157,16 +157,16 @@ export function makeCurve(kind: CurveKind, input: string): Curve {
 
 export type StepKind = 'named' | 'walk_to' | 'wait' | 'stroll' | 'meet' | 'chat' | 'action' | 'routine' | 'achieve';
 
-export const STEP_LABELS: Record<StepKind, string> = {
-  named: tx('faire une autre tâche'),
-  walk_to: tx('marcher jusqu’à un lieu'),
-  wait: tx('attendre (minutes)'),
-  stroll: tx('flâner (rayon en m)'),
-  meet: tx('aller trouver quelqu’un'),
-  chat: tx('discuter (minutes)'),
-  action: tx('faire une action du jeu'),
-  routine: tx('travailler (minutes)'),
-  achieve: tx('obtenir (conditions)'),
+export const STEP_LABELS: Record<StepKind, Key> = {
+  named: tx('mind.doAnotherTask'),
+  walk_to: tx('mind.walkPlace'),
+  wait: tx('mind.waitMinutes'),
+  stroll: tx('mind.wanderRadiusM'),
+  meet: tx('mind.goFindSomeone'),
+  chat: tx('mind.chatMinutes'),
+  action: tx('mind.doGameAction'),
+  routine: tx('mind.workMinutes'),
+  achieve: tx('mind.obtainConditions'),
 };
 
 export function stepKind(s: Step): StepKind {
@@ -175,28 +175,28 @@ export function stepKind(s: Step): StepKind {
 
 /** A step in words, as the bench says it. */
 export function describeStep(s: Step): string {
-  if (typeof s === 'string') return t('faire « {v1} »', { v1: s.replace(/_/g, ' ') });
+  if (typeof s === 'string') return t('mind.do', { v1: s.replace(/_/g, ' ') });
   const [k, v] = Object.entries(s)[0] ?? ['', ''];
   const minutes = (x: unknown) => Math.ceil(Number(x) / 60);
   switch (k) {
     case 'walk_to':
-      return t('marcher jusqu’à {v}', { v: v });
+      return t('mind.walk', { v: v });
     case 'wait':
-      return t('attendre {n} min', { n: minutes(v) });
+      return t('mind.waitMin', { n: minutes(v) });
     case 'stroll':
-      return t('flâner (rayon {v} m)', { v: v });
+      return t('mind.wanderRadius', { v: v });
     case 'meet':
-      return t('aller trouver {v}', { v });
+      return t('mind.goFind', { v });
     case 'chat':
-      return t('discuter {n} min', { n: minutes(v) });
+      return t('mind.chatMin', { n: minutes(v) });
     case 'action':
-      return t('faire « {v} »', { v: v });
+      return t('mind.doAction', { v: v });
     case 'routine': {
       const r = v as { actions?: string[]; seconds?: number };
-      return t('travailler ({actions}) {n} min', { actions: (r.actions ?? []).join(', '), n: minutes(r.seconds ?? 0) });
+      return t('mind.workMin', { actions: (r.actions ?? []).join(', '), n: minutes(r.seconds ?? 0) });
     }
     case 'achieve':
-      return t('obtenir {conditions}', { conditions: (v as string[]).join(', ') });
+      return t('mind.obtain', { conditions: (v as string[]).join(', ') });
     default:
       return k;
   }
@@ -239,49 +239,49 @@ export function checkMind(m: MindForm): Issue[] {
   const needs = Object.keys(m.needs ?? {});
   const traits = Object.keys(m.traits ?? {});
   for (const [n, d] of Object.entries(m.needs ?? {})) {
-    if (!NAME.test(n)) out.push({ where: t('besoin {n}', { n }), text: t('Un nom de besoin : minuscules, chiffres et « _ ».'), blocking: true });
-    if ((d.start ?? 0) < 0 || (d.start ?? 0) > 100) out.push({ where: t('besoin {n}', { n }), text: t('Il démarre entre 0 et 100.'), blocking: true });
+    if (!NAME.test(n)) out.push({ where: t('mind.needN', { n }), text: t('mind.needNameLowercaseLetters'), blocking: true });
+    if ((d.start ?? 0) < 0 || (d.start ?? 0) > 100) out.push({ where: t('mind.needN', { n }), text: t('mind.startHint'), blocking: true });
   }
   for (const [n, def] of Object.entries(m.traits ?? {})) {
-    if (!NAME.test(n)) out.push({ where: t('trait {n}', { n }), text: t('Un nom de trait : minuscules, chiffres et « _ ».'), blocking: true });
-    if (typeof def === 'object' && (def.min ?? 0) > (def.max ?? 1)) out.push({ where: t('trait {n}', { n }), text: t('Le minimum dépasse le maximum.'), blocking: true });
+    if (!NAME.test(n)) out.push({ where: t('mind.traitN', { n }), text: t('mind.traitNameLowercaseLetters'), blocking: true });
+    if (typeof def === 'object' && (def.min ?? 0) > (def.max ?? 1)) out.push({ where: t('mind.traitN', { n }), text: t('mind.minimumExceedsMaximum'), blocking: true });
   }
-  if (!Object.keys(m.goals ?? {}).length) out.push({ where: t('buts'), text: t('Sans but, le PNJ ne fait rien.'), blocking: true });
+  if (!Object.keys(m.goals ?? {}).length) out.push({ where: t('mind.goalsWord'), text: t('mind.withoutGoalNpcDoes'), blocking: true });
   for (const [n, g] of Object.entries(m.goals ?? {})) {
-    if (!NAME.test(n)) out.push({ where: t('but {n}', { n }), text: t('Un nom de but : minuscules, chiffres et « _ ».'), blocking: true });
-    if (!tasks.includes(g.task)) out.push({ where: t('but {n}', { n }), text: t('La tâche « {task} » n’existe pas.', { task: g.task }), blocking: true });
+    if (!NAME.test(n)) out.push({ where: t('mind.goalN', { n }), text: t('mind.goalNameLowercaseLetters'), blocking: true });
+    if (!tasks.includes(g.task)) out.push({ where: t('mind.goalN', { n }), text: t('mind.taskDoesNotExist', { task: g.task }), blocking: true });
     for (const c of g.consider ?? []) {
       const [p, name] = c.input.split('.');
-      if (p === 'need' && !needs.includes(name)) out.push({ where: t('but {n}', { n }), text: t('Il regarde le besoin « {name} », qui n’existe pas.', { name: name }), blocking: true });
-      if (p === 'trait' && !traits.includes(name)) out.push({ where: t('but {n}', { n }), text: t('Il regarde le trait « {name} », qui n’existe pas.', { name: name }), blocking: true });
+      if (p === 'need' && !needs.includes(name)) out.push({ where: t('mind.goalN', { n }), text: t('mind.looksNeedWhichDoes', { name: name }), blocking: true });
+      if (p === 'trait' && !traits.includes(name)) out.push({ where: t('mind.goalN', { n }), text: t('mind.looksTraitWhichDoes', { name: name }), blocking: true });
     }
-    if (!(g.consider ?? []).length) out.push({ where: t('but {n}', { n }), text: t('Rien ne le motive : il vaut toujours son poids.'), blocking: false });
+    if (!(g.consider ?? []).length) out.push({ where: t('mind.goalN', { n }), text: t('mind.nothingDrivesAlwaysWorth'), blocking: false });
   }
   for (const [n, methods] of Object.entries(m.tasks ?? {})) {
-    if (!methods.length) out.push({ where: t('tâche {n}', { n: n }), text: t('Cette tâche n’a aucune façon de se faire.'), blocking: true });
+    if (!methods.length) out.push({ where: t('mind.taskN', { n: n }), text: t('mind.taskHasNoWay'), blocking: true });
     for (const meth of methods) {
-      if (!meth.do.length) out.push({ where: t('tâche {n}', { n: n }), text: t('Une façon de faire sans étape.'), blocking: true });
+      if (!meth.do.length) out.push({ where: t('mind.taskN', { n: n }), text: t('mind.wayDoingNoStep'), blocking: true });
       for (const s of meth.do)
         if (typeof s === 'string' && !tasks.includes(s) && !(m.operators ?? {})[s])
-          out.push({ where: t('tâche {n}', { n: n }), text: t('L’étape « {s} » n’est ni une tâche ni une opération.', { s: s }), blocking: true });
+          out.push({ where: t('mind.taskN', { n: n }), text: t('mind.stepNeitherTaskNor', { s: s }), blocking: true });
     }
   }
   for (const [n, r] of Object.entries(m.rules ?? {})) {
-    const where = t('règle {n}', { n: n });
-    if (!NAME.test(n)) out.push({ where, text: t('Un nom de règle : minuscules, chiffres et « _ ».'), blocking: true });
-    if ('hears' in r.on && !r.on.hears.filter((w) => w.trim()).length) out.push({ where, text: t('Quels mots le joueur doit-il dire ?'), blocking: true });
-    if (!r.then.length) out.push({ where, text: t('Elle ne fait rien : ajoutez un effet.'), blocking: true });
+    const where = t('mind.ruleN', { n: n });
+    if (!NAME.test(n)) out.push({ where, text: t('mind.ruleNameLowercaseLetters'), blocking: true });
+    if ('hears' in r.on && !r.on.hears.filter((w) => w.trim()).length) out.push({ where, text: t('mind.whichWordsMustPlayer'), blocking: true });
+    if (!r.then.length) out.push({ where, text: t('mind.doesNothingAddEffect'), blocking: true });
     for (const e of r.then) {
-      if ('say' in e && !e.say.trim()) out.push({ where, text: t('Une réplique est vide.'), blocking: true });
-      if ('want' in e && !m.goals[e.want.goal]) out.push({ where, text: t('Le but « {goal} » n’existe pas.', { goal: e.want.goal }), blocking: true });
+      if ('say' in e && !e.say.trim()) out.push({ where, text: t('mind.lineEmpty'), blocking: true });
+      if ('want' in e && !m.goals[e.want.goal]) out.push({ where, text: t('mind.goalDoesNotExist', { goal: e.want.goal }), blocking: true });
       if ('dialogue' in e && !(m.dialogues ?? []).includes(e.dialogue))
-        out.push({ where, text: t('Le dialogue « {dialogue} » n’est pas coché dans l’onglet Dialogues.', { dialogue: e.dialogue }), blocking: true });
+        out.push({ where, text: t('mind.dialogueNotTickedDialogues', { dialogue: e.dialogue }), blocking: true });
       if ('set' in e && Object.keys(e.set).some((k) => !k.startsWith('has.')))
-        out.push({ where, text: t('Il ne retient que des faits « has.… ».'), blocking: true });
+        out.push({ where, text: t('mind.onlyRemembersHasFacts'), blocking: true });
     }
   }
   const used = new Set(Object.values(m.goals ?? {}).map((g) => g.task));
   for (const methods of Object.values(m.tasks ?? {})) for (const meth of methods) for (const s of meth.do) if (typeof s === 'string') used.add(s);
-  for (const task of tasks) if (!used.has(task)) out.push({ where: t('tâche {task}', { task }), text: t('Aucun but ni aucune tâche ne s’en sert.'), blocking: false });
+  for (const task of tasks) if (!used.has(task)) out.push({ where: t('mind.taskNamed', { task }), text: t('mind.noGoalTaskUses'), blocking: false });
   return out;
 }

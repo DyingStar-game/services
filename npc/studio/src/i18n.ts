@@ -1,8 +1,11 @@
-// Interface language. The source text is French: a text is its own key, and
-// `en.ts` gives its English. A text missing there shows in French (a test
-// lists them). Texts with a variable are written `{name}`.
+// Interface language. Each text has a stable key (`scope.name`, `locales/fr.ts`) and its
+// words in each language (`fr.ts`, `en.ts`: the compiler checks that English has every key).
+// Texts with a variable are written `{name}`.
 import { useSyncExternalStore } from 'react';
 import { en } from './locales/en';
+import { fr, type Key } from './locales/fr';
+
+export type { Key };
 
 export type Lang = 'fr' | 'en';
 export const LANGS: Lang[] = ['fr', 'en'];
@@ -46,11 +49,19 @@ export function useLang(): Lang {
   );
 }
 
-/** The text in the interface language; `{name}` is replaced by `vars.name`. */
-export function t(text: string, vars?: Record<string, unknown>): string {
-  const s = lang === 'en' ? (en[text] ?? text) : text;
+/** The text of a key in the interface language; `{name}` is replaced by `vars.name`. */
+export function t(key: Key, vars?: Record<string, unknown>): string {
+  const s = (lang === 'en' ? en : fr)[key] ?? key;
   return vars ? s.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? '')) : s;
 }
 
-/** Marks a text of a constant, translated where it is shown: `t(CONSTANT)`. */
-export const tx = (text: string): string => text;
+/** Marks a key held in a constant, translated where it is shown: `t(CONSTANT)`. */
+export const tx = (key: Key): Key => key;
+
+const FROM_FRENCH = new Map<string, Key>((Object.entries(fr) as [Key, string][]).map(([k, v]) => [v, k]));
+
+/** A text the client sends in French (its catalogs), in the interface language when known. */
+export const fromServer = (text: string): string => {
+  const key = FROM_FRENCH.get(text);
+  return key ? t(key) : text;
+};

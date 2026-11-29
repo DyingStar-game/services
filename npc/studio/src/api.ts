@@ -1,46 +1,43 @@
-// The client's API (client-openapi.yaml). Same origin: the client serves this page.
+// The client's API, typed from its contract (`../client-openapi.yaml` -> `api.gen.ts`,
+// `npm run api`; the build fails when they differ). Same origin: the client serves this page.
+import type { components, operations } from './api.gen';
 
-export type Npc = {
-  id: string;
-  name: string;
-  mayPlay: boolean;
-  playing: boolean;
-  paused: boolean;
-  definition: string | null;
-  role: { role: string; village: string | null; slot: number | null } | null;
-  status: string | null;
-  goal: string | null;
-  doing: string | null;
-};
+type Schemas = components['schemas'];
+type Json<R> = R extends { content: { 'application/json': infer T } } ? T : never;
+/** What an operation answers when it succeeds (200 or 201), `void` for 204. */
+type Reply<O extends keyof operations> = operations[O]['responses'] extends infer R
+  ? R extends { 200: infer A }
+    ? Json<A>
+    : R extends { 201: infer A }
+      ? Json<A>
+      : void
+  : never;
+/** What an operation is sent. */
+type Body<O extends keyof operations> = operations[O] extends { requestBody?: { content: { 'application/json': infer B } } } ? B : never;
 
-export type Status = {
-  /** First run: no gateway yet. */
-  setup?: boolean;
-  gateway: { urls: string[]; reachable: boolean };
-  npcs: { held: number; max: number; playing: number };
-  paused: number;
-  definitions: number;
-  roles: boolean;
-  population: number;
-  model: string | null;
-};
+export type Npc = Schemas['Npc'];
+export type Status = Schemas['Status'];
+export type Definition = Schemas['DefinitionSummary'];
+export type ContentItem = Schemas['BehaviourItem'];
+export type Version = Schemas['Version'];
+export type Bench = Schemas['Bench'];
+export type MindCatalog = Schemas['MindCatalog'];
+export type DefinitionCatalog = Schemas['DefinitionCatalog'];
+export type TryStep = Schemas['TryStep'];
+export type Task = Schemas['Task'];
+export type NewTask = Schemas['NewTask'];
+export type LogLine = Schemas['LogLine'];
+export type TaskKinds = Reply<'getTaskKinds'>;
+export type LogLevel = NonNullable<operations['getNpcLogs']['parameters']['query']>['level'];
+/** A behaviour's text, its form typed by the editor that reads it. */
+export type BehaviourText<F> = Omit<Schemas['BehaviourText'], 'form'> & { form: F | null };
 
-export type Definition = { name: string; npc: string | null; count: number | null };
-
-export type ContentItem = {
-  name: string;
-  template: boolean;
-  own: { version: number; at: string } | null;
-  usedBy: string[];
-};
-
-export type Version = { version: number; at: string; note: string | null; deleted: boolean };
-
-/** An error the API gave, with its message. */
+/** An error the API gave: its HTTP status (0: no answer), its code and message. */
 export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    public code: string | null = null,
   ) {
     super(message);
   }
@@ -48,13 +45,27 @@ export class ApiError extends Error {
 
 const TOKEN_KEY = 'npc-studio-token';
 
+/**
+ * The client's token, when it asks for one (`NPC_CLIENT_API_TOKEN`): kept for this tab only
+ * (`sessionStorage`), never in an address. Closing the tab forgets it.
+ */
 export function token(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
+  try {
+    return sessionStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
 }
 
 export function setToken(t: string | null) {
-  if (t) localStorage.setItem(TOKEN_KEY, t);
-  else localStorage.removeItem(TOKEN_KEY);
+  try {
+    if (t) sessionStorage.setItem(TOKEN_KEY, t);
+    else sessionStorage.removeItem(TOKEN_KEY);
+    // An older studio kept it for good: forget that copy.
+    localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* no storage */
+  }
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -62,94 +73,114 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   const t = token();
   if (t) headers.Authorization = `Bearer ${t}`;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  let res: Response;
+  try {
+    res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  } catch (e) {
+    throw new ApiError(0, e instanceof Error ? e.message : String(e));
+  }
   if (!res.ok) {
     let message = res.statusText;
+    let code: string | null = null;
     try {
-      message = (await res.json()).message ?? message;
+      const err = (await res.json()) as { error?: string; message?: string };
+      message = err.message ?? message;
+      code = err.error ?? null;
     } catch {
       /* no JSON body */
     }
-    throw new ApiError(res.status, message);
+    throw new ApiError(res.status, message, code);
   }
   if (res.status === 204) return undefined as T;
   const type = res.headers.get('Content-Type') ?? '';
   return (type.includes('json') ? res.json() : res.text()) as Promise<T>;
 }
 
+const enc = encodeURIComponent;
+const content = (kind: string, name: string) => `/api/content/${kind}/${enc(name)}`;
+
 export const api = {
-  status: () => call<Status>('GET', '/api/status'),
-  setup: (b: { gatewayUrl: string; key: string; insecure: boolean }) => call<{ npcs: number; max: number }>('POST', '/api/setup', b),
-  npcs: () => call<{ items: Npc[]; max: number }>('GET', '/api/npcs'),
-  definitions: () => call<{ items: Definition[] }>('GET', '/api/definitions'),
-  declare: (b: { firstName?: string; lastName?: string; definition?: string }) => call<Npc>('POST', '/api/npcs', b),
-  release: (id: string) => call<void>('DELETE', `/api/npcs/${id}`),
-  pause: (id: string) => call<Npc>('POST', `/api/npcs/${id}/pause`),
-  resume: (id: string) => call<Npc>('POST', `/api/npcs/${id}/resume`),
-  exportNpc: (id: string) => call<unknown>('POST', `/api/npcs/${id}/export`),
+  status: () => call<Reply<'status'>>('GET', '/api/status'),
+  setup: (b: Body<'setup'>) => call<Reply<'setup'>>('POST', '/api/setup', b),
+  npcs: () => call<Reply<'listNpcs'>>('GET', '/api/npcs'),
+  definitions: () => call<Reply<'definitions'>>('GET', '/api/definitions'),
+  npc: (id: string) => call<Reply<'getNpc'>>('GET', `/api/npcs/${enc(id)}`),
+  declare: (b: Body<'declareNpc'>) => call<Npc>('POST', '/api/npcs', b),
+  release: (id: string) => call<void>('DELETE', `/api/npcs/${enc(id)}`),
+  pause: (id: string) => call<Npc>('POST', `/api/npcs/${enc(id)}/pause`),
+  resume: (id: string) => call<Npc>('POST', `/api/npcs/${enc(id)}/resume`),
+  exportNpc: (id: string) => call<Reply<'exportNpc'>>('POST', `/api/npcs/${enc(id)}/export`),
   importNpc: (pkg: unknown, definition?: string) => call<Npc>('POST', '/api/import', { package: pkg, definition }),
-  content: (kind: string) => call<{ items: ContentItem[] }>('GET', `/api/content/${kind}`),
+  content: (kind: string) => call<Reply<'listBehaviours'>>('GET', `/api/content/${kind}`),
   get: <F>(kind: string, name: string, version?: number) =>
-    call<{ name: string; from: 'own' | 'template'; version: number | null; template: boolean; yaml: string; form: F | null }>(
-      'GET',
-      `/api/content/${kind}/${encodeURIComponent(name)}${version ? `?version=${version}` : ''}`,
-    ),
+    call<BehaviourText<F>>('GET', `${content(kind, name)}${version ? `?version=${version}` : ''}`),
   save: (kind: string, name: string, body: { yaml?: string; form?: unknown; note?: string }) =>
-    call<{ name: string; version: number }>('PUT', `/api/content/${kind}/${encodeURIComponent(name)}`, body),
-  remove: (kind: string, name: string) => call<void>('DELETE', `/api/content/${kind}/${encodeURIComponent(name)}`),
-  history: (kind: string, name: string) => call<{ items: Version[] }>('GET', `/api/content/${kind}/${encodeURIComponent(name)}/history`),
+    call<Reply<'saveBehaviour'>>('PUT', content(kind, name), body),
+  remove: (kind: string, name: string) => call<void>('DELETE', content(kind, name)),
+  history: (kind: string, name: string) => call<Reply<'behaviourHistory'>>('GET', `${content(kind, name)}/history`),
   restore: (kind: string, name: string, version: number) =>
-    call<{ version: number }>('POST', `/api/content/${kind}/${encodeURIComponent(name)}/restore`, { version }),
-  exportYaml: (kind: string, name: string) => call<string>('GET', `/api/content/${kind}/${encodeURIComponent(name)}/export`),
-  importYaml: (kind: string, yaml: string, name?: string) => call<{ name: string; version: number }>('POST', `/api/content/${kind}/import`, { yaml, name }),
-  tryMind: (form: unknown, inputs: Record<string, number>, event?: { hears?: string; meets?: string }) =>
+    call<Reply<'restoreBehaviour'>>('POST', `${content(kind, name)}/restore`, { version }),
+  exportYaml: (kind: string, name: string) => call<string>('GET', `${content(kind, name)}/export`),
+  importYaml: (kind: string, yaml: string, name?: string) =>
+    call<Reply<'importBehaviour'>>('POST', `/api/content/${kind}/import`, { yaml, name }),
+  tryMind: (form: unknown, inputs: Record<string, number>, event?: { hears?: string; meets?: 'player' | 'npc' }) =>
     call<Bench>('POST', '/api/minds/try', { form, inputs, event }),
   mindCatalog: () => call<MindCatalog>('GET', '/api/minds/catalog'),
-  definitionCatalog: () => call<import('./definition/model').DefinitionCatalog>('GET', '/api/definitions/catalog'),
+  definitionCatalog: () => call<DefinitionCatalog>('GET', '/api/definitions/catalog'),
   tryDialogue: (dialogue: unknown, lines: { text: string; pick?: number }[], facts: Record<string, number>) =>
-    call<{ steps: TryStep[]; facts: Record<string, number> }>('POST', '/api/dialogues/try', { dialogue, lines, facts }),
+    call<Reply<'tryDialogue'>>('POST', '/api/dialogues/try', { dialogue, lines, facts }),
+  // What its NPCs do by hand, and what they log (the operator's routes).
+  taskKinds: () => call<TaskKinds>('GET', '/api/task-kinds'),
+  tasks: (id: string) => call<Reply<'listTasks'>>('GET', `/api/npcs/${enc(id)}/tasks`),
+  createTask: (id: string, task: NewTask) => call<Reply<'createTask'>>('POST', `/api/npcs/${enc(id)}/tasks`, task),
+  cancelTask: (id: string, taskId: number) => call<Reply<'cancelTask'>>('DELETE', `/api/npcs/${enc(id)}/tasks/${taskId}`),
+  logs: (id: string, since?: number, level?: LogLevel) => {
+    const q = new URLSearchParams();
+    if (since) q.set('since', String(since));
+    if (level) q.set('level', level);
+    return call<Reply<'getNpcLogs'>>('GET', `/api/npcs/${enc(id)}/logs${q.size ? `?${q}` : ''}`);
+  },
+  liveTicket: () => call<Reply<'liveTicket'>>('POST', '/api/live/ticket'),
 };
 
-export type Bench = {
-  rules: { rule: string; about: string | null; effects: string[] }[];
-  goals: {
-    goal: string;
-    about: string | null;
-    weight: number;
-    urgent: boolean;
-    score: number;
-    considered: { input: string; value: number; score: number }[];
-  }[];
-  winner: string | null;
-  plan: { text: string; label: string }[] | null;
-  inputs: Record<string, number>;
-};
-
-export type MindCatalog = {
-  inputs: { prefix: string; named: boolean; label: string; names?: string[] }[];
-  curves: string[];
-  primitives: string[];
-  actions: string[];
-  dialogues: string[];
-};
-
-export type TryStep = {
-  player: string;
-  intents: string[] | null;
-  npc: { node: string; say: string | null; brief: { brief: string; facts: string[] } | null; ended: boolean } | null;
-  effects?: Record<string, unknown>;
-};
-
-/** The live list of NPCs (server-sent events), every second. */
+/**
+ * The live list of NPCs (server-sent events), every second. With a token, the stream's
+ * address carries a one-time ticket, never the token; a lost stream is opened again.
+ */
 export function live(onNpcs: (npcs: Npc[]) => void, onLost: () => void): () => void {
-  const t = token();
-  const source = new EventSource(`/api/live${t ? `?access_token=${encodeURIComponent(t)}` : ''}`);
-  source.addEventListener('npcs', (e) => {
-    const data = JSON.parse((e as MessageEvent).data);
-    if (Array.isArray(data.items)) onNpcs(data.items);
-  });
-  source.onerror = onLost;
-  return () => source.close();
+  let source: EventSource | null = null;
+  let stopped = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const open = async () => {
+    let query = '';
+    if (token()) {
+      try {
+        query = `?ticket=${enc((await api.liveTicket()).ticket)}`;
+      } catch {
+        onLost();
+        retry = setTimeout(open, 5000);
+        return;
+      }
+    }
+    if (stopped) return;
+    source = new EventSource(`/api/live${query}`);
+    source.addEventListener('npcs', (e) => {
+      const data = JSON.parse((e as MessageEvent).data);
+      if (Array.isArray(data.items)) onNpcs(data.items);
+    });
+    source.onerror = () => {
+      onLost();
+      // A ticket is used once: a new stream asks for another.
+      source?.close();
+      if (!stopped) retry = setTimeout(open, 5000);
+    };
+  };
+  void open();
+  return () => {
+    stopped = true;
+    clearTimeout(retry);
+    source?.close();
+  };
 }
 
 /** Save a JSON value as a file in the browser. */

@@ -256,6 +256,10 @@ statut, but, besoins, promesses, ce qu'il sait des services du jeu).
 - Hors de la machine (`0.0.0.0:…`), un jeton est exigé (`NPC_CLIENT_API_TOKEN`, 16
   caractères au moins, `Authorization: Bearer …`) ; sans lui le client refuse de démarrer.
 - Une demande (déclaration, pause…) relance aussitôt un tour avec la gateway.
+- Le flux en direct (`GET /api/live`, événements serveur) ne peut pas porter d'en-tête :
+  avec un jeton, la page demande un **ticket** (`POST /api/live/ticket`, à usage unique,
+  30 s) et le met dans l'adresse. Le jeton n'apparaît jamais dans une adresse (journaux,
+  historique) ; le studio le garde pour l'onglet seulement (`sessionStorage`).
 
 **Serveur MCP** (2026-11-29, `src/client/api/mcp.rs`) : l'assistant IA du joueur (Claude,
 Cursor…) gère ses PNJ et écrit leurs comportements avec les outils du studio, sous les
@@ -366,6 +370,19 @@ jamais leurs clés).
 Troisième lot (fait) : **Règles** dans l'éditeur d'esprit, en chaîne façon n8n (Quand →
 Si → Alors, un effet par carte), et un événement au banc d'essai (`docs/NPC_CERVEAU.md`
 §3 ter).
+
+Cinquième lot (fait, 2026-11-29) : **la page d'un PNJ** (`#/npcs/<id>`) : ce qu'il fait,
+ses journaux (suivis, filtrés par niveau) et ses tâches (en donner, en annuler), par les
+routes d'opérateur du client ; **comparer deux versions** d'un comportement avant de la
+rétablir (dans les trois éditeurs) ; l'adresse suit l'écran (recharger, Précédent, liens) ;
+quitter un éditeur non enregistré demande d'abord ; des fenêtres de confirmation du studio
+(plus de `confirm`/`prompt` du navigateur ; supprimer un PNJ fait taper son nom) ;
+accessibilité (menu et onglets lisibles et pilotables au clavier, messages lus, focus
+visible, une liste des répliques à côté du canevas) ; erreurs expliquées selon leur sorte
+(jeton, jeu injoignable, refus…) ; types de l'API générés depuis `client-openapi.yaml`
+(`npm run api` ; la construction échoue s'ils divergent) ; textes par clés stables
+(`locales/fr.ts`, `en.ts`, vérifiées par le compilateur) ; vocabulaire aligné sur
+l'interface admin.
 
 Premier lot (fait) : **Mes PNJ** (en direct, créer, pause, donner, recevoir, supprimer) et
 **Dialogues** (canevas : une carte par réplique, une flèche par réponse ; essai sans le

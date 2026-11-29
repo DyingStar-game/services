@@ -1,20 +1,37 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError, api, setToken, type Status } from './api';
 import Hub from './pages/Hub';
+import NpcPage from './pages/NpcPage';
 import Dialogues from './pages/Dialogues';
 import Minds from './pages/Minds';
 import Definitions from './pages/Definitions';
-import { LANGS, setLang, t, useLang } from './i18n';
+import { LANGS, setLang, t, useLang, type Key } from './i18n';
+import { href, useRoute, type Route } from './router';
+import { DialogProvider } from './ui/dialogs';
 
-type Page = 'hub' | 'definitions' | 'minds' | 'dialogues';
+const NAV: [Route['page'], Key][] = [
+  ['npcs', 'common.myNpcs'],
+  ['definitions', 'common.definitions'],
+  ['minds', 'common.minds'],
+  ['dialogues', 'common.dialogues'],
+];
 
 export default function App() {
+  return (
+    <DialogProvider>
+      <Studio />
+    </DialogProvider>
+  );
+}
+
+function Studio() {
   // Every text is read again when the language changes.
   useLang();
-  const [page, setPage] = useState<Page>('hub');
+  const route = useRoute();
   const [status, setStatus] = useState<Status | null>(null);
   const [locked, setLocked] = useState(false);
   const [down, setDown] = useState(false);
+  const main = useRef<HTMLElement>(null);
 
   useEffect(() => {
     let stop = false;
@@ -40,44 +57,63 @@ export default function App() {
     };
   }, []);
 
+  // A new page: its content gets the focus (a screen reader reads where it is).
+  const where = route.page === 'npc' ? `npc/${route.id}` : `${route.page}/${'name' in route ? (route.name ?? '') : ''}`;
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    main.current?.focus();
+  }, [where]);
+
   if (locked) return <Unlock onDone={() => location.reload()} />;
   if (status?.setup) return <FirstRun />;
-
+  const section = route.page === 'npc' ? 'npcs' : route.page;
 
   return (
     <div className="app">
-      <nav className="side">
-        <div className="brand">{t('Studio PNJ')}</div>
-        <button className={page === 'hub' ? 'on' : ''} onClick={() => setPage('hub')}>
-          {t('Mes PNJ')}
-        </button>
-        <button className={page === 'definitions' ? 'on' : ''} onClick={() => setPage('definitions')}>
-          {t('Définitions')}
-        </button>
-        <button className={page === 'minds' ? 'on' : ''} onClick={() => setPage('minds')}>
-          {t('Esprits')}
-        </button>
-        <button className={page === 'dialogues' ? 'on' : ''} onClick={() => setPage('dialogues')}>
-          {t('Dialogues')}
-        </button>
+      <a className="skip" href="#main" onClick={(e) => (e.preventDefault(), main.current?.focus())}>
+        {t('app.skipToContent')}
+      </a>
+      <nav className="side" aria-label={t('app.npcStudio')}>
+        <div className="brand">{t('app.npcStudio')}</div>
+        {NAV.map(([page, label]) => (
+          <a
+            key={page}
+            href={href({ page } as Route)}
+            className={section === page ? 'on' : ''}
+            aria-current={section === page ? 'page' : undefined}
+          >
+            {t(label)}
+          </a>
+        ))}
         <div className="grow" />
-        {status && (
-          <div className="state">
-            <div className={status.gateway.reachable ? 'ok' : 'ko'}>{status.gateway.reachable ? t('Connecté au jeu') : t('Jeu injoignable')}</div>
-            <div>
-              {t('{playing} en jeu · {held}/{max} PNJ', { playing: status.npcs.playing, held: status.npcs.held, max: status.npcs.max })}
-            </div>
-            <div className="muted">{status.model ? t('Modèle : {model}', { model: status.model }) : t('Sans modèle de langage')}</div>
-          </div>
-        )}
-        {down && <div className="state ko">{t('Le client ne répond pas.')}</div>}
+        <div className="state" role="status">
+          {status && (
+            <>
+              <div className={status.gateway.reachable ? 'ok' : 'ko'}>
+                {status.gateway.reachable ? t('app.connectedGame') : t('app.gameUnreachable')}
+              </div>
+              <div>
+                {t('app.gameNpcs', { playing: status.npcs.playing, held: status.npcs.held, max: status.npcs.max })}
+              </div>
+              <div className="muted">
+                {status.model ? t('app.model', { model: status.model }) : t('app.noLanguageModel')}
+              </div>
+            </>
+          )}
+          {down && <div className="ko">{t('app.clientDoesNotAnswer')}</div>}
+        </div>
         <LangSwitch />
       </nav>
-      <main>
-        {page === 'hub' && <Hub status={status} />}
-        {page === 'definitions' && <Definitions />}
-        {page === 'minds' && <Minds />}
-        {page === 'dialogues' && <Dialogues />}
+      <main id="main" ref={main} tabIndex={-1}>
+        {route.page === 'npcs' && <Hub status={status} />}
+        {route.page === 'npc' && <NpcPage id={route.id} />}
+        {route.page === 'definitions' && <Definitions name={route.name} />}
+        {route.page === 'minds' && <Minds name={route.name} />}
+        {route.page === 'dialogues' && <Dialogues name={route.name} />}
       </main>
     </div>
   );
@@ -86,21 +122,27 @@ export default function App() {
 function Unlock({ onDone }: { onDone: () => void }) {
   const [tok, setTok] = useState('');
   return (
-    <div className="unlock">
+    <main className="unlock">
       <LangSwitch />
-      <h1>{t('Studio PNJ')}</h1>
-      <p>{t('Ce client demande un jeton d’accès (NPC_CLIENT_API_TOKEN).')}</p>
-      <input type="password" value={tok} onChange={(e) => setTok(e.target.value)} placeholder={t('Jeton')} autoFocus />
-      <button
-        className="primary"
-        onClick={() => {
-          setToken(tok);
+      <h1>{t('app.npcStudio')}</h1>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          setToken(tok.trim());
           onDone();
         }}
       >
-        {t('Ouvrir')}
-      </button>
-    </div>
+        <p id="unlock-why">{t('app.clientAsksAccessToken')}</p>
+        <label>
+          {t('app.token')}
+          <input type="password" value={tok} onChange={(e) => setTok(e.target.value)} aria-describedby="unlock-why" autoFocus />
+        </label>
+        <p className="muted small">{t('app.tokenKeptForTab')}</p>
+        <button type="submit" className="primary" disabled={!tok.trim()}>
+          {t('app.open')}
+        </button>
+      </form>
+    </main>
   );
 }
 
@@ -114,7 +156,7 @@ function FirstRun() {
     setState({ busy: true });
     try {
       const r = await api.setup({ gatewayUrl: url.trim(), key: key.trim(), insecure });
-      setState({ ok: t('Connecté : votre clé permet {max} PNJ ({npcs} déjà créés). Le client démarre…', { max: r.max, npcs: r.npcs }) });
+      setState({ ok: t('app.connectedKeyAllowsNpcs', { max: r.max, npcs: r.npcs }) });
       // The client starts on the same address: wait for it, then open the studio.
       const wait = async () => {
         try {
@@ -130,41 +172,56 @@ function FirstRun() {
       const m = e instanceof Error ? e.message : String(e);
       setState({
         bad: /unknown key|Forbidden|refused/i.test(m)
-          ? t('Le jeu ne reconnaît pas cette clé. Vérifiez-la, ou demandez-en une nouvelle.')
+          ? t('app.gameDoesNotRecognise')
           : /gateway unreachable|no answer|WebSocket|WebTransport|error sending/i.test(m)
-            ? t('Impossible de joindre le jeu à cette adresse. Vérifiez-la, et votre connexion.')
-            : t('Erreur : {m}', { m }),
+            ? t('app.cannotReachGameAddress')
+            : t('common.error', { m }),
       });
     }
   };
   return (
-    <div className="unlock first-run">
+    <main className="unlock first-run">
       <LangSwitch />
-      <h1>{t('Bienvenue dans le Studio PNJ')}</h1>
+      <h1>{t('app.welcomeNpcStudio')}</h1>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!state.busy && url.trim() && key.trim() && !state.ok) void submit();
+        }}
+      >
       <p>
-        {t('Ce programme fait vivre vos PNJ dans DyingStar, depuis votre ordinateur. Pour commencer, il lui faut l’adresse du jeu et votre clé de PNJ (elle commence par')} <code>npcgw_</code>{t('), que vous donne le jeu.')}
+        {t('app.programBringsNpcsLife')} <code>npcgw_</code>{t('app.whichGameGives')}
       </p>
       <label>
-        {t('Adresse du jeu')}
-        <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder={t('https://…/gateway/control')} autoFocus />
+        {t('app.gameAddress')}
+        <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder={t('app.httpsGatewayControl')} autoFocus />
       </label>
       <label>
-        {t('Votre clé')}
-        <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={t('npcgw_…')} />
+        {t('app.key')}
+        <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={t('app.npcgw')} />
       </label>
       <details>
-        <summary>{t('Avancé')}</summary>
+        <summary>{t('common.advanced')}</summary>
         <label className="check">
-          <input type="checkbox" checked={insecure} onChange={(e) => setInsecure(e.target.checked)} /> {t('Accepter un certificat non vérifié (serveur de développement)')}
+          <input type="checkbox" checked={insecure} onChange={(e) => setInsecure(e.target.checked)} /> {t('app.acceptUnverifiedCertificateDevelopment')}
         </label>
       </details>
-      {state.bad && <div className="notice bad">{state.bad}</div>}
-      {state.ok && <div className="notice">{state.ok}</div>}
-      <button className="primary" disabled={state.busy || !url.trim() || !key.trim() || !!state.ok} onClick={submit}>
-        {state.busy ? t('Connexion…') : t('Se connecter')}
+      {state.bad && (
+        <div className="notice bad" role="alert">
+          {state.bad}
+        </div>
+      )}
+      {state.ok && (
+        <div className="notice" role="status">
+          {state.ok}
+        </div>
+      )}
+      <button type="submit" className="primary" disabled={state.busy || !url.trim() || !key.trim() || !!state.ok}>
+        {state.busy ? t('app.connecting') : t('app.connect')}
       </button>
-      <p className="muted small">{t('Votre clé reste sur cet ordinateur, dans le fichier npc-client.env à côté du programme.')}</p>
-    </div>
+      <p className="muted small">{t('app.keyStaysComputerNpc')}</p>
+      </form>
+    </main>
   );
 }
 
@@ -175,7 +232,7 @@ function LangSwitch() {
   const lang = useLang();
   return (
     <label className="lang">
-      <span className="muted small">{t('Langue')}</span>
+      <span className="muted small">{t('app.language')}</span>
       <select value={lang} onChange={(e) => setLang(e.target.value as (typeof LANGS)[number])}>
         {LANGS.map((l) => (
           <option key={l} value={l}>
