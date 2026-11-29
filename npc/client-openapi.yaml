@@ -5,7 +5,8 @@ info:
   description: |
     The API of one NPC client (`npc-client`), for its owner: the NPCs it plays, which it
     declares to the NPC gateway within its token's limit, pauses, hands to other clients and
-    lets go. It is the base of the client's page in the browser. The gateway's own API
+    lets go, and the behaviours it plays them with (dialogues, minds, definitions), kept and
+    versioned in the client. It serves the client's page (the studio) at `/`. The gateway's own API
     (`openapi.yaml`) is the admins'.
 
     Listens on `NPC_CLIENT_API_BIND` (default `127.0.0.1:9500`; `off`: none). Beyond the
@@ -210,11 +211,175 @@ paths:
       responses:
         '204': { description: Forgotten }
         '404': { $ref: '#/components/responses/Error' }
+  /api/content/{kind}:
+    parameters: [{ $ref: '#/components/parameters/kind' }]
+    get:
+      operationId: listBehaviours
+      summary: Shipped templates and the owner's behaviours of a kind
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: { type: string }
+                        template: { type: boolean, description: A template ships with the client }
+                        own:
+                          type: [object, 'null']
+                          properties: { version: { type: integer }, at: { type: string, format: date-time } }
+                        usedBy: { type: array, items: { type: string }, description: 'Who names it: definitions, minds, roles' }
+  /api/content/{kind}/import:
+    parameters: [{ $ref: '#/components/parameters/kind' }]
+    post:
+      operationId: importBehaviour
+      summary: Keep a shared behaviour (YAML) as a new version of the owner's
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [yaml]
+              properties:
+                yaml: { type: string }
+                name: { type: string, description: 'Needed for a mind; a dialogue is named by its id' }
+      responses:
+        '201': { description: Kept, content: { application/json: { schema: { $ref: '#/components/schemas/Saved' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/content/{kind}/{name}:
+    parameters: [{ $ref: '#/components/parameters/kind' }, { $ref: '#/components/parameters/name' }]
+    get:
+      operationId: getBehaviour
+      summary: Its text (the owner's version, else its template), and for a dialogue its form for the canvas
+      parameters: [{ name: version, in: query, schema: { type: integer } }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name: { type: string }
+                  from: { type: string, enum: [own, template] }
+                  version: { type: [integer, 'null'] }
+                  template: { type: boolean }
+                  yaml: { type: string }
+                  form: { type: [object, 'null'], description: 'A dialogue as written (DialogueFile), with `layout` for the canvas' }
+        '404': { $ref: '#/components/responses/Error' }
+    put:
+      operationId: saveBehaviour
+      summary: A new version, checked first (an invalid one is never kept nor played)
+      description: A dialogue saved reaches the NPCs in game that have it; a mind or a definition, at an NPC's next session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                yaml: { type: string }
+                form: { type: object, description: A dialogue's form, instead of `yaml` }
+                note: { type: string, maxLength: 200 }
+      responses:
+        '200': { description: Kept, content: { application/json: { schema: { $ref: '#/components/schemas/Saved' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteBehaviour
+      summary: The owner's version goes (its history stays); its template, if any, is back
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { description: Still used and without a template, $ref: '#/components/responses/Error' }
+  /api/content/{kind}/{name}/history:
+    parameters: [{ $ref: '#/components/parameters/kind' }, { $ref: '#/components/parameters/name' }]
+    get:
+      operationId: behaviourHistory
+      summary: Its versions, newest first (50 kept)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        version: { type: integer }
+                        at: { type: string, format: date-time }
+                        note: { type: [string, 'null'] }
+                        deleted: { type: boolean }
+  /api/content/{kind}/{name}/restore:
+    parameters: [{ $ref: '#/components/parameters/kind' }, { $ref: '#/components/parameters/name' }]
+    post:
+      operationId: restoreBehaviour
+      summary: An old version comes back, as a new one
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [version], properties: { version: { type: integer } } } } }
+      responses:
+        '200': { description: Restored, content: { application/json: { schema: { $ref: '#/components/schemas/Saved' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/content/{kind}/{name}/export:
+    parameters: [{ $ref: '#/components/parameters/kind' }, { $ref: '#/components/parameters/name' }]
+    get:
+      operationId: exportBehaviour
+      summary: The YAML, as a file to share
+      responses:
+        '200': { description: OK, content: { application/yaml: { schema: { type: string } } } }
+  /api/dialogues/try:
+    post:
+      operationId: tryDialogue
+      summary: Play a dialogue with a player's lines, without the game
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [dialogue, lines]
+              properties:
+                dialogue: { type: object, description: The dialogue's form }
+                lines:
+                  type: array
+                  maxItems: 50
+                  items:
+                    type: object
+                    required: [text]
+                    properties:
+                      text: { type: string }
+                      pick: { type: integer, description: 'When words do not tell: the meaning the model would pick' }
+                facts: { type: object, additionalProperties: { type: number } }
+      responses:
+        '200':
+          description: 'Each step: what the NPC says (or the brief its model gets), the facts set, where it ends'
+          content: { application/json: { schema: { type: object } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/live:
+    get:
+      operationId: live
+      summary: 'Its NPCs every second (server-sent events, event `npcs`); the token may be given as `access_token`'
+      parameters: [{ name: access_token, in: query, schema: { type: string } }]
+      responses:
+        '200': { description: Event stream, content: { text/event-stream: { schema: { type: string } } } }
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer }
   parameters:
     id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    kind: { name: kind, in: path, required: true, schema: { type: string, enum: [dialogues, minds, definitions] } }
+    name: { name: name, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' } }
   responses:
     Error:
       description: Error
@@ -226,6 +391,11 @@ components:
               error: { type: string }
               message: { type: string }
   schemas:
+    Saved:
+      type: object
+      properties:
+        name: { type: string }
+        version: { type: integer }
     Npc:
       type: object
       properties:

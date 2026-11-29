@@ -7,7 +7,7 @@ GREEN  := \033[0;32m
 YELLOW := \033[0;33m
 RESET  := \033[0m
 
-.PHONY: help up down build logs logs-app shell dev release test clean check-env
+.PHONY: help up down build logs logs-app shell dev release test clean check-env studio studio-dev
 
 help: ## Show this help message
 	@echo "Usage: make <target>"
@@ -34,6 +34,12 @@ logs: ## Tail logs for all services
 
 logs-app: ## Tail logs for the npc service only
 	$(DOCKER_COMPOSE) -f $(COMPOSE_FILE) logs -f app
+
+studio: ## Build the client's studio page (npc/studio), embedded by the next cargo build
+	cd studio && npm ci --no-audit --no-fund && npm run build
+
+studio-dev: ## Studio in development, against an npc-client API on 127.0.0.1:9500
+	cd studio && npm run dev
 
 shell: ## Open a shell inside the running app container
 	$(DOCKER_COMPOSE) -f $(COMPOSE_FILE) exec app /bin/sh

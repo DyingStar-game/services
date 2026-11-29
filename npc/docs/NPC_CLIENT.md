@@ -297,16 +297,22 @@ mêmes validateurs (`validate.rs`, `LlmConfig::validate`).
 
 ### 6.1 Technologie
 
-| Option | Pour | Contre |
-|---|---|---|
-| **egui / eframe** *(recommandée pour le MVP)* | 100 % Rust, un seul langage, rapide à développer, natif **et** compilable en WebAssembly (éditeur intégrable à un site plus tard) ; crates d'éditeur de graphes disponibles (à évaluer : `egui-snarl`, `egui_node_graph`) | rendu moins « polish » qu'un web, accessibilité limitée |
-| **Tauri** (cœur Rust + interface web) | interface riche, bibliothèques de graphes matures, design libre | deux piles (Rust + JS/TS), plus de maintenance |
-| iced / Slint | autres options Rust | écosystème plus petit pour les éditeurs de graphes |
+**Décision du 2026-11-29 : une page web servie par le client lui-même**, sur l'adresse de
+son API (`127.0.0.1:9500` par défaut) : le joueur ouvre son navigateur, rien à installer de
+plus. React + TypeScript, React Flow pour les canevas, Vite ; construite dans
+`studio/dist` et embarquée dans le binaire `npc-client` (rust-embed). Code : `studio/`.
 
-Recommandation : **egui pour le MVP**, avec le noyau (`npc-core`) strictement
-séparé de l'interface, de façon à pouvoir changer de pile d'interface sans
-toucher au moteur. La décision finale dépend de l'ambition « grand public »
-(§14).
+Les comportements écrits dans le studio sont gardés **dans le client** (SQLite, table
+`content`), **versionnés** (historique, rétablir ; 50 versions par comportement), vérifiés
+avant d'être gardés (une version invalide n'est jamais jouée) ; le YAML sert à les
+échanger (export, import). Les fichiers livrés sont des modèles : la version du joueur du
+même nom les remplace, la supprimer les rétablit. Un dialogue enregistré arrive aussitôt
+aux PNJ en jeu qui l'ont ; un esprit ou une définition, à la session suivante.
+
+Premier lot (fait) : **Mes PNJ** (en direct, créer, pause, donner, recevoir, supprimer) et
+**Dialogues** (canevas : une carte par réplique, une flèche par réponse ; essai sans le
+jeu ; versions). Public visé : des joueurs non techniques (modèles, formulaires guidés,
+erreurs en langage courant, réglages avancés repliés).
 
 ### 6.2 Écrans
 

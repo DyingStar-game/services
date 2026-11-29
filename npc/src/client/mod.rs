@@ -7,6 +7,7 @@
 pub mod api;
 pub mod brain;
 pub mod connect;
+pub mod content;
 pub mod definition;
 pub mod manage;
 pub mod models;
@@ -60,8 +61,10 @@ pub struct ClientConfig {
     pub schedules: PathBuf,
     /// Minds (`config/minds/*.yaml`), by file name.
     pub minds: PathBuf,
-    /// Dialogue trees (`config/dialogues/*.yaml`), by their id.
+    /// Dialogue trees (`config/dialogues/*.yaml`), by their id: templates.
     pub dialogues: PathBuf,
+    /// Definition templates (`config/client/*.yaml`), for the studio.
+    pub definitions: PathBuf,
     /// A model of its own for some NPCs (`config/models.yaml`); absent = none.
     pub models: PathBuf,
     /// With role templates: how many NPCs it keeps for the roles (storekeepers,
@@ -191,7 +194,28 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
         Err(_) if roles.is_none() => crate::schedule::Schedule::empty(),
         Err(e) => return Err(NpcError::Config(format!("{}: {e}", cfg.schedules.display()))),
     };
-    let minds = load_minds(&cfg.minds)?;
+    let mut minds = load_minds(&cfg.minds)?;
+    let mut dialogues = load_dialogues(&cfg.dialogues)?;
+    // Its owner's behaviours (the studio's) over the shipped templates.
+    content::overlay(&store, &mut dialogues, &mut minds).await?;
+    let mut defs = defs;
+    for v in store.latest(content::Kind::Definition.key()).await? {
+        let Some(yaml) = v.yaml else { continue };
+        let d = match Definition::parse(&yaml) {
+            Ok(d) => d,
+            Err(e) => {
+                warn!(definition = %v.name, error = %e, "kept definition no longer valid; skipped");
+                continue;
+            }
+        };
+        let missing = d.mind.iter().find(|m| !minds.contains_key(*m)).or_else(|| d.dialogues.iter().find(|x| !dialogues.contains_key(*x)));
+        if let Some(m) = missing {
+            warn!(definition = %v.name, missing = %m, "kept definition names what is not there; skipped");
+            continue;
+        }
+        defs.retain(|x| x.name != d.name);
+        defs.push(d);
+    }
     // A player's definition may only use what a client may run.
     for d in &defs {
         let Some(name) = &d.mind else { continue };
@@ -200,7 +224,6 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
             return Err(NpcError::Config(format!("{}: mind '{name}' runs '{a}', not available in the client", d.name)));
         }
     }
-    let dialogues = load_dialogues(&cfg.dialogues)?;
     let named = defs.iter().flat_map(|d| &d.dialogues).chain(minds.values().flat_map(|m| &m.dialogues));
     for id in named {
         if !dialogues.contains_key(id) {
@@ -229,8 +252,8 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
         roles,
         schedule: Arc::new(schedule),
         workforce: Default::default(),
-        minds,
-        dialogues,
+        minds: std::sync::RwLock::new(minds),
+        dialogues: std::sync::RwLock::new(dialogues),
         social: Default::default(),
         models,
         board: Default::default(),
@@ -324,6 +347,7 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
         playing.retain(|_, p| !p.0.is_finished());
         *shared.board.playing.lock().unwrap() = playing.keys().copied().collect();
         shared.board.lives.lock().unwrap().retain(|id, _| playing.contains_key(id));
+        shared.board.talks.lock().unwrap().retain(|id, _| playing.contains_key(id));
         tokio::select! {
             _ = time::sleep(ROSTER_EVERY) => {}
             _ = shared.board.wake.notified() => {}
@@ -402,6 +426,8 @@ pub struct Board {
     pub playing: std::sync::Mutex<HashSet<Uuid>>,
     /// Their live state (goal, needs, what they know), while in game.
     pub lives: std::sync::Mutex<HashMap<Uuid, Arc<crate::npc::state::NpcState>>>,
+    /// Their dialogues, which the studio updates while they play.
+    pub talks: std::sync::Mutex<HashMap<Uuid, Arc<std::sync::Mutex<crate::dialogue::Dialogues>>>>,
     /// Woken when something asks for a new round right away (a declaration…).
     pub wake: tokio::sync::Notify,
     /// The gateway did not answer at the last round.

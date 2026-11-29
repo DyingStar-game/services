@@ -46,6 +46,7 @@ fn config(paths: &[String]) -> anyhow::Result<ClientConfig> {
         schedules: var("NPC_SCHEDULES").map(PathBuf::from).unwrap_or_else(|| "config/schedules.yaml".into()),
         minds: var("NPC_MINDS").map(PathBuf::from).unwrap_or_else(|| "config/minds".into()),
         dialogues: var("NPC_DIALOGUES").map(PathBuf::from).unwrap_or_else(|| "config/dialogues".into()),
+        definitions: var("NPC_DEFINITIONS").map(PathBuf::from).unwrap_or_else(|| "config/client".into()),
         models: var("NPC_MODELS").map(PathBuf::from).unwrap_or_else(|| "config/models.yaml".into()),
         population: var("NPC_POPULATION").map(|v| v.parse()).transpose().context("NPC_POPULATION")?.unwrap_or(0),
         // Its owner's API, on this machine unless told otherwise; `off`: none.

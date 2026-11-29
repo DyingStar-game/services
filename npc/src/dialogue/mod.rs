@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::{NpcError, Result};
 
@@ -27,106 +27,109 @@ pub const IDLE: Duration = Duration::from_secs(300);
 
 // ─── As written ─────────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DialogueFile {
     pub format_version: u32,
     /// Its name, unique among an NPC's dialogues.
     pub id: String,
     /// How the NPC speaks, for the model, in and out of this tree.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<Style>,
     /// What opens it.
     pub start: Start,
     pub nodes: BTreeMap<String, NodeDef>,
+    /// Where the studio draws each node (`x`, `y`); nothing to the game.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub layout: BTreeMap<String, [f64; 2]>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Style {
     /// A few words: `bourru mais juste`, `parle en vieux marin`.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tone: Option<String>,
     /// Exchanges in its voice, shown to the model as examples.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub examples: Vec<Example>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Example {
     pub player: String,
     pub npc: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Start {
     /// Words or phrases that open it, any of them (`travail`, `une mission`).
     /// Empty: only a game master or a goal opens it.
-    #[serde(default, rename = "match")]
+    #[serde(default, rename = "match", skip_serializing_if = "Vec::is_empty")]
     pub words: Vec<String>,
     /// What a sentence that opens it means, for the model when no word matches.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<String>,
     /// The first node.
     pub node: String,
     /// It opens only when these hold (`has.quete`, `need.faim > 60`, `!done.accueil`).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<String>,
     /// Once per player (a quest given once).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub once: bool,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NodeDef {
     /// Said word for word; with `llm` too, said only without a model.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub say: Option<String>,
     /// A brief the model phrases (what to say, not how).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub llm: Option<String>,
     /// Facts the model may use for a brief, and only those.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub facts: Vec<String>,
     /// Facts of the NPC's mind this node sets (`has.quete: true`).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub effects: BTreeMap<String, serde_yaml::Value>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<ChoiceDef>,
     /// When the player's answer fits no choice.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub otherwise: Option<OtherwiseDef>,
     /// The conversation stops after this node.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub end: bool,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChoiceDef {
-    #[serde(default, rename = "match")]
+    #[serde(default, rename = "match", skip_serializing_if = "Vec::is_empty")]
     pub words: Vec<String>,
     /// What an answer for this choice means, for the model.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<String>,
     pub to: String,
     /// The choice is there only when these hold.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OtherwiseDef {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub say: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub llm: Option<String>,
     /// Where to go (default: stay, asking again).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
 }
 
@@ -268,6 +271,14 @@ impl Dialogue {
     pub fn load(path: &str) -> Result<Self> {
         let text = std::fs::read_to_string(path)?;
         Self::parse(&text).map_err(|e| bad(format!("{path}: {e}")))
+    }
+
+    /// The file form, as the studio edits it.
+    pub fn from_file(f: DialogueFile) -> Result<Self> {
+        if f.format_version != FORMAT_VERSION {
+            return Err(bad(format!("format_version {} is not supported (this reads {FORMAT_VERSION})", f.format_version)));
+        }
+        Self::compile(f)
     }
 
     fn compile(f: DialogueFile) -> Result<Self> {
@@ -432,6 +443,11 @@ impl Dialogues {
         let Some(d) = self.list.iter().position(|x| x.id == id) else { return Outcome::None };
         let start = self.list[d].start;
         self.enter(player, d, start, now)
+    }
+
+    /// One of them has this id.
+    pub fn has(&self, id: &str) -> bool {
+        self.list.iter().any(|d| d.id == id)
     }
 
     /// Add a dialogue (a game master's, live), or replace the one with its id.

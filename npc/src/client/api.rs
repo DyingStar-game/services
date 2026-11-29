@@ -73,8 +73,35 @@ pub async fn serve(api: ApiConfig, cfg: Arc<ClientConfig>, shared: Arc<Shared>, 
     }
 }
 
+/// The studio's page (`npc/studio`, built into `studio/dist`): served as is,
+/// every other path gets `index.html`. Built without it, the client serves a
+/// line saying how to build it.
+#[derive(rust_embed::Embed)]
+#[folder = "studio/dist"]
+#[allow_missing = true]
+struct Page;
+
+async fn page(uri: axum::http::Uri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    let file = Page::get(path).map(|f| (f, path)).or_else(|| Page::get("index.html").map(|f| (f, "index.html")));
+    match file {
+        Some((f, name)) => {
+            Response::builder()
+                .header(header::CONTENT_TYPE, f.metadata.mimetype())
+                .header(header::CACHE_CONTROL, if name == "index.html" { "no-cache" } else { "public, max-age=31536000, immutable" })
+                .body(axum::body::Body::from(f.data.into_owned()))
+                .unwrap_or_default()
+        }
+        None => Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+            .body(axum::body::Body::from("Studio absent de ce client : `npm ci && npm run build` dans npc/studio, puis recompiler."))
+            .unwrap_or_default(),
+    }
+}
+
 fn router(state: Api) -> Router {
-    Router::new()
+    let api = Router::new()
         .route("/api/status", get(status))
         .route("/api/definitions", get(definitions))
         .route("/api/npcs", get(list).post(declare))
@@ -85,8 +112,11 @@ fn router(state: Api) -> Router {
         .route("/api/npcs/{id}/memories", get(memories).delete(forget_all))
         .route("/api/npcs/{id}/memories/{memory_id}", axum::routing::delete(forget))
         .route("/api/import", post(import))
+        .merge(studio(state.clone()))
         .layer(middleware::from_fn_with_state(state.clone(), auth))
-        .with_state(state)
+        .with_state(state);
+    // The page asks for nothing; the API behind it does.
+    api.fallback(page)
 }
 
 /// Constant time, so the token does not leak through timing.
@@ -96,17 +126,53 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 
 async fn auth(State(api): State<Api>, req: Request, next: Next) -> std::result::Result<Response, StatusCode> {
     if let Some(token) = &api.token {
+        // A browser's event stream cannot send a header: the live view gives it
+        // in its address (`access_token`).
+        let in_query = (req.uri().path() == "/api/live")
+            .then(|| req.uri().query())
+            .flatten()
+            .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("access_token=")))
+            .map(urlencoding_decode);
         let given = req
             .headers()
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
+            .map(str::to_string)
+            .or(in_query)
             .unwrap_or_default();
         if !same(given.as_bytes(), token.as_bytes()) {
             return Err(StatusCode::UNAUTHORIZED);
         }
     }
     Ok(next.run(req).await)
+}
+
+/// `%xx` and `+` back to text (a token in an address).
+fn urlencoding_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = (b[i] == b'%' && i + 2 < b.len())
+            .then(|| std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()))
+            .flatten();
+        match (hex, b[i]) {
+            (Some(v), _) => {
+                out.push(v);
+                i += 3;
+            }
+            (None, b'+') => {
+                out.push(b' ');
+                i += 1;
+            }
+            (None, c) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn roster(api: &Api) -> (Vec<RosterNpc>, u32) {
@@ -322,5 +388,310 @@ mod tests {
         assert!(at("0.0.0.0:9500", Some("court")).is_err(), "too short");
         assert!(at("0.0.0.0:9500", Some("un-jeton-assez-long")).is_ok());
         assert!(same(b"abc", b"abc") && !same(b"abc", b"abd") && !same(b"abc", b"ab"));
+        assert_eq!(urlencoding_decode("un%2Djeton+long%"), "un-jeton long%");
     }
+}
+
+// ─── The studio: behaviours (`client::content`) ──────────────────────────────
+
+fn studio(_: Api) -> Router<Api> {
+    Router::new()
+        .route("/api/content/{kind}", get(content_list))
+        .route("/api/content/{kind}/import", post(content_import))
+        .route("/api/content/{kind}/{name}", get(content_get).put(content_save).delete(content_delete))
+        .route("/api/content/{kind}/{name}/history", get(content_history))
+        .route("/api/content/{kind}/{name}/restore", post(content_restore))
+        .route("/api/content/{kind}/{name}/export", get(content_export))
+        .route("/api/dialogues/try", post(dialogue_try))
+        .route("/api/live", get(live))
+}
+
+use super::content::{self, Kind};
+
+/// Who names `name` (a dialogue or a mind): the definitions and minds in play.
+fn used_by(api: &Api, kind: Kind, name: &str) -> Vec<String> {
+    let mut by: Vec<String> = Vec::new();
+    match kind {
+        Kind::Dialogue => {
+            by.extend(api.defs.iter().filter(|d| d.dialogues.iter().any(|x| x == name)).map(|d| format!("definition {}", d.name)));
+            by.extend(
+                api.shared.minds.read().unwrap().iter().filter(|(_, m)| m.dialogues.iter().any(|x| x == name)).map(|(n, _)| format!("mind {n}")),
+            );
+        }
+        Kind::Mind => {
+            by.extend(api.defs.iter().filter(|d| d.mind.as_deref() == Some(name)).map(|d| format!("definition {}", d.name)));
+            if api.shared.roles.is_some() && ["villager", "storekeeper"].contains(&name) {
+                by.push(format!("role {name}"));
+            }
+        }
+        Kind::Definition => {}
+    }
+    by
+}
+
+/// What a behaviour names must be there: a definition's mind and dialogues, a mind's dialogues.
+fn references(api: &Api, kind: Kind, yaml: &str) -> Result<()> {
+    let (mind, dialogues) = match kind {
+        Kind::Definition => {
+            let d = Definition::parse(yaml)?;
+            (d.mind, d.dialogues)
+        }
+        Kind::Mind => (None, crate::mind::Mind::parse(yaml)?.dialogues),
+        Kind::Dialogue => return Ok(()),
+    };
+    if let Some(m) = mind.filter(|m| !api.shared.minds.read().unwrap().contains_key(m)) {
+        return Err(NpcError::BadRequest(format!("no mind '{m}' in this client")));
+    }
+    let all = api.shared.dialogues.read().unwrap();
+    match dialogues.iter().find(|d| !all.contains_key(*d)) {
+        Some(d) => Err(NpcError::BadRequest(format!("no dialogue '{d}' in this client"))),
+        None => Ok(()),
+    }
+}
+
+async fn content_list(State(api): State<Api>, Path(kind): Path<String>) -> Result<Json<Value>> {
+    let kind = Kind::parse(&kind)?;
+    let own = api.shared.store.latest(kind.key()).await?;
+    let templates = content::templates(&api.cfg, kind);
+    let mut names: Vec<String> = templates.iter().map(|(n, _)| n.clone()).chain(own.iter().map(|v| v.name.clone())).collect();
+    names.sort();
+    names.dedup();
+    let items: Vec<Value> = names
+        .into_iter()
+        .map(|n| {
+            let mine = own.iter().find(|v| v.name == n);
+            let template = templates.iter().any(|(t, _)| *t == n);
+            let deleted = mine.is_some_and(|v| v.yaml.is_none());
+            json!({
+                "name": n,
+                "template": template,
+                "own": mine.filter(|_| !deleted).map(|v| json!({ "version": v.version, "at": v.at.format(&time::format_description::well_known::Rfc3339).ok() })),
+                "usedBy": used_by(&api, kind, &n),
+            })
+        })
+        .filter(|v| v["template"] == json!(true) || !v["own"].is_null())
+        .collect();
+    Ok(Json(json!({ "kind": kind, "items": items })))
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct VersionQuery {
+    version: Option<i64>,
+}
+
+/// Its text (and, for a dialogue, its form for the canvas): the owner's
+/// version, else its template.
+async fn content_get(State(api): State<Api>, Path((kind, name)): Path<(String, String)>, Query(q): Query<VersionQuery>) -> Result<Json<Value>> {
+    let kind = Kind::parse(&kind)?;
+    let own = api.shared.store.version(kind.key(), &name, q.version).await?.filter(|v| v.yaml.is_some());
+    let template = content::templates(&api.cfg, kind).into_iter().find(|(n, _)| *n == name).map(|(_, y)| y);
+    let (yaml, version, from) = match (&own, &template) {
+        (Some(v), _) => (v.yaml.clone().unwrap_or_default(), Some(v.version), "own"),
+        (None, Some(t)) if q.version.is_none() => (t.clone(), None, "template"),
+        _ => return Err(NpcError::NotFound(format!("{} '{name}'", kind.key()))),
+    };
+    let form = match kind {
+        Kind::Dialogue => serde_yaml::from_str::<crate::dialogue::DialogueFile>(&yaml).ok().map(|f| json!(f)),
+        _ => None,
+    };
+    Ok(Json(json!({ "kind": kind, "name": name, "from": from, "version": version, "template": template.is_some(), "yaml": yaml, "form": form })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SaveBody {
+    /// The text…
+    #[serde(default)]
+    yaml: Option<String>,
+    /// …or, for a dialogue, its form as the canvas edits it.
+    #[serde(default)]
+    form: Option<crate::dialogue::DialogueFile>,
+    #[serde(default)]
+    note: Option<String>,
+}
+
+async fn save(api: &Api, kind: Kind, name: &str, yaml: &str, note: Option<&str>) -> Result<i64> {
+    if yaml.len() > crate::dialogue::MAX_BYTES {
+        return Err(NpcError::BadRequest(format!("larger than {} bytes", crate::dialogue::MAX_BYTES)));
+    }
+    content::check(kind, name, yaml)?;
+    references(api, kind, yaml)?;
+    let note = note.map(|n| n.chars().take(200).collect::<String>());
+    let version = api.shared.store.save_version(kind.key(), name, Some(yaml), note.as_deref()).await?;
+    content::apply(&api.shared, &api.cfg, kind, name, Some(yaml))?;
+    info!(kind = kind.key(), %name, version, "behaviour saved");
+    Ok(version)
+}
+
+/// A new version, checked first: an invalid one is never kept nor played.
+async fn content_save(State(api): State<Api>, Path((kind, name)): Path<(String, String)>, Json(b): Json<SaveBody>) -> Result<Json<Value>> {
+    let kind = Kind::parse(&kind)?;
+    let yaml = match (b.yaml, b.form) {
+        (Some(y), None) => y,
+        (None, Some(f)) if kind == Kind::Dialogue => serde_yaml::to_string(&f)?,
+        _ => return Err(NpcError::BadRequest("`yaml`, or `form` for a dialogue".into())),
+    };
+    let version = save(&api, kind, &name, &yaml, b.note.as_deref()).await?;
+    Ok(Json(json!({ "name": name, "version": version })))
+}
+
+/// The owner's version goes (its history stays); its template, if any, is back.
+async fn content_delete(State(api): State<Api>, Path((kind, name)): Path<(String, String)>) -> Result<StatusCode> {
+    let kind = Kind::parse(&kind)?;
+    let own = api.shared.store.version(kind.key(), &name, None).await?.filter(|v| v.yaml.is_some());
+    if own.is_none() {
+        return Err(NpcError::NotFound(format!("{} '{name}' of yours", kind.key())));
+    }
+    let template = content::templates(&api.cfg, kind).iter().any(|(n, _)| *n == name);
+    let users = used_by(&api, kind, &name);
+    if !template && !users.is_empty() {
+        return Err(NpcError::Conflict(format!("still used by: {}", users.join(", "))));
+    }
+    api.shared.store.save_version(kind.key(), &name, None, Some("deleted")).await?;
+    content::apply(&api.shared, &api.cfg, kind, &name, None)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn content_history(State(api): State<Api>, Path((kind, name)): Path<(String, String)>) -> Result<Json<Value>> {
+    let kind = Kind::parse(&kind)?;
+    let items: Vec<Value> = api
+        .shared
+        .store
+        .history(kind.key(), &name)
+        .await?
+        .into_iter()
+        .map(|v| json!({ "version": v.version, "at": v.at.format(&time::format_description::well_known::Rfc3339).ok(), "note": v.note, "deleted": v.yaml.is_none() }))
+        .collect();
+    Ok(Json(json!({ "items": items })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestoreBody {
+    version: i64,
+}
+
+/// An old version comes back, as a new one.
+async fn content_restore(State(api): State<Api>, Path((kind, name)): Path<(String, String)>, Json(b): Json<RestoreBody>) -> Result<Json<Value>> {
+    let kind = Kind::parse(&kind)?;
+    let old = api
+        .shared
+        .store
+        .version(kind.key(), &name, Some(b.version))
+        .await?
+        .and_then(|v| v.yaml)
+        .ok_or_else(|| NpcError::NotFound(format!("version {} of '{name}'", b.version)))?;
+    let version = save(&api, kind, &name, &old, Some(&format!("version {} restored", b.version))).await?;
+    Ok(Json(json!({ "name": name, "version": version })))
+}
+
+/// The YAML, as a file to share.
+async fn content_export(State(api): State<Api>, Path((kind, name)): Path<(String, String)>) -> Result<Response> {
+    let Json(v) = content_get(State(api), Path((kind.clone(), name.clone())), Query(VersionQuery::default())).await?;
+    let yaml = v["yaml"].as_str().unwrap_or_default().to_string();
+    Response::builder()
+        .header(header::CONTENT_TYPE, "application/yaml; charset=utf-8")
+        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}-{name}.yaml\"", Kind::parse(&kind)?.key()))
+        .body(axum::body::Body::from(yaml))
+        .map_err(|e| NpcError::Config(e.to_string()))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportContent {
+    yaml: String,
+    /// A mind's or a definition's name; a dialogue's is its id.
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// A behaviour someone shared: kept as a new version of the owner's.
+async fn content_import(State(api): State<Api>, Path(kind): Path<String>, Json(b): Json<ImportContent>) -> Result<(StatusCode, Json<Value>)> {
+    let kind = Kind::parse(&kind)?;
+    let name = match (kind, b.name) {
+        (_, Some(n)) => n,
+        (Kind::Dialogue, None) => crate::dialogue::Dialogue::parse(&b.yaml)?.id,
+        (Kind::Definition, None) => Definition::parse(&b.yaml)?.name.replace(' ', "_"),
+        (Kind::Mind, None) => return Err(NpcError::BadRequest("a mind needs a `name`".into())),
+    };
+    let version = save(&api, kind, &name, &b.yaml, Some("imported")).await?;
+    Ok((StatusCode::CREATED, Json(json!({ "name": name, "version": version }))))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TryLine {
+    text: String,
+    /// When words do not tell: the meaning the model would pick (an index
+    /// among `intents`); absent, as without a model.
+    #[serde(default)]
+    pick: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TryBody {
+    dialogue: crate::dialogue::DialogueFile,
+    lines: Vec<TryLine>,
+    /// The NPC's facts the conditions read (`need.faim`, `has.quete`…).
+    #[serde(default)]
+    facts: std::collections::HashMap<String, f64>,
+}
+
+/// Play a dialogue with lines a player would type, without the game: what the
+/// NPC says (or the brief its model gets), the facts set, where it ends.
+async fn dialogue_try(Json(b): Json<TryBody>) -> Result<Json<Value>> {
+    use crate::dialogue::{Dialogues, Line, Outcome};
+    if b.lines.len() > 50 {
+        return Err(NpcError::BadRequest("at most 50 lines".into()));
+    }
+    let d = crate::dialogue::Dialogue::from_file(b.dialogue)?;
+    let mut talks = Dialogues::new(vec![d]);
+    let mut facts = b.facts;
+    let now = std::time::Instant::now();
+    let mut out = Vec::new();
+    for l in &b.lines {
+        let mut outcome = talks.heard("joueur", &l.text, now, &facts);
+        let mut intents = None;
+        if let Outcome::Ask { intents: i } = &outcome {
+            intents = Some(i.clone());
+            outcome = talks.resolve("joueur", l.pick.filter(|p| *p < i.len()), now);
+        }
+        let step = match outcome {
+            Outcome::None => json!({ "player": l.text, "intents": intents, "npc": null }),
+            Outcome::Reply { node, line, effects, ended, .. } => {
+                for (k, v) in &effects {
+                    let n = v.as_f64().or_else(|| v.as_bool().map(|b| if b { 1.0 } else { 0.0 })).unwrap_or(1.0);
+                    facts.insert(k.clone(), n);
+                }
+                let (say, brief) = match line {
+                    Line::Exact(s) => (Some(s), None),
+                    Line::Brief { brief, facts, fallback } => (fallback, Some(json!({ "brief": brief, "facts": facts }))),
+                };
+                json!({
+                    "player": l.text,
+                    "intents": intents,
+                    "npc": { "node": node, "say": say, "brief": brief, "ended": ended },
+                    "effects": effects.iter().map(|(k, v)| (k.clone(), json!(v))).collect::<serde_json::Map<String, Value>>(),
+                })
+            }
+            Outcome::Ask { .. } => json!({ "player": l.text, "intents": intents, "npc": null }),
+        };
+        out.push(step);
+    }
+    Ok(Json(json!({ "steps": out, "facts": facts })))
+}
+
+/// What the Hub shows, every second (server-sent events).
+async fn live(State(api): State<Api>) -> axum::response::sse::Sse<impl futures_util::Stream<Item = std::result::Result<axum::response::sse::Event, std::convert::Infallible>>> {
+    use axum::response::sse::{Event, KeepAlive, Sse};
+    let stream = futures_util::stream::unfold(api, |api| async move {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let data = match list(State(api.clone())).await {
+            Ok(Json(v)) => v,
+            Err(e) => json!({ "error": e.to_string() }),
+        };
+        Some((Ok(Event::default().event("npcs").data(data.to_string())), api))
+    });
+    Sse::new(stream).keep_alive(KeepAlive::default())
 }

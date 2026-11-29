@@ -86,9 +86,9 @@ pub struct Shared {
     pub workforce: DepotWorkforce,
     /// Minds by name (`config/minds/<name>.yaml`): a definition's `mind:`, or
     /// the role's own (`villager`, `storekeeper`).
-    pub minds: HashMap<String, Arc<Mind>>,
+    pub minds: std::sync::RwLock<HashMap<String, Arc<Mind>>>,
     /// Dialogue trees by id (`config/dialogues/<id>.yaml`).
-    pub dialogues: HashMap<String, Arc<crate::dialogue::Dialogue>>,
+    pub dialogues: std::sync::RwLock<HashMap<String, Arc<crate::dialogue::Dialogue>>>,
     /// Who invited whom to talk, among its NPCs.
     pub social: Arc<crate::mind::social::Social>,
     /// A model of its own for some NPCs (`config/models.yaml`).
@@ -723,9 +723,14 @@ impl Brain {
             Source::Assigned => &[],
         };
         let ids = own.iter().chain(mind.map_or(&[][..], |m| m.dialogues.as_slice()));
-        let list: Vec<crate::dialogue::Dialogue> =
-            ids.filter_map(|id| self.shared.dialogues.get(id)).map(|d| d.as_ref().clone()).collect();
+        let all = self.shared.dialogues.read().unwrap();
+        let list: Vec<crate::dialogue::Dialogue> = ids.filter_map(|id| all.get(id)).map(|d| d.as_ref().clone()).collect();
+        drop(all);
         spec.dialogues = Arc::new(std::sync::Mutex::new(crate::dialogue::Dialogues::new(list)));
+        // The studio updates them while it plays (`client::content::apply`).
+        if let Ok(id) = spec.uuid.parse() {
+            self.shared.board.talks.lock().unwrap().insert(id, Arc::clone(&spec.dialogues));
+        }
     }
 
     /// Its mind, and its role's name: the definition's `mind:`, else its role's.
@@ -733,15 +738,16 @@ impl Brain {
         match &self.source {
             Source::Defined(d) => {
                 let name = d.mind.as_ref()?;
-                let m = self.shared.minds.get(name);
+                let m = self.shared.minds.read().unwrap().get(name).cloned();
                 if m.is_none() {
                     warn!(mind = %name, "no such mind; played on its action profile");
                 }
-                Some((Arc::clone(m?), None))
+                Some((m?, None))
             }
             Source::Assigned => {
                 let role = fields?.role;
-                Some((Arc::clone(self.shared.minds.get(role)?), Some(role.to_string())))
+                let m = self.shared.minds.read().unwrap().get(role).cloned()?;
+                Some((m, Some(role.to_string())))
             }
         }
     }

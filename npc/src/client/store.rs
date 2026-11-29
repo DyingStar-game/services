@@ -57,6 +57,15 @@ CREATE TABLE IF NOT EXISTS promises (
     npc_id   TEXT PRIMARY KEY,
     promises TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS content (
+    kind     TEXT    NOT NULL,
+    name     TEXT    NOT NULL,
+    version  INTEGER NOT NULL,
+    yaml     TEXT,
+    note     TEXT,
+    at       TEXT    NOT NULL,
+    PRIMARY KEY (kind, name, version)
+);
 CREATE TABLE IF NOT EXISTS paused (
     npc_id  TEXT PRIMARY KEY
 );
@@ -339,7 +348,100 @@ impl Store {
     }
 }
 
+/// One saved version of a behaviour (`client::content`). `yaml: None`: deleted
+/// at this version.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Version {
+    pub name: String,
+    pub version: i64,
+    pub yaml: Option<String>,
+    pub note: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+}
+
+/// Versions kept of each behaviour; older ones go.
+pub const KEPT_VERSIONS: i64 = 50;
+
 impl Store {
+    /// The latest version of every behaviour of `kind`, deleted ones included.
+    pub async fn latest(&self, kind: &str) -> Result<Vec<Version>> {
+        let rows = sqlx::query(
+            "SELECT c.* FROM content c
+             JOIN (SELECT name, MAX(version) v FROM content WHERE kind = ? GROUP BY name) m
+               ON m.name = c.name AND m.v = c.version
+             WHERE c.kind = ? ORDER BY c.name",
+        )
+        .bind(kind)
+        .bind(kind)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_err)?;
+        Ok(rows.iter().map(version_of).collect())
+    }
+
+    /// One version, or the latest.
+    pub async fn version(&self, kind: &str, name: &str, version: Option<i64>) -> Result<Option<Version>> {
+        let row = sqlx::query(
+            "SELECT * FROM content WHERE kind = ? AND name = ? AND (? IS NULL OR version = ?)
+             ORDER BY version DESC LIMIT 1",
+        )
+        .bind(kind)
+        .bind(name)
+        .bind(version)
+        .bind(version)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db_err)?;
+        Ok(row.as_ref().map(version_of))
+    }
+
+    /// Its versions, newest first, without their text (`yaml`: `Some("")` for a
+    /// version, `None` for a deletion).
+    pub async fn history(&self, kind: &str, name: &str) -> Result<Vec<Version>> {
+        let rows = sqlx::query(
+            "SELECT name, version, CASE WHEN yaml IS NULL THEN NULL ELSE '' END AS yaml, note, at
+             FROM content WHERE kind = ? AND name = ? ORDER BY version DESC",
+        )
+            .bind(kind)
+            .bind(name)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_err)?;
+        Ok(rows.iter().map(version_of).collect())
+    }
+
+    /// A new version (`yaml: None` deletes it); the caller checked it. Returns its number.
+    pub async fn save_version(&self, kind: &str, name: &str, yaml: Option<&str>, note: Option<&str>) -> Result<i64> {
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        let next: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) + 1 FROM content WHERE kind = ? AND name = ?")
+            .bind(kind)
+            .bind(name)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db_err)?;
+        sqlx::query("INSERT INTO content (kind, name, version, yaml, note, at) VALUES (?, ?, ?, ?, ?, ?)")
+            .bind(kind)
+            .bind(name)
+            .bind(next)
+            .bind(yaml)
+            .bind(note)
+            .bind(now())
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err)?;
+        sqlx::query("DELETE FROM content WHERE kind = ? AND name = ? AND version <= ?")
+            .bind(kind)
+            .bind(name)
+            .bind(next - KEPT_VERSIONS)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err)?;
+        tx.commit().await.map_err(db_err)?;
+        Ok(next)
+    }
+
     /// The NPCs this client declared for its definitions: `(npc, definition)`.
     pub async fn declared(&self) -> Result<Vec<(Uuid, String)>> {
         let rows: Vec<(String, String)> =
@@ -469,6 +571,16 @@ impl Store {
         .await
         .map_err(db_err)?;
         Ok(())
+    }
+}
+
+fn version_of(r: &sqlx::sqlite::SqliteRow) -> Version {
+    Version {
+        name: r.get("name"),
+        version: r.get("version"),
+        yaml: r.get("yaml"),
+        note: r.get("note"),
+        at: parse_at(r.get::<&str, _>("at")),
     }
 }
 
