@@ -56,7 +56,8 @@ nodes:
 1. Hors dialogue, une phrase qui contient un mot de `start.match` ouvre l'arbre ; sinon,
    si des arbres ont une `intent`, le modèle dit laquelle la phrase veut dire (ou aucune).
 2. Dans un dialogue, la réponse du joueur choisit la branche par ses mots (sans casse ni
-   accents, mots entiers) ; à défaut, le modèle classe la phrase parmi les `intent` des
+   accents, mots entiers ; le pluriel en « s » ou « x » vaut le singulier pour un mot de 4
+   lettres ou plus : « épées » ouvre « epee ») ; à défaut, le modèle classe la phrase parmi les `intent` des
    choix (sortie JSON contrainte, délai court).
 3. Rien ne convient : `otherwise` (redemander, ou aller ailleurs), sinon la conversation
    habituelle reprend la main.

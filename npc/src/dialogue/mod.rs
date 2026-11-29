@@ -375,9 +375,23 @@ fn words(list: &[String]) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// Does the sentence hold one of the phrases, word for word?
+/// A word without its plural mark: `epees` → `epee`, `bateaux` → `bateau`.
+/// Short words are left alone (`tas`, `vis`, `prix` stay as they are).
+fn singular(w: &str) -> &str {
+    match w.strip_suffix('s').or_else(|| w.strip_suffix('x')) {
+        Some(stem) if stem.chars().count() >= 4 => stem,
+        _ => w,
+    }
+}
+
+/// The same word, whether one is the plural of the other.
+fn same_word(a: &str, b: &str) -> bool {
+    a == b || singular(a) == singular(b)
+}
+
+/// Does the sentence hold one of the phrases, word for word (plurals aside)?
 fn matches(text: &[&str], phrases: &[Vec<String>]) -> bool {
-    phrases.iter().any(|p| text.windows(p.len()).any(|w| w.iter().zip(p).all(|(a, b)| a == b)))
+    phrases.iter().any(|p| text.windows(p.len()).any(|w| w.iter().zip(p).all(|(a, b)| same_word(a, b))))
 }
 
 // ─── Playing ────────────────────────────────────────────────────────────────
@@ -729,10 +743,27 @@ nodes:
 
 #[cfg(test)]
 mod shipped {
+    use super::*;
     #[test]
     fn the_shipped_dialogues_load() {
         let d = crate::client::load_dialogues(std::path::Path::new("config/dialogues")).unwrap();
         assert!(d.contains_key("cantine_menu"));
         crate::client::definition::Definition::parse(&std::fs::read_to_string("config/client/cantiniere.yaml").unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_plural_opens_what_its_singular_opens() {
+        let p = words(&["epee".to_string(), "une mission".to_string()]);
+        let has = |t: &str| {
+            let n = normalize(t);
+            let said: Vec<&str> = n.split(' ').collect();
+            matches(&said, &p)
+        };
+        assert!(has("Tu fais des épées ?"));
+        assert!(has("une épée"));
+        assert!(has("des missions ?") == false, "a phrase is matched whole: « une mission »");
+        assert!(has("une missions"));
+        assert!(!has("tu as un tas de pierres"), "short words keep their s");
+        assert!(singular("bateaux") == "bateau" && singular("prix") == "prix" && singular("vis") == "vis");
     }
 }
