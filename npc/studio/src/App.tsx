@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { ApiError, api, setToken, type Status } from './api';
 import Hub from './pages/Hub';
 import Dialogues from './pages/Dialogues';
+import Minds from './pages/Minds';
 
-type Page = 'hub' | 'dialogues';
+type Page = 'hub' | 'minds' | 'dialogues';
 
 export default function App() {
   const [page, setPage] = useState<Page>('hub');
@@ -44,6 +45,9 @@ export default function App() {
         <button className={page === 'hub' ? 'on' : ''} onClick={() => setPage('hub')}>
           Mes PNJ
         </button>
+        <button className={page === 'minds' ? 'on' : ''} onClick={() => setPage('minds')}>
+          Esprits
+        </button>
         <button className={page === 'dialogues' ? 'on' : ''} onClick={() => setPage('dialogues')}>
           Dialogues
         </button>
@@ -59,7 +63,11 @@ export default function App() {
         )}
         {down && <div className="state ko">Le client ne répond pas.</div>}
       </nav>
-      <main>{page === 'hub' ? <Hub status={status} /> : <Dialogues />}</main>
+      <main>
+        {page === 'hub' && <Hub status={status} />}
+        {page === 'minds' && <Minds />}
+        {page === 'dialogues' && <Dialogues />}
+      </main>
     </div>
   );
 }

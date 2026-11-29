@@ -451,6 +451,8 @@ fn studio(_: Api) -> Router<Api> {
         .route("/api/content/{kind}/{name}/restore", post(content_restore))
         .route("/api/content/{kind}/{name}/export", get(content_export))
         .route("/api/dialogues/try", post(dialogue_try))
+        .route("/api/minds/try", post(mind_try))
+        .route("/api/minds/catalog", get(mind_catalog))
         .route("/api/live", get(live))
 }
 
@@ -538,9 +540,11 @@ async fn content_get(State(api): State<Api>, Path((kind, name)): Path<(String, S
         (None, Some(t)) if q.version.is_none() => (t.clone(), None, "template"),
         _ => return Err(NpcError::NotFound(format!("{} '{name}'", kind.key()))),
     };
+    // The form the studio edits: a dialogue as the client writes it; a mind or
+    // a definition as its YAML tree.
     let form = match kind {
         Kind::Dialogue => serde_yaml::from_str::<crate::dialogue::DialogueFile>(&yaml).ok().map(|f| json!(f)),
-        _ => None,
+        _ => serde_yaml::from_str::<Value>(&yaml).ok(),
     };
     Ok(Json(json!({ "kind": kind, "name": name, "from": from, "version": version, "template": template.is_some(), "yaml": yaml, "form": form })))
 }
@@ -551,11 +555,24 @@ struct SaveBody {
     /// The text…
     #[serde(default)]
     yaml: Option<String>,
-    /// …or, for a dialogue, its form as the canvas edits it.
+    /// …or its form, as the studio edits it.
     #[serde(default)]
-    form: Option<crate::dialogue::DialogueFile>,
+    form: Option<Value>,
     #[serde(default)]
     note: Option<String>,
+}
+
+/// A form back to YAML: a dialogue through its own type (its fields in their
+/// order), anything else as the tree it is.
+fn form_to_yaml(kind: Kind, form: Value) -> Result<String> {
+    Ok(match kind {
+        Kind::Dialogue => {
+            let f: crate::dialogue::DialogueFile =
+                serde_json::from_value(form).map_err(|e| NpcError::BadRequest(format!("not a dialogue: {e}")))?;
+            serde_yaml::to_string(&f)?
+        }
+        _ => serde_yaml::to_string(&form)?,
+    })
 }
 
 async fn save(api: &Api, kind: Kind, name: &str, yaml: &str, note: Option<&str>) -> Result<i64> {
@@ -576,8 +593,8 @@ async fn content_save(State(api): State<Api>, Path((kind, name)): Path<(String, 
     let kind = Kind::parse(&kind)?;
     let yaml = match (b.yaml, b.form) {
         (Some(y), None) => y,
-        (None, Some(f)) if kind == Kind::Dialogue => serde_yaml::to_string(&f)?,
-        _ => return Err(NpcError::BadRequest("`yaml`, or `form` for a dialogue".into())),
+        (None, Some(f)) => form_to_yaml(kind, f)?,
+        _ => return Err(NpcError::BadRequest("`yaml` or `form`".into())),
     };
     let version = save(&api, kind, &name, &yaml, b.note.as_deref()).await?;
     Ok(Json(json!({ "name": name, "version": version })))
@@ -742,4 +759,62 @@ async fn live(State(api): State<Api>) -> axum::response::sse::Sse<impl futures_u
         Some((Ok(Event::default().event("npcs").data(data.to_string())), api))
     });
     Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MindTry {
+    /// The mind: saved (`name`), or as being edited (`form` or `yaml`).
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    form: Option<Value>,
+    #[serde(default)]
+    yaml: Option<String>,
+    /// The situation: `need.faim`, `trait.sociable`, `nearby.npc`, `hour`…
+    #[serde(default)]
+    inputs: std::collections::HashMap<String, f64>,
+}
+
+/// In this situation, how each goal scores and why, which one wins, the plan.
+async fn mind_try(State(api): State<Api>, Json(b): Json<MindTry>) -> Result<Json<Value>> {
+    let yaml = match (b.form, b.yaml, b.name) {
+        (Some(f), _, _) => form_to_yaml(Kind::Mind, f)?,
+        (None, Some(y), _) => y,
+        (None, None, Some(n)) => {
+            let Json(v) = content_get(State(api), Path(("minds".into(), n)), Query(VersionQuery::default())).await?;
+            v["yaml"].as_str().unwrap_or_default().to_string()
+        }
+        _ => return Err(NpcError::BadRequest("`name`, `form` or `yaml`".into())),
+    };
+    let mind = crate::mind::Mind::parse(&yaml)?;
+    Ok(Json(json!(crate::mind::bench::run(&mind, &b.inputs))))
+}
+
+/// What a mind may be made of, for the studio's lists.
+async fn mind_catalog(State(api): State<Api>) -> Json<Value> {
+    let spec = crate::npc::spec::NpcSpec::bare("", "");
+    let actions: Vec<&str> = crate::actions::ActionRegistry::catalogue(&spec, None).iter().map(|a| a.name()).collect();
+    let mut dialogues: Vec<String> = api.shared.dialogues.read().unwrap().keys().cloned().collect();
+    dialogues.sort();
+    Json(json!({
+        "inputs": [
+            { "prefix": "need", "named": true, "label": "un besoin (0 à 100)" },
+            { "prefix": "trait", "named": true, "label": "un trait de caractère (0 à 1)" },
+            { "prefix": "nearby", "named": true, "label": "quelqu'un est près (npc, player)", "names": ["npc", "player"] },
+            { "prefix": "invited", "named": false, "label": "un autre PNJ vient lui parler" },
+            { "prefix": "hour", "named": false, "label": "l'heure de sa planète" },
+            { "prefix": "shift", "named": true, "label": "son emploi du temps dit…", "names": ["work", "transmission", "meal", "mandatory", "off"] },
+            { "prefix": "at", "named": true, "label": "il est à un lieu" },
+            { "prefix": "role", "named": true, "label": "il a ce rôle" },
+            { "prefix": "has", "named": true, "label": "un fait (posé par un dialogue, une étape)" },
+            { "prefix": "want", "named": true, "label": "il a promis ce but" },
+            { "prefix": "money", "named": false, "label": "son argent" },
+            { "prefix": "owns", "named": true, "label": "il possède ce bien" },
+        ],
+        "curves": ["bool", "not", "linear", "inverse", "logistic", "threshold"],
+        "primitives": ["walk_to", "wait", "stroll", "meet", "chat", "action", "routine", "achieve"],
+        "actions": actions,
+        "dialogues": dialogues,
+    }))
 }

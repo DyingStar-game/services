@@ -292,7 +292,7 @@ paths:
               type: object
               properties:
                 yaml: { type: string }
-                form: { type: object, description: A dialogue's form, instead of `yaml` }
+                form: { type: object, description: 'Its form instead of `yaml`: a dialogue as written, a mind or a definition as its YAML tree' }
                 note: { type: string, maxLength: 200 }
       responses:
         '200': { description: Kept, content: { application/json: { schema: { $ref: '#/components/schemas/Saved' } } } }
@@ -372,6 +372,53 @@ paths:
           description: 'Each step: what the NPC says (or the brief its model gets), the facts set, where it ends'
           content: { application/json: { schema: { type: object } } }
         '400': { $ref: '#/components/responses/Error' }
+  /api/minds/try:
+    post:
+      operationId: tryMind
+      summary: 'In a situation, how each goal of a mind scores and why, which one wins, its plan'
+      description: |
+        The mind: a saved one (`name`), or as being edited (`form`, `yaml`). Unset needs start where
+        the mind says, traits halfway in their range.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                form: { type: object }
+                yaml: { type: string }
+                inputs: { type: object, additionalProperties: { type: number }, description: 'need.faim, trait.sociable, nearby.npc, invited, hour…' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  goals:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        goal: { type: string }
+                        about: { type: [string, 'null'] }
+                        weight: { type: number }
+                        urgent: { type: boolean }
+                        score: { type: number }
+                        considered: { type: array, items: { type: object, properties: { input: { type: string }, value: { type: number }, score: { type: number } } } }
+                  winner: { type: [string, 'null'] }
+                  plan: { type: [array, 'null'], items: { type: object, properties: { text: { type: string }, label: { type: string } } } }
+                  inputs: { type: object, additionalProperties: { type: number } }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/minds/catalog:
+    get:
+      operationId: mindCatalog
+      summary: What a mind may be made of (inputs, curves, steps, the game's actions, dialogues), for the editor's lists
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object } } } }
   /api/live:
     get:
       operationId: live

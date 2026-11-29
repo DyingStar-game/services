@@ -243,7 +243,7 @@ Cursor…) gère ses PNJ et écrit leurs comportements avec les outils du studio
 mêmes vérifications. Outils : `client_status`, `list_npcs`, `get_npc`, `declare_npc`,
 `pause_npc`, `resume_npc`, `release_npc` (marqué destructif), `read_memories`,
 `list_behaviours`, `get_behaviour`, `save_behaviour`, `behaviour_history`,
-`restore_behaviour`, `try_dialogue`. Ressources : la documentation des formats
+`restore_behaviour`, `try_dialogue`, `try_mind`. Ressources : la documentation des formats
 (`npc://docs/dialogues`, `npc://docs/minds`, `npc://docs/client`). Un comportement invalide
 est refusé avec la raison, pour que l'assistant corrige.
 
@@ -326,6 +326,14 @@ avant d'être gardés (une version invalide n'est jamais jouée) ; le YAML sert 
 échanger (export, import). Les fichiers livrés sont des modèles : la version du joueur du
 même nom les remplace, la supprimer les rétablit. Un dialogue enregistré arrive aussitôt
 aux PNJ en jeu qui l'ont ; un esprit ou une définition, à la session suivante.
+
+Deuxième lot (fait) : **Esprits** : besoins (départ, évolution par heure, ce que le PNJ
+ressent), caractère (fourchettes, mots), buts (ce qui les motive, avec un éditeur de courbe
+et son graphe, importance, urgent, promesse possible), tâches (étapes, plusieurs façons de
+faire avec leurs conditions), dialogues de l'esprit, opérations (avancé) ; et un **banc
+d'essai** toujours visible : on règle besoins, caractère, présence d'un PNJ ou d'un joueur,
+heure, et l'on voit la note de chaque but et pourquoi, le but choisi et son plan (mêmes
+fonctions que les PNJ en jeu : `mind::bench`, `POST /api/minds/try`, outil MCP `try_mind`).
 
 Premier lot (fait) : **Mes PNJ** (en direct, créer, pause, donner, recevoir, supprimer) et
 **Dialogues** (canevas : une carte par réplique, une flèche par réponse ; essai sans le

@@ -3,6 +3,7 @@
 //! decisions out; carrying them out in game is `exec`'s.
 
 pub mod agent;
+pub mod bench;
 pub mod exec;
 pub mod knowledge;
 pub mod model;

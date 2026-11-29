@@ -99,8 +99,32 @@ export const api = {
     call<{ version: number }>('POST', `/api/content/${kind}/${encodeURIComponent(name)}/restore`, { version }),
   exportYaml: (kind: string, name: string) => call<string>('GET', `/api/content/${kind}/${encodeURIComponent(name)}/export`),
   importYaml: (kind: string, yaml: string, name?: string) => call<{ name: string; version: number }>('POST', `/api/content/${kind}/import`, { yaml, name }),
+  tryMind: (form: unknown, inputs: Record<string, number>) => call<Bench>('POST', '/api/minds/try', { form, inputs }),
+  mindCatalog: () => call<MindCatalog>('GET', '/api/minds/catalog'),
   tryDialogue: (dialogue: unknown, lines: { text: string; pick?: number }[], facts: Record<string, number>) =>
     call<{ steps: TryStep[]; facts: Record<string, number> }>('POST', '/api/dialogues/try', { dialogue, lines, facts }),
+};
+
+export type Bench = {
+  goals: {
+    goal: string;
+    about: string | null;
+    weight: number;
+    urgent: boolean;
+    score: number;
+    considered: { input: string; value: number; score: number }[];
+  }[];
+  winner: string | null;
+  plan: { text: string; label: string }[] | null;
+  inputs: Record<string, number>;
+};
+
+export type MindCatalog = {
+  inputs: { prefix: string; named: boolean; label: string; names?: string[] }[];
+  curves: string[];
+  primitives: string[];
+  actions: string[];
+  dialogues: string[];
 };
 
 export type TryStep = {

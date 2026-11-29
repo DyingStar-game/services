@@ -3,6 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import App from './App';
 import { blank } from './dialogue/model';
+import { blankMind } from './mind/model';
 
 const dialogue = (() => {
   const d = blank('accueil');
@@ -32,6 +33,18 @@ const answers: Record<string, unknown> = {
   'GET /api/content/dialogues': { items: [{ name: 'accueil', template: true, own: { version: 2, at: '2026-11-29T08:00:00Z' }, usedBy: ['mind villager'] }] },
   'GET /api/content/dialogues/accueil': { name: 'accueil', from: 'own', version: 2, template: true, yaml: '', form: dialogue },
   'GET /api/content/dialogues/accueil/history': { items: [] },
+  'GET /api/content/minds': { items: [{ name: 'villager', template: true, own: null, usedBy: ['role villager'] }] },
+  'GET /api/content/minds/villager': { name: 'villager', from: 'template', version: null, template: true, yaml: '', form: blankMind() },
+  'GET /api/minds/catalog': { inputs: [], curves: [], primitives: [], actions: ['take_a_walk'], dialogues: ['accueil'] },
+  'POST /api/minds/try': {
+    goals: [
+      { goal: 'manger', about: 'aller manger', weight: 1, urgent: false, score: 0.82, considered: [{ input: 'need.faim', value: 75, score: 0.82 }] },
+      { goal: 'flaner', about: 'flâner', weight: 0.2, urgent: false, score: 0.11, considered: [] },
+    ],
+    winner: 'manger',
+    plan: [{ text: 'marcher jusqu’à cantine', label: 'walk_to' }, { text: 'attendre 15 min', label: 'wait' }],
+    inputs: { 'need.faim': 75, 'trait.curieux': 0.55 },
+  },
 };
 
 beforeAll(() => {
@@ -84,5 +97,21 @@ describe('the studio', () => {
     await screen.findByText('Le PNJ dit');
     expect((screen.getByRole('button', { name: 'Enregistrer' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getAllByText(/Cette réplique est vide/).length).toBeGreaterThan(0);
+  });
+
+  it('edits a mind and its bench tells which goal wins and the plan', async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Esprits' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'villager' }));
+    await screen.findByText('Il choisit : aller manger');
+    expect(screen.getByText('marcher jusqu’à cantine')).toBeTruthy();
+    expect(screen.getByText(/Cet esprit est un modèle/)).toBeTruthy();
+    // A goal's motivation, with its curve.
+    expect(screen.getAllByRole('img', { name: 'courbe' }).length).toBeGreaterThan(0);
+    const about = screen.getAllByPlaceholderText('aller manger')[0] as HTMLInputElement;
+    fireEvent.change(about, { target: { value: 'se nourrir' } });
+    expect((screen.getByRole('button', { name: 'Enregistrer' }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Tâches' }));
+    expect(await screen.findAllByText(/Une tâche dit comment atteindre un but/)).toBeTruthy();
   });
 });

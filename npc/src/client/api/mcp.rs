@@ -27,7 +27,8 @@ characters it plays, and the behaviours it plays them with. Its owner usually sp
 write the NPCs' lines in French. To write a dialogue, read the resource npc://docs/dialogues \
 first, start from an existing one (list_behaviours, get_behaviour), save it with \
 save_behaviour (it is checked; an invalid one is refused with the reason, fix and save again), \
-then play it with try_dialogue. Saving keeps a new version: restore_behaviour brings an old one \
+then play it with try_dialogue. A mind (npc://docs/minds) is tried the same way with try_mind: \
+set a situation, see which goal wins and why. Saving keeps a new version: restore_behaviour brings an old one \
 back. Ask before release_npc: it deletes an NPC for good.";
 
 pub(super) fn routes() -> Router<Api> {
@@ -193,6 +194,18 @@ fn tools() -> Vec<Value> {
                 "lines": { "type": "array", "items": { "type": "string" }, "maxItems": 50 },
             }),
             &["lines"],
+            read.clone(),
+        ),
+        tool(
+            "try_mind",
+            "Try a mind",
+            "In a situation (inputs such as need.faim: 80, trait.sociable: 0.9, nearby.npc: 1, invited: 1, hour: 19), how each goal of a mind scores and why, which one wins, and the plan the planner finds. The mind: a saved one by `name`, or `yaml` not saved yet. Unset needs start where the mind says, traits halfway in their range.",
+            json!({
+                "name": { "type": "string" },
+                "yaml": { "type": "string" },
+                "inputs": { "type": "object", "additionalProperties": { "type": "number" } },
+            }),
+            &[],
             read,
         ),
     ]
@@ -278,6 +291,15 @@ async fn call(api: &Api, name: &str, args: Value) -> Result<Value, String> {
             let body = serde_json::from_value(json!({ "dialogue": dialogue, "lines": lines })).map_err(|x| x.to_string())?;
             super::dialogue_try(Json(body)).await.map_err(e)?.0
         }
+        "try_mind" => {
+            let body = serde_json::from_value(json!({
+                "name": text(&args, "name"),
+                "yaml": text(&args, "yaml"),
+                "inputs": args.get("inputs").cloned().unwrap_or(json!({})),
+            }))
+            .map_err(|x| x.to_string())?;
+            super::mind_try(st(), Json(body)).await.map_err(e)?.0
+        }
         other => return Err(format!("unknown tool '{other}'")),
     })
 }
@@ -289,7 +311,7 @@ mod tests {
     #[test]
     fn every_tool_is_described_and_called() {
         let names: Vec<String> = tools().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
-        assert_eq!(names.len(), 14);
+        assert_eq!(names.len(), 15);
         for t in tools() {
             assert_eq!(t["inputSchema"]["type"], "object", "{}", t["name"]);
             assert!(t["description"].as_str().is_some_and(|d| d.len() > 10));
