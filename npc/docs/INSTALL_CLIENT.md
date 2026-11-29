@@ -17,8 +17,13 @@ leurs envies, leurs dialogues, leur façon de parler. Il se règle dans votre na
 
 Le Studio demande :
 
-- **l'adresse du jeu** (elle se termine par `/gateway/control`). En développement local,
-  avec le cluster k3d : `ws://npc.dyingstar.local/gateway/control` ;
+- **l'adresse du jeu** (elle se termine par `/gateway/control`). En `https://…`, le client
+  passe en **WebTransport** (UDP, comme le jeu : le plus rapide) ; en `wss://…` ou `ws://…`,
+  en WebSocket. En développement local, avec le cluster k3d :
+  `https://npc.dyingstar.local:30102/gateway/control`, avec « Accepter un certificat non
+  vérifié » (sous Avancé : le certificat de dev est auto-signé), ou à défaut
+  `ws://npc.dyingstar.local/gateway/control`. `npc.dyingstar.local` doit pointer sur
+  `127.0.0.1` (`/etc/hosts`, que `start-dev` remplit) ;
 - **votre clé de PNJ** (elle commence par `npcgw_`), que vous donne le jeu. Un
   administrateur la crée dans l'interface d'administration, **PNJ › Jetons** (elle n'y est
   montrée qu'une fois).

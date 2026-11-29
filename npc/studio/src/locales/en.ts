@@ -4,7 +4,7 @@ import type { Key } from './fr';
 export const en: Record<Key, string> = {
   // app
   "app.acceptUnverifiedCertificateDevelopment": "Accept an unverified certificate (development server)",
-  "app.addressHint": "The address the game gives, as wss://… (in local development: ws://npc.dyingstar.local/gateway/control).",
+  "app.addressHint": "The address the game gives. In local development: https://npc.dyingstar.local:30102/gateway/control (WebTransport, the fastest; tick “Accept an unverified certificate” under Advanced), or ws://npc.dyingstar.local/gateway/control.",
   "app.cannotReachGameAddress": "Cannot reach the game at this address. Check it, and your connection.",
   "app.changeKey": "Change game or key…",
   "app.changeKeyBody": "The address and the key kept on this computer are forgotten and the client stops. Start it again: it will ask for them. Your characters and their memory stay.",

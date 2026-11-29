@@ -3,7 +3,7 @@
 export const fr = {
   // app
   "app.acceptUnverifiedCertificateDevelopment": "Accepter un certificat non vérifié (serveur de développement)",
-  "app.addressHint": "L’adresse que donne le jeu, en wss://… (en développement local : ws://npc.dyingstar.local/gateway/control).",
+  "app.addressHint": "L’adresse que donne le jeu. En développement local : https://npc.dyingstar.local:30102/gateway/control (WebTransport, le plus rapide ; cochez « Accepter un certificat non vérifié » sous Avancé), ou ws://npc.dyingstar.local/gateway/control.",
   "app.cannotReachGameAddress": "Impossible de joindre le jeu à cette adresse. Vérifiez-la, et votre connexion.",
   "app.changeKey": "Changer de jeu ou de clé…",
   "app.changeKeyBody": "L’adresse et la clé gardées sur cet ordinateur sont oubliées et le client s’arrête. Relancez-le : il vous les redemandera. Vos personnages et leur mémoire restent.",
