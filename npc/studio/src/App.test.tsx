@@ -40,7 +40,7 @@ describe('the studio', () => {
     expect(screen.getByText('« Va voir le chef. »')).toBeTruthy();
     expect(screen.getByText('Le dialogue s’ouvre quand le joueur dit')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Enregistrer' }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: '+ Réplique' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '+ Réplique' })[0]);
     await screen.findByText('Le PNJ dit');
     expect((screen.getByRole('button', { name: 'Enregistrer' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getAllByText(/Cette réplique est vide/).length).toBeGreaterThan(0);

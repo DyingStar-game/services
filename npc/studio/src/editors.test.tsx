@@ -45,6 +45,21 @@ describe('the editors', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   });
 
+  it('adds a line after another, linked by a player answer', async () => {
+    resetRouter('#/dialogues/accueil');
+    mockApi(answers);
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText('Réplique'), { target: { value: 'boulot' } });
+    fireEvent.click(await screen.findByRole('button', { name: '+ Réponse vers une nouvelle réplique' }));
+    // The new line is selected, empty; the line before now answers towards it.
+    expect(await screen.findByText('Le PNJ dit')).toBeTruthy();
+    expect(screen.getByText('non enregistré')).toBeTruthy();
+    const picker = screen.getByLabelText('Réplique') as HTMLSelectElement;
+    expect(picker.value).not.toBe('boulot');
+    fireEvent.change(picker, { target: { value: 'boulot' } });
+    expect(await screen.findAllByRole('button', { name: /Retirer cette réponse/ })).toHaveLength(1);
+  });
+
   it("shows a definition's versions on demand", async () => {
     resetRouter('#/definitions/canteen_keeper');
     mockApi({ ...answers, 'GET /api/content/definitions/canteen_keeper/history': { items: [] } });

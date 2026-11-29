@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
   Controls,
   ReactFlow,
+  Panel,
   ReactFlowProvider,
+  useNodesInitialized,
+  useReactFlow,
   type Connection,
   type Edge,
   type EdgeChange,
@@ -12,6 +15,7 @@ import {
 import { api, type TryStep } from '../api';
 import { explain } from '../labels';
 import { LineCard, StartCard } from './Cards';
+import { anyOverlap, freeSpot, spread, type Box } from './overlap';
 import {
   START,
   answerLabel,
@@ -122,14 +126,68 @@ function EditorInner({ name, fresh, onClose }: { name: string; fresh: DialogueFi
     setTab('edit');
   };
 
-  const addLine = () => {
+  const flowView = useReactFlow();
+  /** The cards as drawn (their measured size), for keeping them apart. */
+  const boxes = (): Box[] =>
+    flowView.getNodes().map((n) => ({
+      id: n.id,
+      x: n.position.x,
+      y: n.position.y,
+      w: n.measured?.width ?? 230,
+      h: n.measured?.height ?? 110,
+    }));
+
+  // Cards already piled up (an old layout, long lines): apart once drawn. The layout is
+  // the canvas's only, not a change to save.
+  const drawn = useNodesInitialized();
+  const spreadDone = useRef(false);
+  useEffect(() => {
+    if (!drawn || spreadDone.current || !d) return;
+    spreadDone.current = true;
+    const now = boxes();
+    if (anyOverlap(now)) setD({ ...d, layout: { ...(d.layout ?? {}), ...spread(now) } });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drawn]);
+
+  /** A card let go on others goes to the nearest free place. */
+  const onNodeDragStop = (_: unknown, node: { id: string; position: { x: number; y: number } }) => {
+    if (!d) return;
+    const all = boxes();
+    const me = all.find((b) => b.id === node.id);
+    if (!me) return;
+    const at = freeSpot({ ...me, x: node.position.x, y: node.position.y }, all);
+    if (at.x !== Math.round(node.position.x) || at.y !== Math.round(node.position.y))
+      change({ ...d, layout: { ...(d.layout ?? {}), [node.id]: [at.x, at.y] } });
+  };
+
+  /** Every card apart, on demand. */
+  const tidy = () => {
+    if (!d) return;
+    change({ ...d, layout: { ...(d.layout ?? {}), ...spread(boxes()) } });
+    requestAnimationFrame(() => void flowView.fitView({ duration: 300 }));
+  };
+  /**
+   * A new, empty line: where asked (a double click on the canvas), else under the line it
+   * follows or the one selected. `after`: the player's answer to that line leads to it. The
+   * view goes to it, so it is seen at once.
+   */
+  const addLine = (opts: { at?: [number, number]; after?: string } = {}) => {
     if (!d) return;
     const id = freshId(d);
-    const near = selected && d.layout?.[selected];
-    const at: [number, number] = near ? [near[0] + 40, near[1] + 200] : [0, 200 + Object.keys(d.nodes).length * 60];
-    change({ ...d, nodes: { ...d.nodes, [id]: { say: '' } }, layout: { ...(d.layout ?? {}), [id]: at } });
+    const from = opts.after ?? selected;
+    const near = from ? d.layout?.[from] : undefined;
+    const wanted: [number, number] = opts.at ?? (near ? [near[0] + 40, near[1] + 200] : [0, 200 + Object.keys(d.nodes).length * 60]);
+    const free = freeSpot({ id, x: wanted[0], y: wanted[1], w: 230, h: 110 }, boxes());
+    const at: [number, number] = [free.x, free.y];
+    let next: DialogueFile = { ...d, nodes: { ...d.nodes, [id]: { say: '' } }, layout: { ...(d.layout ?? {}), [id]: at } };
+    if (opts.after && opts.after !== START) {
+      const src = d.nodes[opts.after];
+      next = { ...next, nodes: { ...next.nodes, [opts.after]: { ...src, end: false, choices: [...(src.choices ?? []), { match: [], to: id }] } } };
+    }
+    change(next);
     setSelected(id);
     setTab('edit');
+    requestAnimationFrame(() => void flowView.setCenter(at[0] + 110, at[1] + 50, { zoom: Math.max(flowView.getZoom(), 0.8), duration: 300 }));
   };
 
   const save = async () => {
@@ -160,7 +218,9 @@ function EditorInner({ name, fresh, onClose }: { name: string; fresh: DialogueFi
         {version && <span className="tag mine">{t('common.version')} {version}</span>}
         {dirty && <span className="tag warn">{t('common.notSaved')}</span>}
         <div className="grow" />
-        <button onClick={addLine}>{t('dialogue.line')}</button>
+        <button type="button" onClick={() => addLine()}>
+          {t('dialogue.line')}
+        </button>
         <input className="note" aria-label={t('editor.note')} placeholder={t('editor.note')} value={note} onChange={(e) => setNote(e.target.value)} />
         <button
           className="primary"
@@ -178,7 +238,15 @@ function EditorInner({ name, fresh, onClose }: { name: string; fresh: DialogueFi
       )}
       <Notice message={message} onClose={() => setMessage(null)} />
       <div className="workspace">
-        <div className="canvas">
+        <div
+          className="canvas"
+          onDoubleClick={(e) => {
+            // A double click on the empty canvas: a new line there.
+            if (!(e.target as Element).classList?.contains('react-flow__pane')) return;
+            const p = flowView.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+            addLine({ at: [Math.round(p.x), Math.round(p.y)] });
+          }}
+        >
           {/* Without a mouse: pick a line here, edit it in the panel beside. */}
           <label className="inline line-picker">
             {t('dialogue.goToLine')}
@@ -210,10 +278,20 @@ function EditorInner({ name, fresh, onClose }: { name: string; fresh: DialogueFi
             onEdgeClick={(_, e) => setSelected((e.data as { from?: string })?.from ?? START)}
             deleteKeyCode={['Delete']}
             fitView
+            zoomOnDoubleClick={false}
+            onNodeDragStop={onNodeDragStop}
             colorMode="dark"
           >
             <Background color="#2a2a3a" />
             <Controls />
+            <Panel position="top-right" className="canvas-actions">
+              <button type="button" onClick={tidy}>
+                {t('dialogue.tidy')}
+              </button>
+              <button type="button" className="primary" onClick={() => addLine()}>
+                {t('dialogue.line')}
+              </button>
+            </Panel>
           </ReactFlow>
           <div className="hint">
             {t('dialogue.dragBottomCardAnother')}
@@ -232,7 +310,14 @@ function EditorInner({ name, fresh, onClose }: { name: string; fresh: DialogueFi
           >
             {tab === 'edit' &&
               (selected && selected !== START && d.nodes[selected] ? (
-                <LinePanel d={d} id={selected} onChange={change} onRename={setSelected} onRemove={() => setSelected(null)} />
+                <LinePanel
+                  d={d}
+                  id={selected}
+                  onChange={change}
+                  onRename={setSelected}
+                  onRemove={() => setSelected(null)}
+                  onAddAfter={() => addLine({ after: selected })}
+                />
               ) : (
                 <StartPanel d={d} onChange={change} issues={issues.filter((i) => !i.node).map((i) => i.text)} />
               ))}
@@ -325,7 +410,15 @@ function Examples({ examples, onChange }: { examples: { player: string; npc: str
   );
 }
 
-function LinePanel(props: { d: DialogueFile; id: string; onChange: (d: DialogueFile) => void; onRename: (id: string) => void; onRemove: () => void }) {
+function LinePanel(props: {
+  d: DialogueFile;
+  id: string;
+  onChange: (d: DialogueFile) => void;
+  onRename: (id: string) => void;
+  onRemove: () => void;
+  /** A player's answer leading to a new line. */
+  onAddAfter: () => void;
+}) {
   const { d, id } = props;
   const dialogs = useDialogs();
   const n = d.nodes[id];
@@ -408,7 +501,14 @@ function LinePanel(props: { d: DialogueFile; id: string; onChange: (d: DialogueF
           </button>
         </div>
       ))}
-      <button onClick={() => set({ end: false, choices: [...(n.choices ?? []), { match: [], to: id }] })}>{t('dialogue.answer')}</button>
+      <div className="row-buttons">
+        <button type="button" onClick={props.onAddAfter}>
+          {t('dialogue.answerToNewLine')}
+        </button>
+        <button type="button" onClick={() => set({ end: false, choices: [...(n.choices ?? []), { match: [], to: id }] })}>
+          {t('dialogue.answer')}
+        </button>
+      </div>
 
       <h2>{t('dialogue.ifAnswerMatchesNothing')}</h2>
       <select
