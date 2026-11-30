@@ -67,6 +67,16 @@ pub fn machine_name(kind: &str) -> MachineName {
     MachineName { en, fr, fr_the, fr_it }
 }
 
+/// How many machines may be broken at once: [share] of the [villages] players go to, never fewer than
+/// [floor]; 0 when [floor] is 0 (breakdowns off). Two for a whole planet ran dry once players had found
+/// dozens of villages (preprod, 2026-11-30): both stayed unrepaired and nothing else broke.
+pub fn open_cap(floor: usize, share: f64, villages: usize) -> usize {
+    if floor == 0 {
+        return 0;
+    }
+    floor.max((share.max(0.0) * villages as f64).ceil() as usize)
+}
+
 /// The village among [villages] nearest to [at], no further than MAX_VILLAGE_DISTANCE_M.
 pub fn village_at(villages: &[Village], at: [f64; 3]) -> Option<&Village> {
     villages
@@ -80,7 +90,7 @@ pub fn village_at(villages: &[Village], at: [f64; 3]) -> Option<&Village> {
         .map(|(v, _)| v)
 }
 
-/// Reads the missions that ended, breaks machines up to `sim_breakdowns_open`, and offers the repair of
+/// Reads the missions that ended, breaks machines up to [open_cap], and offers the repair of
 /// every broken machine that has no mission. Returns `true` when the treasury could not pay an escrow.
 pub async fn run(st: &AppState, fed: &Federation, report: &mut TickReport) -> Result<bool> {
     let mut rows = machines::pending(&st.pool, fed.id).await?;
@@ -89,17 +99,20 @@ pub async fn run(st: &AppState, fed: &Federation, report: &mut TickReport) -> Re
     }
     // Repaired with its mission still running (the game repaired it for another reason): nothing left
     // to do for the player who holds it. 409: over on the mission's side, read at the next tick.
+    // A cancel that fails is tried again at the next tick; it no longer stops the breakdowns.
     for row in rows.iter().filter(|r| r.repaired_at.is_some()) {
         let Some(mission) = row.mission_id else { continue };
         match st.clients.mission.cancel(mission).await {
-            Err(e) if e.upstream_status() != Some(409) => return Err(e),
+            Err(e) if e.upstream_status() != Some(409) => report.error("cancel repair", e),
             _ => machines::clear_mission(&st.pool, row.id).await?,
         }
     }
 
     let mut open = rows.iter().filter(|r| r.repaired_at.is_none()).count();
+    let villages_seen = machines::villages_with_machines(&st.pool, fed.id).await?;
+    let cap = open_cap(st.cfg.sim_breakdowns_open, st.cfg.sim_breakdowns_share, villages_seen);
     let mut broke = false;
-    while open < st.cfg.sim_breakdowns_open {
+    while open < cap {
         let Some(machine) = machines::next_to_break(&st.pool, fed.id).await? else { break };
         machines::break_machine(&st.pool, machine).await?;
         info!(%machine, "machine broken");
@@ -216,6 +229,15 @@ pub fn build_mission(fed: &Federation, village: &Village, row: &Breakdown, poi: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_breakdowns_open_grow_with_the_villages_players_go_to() {
+        assert_eq!(open_cap(2, 0.5, 0), 2, "the floor before any machine is listed");
+        assert_eq!(open_cap(2, 0.5, 3), 2);
+        assert_eq!(open_cap(2, 0.5, 31), 16, "half of 31, rounded up");
+        assert_eq!(open_cap(0, 0.5, 30), 0, "0 still turns them off");
+        assert_eq!(open_cap(2, -1.0, 30), 2);
+    }
 
     #[test]
     fn a_kind_unknown_here_is_a_machine() {

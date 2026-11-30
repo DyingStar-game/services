@@ -47,6 +47,7 @@ fn config() -> Config {
         sim_political_refresh_minutes: 15,
         sim_history_days: 14,
         sim_breakdowns_open: 1,
+        sim_breakdowns_share: 0.0,
         oidc_issuer: "http://keycloak.test/realms/dyingstar".into(),
         oidc_jwks_url: "http://keycloak.test/certs".into(),
         oidc_audience: None,
@@ -545,6 +546,29 @@ async fn a_machine_breaks_down_and_stays_broken_until_the_game_says_it_is_repair
     let broken = res["broken"].as_array().unwrap();
     assert_eq!(broken.len(), 1);
     assert_ne!(broken[0]["machineId"], json!(first));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn more_villages_with_machines_keep_more_machines_broken(pool: PgPool) {
+    let (st, _fake) = setup(pool, 1_000_000).await;
+    // Floor 1, but every village players go to may have one broken.
+    let st = AppState { cfg: Arc::new(Config { sim_breakdowns_share: 1.0, ..config() }), ..st };
+    let listing = json!({ "scene": "tarsis_3", "machines": [
+        { "id": Uuid::from_u128(0xC1), "kind": "crusher", "position": pos(50.0) },
+        { "id": Uuid::from_u128(0xC4), "kind": "kiosk", "position": pos(60.0) },
+        { "id": Uuid::from_u128(0xC2), "kind": "refinery", "position": pos(10_100.0) },
+        { "id": Uuid::from_u128(0xC5), "kind": "screen", "position": pos(30_100.0) },
+    ] });
+    let (status, res) = call(&st, "PUT", "/api/internal/machines", &[SERVICE], Some(listing.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    let r = simulation::tick(&st, true).await.unwrap();
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert_eq!(r.repairs_published, 3, "one a village, three villages listed");
+    let (_, res) = call(&st, "PUT", "/api/internal/machines", &[SERVICE], Some(listing)).await;
+    let broken: Vec<&str> = res["broken"].as_array().unwrap().iter().map(|b| b["machineId"].as_str().unwrap()).collect();
+    assert_eq!(broken.len(), 3);
+    let in_v1 = [Uuid::from_u128(0xC1).to_string(), Uuid::from_u128(0xC4).to_string()];
+    assert_eq!(broken.iter().filter(|m| in_v1.contains(&m.to_string())).count(), 1, "still one a village");
 }
 
 #[sqlx::test(migrations = "./migrations")]

@@ -21,10 +21,14 @@ repair is a small game in the client, there to stand for the work: nothing of it
   the simulator
   only names it in the mission's text, "machine" when it does not know it. Table `machines`
   (migration 0014).
-- **The simulator breaks them.** Each tick, while fewer than `SIM_BREAKDOWNS_OPEN` (2) machines of the
-  entity are broken, one more breaks: a machine listed in the last day, in an active village where
-  nothing is broken, the one repaired the longest ago. Table `machine_breakdowns`. The count is the
-  rate: set high so that there is always a repair to take while the feature is played, 0 to stop.
+- **The simulator breaks them.** Each tick, while fewer machines of the entity are broken than allowed,
+  one more breaks: a machine listed in the last day, in an active village where nothing is broken, the
+  one repaired the longest ago. Table `machine_breakdowns`. Allowed: `SIM_BREAKDOWNS_SHARE` (0.5) of the
+  active villages with a machine listed in the last day -- the villages players go to -- rounded up, never
+  fewer than `SIM_BREAKDOWNS_OPEN` (2); `SIM_BREAKDOWNS_OPEN=0` stops them. The count is the rate: there
+  should always be a repair to take while the feature is played. A fixed 2 for a whole planet ran dry
+  once players had found dozens of villages (preprod, 2026-11-30): two breakdowns nobody repaired, and
+  nothing else broke for days.
 - **The answer says what is broken.** The same call answers the breakdowns open on the planet
   (`broken: [{machineId, breakdownId, missionId}]`): the game server makes those machines unusable.
 - **Clients read it too.** `GET /api/breakdowns` (`{items: [{machineId, kind}]}`) is what a client
