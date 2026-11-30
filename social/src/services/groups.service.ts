@@ -23,6 +23,7 @@ import { HttpError, conflict, forbidden, notFound } from '../lib/httpError.js';
 import { page, type Page } from '../lib/pagination.js';
 import { recordActivity } from './activity.service.js';
 import { isBlockedEitherWay } from './blocks.service.js';
+import { notifyPlayer } from './notifications.service.js';
 import { getPresenceMap } from './presence.service.js';
 import { requireProfile } from './profiles.service.js';
 
@@ -55,6 +56,11 @@ export interface GroupMembership {
 /** A pending invitation as seen by the invitee. */
 export interface PlayerGroupInvitationView extends GroupInvitation {
   group: Pick<Group, 'id' | 'name' | 'description' | 'maxMembers'>;
+}
+
+/** A pending invitation as seen by the group owner who sent it: who is invited. */
+export interface SentGroupInvitationView extends GroupInvitation {
+  displayName: string;
 }
 
 const PG_UNIQUE_VIOLATION = '23505';
@@ -472,11 +478,48 @@ export async function inviteGroupPlayer(groupId: string, actorId: string, player
       .values({ groupId, playerId, invitedBy: actorId })
       .returning();
     await recordActivity(playerId, 'group_invitation_received', { groupId, by: actorId });
+    // The invitee is told at once, like a friend request: without it the invitation only showed in the
+    // DataPad, and nobody knew to look there (playtest 2026-11-28).
+    void notifyPlayer(playerId, {
+      type: 'group_invitation_received',
+      data: { fromPlayerId: actorId, groupId, groupName: group.name, invitationId: invitation.id },
+    }).catch((err: Error) => console.warn(`[groups] notify failed: ${err.message}`));
     return invitation;
   } catch (err) {
     if (isUniqueViolation(err)) throw conflict(t('conflict.invitation_pending'));
     throw err;
   }
+}
+
+/**
+ * Pending invitations a group has sent (owner only), with the invitee's display name: the owner's
+ * invite list shows who is already invited instead of offering to invite them again.
+ * @param groupId - Group id.
+ * @param actorId - Acting owner.
+ * @param limit - Page size.
+ * @param offset - Rows to skip.
+ * @returns Page of invitations, oldest first.
+ */
+export async function listGroupInvitations(
+  groupId: string,
+  actorId: string,
+  limit: number,
+  offset: number,
+): Promise<Page<SentGroupInvitationView>> {
+  await requireGroupOwner(groupId, actorId);
+  const condition = eq(groupInvitations.groupId, groupId);
+  const [totalRow, rows] = await Promise.all([
+    db.select({ total: count() }).from(groupInvitations).where(condition),
+    db
+      .select({ invitation: groupInvitations, displayName: playerProfiles.displayName })
+      .from(groupInvitations)
+      .innerJoin(playerProfiles, eq(playerProfiles.playerId, groupInvitations.playerId))
+      .where(condition)
+      .orderBy(asc(groupInvitations.createdAt), asc(groupInvitations.id))
+      .limit(limit)
+      .offset(offset),
+  ]);
+  return page(rows.map((r) => ({ ...r.invitation, displayName: r.displayName })), totalRow[0].total, limit, offset);
 }
 
 /**

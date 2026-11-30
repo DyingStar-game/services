@@ -16,6 +16,7 @@ import {
   getGroupSummary,
   inviteGroupPlayer,
   leaveGroup,
+  listGroupInvitations,
   listGroupMembers,
   removeGroupMember,
   requireGroupMembership,
@@ -108,6 +109,19 @@ groupsRoutes.post(
     const player = requirePlayer(req);
     await leaveGroup(req.params.groupId, player.id);
     res.status(204).send();
+  }),
+);
+
+/** GET /:groupId/invitations — Pending invitations the group sent (owner only, paginated). */
+groupsRoutes.get(
+  '/:groupId/invitations',
+  validate(groupIdParams, 'params'),
+  validate(limitQuery, 'query'),
+  asyncHandler(async (req, res) => {
+    const player = requirePlayer(req);
+    res.json(
+      await listGroupInvitations(req.params.groupId, player.id, Number(req.query.limit), Number(req.query.offset)),
+    );
   }),
 );
 
