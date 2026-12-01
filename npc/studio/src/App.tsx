@@ -9,7 +9,7 @@ import Settings from './pages/Settings';
 import { LANGS, setLang, t, useLang, type Key } from './i18n';
 import { href, useRoute, type Route } from './router';
 import { DialogProvider, useDialogs } from './ui/dialogs';
-import { finishSignIn, signIn, signOut, type Oidc } from './oidc';
+import { mayTrySilently, resume, signIn, signOut, type Oidc } from './oidc';
 
 const NAV: [Route['page'], Key][] = [
   ['npcs', 'common.myNpcs'],
@@ -54,12 +54,13 @@ function Studio() {
         else setDown(true);
       }
     };
-    // How to sign in first; back from Keycloak, its code for a token.
+    // How to sign in first; back from Keycloak, its code for a token (or a reload, its
+    // refresh token).
     const boot = async () => {
       const a = await api.auth().catch(() => null);
       if (a?.oidc) {
         setOidc(a.oidc);
-        await finishSignIn(a.oidc).catch(() => false);
+        await resume(a.oidc);
       }
       if (stop) return;
       void tick();
@@ -84,6 +85,20 @@ function Studio() {
     main.current?.focus();
   }, [where]);
 
+  // Not signed in yet: first ask Keycloak silently (signed in to the admin panel, the person
+  // comes back at once); the button only if it has no session for them.
+  const silent = locked && oidc !== null && mayTrySilently();
+  useEffect(() => {
+    if (silent && oidc) void signIn(oidc, { silent: true });
+  }, [silent, oidc]);
+
+  if (silent)
+    return (
+      <main className="unlock" role="status">
+        <h1>{t('app.npcStudio')}</h1>
+        <p className="muted">{t('app.signingIn')}</p>
+      </main>
+    );
   if (locked) return oidc ? <SignIn oidc={oidc} /> : <Unlock onDone={() => location.reload()} />;
   if (status?.setup) return <FirstRun />;
   // Nothing shown before the client says what it is: on a first run, the pages would ask an

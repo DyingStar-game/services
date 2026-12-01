@@ -11,7 +11,10 @@ export function mockApi(answers: Record<string, Answer>) {
     'fetch',
     vi.fn(async (path: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET';
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      const raw = init?.body;
+      // A form (Keycloak's token endpoint) as its fields, anything else as JSON.
+      const body =
+        raw instanceof URLSearchParams ? Object.fromEntries(raw) : raw ? JSON.parse(String(raw)) : undefined;
       const headers = (init?.headers ?? {}) as Record<string, string>;
       calls.push({ method, path, body, auth: headers.Authorization ?? null });
       const key = `${method} ${path.split('?')[0]}`;

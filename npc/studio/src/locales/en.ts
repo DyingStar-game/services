@@ -35,6 +35,7 @@ export const en: Record<Key, string> = {
   "app.programBringsNpcsLife": "This program brings your NPCs to life in DyingStar, from your computer. To start, it needs the game's address and your NPC key (it starts with",
   "app.remember": "Remember the address and the key on this computer",
   "app.signIn": "Sign in with my DyingStar account",
+  "app.signingIn": "Signing in with your DyingStar account…",
   "app.signInWhy": "This studio is the game's NPCs': sign in with a moderation account (read) or an administration account (change).",
   "app.signOut": "Sign out",
   "app.skipToContent": "Skip to content",

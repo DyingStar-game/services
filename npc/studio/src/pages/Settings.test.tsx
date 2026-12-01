@@ -45,24 +45,73 @@ describe('settings', () => {
 });
 
 describe('signing in and the connection', () => {
-  it('asks staff to sign in with Keycloak when the client wants it', async () => {
+  const issuer = 'http://auth.example/realms/dyingstar';
+  /** A client asking staff to sign in with Keycloak; `signedIn`: whether its API takes the call. */
+  const withKeycloak = (extra: Record<string, unknown> = {}) =>
     mockApi({
       ...answers,
-      'GET /api/auth': { token: true, oidc: { issuer: 'http://auth.example/realms/dyingstar', clientId: 'npc-studio' } },
-      // Not signed in.
-      'GET /api/status': () => json({ error: 'UNAUTHORIZED', message: 'no' }, 401),
+      'GET /api/auth': { token: true, oidc: { issuer, clientId: 'npc-studio' } },
+      'GET /api/status': (_: unknown) => json({ error: 'UNAUTHORIZED', message: 'no' }, 401),
+      ...extra,
     });
+  /** The page's address, and where it sends the browser. */
+  const at = (search = '') => {
     const assign = vi.fn();
-    vi.stubGlobal('location', { ...location, assign, search: '', origin: 'http://localhost:9500', pathname: '/', hash: '#/npcs' });
-    render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Se connecter avec mon compte DyingStar' }));
-    await waitFor(() => expect(assign).toHaveBeenCalled());
-    const url = new URL(assign.mock.calls[0][0]);
-    expect(url.origin + url.pathname).toBe('http://auth.example/realms/dyingstar/protocol/openid-connect/auth');
-    expect(url.searchParams.get('client_id')).toBe('npc-studio');
-    expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+    vi.stubGlobal('location', { ...location, assign, search, origin: 'http://localhost:9500', pathname: '/', hash: '#/npcs' });
+    return assign;
+  };
+  const leave = () => {
     vi.unstubAllGlobals();
     browserStubs();
+    sessionStorage.clear();
+  };
+
+  it('signs in without a word when Keycloak already knows the person (from the admin panel)', async () => {
+    sessionStorage.clear();
+    withKeycloak();
+    const assign = at();
+    render(<App />);
+    // No button: off to Keycloak at once, asking it to show nothing.
+    await waitFor(() => expect(assign).toHaveBeenCalled());
+    expect(screen.getByText('Connexion avec votre compte DyingStar…')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Se connecter avec mon compte DyingStar' })).toBeNull();
+    const url = new URL(assign.mock.calls[0][0]);
+    expect(url.origin + url.pathname).toBe(`${issuer}/protocol/openid-connect/auth`);
+    expect(url.searchParams.get('prompt')).toBe('none');
+    expect(url.searchParams.get('client_id')).toBe('npc-studio');
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+    leave();
+  });
+
+  it('back with a code: signed in, the API called with its token', async () => {
+    sessionStorage.clear();
+    sessionStorage.setItem('studio.oidc.flow', JSON.stringify({ verifier: 'v', state: 's1', hash: '#/npcs' }));
+    sessionStorage.setItem('studio.oidc.silent', '1');
+    const api = withKeycloak({
+      [`POST ${issuer}/protocol/openid-connect/token`]: { access_token: 'staff-token', refresh_token: 'r', expires_in: 300 },
+      'GET /api/status': answers['GET /api/status'],
+    });
+    at('?code=abc&state=s1');
+    render(<App />);
+    await screen.findByRole('button', { name: 'Se déconnecter' });
+    expect(api.calls.find((c) => c.path === '/api/status')?.auth).toBe('Bearer staff-token');
+    // Signed in: a later expiry may try silently again.
+    expect(sessionStorage.getItem('studio.oidc.silent')).toBeNull();
+    leave();
+  });
+
+  it('back from a silent attempt without a session: the button, never a loop', async () => {
+    sessionStorage.clear();
+    sessionStorage.setItem('studio.oidc.flow', JSON.stringify({ verifier: 'v', state: 's1', hash: '#/npcs' }));
+    sessionStorage.setItem('studio.oidc.silent', '1');
+    withKeycloak();
+    const assign = at('?error=login_required&state=s1');
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Se connecter avec mon compte DyingStar' }));
+    await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
+    // Keycloak's sign-in page this time.
+    expect(new URL(assign.mock.calls[0][0]).searchParams.get('prompt')).toBeNull();
+    leave();
   });
 
   it('keeps the connection for the next starts when it was not', async () => {

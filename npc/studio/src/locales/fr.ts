@@ -34,6 +34,7 @@ export const fr = {
   "app.programBringsNpcsLife": "Ce programme fait vivre vos PNJ dans DyingStar, depuis votre ordinateur. Pour commencer, il lui faut l’adresse du jeu et votre clé de PNJ (elle commence par",
   "app.remember": "Se souvenir de l’adresse et de la clé sur cet ordinateur",
   "app.signIn": "Se connecter avec mon compte DyingStar",
+  "app.signingIn": "Connexion avec votre compte DyingStar…",
   "app.signInWhy": "Ce studio est celui des PNJ du jeu : connectez-vous avec un compte de modération (lecture) ou d’administration (modification).",
   "app.signOut": "Se déconnecter",
   "app.skipToContent": "Aller au contenu",
