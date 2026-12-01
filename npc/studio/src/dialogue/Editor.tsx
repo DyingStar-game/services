@@ -30,6 +30,7 @@ import {
   type NodeDef,
 } from './model';
 import { t } from '../i18n';
+import { empty as emptyHistory, record, redo, undo, type History as Steps } from './history';
 import { useDialogs } from '../ui/dialogs';
 import { History } from '../ui/History';
 import { Notice, type Message } from '../ui/Notice';
@@ -87,6 +88,7 @@ function EditorInner({ name, fresh, onClose, onDirty, onSaveReady, bound }: Prop
         const r = await api.get<DialogueFile>('dialogues', name, v);
         if (!r.form) throw new Error(t('dialogue.unreadableDialogue'));
         setOwn(r.form);
+        hist.current = emptyHistory();
         setFrom(r.from);
         setVersion(r.version);
         setDirty(false);
@@ -101,11 +103,44 @@ function EditorInner({ name, fresh, onClose, onDirty, onSaveReady, bound }: Prop
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fresh, load]);
 
-  const change = (next: DialogueFile) => {
+  // Undo and redo: what was before each change (a gesture is one step).
+  const hist = useRef<Steps<DialogueFile>>(emptyHistory());
+  const show = (next: DialogueFile) => {
     if (bound) return bound.onChange(next, true);
     setOwn(next);
     setDirty(true);
   };
+  const change = (next: DialogueFile) => {
+    if (d) hist.current = record(hist.current, d, Date.now());
+    show(next);
+  };
+  const stepBack = () => {
+    const r = d && undo(hist.current, d);
+    if (!r) return;
+    hist.current = r.history;
+    show(r.value);
+  };
+  const stepForward = () => {
+    const r = d && redo(hist.current, d);
+    if (!r) return;
+    hist.current = r.history;
+    show(r.value);
+  };
+  // Ctrl+Z / Ctrl+Y (Cmd on a Mac) on the canvas; in a text field, the field's own.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return;
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) stepBack();
+      else if (key === 'y' || (key === 'z' && e.shiftKey)) stepForward();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 
   const flow = useMemo(() => (d ? toFlow(d) : { nodes: [], edges: [] }), [d]);
   const nodes = useMemo(() => flow.nodes.map((n) => ({ ...n, selected: n.id === selected })), [flow, selected]);
@@ -328,6 +363,12 @@ function EditorInner({ name, fresh, onClose, onDirty, onSaveReady, bound }: Prop
             <Background color="#2a2a3a" />
             <Controls />
             <Panel position="top-right" className="canvas-actions">
+              <button type="button" disabled={!hist.current.past.length} aria-label={t('dialogue.undoLabel')} title="Ctrl+Z" onClick={stepBack}>
+                ↶ {t('dialogue.undo')}
+              </button>
+              <button type="button" disabled={!hist.current.future.length} aria-label={t('dialogue.redoLabel')} title="Ctrl+Y" onClick={stepForward}>
+                ↷ {t('dialogue.redo')}
+              </button>
               <button type="button" onClick={tidy}>
                 {t('dialogue.tidy')}
               </button>

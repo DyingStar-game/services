@@ -70,4 +70,33 @@ describe('the editors', () => {
     expect(await screen.findByText('Pas encore de version enregistrée.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Masquer les versions' }).getAttribute('aria-expanded')).toBe('true');
   });
+
+  it('undoes and redoes a change on the canvas, with the buttons and the keyboard', async () => {
+    resetRouter('#/characters/canteen_keeper');
+    mockApi(answers);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Dialogues' }));
+    const canvas = await screen.findByRole('region', { name: 'accueil' });
+    const inCanvas = within(canvas);
+    await inCanvas.findByText('« Bonjour voyageur »');
+    const undo = inCanvas.getByRole('button', { name: 'Annuler la dernière modification' }) as HTMLButtonElement;
+    const redo = inCanvas.getByRole('button', { name: 'Rétablir la modification annulée' }) as HTMLButtonElement;
+    expect(undo.disabled).toBe(true);
+    // A new line: its panel opens.
+    fireEvent.click(inCanvas.getAllByRole('button', { name: '+ Réplique' })[0]);
+    await inCanvas.findByText('Le PNJ dit');
+    expect(undo.disabled).toBe(false);
+    expect(screen.getAllByText('non enregistré').length).toBeGreaterThan(0);
+    // Taken back: the line is gone, and can be put back.
+    fireEvent.click(undo);
+    await waitFor(() => expect(inCanvas.queryByText('Le PNJ dit')).toBeNull());
+    expect(redo.disabled).toBe(false);
+    fireEvent.click(redo);
+    await inCanvas.findByText('Le PNJ dit');
+    // The keyboard does the same, outside the text fields.
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    await waitFor(() => expect(inCanvas.queryByText('Le PNJ dit')).toBeNull());
+    fireEvent.keyDown(document.body, { key: 'y', ctrlKey: true });
+    await inCanvas.findByText('Le PNJ dit');
+  });
 });

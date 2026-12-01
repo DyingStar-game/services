@@ -20,7 +20,9 @@ export function History(props: {
 }) {
   const { kind, name, current } = props;
   const [items, setItems] = useState<Version[] | null>(null);
-  const [comparing, setComparing] = useState<{ version: number; lines: (DiffLine | null)[] } | null>(null);
+  const [comparing, setComparing] = useState<{ version: number; against: number | null; lines: (DiffLine | null)[] } | null>(null);
+  /** What the versions are compared with: the one in use, or another version. */
+  const [against, setAgainst] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const dialogs = useDialogs();
 
@@ -31,10 +33,10 @@ export function History(props: {
     );
   }, [kind, name, current]);
 
-  const compare = async (version: number) => {
+  const compare = async (version: number, base: number | null = against) => {
     try {
-      const [old, now] = await Promise.all([api.get(kind, name, version), api.get(kind, name)]);
-      setComparing({ version, lines: around(diffLines(now.yaml, old.yaml)) });
+      const [old, now] = await Promise.all([api.get(kind, name, version), api.get(kind, name, base ?? undefined)]);
+      setComparing({ version, against: base, lines: around(diffLines(now.yaml, old.yaml)) });
       setError(null);
     } catch (e) {
       setError(explain(e));
@@ -68,6 +70,28 @@ export function History(props: {
         </p>
       )}
       {items?.length === 0 && <p className="muted">{t('history.none')}</p>}
+      {(items?.filter((v) => !v.deleted).length ?? 0) > 1 && (
+        <label className="inline against">
+          {t('history.compareWith')}
+          <select
+            value={against ?? ''}
+            onChange={(e) => {
+              const base = e.target.value ? Number(e.target.value) : null;
+              setAgainst(base);
+              if (comparing) void compare(comparing.version, base);
+            }}
+          >
+            <option value="">{t('history.theOneInUse')}</option>
+            {items
+              ?.filter((v) => !v.deleted)
+              .map((v) => (
+                <option key={v.version} value={v.version}>
+                  {t('history.version', { version: v.version })}
+                </option>
+              ))}
+          </select>
+        </label>
+      )}
       <ol className="versions">
         {items?.map((v) => (
           <li key={v.version} className="version">
@@ -79,10 +103,10 @@ export function History(props: {
               {v.note && <div className="small">{v.note}</div>}
               {v.deleted && <div className="small warn">{t('history.deleted')}</div>}
             </div>
-            {v.version === current ? (
+            {v.version === current && against === null ? (
               <span className="tag mine">{t('history.inUse')}</span>
             ) : (
-              !v.deleted && (
+              !v.deleted && v.version !== against && (
                 <span className="actions">
                   <button type="button" aria-pressed={comparing?.version === v.version} onClick={() => void compare(v.version)}>
                     {t('history.compare')}
@@ -99,7 +123,9 @@ export function History(props: {
       {comparing && (
         <figure className="diff">
           <figcaption>
-            {t('history.comparing', { version: comparing.version })}{' '}
+            {comparing.against === null
+              ? t('history.comparing', { version: comparing.version })
+              : t('history.comparingTwo', { a: comparing.version, b: comparing.against })}{' '}
             <button type="button" className="link" onClick={() => setComparing(null)}>
               {t('history.closeCompare')}
             </button>

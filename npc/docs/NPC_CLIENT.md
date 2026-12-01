@@ -380,6 +380,13 @@ gardés sous l'ancien nom passent sous la clé au tour suivant). Deux personnage
 pas avoir le même nom en jeu (409). `GET /api/npcs` donne `definition` (la clé) et
 `definitionName` ; le studio relie l'un à l'autre (étiquette d'un PNJ, « Ses PNJ en jeu »).
 
+Dix-huitième lot (fait, 2026-12-01) : **annuler / rétablir et comparer deux versions**. Sur le
+canevas d'un dialogue, « Annuler » et « Rétablir » (et Ctrl+Z / Ctrl+Y, hors des champs de
+texte, qui gardent le leur) : jusqu'à 100 étapes, un geste continu (une frappe, le déplacement
+d'une carte) valant une étape (`dialogue/history.ts`). Dans l'historique des versions,
+« Comparer avec : » choisit la version de référence (celle en service, ou n'importe quelle
+autre) : on voit ce qui change entre la 3 et la 5, pas seulement avec la version en service.
+
 Dix-septième lot (fait, 2026-12-01) : **le PNJ en direct dans son personnage**. Un onglet « En
 direct » dans l'éditeur : ce que fait son PNJ (état, envie, geste) et son journal au fil de l'eau
 (le même que sur la page du PNJ, avec ses niveaux), pour voir l'effet d'une modification pendant
