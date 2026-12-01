@@ -6,6 +6,7 @@ import { navigate } from '../router';
 import type { DefinitionForm } from '../definition/model';
 import type { DialogueFile } from '../dialogue/model';
 import type { MindForm } from '../mind/model';
+import { SuggestPersona } from './SuggestPersona';
 import { makeCharacter, toTemplate, type TemplateForm } from './model';
 
 export type TemplateEntry = { name: string; shipped: boolean; form: TemplateForm };
@@ -239,6 +240,7 @@ export function NewCharacter({ templates, chosen, onCancel }: { templates: Templ
             {t('wizard.persona')}
             <textarea rows={3} value={persona} onChange={(e) => setPersona(e.target.value)} placeholder={template?.definition.llm?.persona ?? t('wizard.personaExample')} />
           </label>
+          <SuggestPersona name={display} current={persona} onPick={setPersona} />
           <p className="muted small">{t('wizard.personaHint')}</p>
           {traitChoices.map((c) => (
             <label key={c.key}>

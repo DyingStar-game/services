@@ -107,6 +107,7 @@ export const api = {
   renameCharacter: (key: string, name: string) => call<Reply<'renameCharacter'>>('POST', `/api/characters/${enc(key)}/rename`, { name }),
   talk: (form: unknown, text: string, history: [string, string][]) =>
     call<Reply<'talkToCharacter'>>('POST', '/api/characters/talk', { form, text, history }),
+  suggestPersona: (b: Body<'suggestPersona'>) => call<Reply<'suggestPersona'>>('POST', '/api/characters/persona', b),
   suggestName: () => call<Reply<'suggestName'>>('GET', '/api/names/suggest'),
   checkName: (name: string) => call<Reply<'checkName'>>('GET', `/api/names/check?name=${enc(name)}`),
   rememberConnection: () => call<Reply<'rememberConnection'>>('POST', '/api/settings/connection'),

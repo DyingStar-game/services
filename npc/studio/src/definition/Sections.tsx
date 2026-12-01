@@ -10,6 +10,7 @@ import {
   type Spot,
 } from './model';
 import { t, tx, type Key } from '../i18n';
+import { SuggestPersona } from '../character/SuggestPersona';
 import { label } from '../labels';
 
 const PLACES: [keyof DefinitionForm, Key][] = [
@@ -74,6 +75,7 @@ export function Voice({ d, set, catalog }: { d: DefinitionForm; set: (patch: Par
             />
             <small>{t('definition.threeFiveTraitsTone')}</small>
           </label>
+          <SuggestPersona name={d.name} current={d.llm.persona ?? ''} onPick={(persona) => setLlm({ persona: persona || undefined })} />
           <div className="row">
             <label>
               {t('definition.modelServer')}

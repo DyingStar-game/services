@@ -326,6 +326,7 @@ fn router(state: Api) -> Router {
             .route("/api/names/suggest", get(suggest_name))
             .route("/api/characters/{key}/rename", post(rename_character))
             .route("/api/characters/talk", post(talk_to_character))
+            .route("/api/characters/persona", post(suggest_persona))
             .route("/api/settings/connection", post(remember_connection))
             .route("/api/settings/llm", get(llm_get).put(llm_put))
             .route("/api/settings/llm/test", post(llm_test))
@@ -601,6 +602,84 @@ async fn talk_to_character(State(api): State<Api>, Json(b): Json<TalkBody>) -> R
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct PersonaBody {
+    /// Its name in game, and what the owner says of it in a few words.
+    name: String,
+    #[serde(default)]
+    hint: String,
+    /// What it has now, to be improved rather than replaced.
+    #[serde(default)]
+    current: String,
+    /// The language of the studio, which the persona is written in.
+    #[serde(default)]
+    lang: String,
+}
+
+/// A persona proposed by the language model from a few words (its character, its trade, its
+/// manner), for the owner to read and correct: it is a text, not a decision, and nothing is
+/// kept until the owner saves the character.
+async fn suggest_persona(State(api): State<Api>, Json(b): Json<PersonaBody>) -> Result<Json<Value>> {
+    use crate::llm::{backend::ChatMessage, ModelRequest};
+    let (name, hint, current) = (b.name.trim(), b.hint.trim(), b.current.trim());
+    if hint.chars().count() > 300 || current.chars().count() > 2000 || name.chars().count() > 64 {
+        return Err(NpcError::BadRequest("name, hint or current persona too long".into()));
+    }
+    if hint.is_empty() && current.is_empty() {
+        return Err(NpcError::BadRequest("say a few words of its character first".into()));
+    }
+    let settings = api.shared.board.llm.read().unwrap().clone();
+    let Some(runtime) = crate::llm::LlmRuntime::from_settings(&settings, None, crate::events::EventSink::log()) else {
+        return Err(NpcError::Conflict("no language model is on: turn one on in Settings".into()));
+    };
+    let model = settings.default_model.clone();
+    if model.is_empty() {
+        return Err(NpcError::Conflict("no model named: name one in Settings".into()));
+    }
+    let english = b.lang == "en";
+    let system = if english {
+        "You write the character sheet of a non-player character in a science-fiction game, for the language model that will play it. \
+         In 3 to 5 short sentences, in English, in the second person (\"You are…\"): who it is, its trade, how it speaks, what it \
+         knows or cares about. Concrete, without clichés, without game rules. Answer with a JSON object {\"persona\": \"…\"}."
+    } else {
+        "Tu écris la fiche de personnage d'un personnage non-joueur d'un jeu de science-fiction, pour le modèle de langage qui le jouera. \
+         En 3 à 5 phrases courtes, en français, à la deuxième personne (« Tu es… ») : qui il est, son métier, sa façon de parler, ce qu'il \
+         sait ou ce qui lui tient à cœur. Concret, sans clichés, sans règles de jeu. Réponds par un objet JSON {\"persona\": \"…\"}."
+    };
+    let mut user = format!("Name: {name}\nIn a few words: {hint}");
+    if !current.is_empty() {
+        user.push_str(&format!("\nIts current sheet, to improve and keep what is good in: {current}"));
+    }
+    let req = ModelRequest {
+        model,
+        provider: None,
+        messages: vec![ChatMessage::system(system), ChatMessage::user(user)],
+        max_tokens: 400,
+        temperature: 0.8,
+        reasoning_effort: Some("none".into()),
+        schema: json!({
+            "type": "object",
+            "properties": { "persona": { "type": "string" } },
+            "required": ["persona"],
+            "additionalProperties": false,
+        }),
+    };
+    let started = std::time::Instant::now();
+    let out =
+        tokio::time::timeout(settings.timeout.max(std::time::Duration::from_secs(20)), runtime.backend.complete(&req))
+            .await
+            .map_err(|_| NpcError::upstream("model", 504, "the model took too long".to_string()))?
+            .map_err(|e| NpcError::upstream("model", 502, e.to_string()))?;
+    let parsed: Value = serde_json::from_str(crate::llm::tools::extract_json(&out.content).unwrap_or(&out.content))
+        .map_err(|_| NpcError::upstream("model", 502, "the model did not answer as asked".to_string()))?;
+    let persona: String = parsed["persona"].as_str().unwrap_or_default().trim().chars().take(1200).collect();
+    if persona.is_empty() {
+        return Err(NpcError::upstream("model", 502, "the model gave no persona".to_string()));
+    }
+    Ok(Json(json!({ "persona": persona, "model": req.model, "latencyMs": started.elapsed().as_millis() as u64 })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RenameBody {
     name: String,
 }
@@ -865,6 +944,62 @@ async fn forget_all(State(api): State<Api>, Path(id): Path<Uuid>) -> Result<Json
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A persona proposed from a few words: asked of the model with the words, in the
+    /// studio's language; a text for the owner to read, never saved by itself.
+    #[tokio::test]
+    async fn the_model_proposes_a_persona_from_a_few_words() {
+        let seen: Arc<std::sync::Mutex<Option<Value>>> = Default::default();
+        let keep = Arc::clone(&seen);
+        let app = axum::Router::new().route(
+            "/v1/chat/completions",
+            axum::routing::post(move |Json(body): Json<Value>| {
+                let keep = Arc::clone(&keep);
+                async move {
+                    *keep.lock().unwrap() = Some(body);
+                    Json(json!({ "choices": [{ "message": { "role": "assistant", "content": "{\"persona\":\"Tu es un mineur bourru au cœur tendre. Tu parles peu.\"}" } }] }))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let shared = Arc::new(Shared {
+            store: Arc::new(super::super::store::Store::in_memory().await.unwrap()),
+            roles: None,
+            schedule: std::sync::RwLock::new(Arc::new(crate::schedule::Schedule::empty())),
+            workforce: Default::default(),
+            minds: Default::default(),
+            dialogues: Default::default(),
+            social: Default::default(),
+            models: Default::default(),
+            board: Default::default(),
+            overrides: Default::default(),
+        });
+        let api = Api {
+            cfg: Arc::new(ClientConfig::reaching(vec![], "k".into(), false)),
+            shared: Arc::clone(&shared),
+            token: None,
+            loopback: true,
+            tickets: Default::default(),
+            oidc: None,
+            admin_url: None,
+        };
+        let ask = |hint: &str| -> PersonaBody {
+            serde_json::from_value(json!({ "name": "Hugo Marest", "hint": hint, "lang": "fr" })).unwrap()
+        };
+        assert!(suggest_persona(State(api.clone()), Json(ask("bourru, mineur"))).await.is_err(), "no model on");
+        *shared.board.llm.write().unwrap() =
+            crate::llm::LlmSettings { enabled: true, base_url: base, default_model: "m".into(), ..Default::default() };
+        let Json(v) = suggest_persona(State(api.clone()), Json(ask("bourru, mineur"))).await.unwrap();
+        assert_eq!(v["persona"], "Tu es un mineur bourru au cœur tendre. Tu parles peu.");
+        let body = seen.lock().unwrap().clone().unwrap();
+        assert_eq!(body["response_format"]["json_schema"]["schema"]["required"], json!(["persona"]));
+        let user = body["messages"][1]["content"].as_str().unwrap();
+        assert!(user.contains("Hugo Marest") && user.contains("bourru, mineur"), "{user}");
+        assert!(body["messages"][0]["content"].as_str().unwrap().contains("français"));
+        assert!(suggest_persona(State(api), Json(ask("  "))).await.is_err(), "nothing to go on");
+    }
 
     /// The studio's "talk to it": the character's model answers a line, with the form
     /// on the screen, without it being in game; refused with no model on.

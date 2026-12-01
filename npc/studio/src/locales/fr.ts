@@ -608,6 +608,12 @@ export const fr = {
   "npc.wants": "Son envie",
 
   // roles
+  "persona.hint": "Quelques mots sur son caractère",
+  "persona.hintPlaceholder": "Quelques mots : bourru, mineur, cœur tendre…",
+  "persona.improve": "Améliorer avec le modèle",
+  "persona.propose": "Proposer avec le modèle",
+  "persona.undo": "Revenir à l'ancienne",
+  "persona.writing": "Il écrit…",
   "roles.intro": "Ce client joue des rôles (villageois, magasinier) : voici leurs comportements. Vos personnages ont chacun le leur.",
   "roles.none": "Aucun rôle joué.",
   "roles.title": "Rôles",

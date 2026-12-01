@@ -609,6 +609,12 @@ export const en: Record<Key, string> = {
   "npc.wants": "What it wants",
 
   // roles
+  "persona.hint": "A few words on its character",
+  "persona.hintPlaceholder": "A few words: gruff, miner, soft heart…",
+  "persona.improve": "Improve with the model",
+  "persona.propose": "Propose with the model",
+  "persona.undo": "Back to the old one",
+  "persona.writing": "Writing…",
   "roles.intro": "This client plays roles (villagers, storekeepers): here are their behaviours. Your characters each have their own.",
   "roles.none": "No role played.",
   "roles.title": "Roles",

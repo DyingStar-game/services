@@ -293,4 +293,27 @@ describe('characters', () => {
     const second = api.writes().filter((x) => x.call === 'POST /api/characters/talk')[1];
     expect((second.body as { history: string[][] }).history).toEqual([['player', 'Bonjour'], ['npc', 'Bienvenue au village !']]);
   });
+
+  it('proposes a persona from a few words, to read and take back', async () => {
+    resetRouter('#/characters/lea_morel');
+    const api = mockApi({
+      ...world,
+      'POST /api/characters/persona': { persona: 'Tu es une mineuse bourrue au cœur tendre.', model: 'qwen', latencyMs: 800 },
+    });
+    render(<App />);
+    const hint = await screen.findByLabelText('Quelques mots sur son caractère');
+    fireEvent.change(hint, { target: { value: 'bourrue, mineuse' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Proposer avec le modèle' }));
+    const persona = (await screen.findByDisplayValue('Tu es une mineuse bourrue au cœur tendre.')) as HTMLTextAreaElement;
+    expect(api.writes().find((w) => w.call === 'POST /api/characters/persona')!.body).toMatchObject({
+      name: 'Léa Morel',
+      hint: 'bourrue, mineuse',
+      lang: 'fr',
+    });
+    // Nothing saved by itself: the field changed, the character is not saved.
+    expect(api.writes().filter((w) => w.call.startsWith('PUT'))).toEqual([]);
+    expect((screen.getByRole('button', { name: 'Enregistrer' }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: "Revenir à l'ancienne" }));
+    expect(persona.value).toBe('');
+  });
 });

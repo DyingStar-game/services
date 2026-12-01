@@ -78,6 +78,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/characters/persona": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A persona proposed by the language model from a few words (a text to read and correct)
+         * @description Nothing is kept: the owner reads it, corrects it and saves the character. Written in `lang` (`fr` or `en`). 409 with no model on, 502 if the model does not answer as asked.
+         */
+        post: operations["suggestPersona"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/characters/{key}/rename": {
         parameters: {
             query?: never;
@@ -1446,6 +1466,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    suggestPersona: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    /** @description Its character */
+                    hint?: string;
+                    /** @description What it has now */
+                    current?: string;
+                    /** @enum {string} */
+                    lang?: "fr" | "en";
+                };
+            };
+        };
+        responses: {
+            /** @description The proposal */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        persona: string;
+                        model: string;
+                        latencyMs: number;
+                    };
+                };
             };
         };
     };

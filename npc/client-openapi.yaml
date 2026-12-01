@@ -119,6 +119,38 @@ paths:
         '400': { description: No voice, or a line not 1 to 300 characters }
         '409': { description: No language model is on }
         '502': { description: The model server did not answer }
+  /api/characters/persona:
+    post:
+      operationId: suggestPersona
+      summary: A persona proposed by the language model from a few words (a text to read and correct)
+      description: >-
+        Nothing is kept: the owner reads it, corrects it and saves the character. Written in
+        `lang` (`fr` or `en`). 409 with no model on, 502 if the model does not answer as asked.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 64 }
+                hint: { type: string, maxLength: 300, description: Its character, its trade, its manner, in a few words }
+                current: { type: string, maxLength: 2000, description: What it has now, to improve }
+                lang: { type: string, enum: [fr, en] }
+      responses:
+        '200':
+          description: The proposal
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [persona, model, latencyMs]
+                properties:
+                  persona: { type: string }
+                  model: { type: string }
+                  latencyMs: { type: integer }
   /api/characters/{key}/rename:
     post:
       operationId: renameCharacter

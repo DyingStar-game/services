@@ -380,6 +380,13 @@ gardés sous l'ancien nom passent sous la clé au tour suivant). Deux personnage
 pas avoir le même nom en jeu (409). `GET /api/npcs` donne `definition` (la clé) et
 `definitionName` ; le studio relie l'un à l'autre (étiquette d'un PNJ, « Ses PNJ en jeu »).
 
+Seizième lot (fait, 2026-12-01) : **persona assistée**. À partir de quelques mots (« bourru,
+mineur, cœur tendre »), le modèle de langage propose la fiche de caractère d'un personnage
+(`POST /api/characters/persona`, dans la langue du studio, 3 à 5 phrases, schéma `{persona}`) :
+dans l'assistant de création et dans la section « Voix » du personnage. Le texte est posé dans
+le champ, à relire et à corriger ; « Revenir à l'ancienne » le reprend ; rien n'est enregistré
+tant que le personnage ne l'est pas. S'il y a déjà une persona, « Améliorer » la retravaille.
+
 Quinzième lot (fait, 2026-12-01) : **créer et essayer un PNJ**. La création est un assistant
 en trois étapes : *Qui* (le nom en jeu, tapé ou proposé par la gateway — `GET /api/names/suggest`,
 message `suggest_name` —, vérifié dès « Suivant » : prénom et nom, libre dans tout le jeu),
