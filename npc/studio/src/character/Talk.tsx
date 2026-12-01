@@ -37,7 +37,7 @@ export function Talk({ d }: { d: DefinitionForm }) {
       setError(explain(e));
     } finally {
       setBusy(false);
-      requestAnimationFrame(() => end.current?.scrollIntoView({ block: 'nearest' }));
+      requestAnimationFrame(() => end.current?.scrollIntoView?.({ block: 'nearest' }));
     }
   };
 

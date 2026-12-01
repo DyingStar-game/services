@@ -380,6 +380,11 @@ gardés sous l'ancien nom passent sous la clé au tour suivant). Deux personnage
 pas avoir le même nom en jeu (409). `GET /api/npcs` donne `definition` (la clé) et
 `definitionName` ; le studio relie l'un à l'autre (étiquette d'un PNJ, « Ses PNJ en jeu »).
 
+Dix-septième lot (fait, 2026-12-01) : **le PNJ en direct dans son personnage**. Un onglet « En
+direct » dans l'éditeur : ce que fait son PNJ (état, envie, geste) et son journal au fil de l'eau
+(le même que sur la page du PNJ, avec ses niveaux), pour voir l'effet d'une modification pendant
+qu'on travaille ; « Sa page » mène à ses tâches et à la modération. Hors jeu, il le dit.
+
 Seizième lot (fait, 2026-12-01) : **persona assistée**. À partir de quelques mots (« bourru,
 mineur, cœur tendre »), le modèle de langage propose la fiche de caractère d'un personnage
 (`POST /api/characters/persona`, dans la langue du studio, 3 à 5 phrases, schéma `{persona}`) :

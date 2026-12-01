@@ -111,7 +111,7 @@ const LEVELS: [LogLevel, Key][] = [
 const SHOWN = 500;
 
 /** Its log lines, newest last, read again every 2 s from where it stopped. */
-function Logs({ id }: { id: string }) {
+export function Logs({ id }: { id: string }) {
   const [level, setLevel] = useState<LogLevel>('info');
   const [lines, setLines] = useState<LogLine[]>([]);
   const [error, setError] = useState<string | null>(null);

@@ -387,6 +387,10 @@ export const fr = {
   "library.yourVersion": "votre version {version}",
 
   // mind
+  "live.itsPage": "Sa page",
+  "live.notPlaying": "Il n'est pas en jeu pour l'instant : son journal apparaît dès qu'il y entre.",
+  "live.tab": "En direct",
+  "live.title": "{name} en direct",
   "mind.actionsSeparatedCommas": "actions, séparées par des virgules",
   "mind.addEffect": "+ ajouter un effet…",
   "mind.alwaysShiftWorkNeed": "toujours (ou : !shift.work, need.hunger < 50)",

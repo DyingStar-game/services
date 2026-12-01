@@ -388,6 +388,10 @@ export const en: Record<Key, string> = {
   "library.yourVersion": "your version {version}",
 
   // mind
+  "live.itsPage": "Its page",
+  "live.notPlaying": "It is not in the game for now: its journal shows once it enters.",
+  "live.tab": "Live",
+  "live.title": "{name}, live",
   "mind.actionsSeparatedCommas": "actions, separated by commas",
   "mind.addEffect": "+ add an effect…",
   "mind.alwaysShiftWorkNeed": "always (or: !shift.work, need.hunger < 50)",

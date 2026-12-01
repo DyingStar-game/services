@@ -316,4 +316,25 @@ describe('characters', () => {
     fireEvent.click(screen.getByRole('button', { name: "Revenir à l'ancienne" }));
     expect(persona.value).toBe('');
   });
+
+  it("shows its NPC live while the character is worked on: its state and its journal", async () => {
+    resetRouter('#/characters/lea_morel');
+    mockApi({
+      ...world,
+      'GET /api/npcs': {
+        max: 5,
+        items: [{ id: 'l1', name: 'Léa Morel', mayPlay: true, playing: true, paused: false, definition: 'lea_morel', definitionName: 'Léa Morel', role: null, status: 'walking', goal: 'wander', doing: 'se promène vers le dépôt' }],
+      },
+      'GET /api/npcs/l1/logs': {
+        items: [{ seq: 1, ts: '2026-12-01T10:00:00Z', level: 'INFO', target: 'npc', message: 'dit : Bienvenue !', fields: {} }],
+        lastSeq: 1,
+      },
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'En direct' }));
+    await screen.findByText('Léa Morel en direct');
+    expect(screen.getByText('se promène vers le dépôt')).toBeTruthy();
+    expect(await screen.findByText('dit : Bienvenue !')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Sa page' }).getAttribute('href')).toBe('#/npcs/l1');
+  });
 });
