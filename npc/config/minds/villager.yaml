@@ -1,24 +1,16 @@
-# Esprit d'un villageois (docs/NPC_CERVEAU.md) : il mange quand il a faim, dort
-# quand il est fatigué, va parler aux autres quand il se sent seul, flâne sinon.
+# Mind of a villager (docs/NPC_CERVEAU.md): it goes to talk to others when it
+# feels alone, answers who comes to talk to it, keeps its promises, strolls
+# otherwise. Only what the game has: walking and talking. A need the game gains
+# later (hunger, once eating is in) is added here, without code.
 format_version: 1
 needs:
-  hunger:    { start: 25, per_hour: 4, high: "tu as faim" }
-  fatigue: { start: 15, per_hour: 3, high: "tu es fatigué" }
-  social:  { start: 60, per_hour: -5, low: "tu te sens seul" }   # 100 = comblé
-# Chacun tire son caractère dans ces fourchettes (toujours le même pour un même PNJ).
+  social:  { start: 60, per_hour: -5, low: "tu te sens seul" }   # 100 = fulfilled
+# Each draws its character within these ranges (always the same for one NPC).
 traits:
   sociable: { min: 0.15, max: 0.95, high: "bavard et chaleureux", low: "réservé, peu causant" }
   curious:  { min: 0.2, max: 0.9, high: "curieux de tout", low: "casanier" }
 
 goals:
-  eat:
-    about: aller manger
-    consider: [{ input: need.hunger, curve: { logistic: { mid: 65, steep: 0.15 } } }]
-    task: have_a_meal
-  sleep:
-    about: aller dormir
-    consider: [{ input: need.fatigue, curve: { logistic: { mid: 75, steep: 0.12 } } }]
-    task: sleep
   chat:
     about: discuter avec quelqu'un
     consider:
@@ -29,19 +21,17 @@ goals:
   wander:
     weight: 0.2
     about: flâner dans le village
-    # Un casanier flâne moins (jamais à zéro : il faut bien faire quelque chose).
+    # A stay-at-home strolls less (never zero: it must do something).
     consider: [{ input: trait.curious, curve: { linear: { from: -1, to: 1 } } }]
     task: wander
-  # Un autre PNJ vient lui parler : il s'arrête pour répondre (urgent, mais pas au
-  # point de lâcher un repas ou sa nuit quand il en a vraiment besoin).
+  # Another NPC comes to talk to it: it stops to answer.
   answer:
     about: répondre à quelqu'un qui vient te parler
     urgent: true
     weight: 0.9
     consider: [{ input: invited }]
     task: answer
-  # Ce que son modèle peut lui faire promettre (outil `promise`) : tenu quand la faim,
-  # la fatigue et l'envie de parler le laissent faire.
+  # What its model may make it promise (tool `promise`).
   join:
     about: retrouver plus tard la personne qui te parle, pour discuter
     promise: true
@@ -54,12 +44,6 @@ goals:
     task: visit
 
 tasks:
-  # Le trajet jusqu'à la cantine ou la maison n'est pas écrit : manger exige
-  # d'y être, le planificateur ajoute la marche.
-  have_a_meal:
-    - do: [eat]
-  sleep:
-    - do: [go_to_bed]
   chat:
     - do: [{ meet: someone }, talk]
   wander:
@@ -72,14 +56,6 @@ tasks:
     - do: [{ walk_to: promised }, { wait: 60 }]
 
 operators:
-  eat:
-    primitive: { wait: 240 }
-    requires: [at.canteen]
-    effects: { need.hunger: -70 }
-  go_to_bed:
-    primitive: { wait: 900 }
-    requires: [at.home]
-    effects: { need.fatigue: -80 }
   talk:
     primitive: { chat: 45 }
     effects: { need.social: 50 }

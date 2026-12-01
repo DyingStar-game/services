@@ -33,7 +33,12 @@ export const answers: Record<string, unknown> = {
   'GET /api/content/dialogues/accueil/history': { items: [] },
   'GET /api/content/minds': { items: [{ name: 'villager', template: true, own: null, usedBy: ['role villager'] }] },
   'GET /api/content/minds/villager': { name: 'villager', from: 'template', version: null, template: true, yaml: '', form: blankMind() },
-  'GET /api/content/definitions': { items: [{ name: 'canteen_keeper', template: true, own: null, usedBy: [] }] },
+  'GET /api/content/definitions': {
+    items: [
+      { name: 'canteen_keeper', template: true, own: null, usedBy: [] },
+      { name: 'garde', template: false, own: { version: 1, at: '2026-11-29T08:00:00Z' }, usedBy: [] },
+    ],
+  },
   'GET /api/content/definitions/canteen_keeper': {
     name: 'canteen_keeper',
     from: 'template',
@@ -46,7 +51,7 @@ export const answers: Record<string, unknown> = {
       name: 'Maija Walter',
       action_profile: ['llm_turn', 'going_to_work'],
       work_place: 'canteen',
-      schedule: { days: ['......TTTTTTrTTTTTT......'] },
+      schedule: { days: ['......TTTTTTTTTTTTT......'] },
       dialogues: ['accueil'],
       llm: { tools: ['say'], persona: 'Cantinière du village' },
     },
@@ -58,17 +63,17 @@ export const answers: Record<string, unknown> = {
     minds: ['villager'],
     dialogues: ['accueil'],
     model: { enabled: true, default: 'qwen', providers: ['default', 'groq'] },
-    scheduleLetters: { T: 'travail', r: 'repas', '.': 'repos' },
+    scheduleLetters: { T: 'work', '.': 'off' },
   },
   'GET /api/minds/catalog': { inputs: [], curves: [], primitives: [], actions: ['take_a_walk'], dialogues: ['accueil'] },
   'POST /api/minds/try': {
     rules: [{ rule: 'accueillir', about: 'saluer les joueurs', effects: ['dit « Bienvenue ! »'] }],
     goals: [
-      { goal: 'eat', about: 'aller manger', weight: 1, urgent: false, score: 0.82, considered: [{ input: 'need.hunger', value: 75, score: 0.82 }] },
+      { goal: 'chat', about: 'discuter avec quelqu’un', weight: 1, urgent: false, score: 0.82, considered: [{ input: 'need.social', value: 15, score: 0.82 }] },
       { goal: 'wander', about: 'flâner', weight: 0.2, urgent: false, score: 0.11, considered: [] },
     ],
-    winner: 'eat',
-    plan: [{ text: 'marcher jusqu’à canteen', label: 'walk_to' }, { text: 'attendre 15 min', label: 'wait' }],
-    inputs: { 'need.hunger': 75, 'trait.curious': 0.55 },
+    winner: 'chat',
+    plan: [{ text: 'marcher jusqu’à depot', label: 'walk_to' }, { text: 'attendre 15 min', label: 'wait' }],
+    inputs: { 'need.social': 15, 'trait.curious': 0.55 },
   },
 };

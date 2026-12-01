@@ -279,7 +279,7 @@ mod tests {
 
     #[test]
     fn a_promise_waits_for_hunger_then_is_kept() {
-        let m = Arc::new(Mind::load("config/minds/villager.yaml").unwrap());
+        let m = Arc::new(Mind::load("src/mind/testdata/hungry_villager.yaml").unwrap());
         let mut a = Agent::new(Arc::clone(&m));
         let now = Instant::now();
         let faim = m.needs.iter().position(|n| n.name == "hunger").unwrap();
@@ -296,7 +296,7 @@ mod tests {
 
     #[test]
     fn invited_it_stops_to_answer_unless_it_is_starving() {
-        let m = Arc::new(Mind::load("config/minds/villager.yaml").unwrap());
+        let m = Arc::new(Mind::load("src/mind/testdata/hungry_villager.yaml").unwrap());
         let mut a = Agent::new(Arc::clone(&m));
         let now = Instant::now();
         let Next::Switch(Some(_)) = a.tick(&senses(&[]), 0.0, false, now) else { panic!() };

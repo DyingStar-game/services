@@ -41,6 +41,61 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Status' }
+  /api/settings/llm:
+    get:
+      operationId: getLlmSettings
+      summary: The language model as set in the studio, over the environment's (keys never read back)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LlmSettings' }
+    put:
+      operationId: setLlmSettings
+      summary: Set it; kept, and in force at once (its NPCs start again with it)
+      description: >-
+        Each field set wins over the environment (`LLM_*`); left out or null, the environment's.
+        A key left out is kept, `""` takes it away, a value sets it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LlmSettingsChange' }
+      responses:
+        '200':
+          description: As kept now
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LlmSettings' }
+        '400': { description: An address, a name or a value the client could not use }
+  /api/settings/llm/test:
+    post:
+      operationId: testLlm
+      summary: Whether a model server answers (with this address and key), and the models it offers
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                baseUrl: { type: string, description: Absent, the server in force (or the named one) }
+                apiKey: { type: string, description: Absent, the key kept for that server }
+                provider: { type: string }
+      responses:
+        '200':
+          description: Its answer
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: { type: boolean }
+                  models: { type: array, items: { type: string } }
+                  error: { type: string }
   /api/setup:
     post:
       operationId: setup
@@ -578,11 +633,11 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: [letter, activity, label]
+                      required: [letter, activity]
+                      description: The interface words the activity id in its language
                       properties:
                         letter: { type: string }
                         activity: { $ref: '#/components/schemas/Activity' }
-                        label: { type: string }
   /api/villages:
     get:
       operationId: listVillages
@@ -787,6 +842,69 @@ components:
               error: { type: string }
               message: { type: string }
   schemas:
+    LlmProviderView:
+      type: object
+      required: [baseUrl, apiKeySet]
+      properties:
+        baseUrl: { type: string }
+        apiKeySet: { type: boolean }
+        timeoutMs: { type: [integer, 'null'] }
+        maxConcurrency: { type: [integer, 'null'] }
+    LlmSettings:
+      type: object
+      required: [set, environment, inForce]
+      properties:
+        set:
+          type: object
+          description: What the studio set (null, the environment's)
+          required: [enabled, baseUrl, apiKeySet, model, timeoutMs, maxConcurrency, providers]
+          properties:
+            enabled: { type: [boolean, 'null'] }
+            baseUrl: { type: [string, 'null'] }
+            apiKeySet: { type: boolean }
+            model: { type: [string, 'null'] }
+            timeoutMs: { type: [integer, 'null'] }
+            maxConcurrency: { type: [integer, 'null'] }
+            providers: { type: object, additionalProperties: { $ref: '#/components/schemas/LlmProviderView' } }
+        environment:
+          type: object
+          description: What the environment gives under it (its keys neither)
+          required: [enabled, baseUrl, apiKeySet, model, timeoutMs, maxConcurrency, providers]
+          properties:
+            enabled: { type: boolean }
+            baseUrl: { type: string }
+            apiKeySet: { type: boolean }
+            model: { type: [string, 'null'] }
+            timeoutMs: { type: integer }
+            maxConcurrency: { type: integer }
+            providers: { type: object, additionalProperties: { $ref: '#/components/schemas/LlmProviderView' } }
+        inForce:
+          type: object
+          required: [enabled, model]
+          properties:
+            enabled: { type: boolean }
+            model: { type: string }
+    LlmSettingsChange:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled: { type: [boolean, 'null'] }
+        baseUrl: { type: [string, 'null'] }
+        apiKey: { type: [string, 'null'], description: 'Left out: kept; "": taken away' }
+        model: { type: [string, 'null'] }
+        timeoutMs: { type: [integer, 'null'] }
+        maxConcurrency: { type: [integer, 'null'] }
+        providers:
+          type: object
+          additionalProperties:
+            type: object
+            additionalProperties: false
+            required: [baseUrl]
+            properties:
+              baseUrl: { type: string }
+              apiKey: { type: [string, 'null'] }
+              timeoutMs: { type: [integer, 'null'] }
+              maxConcurrency: { type: [integer, 'null'] }
     Status:
       type: object
       required: [gateway, npcs, paused, definitions, roles, population, model, remembered]
@@ -921,11 +1039,11 @@ components:
           type: array
           items:
             type: object
-            required: [prefix, named, label]
+            required: [prefix, named]
+            description: An id; the studio words it in its language (`input.<prefix>`)
             properties:
               prefix: { type: string }
               named: { type: boolean }
-              label: { type: string, description: In French (the studio translates the ones it knows) }
               names: { type: array, items: { type: string } }
         curves: { type: array, items: { type: string } }
         primitives: { type: array, items: { type: string } }
@@ -947,7 +1065,7 @@ components:
             enabled: { type: boolean }
             default: { type: string }
             providers: { type: array, items: { type: string } }
-        scheduleLetters: { type: object, additionalProperties: { type: string }, description: 'Letter -> its meaning, in French' }
+        scheduleLetters: { type: object, additionalProperties: { $ref: '#/components/schemas/Activity' }, description: 'Letter -> its activity id (`T` work, `.` off)' }
     Place:
       type: object
       required: [uuid, position]
@@ -971,8 +1089,6 @@ components:
         actionProfile: { type: [array, 'null'], items: { type: string } }
         placeWhereWork: { oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }] }
         home: { oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }] }
-        mealPlace: { oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }] }
-        mandatoryPlace: { oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }] }
         actionTiming: { type: [object, 'null'], additionalProperties: { type: object } }
         actionConfig: { type: [object, 'null'], additionalProperties: { type: object } }
     NpcConfig:
@@ -1005,8 +1121,6 @@ components:
               actionProfile: { type: array, items: { type: string } }
               placeWhereWork: { oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }] }
               home: { oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }] }
-              mealPlace: { oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }] }
-              mandatoryPlace: { oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }] }
               actionTiming: { type: object, additionalProperties: true }
               actionConfig: { type: object, additionalProperties: true }
           - type: 'null'
@@ -1056,7 +1170,8 @@ components:
           additionalProperties: { type: array, items: { type: string } }
     Activity:
       type: string
-      enum: [work, transmission, meal, mandatory, off]
+      description: Only what the game has; a meal or other activities come back with it
+      enum: [work, off]
     Workplace:
       type: object
       required: [villageCode, warehouseId, warehouseCode, scenename, source, updatedAt, updatedBy]

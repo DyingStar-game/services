@@ -212,8 +212,6 @@ pub fn known_places(
         }
     };
     add("work", "ton lieu de travail", &spec.place_where_work);
-    add("meal", "l'endroit où tu manges", &spec.meal_place);
-    add("mandatory", "ta zone d'activités", &spec.mandatory_place);
     const HOME: &str = "ton domicile, où tu dors : n'y retourne que si on te demande de rentrer";
     if spec.home.is_some() {
         add("home", HOME, &spec.home);
@@ -242,10 +240,6 @@ fn status_label(s: NpcStatus) -> &'static str {
         NpcStatus::OnBreak => "tu es en pause",
         NpcStatus::Driving => "tu conduis",
         NpcStatus::GoingHome => "tu rentres chez toi",
-        NpcStatus::GoingToMeal => "tu vas manger",
-        NpcStatus::AtMeal => "tu es en train de manger",
-        NpcStatus::GoingToMandatory => "tu te rends à une activité obligatoire",
-        NpcStatus::DoingMandatory => "tu accomplis une activité obligatoire",
         NpcStatus::Walking => "tu te promènes",
         NpcStatus::Following => "tu suis un joueur qui t'a intrigué",
         NpcStatus::WalkPause => "tu t'es arrêté pendant ta promenade",
@@ -435,19 +429,18 @@ mod tests {
     fn known_places_come_from_the_roster_then_the_remembered_home() {
         let spec: NpcSpec = serde_json::from_value(serde_json::json!({
             "uuid": "u",
-            "place_where_work": {"uuid": "depot", "position": {"x": 1.0, "y": 2.0, "z": 3.0}},
-            "meal_place": {"uuid": "canteen", "position": {"x": 4.0, "y": 0.0, "z": 0.0}}
+            "place_where_work": {"uuid": "depot", "position": {"x": 1.0, "y": 2.0, "z": 3.0}}
         }))
         .unwrap();
         let state = NpcState::new();
         let ids = |v: Vec<Place>| v.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
-        assert_eq!(ids(known_places(&spec, &state, &WorldView::new("self".into()), None)), ["work", "meal"]);
+        assert_eq!(ids(known_places(&spec, &state, &WorldView::new("self".into()), None)), ["work"]);
 
         state.set(crate::actions::go_to_place::HOME_POSITION_KEY, serde_json::json!({"x": 9.0, "y": 0.0, "z": 9.0}));
         state.set(crate::actions::go_to_place::HOME_PARENT_KEY, serde_json::json!("hab"));
         let places = known_places(&spec, &state, &WorldView::new("self".into()), None);
-        assert_eq!(ids(places.clone()), ["work", "meal", "home"]);
-        assert_eq!(places[2].frame, "hab");
+        assert_eq!(ids(places.clone()), ["work", "home"]);
+        assert_eq!(places[1].frame, "hab");
     }
 
     #[test]

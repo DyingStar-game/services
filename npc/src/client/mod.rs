@@ -9,6 +9,8 @@ pub mod brain;
 pub mod connect;
 pub mod content;
 pub mod definition;
+pub mod legacy;
+pub mod llm_settings;
 pub mod manage;
 pub mod models;
 pub mod operator;
@@ -57,6 +59,9 @@ pub struct ClientConfig {
     /// The client's store (`client.sqlite`: notes, roles), and the old JSON
     /// memory files taken in from there.
     pub memory_dir: PathBuf,
+    /// Its store elsewhere than `memory_dir` (`NPC_STORE_URL`): `postgres://…`, a
+    /// database of its own (the client of the cluster: its pod keeps nothing).
+    pub store_url: Option<String>,
     /// Role templates (`config/roles.yaml`): set, the NPCs without a definition
     /// are given a role by the client, as the service did (the cluster client).
     pub roles: Option<PathBuf>,
@@ -86,6 +91,7 @@ impl ClientConfig {
             wt_insecure,
             key,
             memory_dir: PathBuf::from("memory"),
+            store_url: None,
             roles: None,
             schedules: PathBuf::new(),
             minds: PathBuf::new(),
@@ -227,8 +233,15 @@ async fn keep_declared(
 /// role if the client has role templates (`roles`), and not played otherwise.
 /// What the client knows of its NPCs stays in its own store.
 pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
-    let store = Arc::new(store::Store::open(&cfg.memory_dir.join("client.sqlite")).await?);
+    let store = Arc::new(store_of(&cfg).await?);
     store.import_json(&cfg.memory_dir).await?;
+    // The NPCs the service of `develop` played: their roles, shifts and places, once.
+    legacy::take_over(&cfg, &store).await;
+    // The language model: the environment's, with what the studio set over it.
+    let mut cfg = cfg;
+    if let Some(o) = store.llm_settings().await? {
+        cfg.llm = o.over(&cfg.llm);
+    }
     let roles = match &cfg.roles {
         Some(p) => Some(Arc::new(crate::roles::RoleTemplates::load(&p.to_string_lossy())?)),
         None => None,
@@ -292,11 +305,11 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
         board: Default::default(),
         overrides: std::sync::RwLock::new(store.overrides().await?),
     });
-    let llm = LlmRuntime::from_settings(
-        &cfg.llm,
-        Some(Arc::clone(&store) as Arc<dyn crate::llm::MemoryStore>),
-        EventSink::log(),
-    );
+    *shared.board.llm.write().unwrap() = cfg.llm.clone();
+    let runtime = |s: &LlmSettings| {
+        LlmRuntime::from_settings(s, Some(Arc::clone(&store) as Arc<dyn crate::llm::MemoryStore>), EventSink::log())
+    };
+    let mut llm = runtime(&cfg.llm);
     *shared.board.tasks.lock().unwrap() = store.with_open_tasks().await?;
     let cfg = Arc::new(cfg);
     let base = defs;
@@ -308,6 +321,13 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
     let mut playing: HashMap<Uuid, Playing> = HashMap::new();
     let mut undefined: Vec<Uuid> = Vec::new();
     loop {
+        // The studio changed the model: built again, and its NPCs taken back with it.
+        if shared.board.llm_changed.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            let s = shared.board.llm.read().unwrap().clone();
+            llm = runtime(&s);
+            info!(enabled = llm.is_some(), model = %s.default_model, "language model changed: its NPCs start again with it");
+            playing.clear();
+        }
         let mut m = match manage::Manager::open(&cfg).await {
             Ok(m) => m,
             Err(e @ NpcError::Forbidden(_)) => return Err(e),
@@ -396,7 +416,10 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
 }
 
 async fn store_of(cfg: &ClientConfig) -> Result<store::Store> {
-    store::Store::open(&cfg.memory_dir.join("client.sqlite")).await
+    match &cfg.store_url {
+        Some(url) => store::Store::open_url(url).await,
+        None => store::Store::open(&cfg.memory_dir.join("client.sqlite")).await,
+    }
 }
 
 /// Let one of its NPCs go for good: the gateway deletes it, the client forgets it.
@@ -460,6 +483,10 @@ pub async fn import_package(
 /// main loop.
 #[derive(Default)]
 pub struct Board {
+    /// The language model in force: the environment's, with the studio's over it.
+    pub llm: std::sync::RwLock<LlmSettings>,
+    /// Set by the studio: the model runtime is built again, its NPCs taken back.
+    pub llm_changed: std::sync::atomic::AtomicBool,
     /// The token's NPCs at the last roster, and how many it may hold.
     pub roster: std::sync::Mutex<(Vec<RosterNpc>, u32)>,
     /// The NPCs it plays now.
@@ -604,7 +631,8 @@ mod tests {
         assert!(d.owns("maija") && d.owns("Maija Walter"), "kept before keys, under its name");
         assert!(!d.owns("autre"));
         // Renamed in game, it keeps its NPCs: they are under its key.
-        let renamed = Definition::parse_as("format_version: 1\nname: Maija Durand\naction_profile: []\n", "maija").unwrap();
+        let renamed =
+            Definition::parse_as("format_version: 1\nname: Maija Durand\naction_profile: []\n", "maija").unwrap();
         assert!(renamed.owns("maija"));
         let bare = Definition::parse("format_version: 1\nname: Zoé\naction_profile: []\n").unwrap();
         assert_eq!(bare.key(), "Zoé", "without a file: its name");

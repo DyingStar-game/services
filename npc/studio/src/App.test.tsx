@@ -31,32 +31,46 @@ describe('the studio', () => {
     expect(screen.getByRole('link', { name: 'Mes PNJ' }).getAttribute('aria-current')).toBe('page');
   });
 
-  it("opens a character's dialogue on its canvas and its lines in the inspector", async () => {
+  it("shows a character's dialogue on its canvas, in its Dialogues tab", async () => {
     resetRouter('#/characters/canteen_keeper');
     render(<App />);
     fireEvent.click(await screen.findByRole('tab', { name: 'Dialogues' }));
-    fireEvent.click(await screen.findByRole('link', { name: 'accueil' }));
-    await waitFor(() => expect(location.hash).toBe('#/characters/canteen_keeper/dialogues/accueil'));
-    await screen.findByText('« Bonjour voyageur »');
-    expect(screen.getByText('« Va voir le chef. »')).toBeTruthy();
-    expect(screen.getByText('Le dialogue s’ouvre quand le joueur dit')).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'Enregistrer' }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getAllByRole('button', { name: '+ Réplique' })[0]);
-    await screen.findByText('Le PNJ dit');
-    expect((screen.getByRole('button', { name: 'Enregistrer' }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getAllByText(/Cette réplique est vide/).length).toBeGreaterThan(0);
+    // No link to follow: its first dialogue is on the canvas, in the tab.
+    const canvas = await screen.findByRole('region', { name: 'accueil' });
+    expect(location.hash).toBe('#/characters/canteen_keeper');
+    expect(screen.getByRole('button', { name: 'accueil' }).getAttribute('aria-pressed')).toBe('true');
+    const inCanvas = within(canvas);
+    await inCanvas.findByText('« Bonjour voyageur »');
+    expect(inCanvas.getByText('« Va voir le chef. »')).toBeTruthy();
+    expect(inCanvas.getByText('Le dialogue s’ouvre quand le joueur dit')).toBeTruthy();
+    expect((inCanvas.getByRole('button', { name: 'Enregistrer' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(inCanvas.getAllByRole('button', { name: '+ Réplique' })[0]);
+    await inCanvas.findByText('Le PNJ dit');
+    expect((inCanvas.getByRole('button', { name: 'Enregistrer' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(inCanvas.getAllByText(/Cette réplique est vide/).length).toBeGreaterThan(0);
+    // Leaving the tab with that line unsaved asks first.
+    fireEvent.click(screen.getByRole('tab', { name: 'Qui et sa voix' }));
+    await screen.findByText('Quitter sans enregistrer ?');
+  });
+
+  it("a dialogue's address opens its character on that dialogue's canvas", async () => {
+    resetRouter('#/characters/canteen_keeper/dialogues/accueil');
+    render(<App />);
+    const canvas = await screen.findByRole('region', { name: 'accueil' });
+    await within(canvas).findByText('« Bonjour voyageur »');
+    expect(screen.getByRole('tab', { name: 'Dialogues' }).getAttribute('aria-selected')).toBe('true');
   });
 
   it("edits a role's mind and its bench tells which goal wins and the plan", async () => {
     resetRouter('#/roles/villager');
     render(<App />);
-    await screen.findByText('Il choisit : aller manger');
-    expect(screen.getByText('marcher jusqu’à canteen')).toBeTruthy();
+    await screen.findByText('Il choisit : bavarder');
+    expect(screen.getByText('marcher jusqu’à depot')).toBeTruthy();
     expect(screen.getByText(/Cet esprit est un modèle/)).toBeTruthy();
     // A goal's motivation, with its curve.
     expect(screen.getAllByRole('img', { name: 'courbe' }).length).toBeGreaterThan(0);
-    const about = screen.getAllByPlaceholderText('aller manger')[0] as HTMLInputElement;
-    fireEvent.change(about, { target: { value: 'se nourrir' } });
+    const about = screen.getAllByPlaceholderText('flâner')[0] as HTMLInputElement;
+    fireEvent.change(about, { target: { value: 'causer' } });
     expect((screen.getByRole('button', { name: 'Enregistrer' }) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByRole('tab', { name: 'Tâches' }));
     expect(await screen.findAllByText(/Une tâche dit comment atteindre un but/)).toBeTruthy();
@@ -73,7 +87,8 @@ describe('the studio', () => {
     resetRouter('#/characters/canteen_keeper');
     render(<App />);
     expect(await screen.findByDisplayValue('Cantinière du village')).toBeTruthy();
-    expect(screen.getAllByDisplayValue('Maija Walter')).toHaveLength(2); // its name, and the NPC it is
+    // Its name in game is its NPC's, fixed.
+    expect(screen.getByText(/Fixé à sa création/)).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'Sa journée' }));
     expect(screen.getByText('aller au travail')).toBeTruthy();
     // Its day: 25 hours, a click changes one.

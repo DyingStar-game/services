@@ -26,8 +26,6 @@ pub struct SpecParts<'a> {
     pub schedule: Option<&'a str>,
     pub place_where_work: Option<&'a Value>,
     pub home: Option<&'a Value>,
-    pub meal_place: Option<&'a Value>,
-    pub mandatory_place: Option<&'a Value>,
     pub action_timing: &'a Value,
     /// Per-action blocks, and `llm`.
     pub action_config: &'a Value,
@@ -52,8 +50,6 @@ pub fn build_spec(p: SpecParts<'_>) -> Result<NpcSpec> {
     obj.insert("schedule".into(), json!(p.schedule));
     obj.insert("place_where_work".into(), place(p.place_where_work));
     obj.insert("home".into(), place(p.home));
-    obj.insert("meal_place".into(), place(p.meal_place));
-    obj.insert("mandatory_place".into(), place(p.mandatory_place));
     obj.insert("action_timing".into(), p.action_timing.clone());
     let spec: NpcSpec = serde_json::from_value(Value::Object(obj))
         .map_err(|e| NpcError::BadRequest(format!("invalid NPC configuration: {e}")))?;
@@ -84,10 +80,6 @@ pub struct StorekeeperTemplate {
 #[derive(Debug, Clone, Deserialize)]
 pub struct SlotLayout {
     pub work: Vec<Vec3>,
-    #[serde(default)]
-    pub meal: Vec<Vec3>,
-    #[serde(default)]
-    pub mandatory: Vec<Vec3>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -153,8 +145,6 @@ impl RoleTemplates {
             schedule,
             action_profile: t.action_profile.clone(),
             place_where_work: place(&layout.work),
-            meal_place: place(&layout.meal),
-            mandatory_place: place(&layout.mandatory),
             home: None,
             action_timing: json!({}),
             action_config: object_or_empty(&t.action_config),
@@ -171,8 +161,6 @@ impl RoleTemplates {
             schedule,
             action_profile: t.action_profile.clone(),
             place_where_work: None,
-            meal_place: None,
-            mandatory_place: None,
             home: None,
             action_timing: json!({}),
             action_config: object_or_empty(&t.action_config),
@@ -189,8 +177,6 @@ pub struct RoleFields {
     pub schedule: Option<String>,
     pub action_profile: Vec<String>,
     pub place_where_work: Option<Value>,
-    pub meal_place: Option<Value>,
-    pub mandatory_place: Option<Value>,
     /// Its home, when set by hand (else the one it remembers in game).
     pub home: Option<Value>,
     pub action_timing: Value,
@@ -207,8 +193,6 @@ impl RoleFields {
             schedule: self.schedule.as_deref(),
             place_where_work: self.place_where_work.as_ref(),
             home: self.home.as_ref(),
-            meal_place: self.meal_place.as_ref(),
-            mandatory_place: self.mandatory_place.as_ref(),
             action_timing: &self.action_timing,
             action_config: &self.action_config,
         })
@@ -255,7 +239,6 @@ mod tests {
         assert_eq!(work.uuid, depot_id.to_string());
         assert_eq!(work.planet.as_deref(), Some("tarsis_3"));
         assert_eq!(work.position.z, 6.913);
-        assert_eq!(spec.meal_place.unwrap().position.z, 88.602);
         assert_eq!(spec.schedule.as_deref(), Some("storekeeper_2"));
         assert!(spec.action_profile.contains(&"depot_store_item".to_string()));
         assert_eq!(spec.depot_store_reception_to_temp_area.unwrap().boxes_type_allowed, ["hauling_box.tscn"]);
@@ -281,8 +264,6 @@ mod tests {
                 schedule: None,
                 place_where_work: work,
                 home: None,
-                meal_place: None,
-                mandatory_place: None,
                 action_timing: &json!({}),
                 action_config: cfg,
             })

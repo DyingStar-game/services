@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, type Bench } from '../api';
 import { t } from '../i18n';
-import { explain, goal as goalLabel } from '../labels';
+import { explain, goal as goalLabel, label } from '../labels';
 import { Slider } from './fields';
 import { type MindForm } from './model';
 
@@ -41,10 +41,10 @@ export function BenchPanel({ m, broken }: { m: MindForm; broken: boolean }) {
       <h2>{t('mind.testBench')}</h2>
       <p className="muted small">{t('mind.setUpSituationNpc')}</p>
       {Object.keys(m.needs ?? {}).map((n) => (
-        <Slider key={n} label={n} value={value(`need.${n}`, 0)} min={0} max={100} onChange={(v) => put(`need.${n}`, v)} />
+        <Slider key={n} label={label('need', n)} value={value(`need.${n}`, 0)} min={0} max={100} onChange={(v) => put(`need.${n}`, v)} />
       ))}
       {Object.keys(m.traits ?? {}).map((n) => (
-        <Slider key={n} label={n} value={value(`trait.${n}`, 0.5)} min={0} max={1} step={0.05} onChange={(v) => put(`trait.${n}`, v)} />
+        <Slider key={n} label={label('trait', n)} value={value(`trait.${n}`, 0.5)} min={0} max={1} step={0.05} onChange={(v) => put(`trait.${n}`, v)} />
       ))}
       <label className="check">
         <input type="checkbox" checked={value('nearby.npc', 0) > 0} onChange={(e) => put('nearby.npc', e.target.checked ? 1 : 0)} /> {t('mind.npcNearHim')}
@@ -96,7 +96,7 @@ export function BenchPanel({ m, broken }: { m: MindForm; broken: boolean }) {
                   aria-expanded={open === g.goal}
                   onClick={() => setOpen(open === g.goal ? null : g.goal)}
                 >
-                  <span>{g.about || g.goal}</span>
+                  <span>{g.about || label('goal', g.goal)}</span>
                   <span>{g.score.toFixed(2)}</span>
                 </button>
                 <div className="meter" aria-hidden="true">

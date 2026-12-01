@@ -12,6 +12,8 @@ const MAX_SAY: usize = 300;
 pub const REACH_M: f64 = 6.0;
 /// A kiosk is pressed from within its garage.
 const KIOSK_RANGE_M: f64 = 60.0;
+/// A depot's reception is taken from within its grounds.
+const DEPOT_RANGE_M: f64 = 80.0;
 /// Another NPC is invited to talk from this close.
 pub const INVITE_RANGE_M: f64 = 40.0;
 
@@ -47,6 +49,14 @@ pub enum Act {
         garage: String,
         kiosk: String,
     },
+    /// Take a depot's reception counter (the game grants it only when free).
+    ClaimReception {
+        depot: String,
+    },
+    /// Hand a depot's reception counter back (a no-op unless it holds it).
+    ReleaseReception {
+        depot: String,
+    },
     /// Let another NPC know it comes to talk to it: not a game message, the
     /// gateway hands it to that NPC's client (`ServerMessage::Invited`).
     Invite {
@@ -80,6 +90,8 @@ impl Act {
             }
             "kiosk_spawn" => Self::KioskSpawn { garage: text("target_uuid"), kiosk: text("kiosk") },
             "npc_invite" => Self::Invite { to: text("to") },
+            "claim_reception" => Self::ClaimReception { depot: text("uuid") },
+            "release_reception" => Self::ReleaseReception { depot: text("uuid") },
             _ => return None,
         })
     }
@@ -105,6 +117,8 @@ impl Act {
             Self::KioskSpawn { garage, kiosk } => {
                 json!({ "action": "kiosk_spawn", "target_uuid": garage, "kiosk": kiosk })
             }
+            Self::ClaimReception { depot } => json!({ "action": "claim_reception", "uuid": depot }),
+            Self::ReleaseReception { depot } => json!({ "action": "release_reception", "uuid": depot }),
             // Never sent to the game.
             Self::Invite { to } => json!({ "action": "npc_invite", "to": to }),
         }
@@ -157,6 +171,16 @@ impl Act {
                     return Err("too far to invite");
                 }
             }
+            Self::ClaimReception { depot } => {
+                if distance_to(world, depot).is_none_or(|d| d > DEPOT_RANGE_M) {
+                    return Err("depot out of reach");
+                }
+            }
+            Self::ReleaseReception { depot } => {
+                if depot.is_empty() || depot.len() > 200 || depot.chars().any(char::is_control) {
+                    return Err("depot");
+                }
+            }
             Self::KioskSpawn { garage, kiosk } => {
                 if kiosk.is_empty() || kiosk.len() > 200 || kiosk.chars().any(char::is_control) {
                     return Err("kiosk");
@@ -207,6 +231,8 @@ mod tests {
             json!({"action": "action", "target_uuid": "box"}),
             json!({"action": "update_property", "head": 0.3}),
             json!({"action": "kiosk_spawn", "target_uuid": "garage", "kiosk": "Kiosk"}),
+            json!({"action": "claim_reception", "uuid": "depot"}),
+            json!({"action": "release_reception", "uuid": "depot"}),
         ] {
             let m = json!({"namespace": "player", "event": "client_action", "data": d});
             assert_eq!(Act::from_message(&m).unwrap().to_message("me"), d);
@@ -251,6 +277,10 @@ mod tests {
         }
         let take = |t: &str| Act::Interact { target: t.into() }.check(&w, &Anywhere);
         assert!(take("near").is_ok() && take("far").is_err() && take("unseen").is_err());
+        // A depot's counter: taken from its grounds only; handed back from anywhere.
+        let claim = |t: &str| Act::ClaimReception { depot: t.into() }.check(&w, &Anywhere);
+        assert!(claim("far").is_ok() && claim("unseen").is_err());
+        assert!(Act::ReleaseReception { depot: "unseen".into() }.check(&w, &Anywhere).is_ok());
         assert!(Act::Look { pitch: 0.4 }.check(&w, &Anywhere).is_ok());
         assert!(Act::Look { pitch: 3.0 }.check(&w, &Anywhere).is_err());
         for (id, x, npc) in [("npc_near", 10.0, true), ("npc_far", 90.0, true), ("player", 5.0, false)] {

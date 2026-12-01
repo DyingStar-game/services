@@ -1,8 +1,7 @@
 // The parts of a character's definition, as edited in its editor (`character/Editor.tsx`).
 import {
-  ACTION_LABELS,
   HOURS,
-  TOOL_LABELS,
+  LETTERS,
   nextLetter,
   offDay,
   type DefinitionCatalog,
@@ -10,56 +9,32 @@ import {
   type Llm,
   type Spot,
 } from './model';
-import { fromServer, t, tx, type Key } from '../i18n';
-
-const DEFAULT_LETTERS: Record<string, Key> = {
-  T: tx('definition.letterWork'),
-  t: tx('definition.handover'),
-  r: tx('definition.meal'),
-  a: tx('definition.letterMandatory'),
-  '.': tx('definition.rest'),
-  l: tx('definition.leisure'),
-};
+import { t, tx, type Key } from '../i18n';
+import { label } from '../labels';
 
 const PLACES: [keyof DefinitionForm, Key][] = [
   ['home', tx('definition.home')],
   ['work_place', tx('definition.work')],
-  ['meal_place', tx('definition.whereEats')],
-  ['mandatory_place', tx('definition.mandatoryActivities')],
 ];
 
 export const toggle = (list: string[], x: string, on: boolean) => (on ? [...new Set([...list, x])] : list.filter((y) => y !== x));
 
 /** Its name in game, and whether the client creates it (how many) or it is one already held. */
-export function Who({ d, set, catalog }: { d: DefinitionForm; set: (patch: Partial<DefinitionForm>) => void; catalog: DefinitionCatalog | null }) {
-  void catalog;
+/**
+ * Who it is: its name in game, fixed once its NPC is made (`fixed`), or none (`hidden`: a
+ * template, whose characters get theirs when made). One character is one NPC.
+ */
+export function Who({ d, name }: { d: DefinitionForm; name: 'fixed' | 'hidden' }) {
+  if (name === 'hidden') return null;
   return (
     <section className="card-edit">
       <h2>{t('definition.who')}</h2>
-      <label>
-        {t('definition.nameGame')}
-        <input value={d.name} onChange={(e) => set({ name: e.target.value })} />
-      </label>
-      <div className="seg" role="group">
-        <button type="button" aria-pressed={!d.npc} className={!d.npc ? 'on' : ''} onClick={() => set({ npc: undefined, count: d.count ?? 1 })}>
-          {t('definition.clientCreatesNpc')}
-        </button>
-        <button type="button" aria-pressed={!!d.npc} className={d.npc ? 'on' : ''} onClick={() => set({ npc: d.name, count: undefined })}>
-          {t('definition.npcIAlreadyHave')}
-        </button>
-      </div>
-      {d.npc ? (
-        <label>
-          {t('definition.nameId')}
-          <input value={d.npc} onChange={(e) => set({ npc: e.target.value })} />
-        </label>
-      ) : (
-        <label>
-          {t('definition.howMany')}
-          <input type="number" min={1} max={500} value={d.count ?? 1} onChange={(e) => set({ count: Number(e.target.value) })} />
-          <small>{t('definition.onlyOneBearsName')}</small>
-        </label>
-      )}
+      <p>
+        <span className="muted small">{t('definition.nameGame')}</span>
+        <br />
+        <strong>{d.name}</strong>
+      </p>
+      <small className="muted">{t('definition.nameFixed')}</small>
     </section>
   );
 }
@@ -113,10 +88,10 @@ export function Voice({ d, set, catalog }: { d: DefinitionForm; set: (patch: Par
           {catalog && !catalog.model.enabled && <small className="warn">{t('definition.clientHasNoModel')}</small>}
           <div className="label">{t('definition.whatCanDoWhile')}</div>
           <div className="checks">
-            {(catalog?.tools ?? Object.keys(TOOL_LABELS)).map((tool) => (
+            {(catalog?.tools ?? []).map((tool) => (
               <label key={tool} className="check">
                 <input type="checkbox" checked={(d.llm?.tools ?? []).includes(tool)} onChange={(e) => setLlm({ tools: toggle(d.llm?.tools ?? [], tool, e.target.checked) })} />{' '}
-                {TOOL_LABELS[tool] ? t(TOOL_LABELS[tool]) : tool}
+                {label('tool', tool)}
               </label>
             ))}
           </div>
@@ -146,7 +121,7 @@ export function FixedTraits({ d, set, traits }: { d: DefinitionForm; set: (patch
                     set({ traits });
                   }}
                 />{' '}
-                {trait} : {own === undefined ? t('definition.drawnMind') : own.toFixed(2)}
+                {label('trait', trait)} : {own === undefined ? t('definition.drawnMind') : own.toFixed(2)}
               </label>
               {own !== undefined && (
                 <input type="range" min={0} max={1} step={0.05} value={own} onChange={(e) => set({ traits: { ...d.traits, [trait]: Number(e.target.value) } })} />
@@ -164,11 +139,11 @@ export function Places({ d, set, catalog }: { d: DefinitionForm; set: (patch: Pa
     <section className="card-edit">
       <h2>{t('definition.places')}</h2>
       <p className="muted small">{t('definition.kindPlaceGoesNearest')}</p>
-      {PLACES.map(([k, label]) => {
+      {PLACES.map(([k, name]) => {
         const v = d[k] as Spot | undefined;
         return (
           <label key={k}>
-            {t(label)}
+            {t(name)}
             {v !== undefined && typeof v !== 'string' ? (
               <span className="muted small">
                 {t('definition.fixedPositionSetFile')}{' '}
@@ -178,10 +153,10 @@ export function Places({ d, set, catalog }: { d: DefinitionForm; set: (patch: Pa
               </span>
             ) : (
               <select value={(v as string) ?? ''} onChange={(e) => set({ [k]: e.target.value || undefined })}>
-                <option value="">{k === 'home' ? t('definition.whereAppears') : 'aucun'}</option>
+                <option value="">{k === 'home' ? t('definition.whereAppears') : t('definition.none')}</option>
                 {(catalog?.places ?? []).map((p) => (
                   <option key={p} value={p}>
-                    {p}
+                    {label('place', p)}
                   </option>
                 ))}
               </select>
@@ -222,10 +197,10 @@ export function Actions({ d, set, catalog }: { d: DefinitionForm; set: (patch: P
     <section className="card-edit">
       <h2>{t('definition.whatCanDo')}</h2>
       <div className="checks">
-        {(catalog?.actions ?? Object.keys(ACTION_LABELS)).map((a) => (
+        {(catalog?.actions ?? []).map((a) => (
           <label key={a} className="check">
             <input type="checkbox" checked={d.action_profile.includes(a)} onChange={(e) => set({ action_profile: toggle(d.action_profile, a, e.target.checked) })} />{' '}
-            {ACTION_LABELS[a] ? t(ACTION_LABELS[a]) : a}
+            {label('action', a)}
           </label>
         ))}
       </div>
@@ -235,10 +210,9 @@ export function Actions({ d, set, catalog }: { d: DefinitionForm; set: (patch: P
 
 /** One line per day of the rota, one cell per planetary hour; a click changes the activity. */
 function Timetable({ days, letters, onChange }: { days: string[]; letters?: Record<string, string>; onChange: (days: string[]) => void }) {
-  // The client's words are French: shown in the interface language when known.
-  const legend: Record<string, string> = letters
-    ? Object.fromEntries(Object.entries(letters).map(([k, v]) => [k, fromServer(v)]))
-    : Object.fromEntries(Object.entries(DEFAULT_LETTERS).map(([k, v]) => [k, t(v)]));
+  // Each letter's activity id, worded in the interface language.
+  const ids: Record<string, string> = letters ?? { T: 'work', '.': 'off' };
+  const legend: Record<string, string> = Object.fromEntries(LETTERS.map((k) => [k, label('activity', ids[k] ?? 'off')]));
   return (
     <div className="timetable">
       <div className="hours">

@@ -14,3 +14,11 @@ implémentation. Ici, prêts à être proposés :
 
   Il casse le BFF et le SPA tant qu'ils ne sont pas adaptés (routes et vues de l'ADR) ;
   `npc-client/code.ts` reste à écrire.
+
+**À réépingler avant de l'appliquer (2026-11-30).** Le contrat `npc-client` a changé depuis ce
+patch : les activités se réduisent à `work` | `off` (plus de `transmission`, `meal`,
+`mandatory`), `mealPlace`/`mandatoryPlace` ont disparu des réglages par PNJ, et la légende
+des horaires (`GET /api/schedule/legend`) ne donne plus de `label` français : seulement
+l'id de l'activité, que le panel traduit. Régénérer `npc-client` depuis
+`services/npc/client-openapi.yaml` (et `npc` depuis `openapi.yaml`, qui gagne
+`/gateway/legacy`, réservée au client du cluster) au moment de l'appliquer.

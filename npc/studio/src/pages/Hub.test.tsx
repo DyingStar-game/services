@@ -44,13 +44,38 @@ describe('my NPCs', () => {
     expect(document.activeElement).toBe(asker);
   });
 
-  it('opens the character an NPC is played on', async () => {
+  it('shows each character as its NPC, and opens it', async () => {
     mockApi(answers);
     render(<App />);
-    // Paul Roc is its NPC's name and its character's: the tag leads to the character.
-    const links = await screen.findAllByRole('link', { name: 'Paul Roc' });
-    const tag = links.find((l) => l.getAttribute('href') === '#/characters/garde');
-    expect(tag?.getAttribute('title')).toBe('Ouvrir son personnage');
+    // Paul Roc is a character and its NPC: one card, its name leads to the character.
+    const link = await screen.findByRole('link', { name: 'Paul Roc' });
+    expect(link.getAttribute('href')).toBe('#/characters/garde');
+    const card = link.closest('li') as HTMLElement;
+    expect(within(card).getByText('en pause')).toBeTruthy();
+    fireEvent.click(within(card).getByRole('button', { name: 'Modifier Paul Roc' }));
+    await waitFor(() => expect(location.hash).toBe('#/characters/garde'));
+  });
+
+  it('deletes a character and its NPC together', async () => {
+    const api = mockApi({ ...answers, 'DELETE /api/content/definitions/garde': null, 'DELETE /api/npcs/b': null });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Supprimer Paul Roc' }));
+    const ask = screen.getByRole('alertdialog', { name: 'Supprimer Paul Roc pour de bon ?' });
+    fireEvent.change(within(ask).getByLabelText(/tapez « Paul Roc »/), { target: { value: 'Paul Roc' } });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Supprimer pour de bon' }));
+    // The character first, or the client would make its NPC again.
+    await waitFor(() =>
+      expect(api.writes().map((w) => w.call)).toEqual(['DELETE /api/content/definitions/garde', 'DELETE /api/npcs/b']),
+    );
+  });
+
+  it('makes a new NPC from a template and its name, nothing else to fill', async () => {
+    mockApi(answers);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Nouveau PNJ' }));
+    const form = await screen.findByRole('form', { name: 'Nouveau PNJ' });
+    expect(within(form).queryByLabelText('Prénom')).toBeNull();
+    expect(within(form).getByLabelText('Son nom en jeu')).toBeTruthy();
   });
 
   it('opens an NPC from its name', async () => {

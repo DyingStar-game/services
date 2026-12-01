@@ -22,8 +22,8 @@ use crate::{
 /// Longest a task may hold the NPC, in seconds.
 const MAX_S: u64 = 3600;
 const POLL: Duration = Duration::from_millis(500);
-/// Actions that cannot be run by hand (stubs, or the model's turn).
-const NOT_MANUAL: [&str; 3] = ["check_vehicle_components", "go_sell_object", "llm_turn"];
+/// Actions that cannot be run by hand (the model's turn).
+const NOT_MANUAL: [&str; 1] = ["llm_turn"];
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -103,7 +103,6 @@ pub fn kinds() -> Value {
         ],
         "actions": manual_actions(),
         "actionConfigs": {
-            "drive_to_factory": { "destination": "string (e.g. F0003)", "max_speed_kmh": "number" },
             "take_a_walk": { "radius_m": "number", "pause_s": "integer", "max_distance_m": "number" },
         },
     })

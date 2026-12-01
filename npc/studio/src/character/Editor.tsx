@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, type ContentItem, type DefinitionCatalog, type MindCatalog, type Npc } from '../api';
 import { checkDefinition, type DefinitionForm } from '../definition/model';
 import { Actions, FixedTraits, Places, Schedule, Voice, Who } from '../definition/Sections';
+import DialogueEditor from '../dialogue/Editor';
 import { blank, type DialogueFile } from '../dialogue/model';
 import { explain, status as statusLabel } from '../labels';
 import { BenchPanel } from '../mind/Bench';
@@ -48,14 +49,17 @@ type MindState = {
  * behaviour (the mind: needs, character, goals, tasks, rules, with a test bench); its
  * dialogues. One Save keeps both; a shared mind becomes its own copy then.
  */
-export default function CharacterEditor({ name, onClose }: { name: string; onClose: () => void }) {
+export default function CharacterEditor({ name, dialogue, onClose }: { name: string; dialogue?: string; onClose: () => void }) {
   const [d, setD] = useState<DefinitionForm | null>(null);
   const [version, setVersion] = useState<number | null>(null);
   const [mind, setMind] = useState<MindState | null>(null);
   const [mindVersion, setMindVersion] = useState<number | null>(null);
   const [dirtyDef, setDirtyDef] = useState(false);
   const [dirtyMind, setDirtyMind] = useState(false);
-  const [tab, setTab] = useState<Tab>('who');
+  const [tab, setTab] = useState<Tab>(dialogue ? 'dialogues' : 'who');
+  /** The dialogue open on the canvas of its Dialogues tab, and whether it has unsaved changes. */
+  const [openDialogue, setOpenDialogue] = useState<string | null>(dialogue ?? null);
+  const [dialogueDirty, setDialogueDirty] = useState(false);
   const [mindTab, setMindTab] = useState<MindTab>('goals');
   const [note, setNote] = useState('');
   const [history, setHistory] = useState(false);
@@ -106,12 +110,17 @@ export default function CharacterEditor({ name, onClose }: { name: string; onClo
   if (!d)
     return (
       <section>
-        <a href={href({ page: 'characters' })}>{t('character.back')}</a>
+        <a href={href({ page: 'npcs' })}>{t('character.back')}</a>
         <p className="muted" role={missing ? 'alert' : 'status'}>
           {missing ?? t('common.loading')}
         </p>
       </section>
     );
+
+  // Its own dialogues, then those its behaviour names; one of them on the canvas.
+  const mindDialogues = (mind?.form.dialogues ?? []).filter((id) => !(d.dialogues ?? []).includes(id));
+  const allDialogues = [...(d.dialogues ?? []), ...mindDialogues];
+  const shownDialogue = openDialogue && allDialogues.includes(openDialogue) ? openDialogue : (allDialogues[0] ?? null);
 
   const set = (patch: Partial<DefinitionForm>) => {
     setD({ ...d, ...patch });
@@ -154,9 +163,26 @@ export default function CharacterEditor({ name, onClose }: { name: string; onClo
     setDirtyMind(true);
   };
 
+  /** The dialogue on the canvas may close: nothing unsaved in it, or the owner lets it go. */
+  const leaveDialogue = async () => {
+    if (!dialogueDirty) return true;
+    const ok = await dialogs.confirm({ title: t('editor.leaveTitle'), body: t('editor.leaveBody'), confirm: t('editor.leave'), danger: true });
+    if (ok) setDialogueDirty(false);
+    return ok;
+  };
+  const switchTab = async (next: Tab) => {
+    if (tab === 'dialogues' && next !== 'dialogues' && !(await leaveDialogue())) return;
+    setTab(next);
+  };
+  const pickDialogue = async (id: string) => {
+    if (id === shownDialogue || !(await leaveDialogue())) return;
+    setOpenDialogue(id);
+  };
+
   const dropDialogue = async (id: string) => {
     const ok = await dialogs.confirm({ title: t('character.deleteDialogueTitle', { id }), body: t('character.deleteDialogueBody'), confirm: t('common.delete'), danger: true });
     if (!ok) return;
+    if (id === shownDialogue) setDialogueDirty(false);
     setDropped((x) => [...x, id]);
     set({ dialogues: (d.dialogues ?? []).filter((x) => x !== id) });
   };
@@ -170,6 +196,7 @@ export default function CharacterEditor({ name, onClose }: { name: string; onClo
   };
 
   const newDialogue = async () => {
+    if (!(await leaveDialogue())) return;
     const taken = catalog?.dialogues ?? [];
     const id = await dialogs.prompt({
       title: t('character.newDialogueTitle'),
@@ -183,6 +210,7 @@ export default function CharacterEditor({ name, onClose }: { name: string; onClo
       await api.save('dialogues', id, { form: blank(id), note: t('character.dialogueFor', { name: d.name }) });
       setCatalog((c) => (c ? { ...c, dialogues: [...c.dialogues, id] } : c));
       set({ dialogues: [...(d.dialogues ?? []), id] });
+      setOpenDialogue(id);
       setMessage({ text: t('character.dialogueCreated', { id }) });
     } catch (e) {
       setMessage({ text: explain(e), bad: true });
@@ -211,7 +239,6 @@ export default function CharacterEditor({ name, onClose }: { name: string; onClo
     }
   };
 
-  const mindDialogues = mind?.form.dialogues ?? [];
 
   return (
     <section className="editor character" aria-labelledby="character-title">
@@ -283,11 +310,11 @@ export default function CharacterEditor({ name, onClose }: { name: string; onClo
           ['dialogues', t('character.tabDialogues')],
         ]}
         value={tab}
-        onChange={setTab}
+        onChange={(k) => void switchTab(k)}
       >
         {tab === 'who' && (
           <div className="sheet definition">
-            <Who d={d} set={set} catalog={catalog} />
+            <Who d={d} name="fixed" />
             <ItsNpcs name={name} />
             <Voice d={d} set={set} catalog={catalog} />
           </div>
@@ -348,32 +375,37 @@ export default function CharacterEditor({ name, onClose }: { name: string; onClo
             </div>
           ))}
         {tab === 'dialogues' && (
-          <div className="panel wide">
-            <p className="muted">{t('character.dialoguesHint')}</p>
-            {(d.dialogues ?? []).length + mindDialogues.length === 0 && <p className="muted">{t('character.noDialogue')}</p>}
-            <ul className="dialogue-list">
-              {(d.dialogues ?? []).map((id) => (
-                <li key={id}>
-                  <a href={href({ page: 'characters', name, dialogue: id })}>{id}</a>
-                  <button type="button" className="danger small" aria-label={t('character.deleteDialogueOf', { id })} onClick={() => void dropDialogue(id)}>
-                    {t('common.delete')}
-                  </button>
-                </li>
+          <div className="character-dialogues">
+            <p className="muted small">{t('character.dialoguesHint')}</p>
+            <div className="dialogue-picker" role="group" aria-label={t('character.tabDialogues')}>
+              {allDialogues.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={id === shownDialogue}
+                  className={id === shownDialogue ? 'on' : ''}
+                  onClick={() => void pickDialogue(id)}
+                >
+                  {id}
+                  {mindDialogues.includes(id) && <span className="muted small"> {t('character.viaMind')}</span>}
+                </button>
               ))}
-              {mindDialogues
-                .filter((id) => !(d.dialogues ?? []).includes(id))
-                .map((id) => (
-                  <li key={id}>
-                    <a href={href({ page: 'characters', name, dialogue: id })}>{id}</a> <span className="muted small">{t('character.viaMind')}</span>
-                  </li>
-                ))}
-            </ul>
-            <div className="row-buttons">
               <button type="button" className="primary" onClick={() => void newDialogue()}>
                 {t('character.newDialogue')}
               </button>
+              <div className="grow" />
+              {shownDialogue && (d.dialogues ?? []).includes(shownDialogue) && (
+                <button type="button" className="danger small" aria-label={t('character.deleteDialogueOf', { id: shownDialogue })} onClick={() => void dropDialogue(shownDialogue)}>
+                  {t('character.deleteDialogue')}
+                </button>
+              )}
             </div>
             {dirtyDef && <p className="muted small">{t('character.saveToKeep')}</p>}
+            {shownDialogue ? (
+              <DialogueEditor key={shownDialogue} name={shownDialogue} fresh={null} onDirty={setDialogueDirty} />
+            ) : (
+              <p className="muted">{t('character.noDialogue')}</p>
+            )}
           </div>
         )}
       </Tabs>
@@ -414,7 +446,6 @@ function ItsNpcs({ name }: { name: string }) {
           ))}
         </ul>
       )}
-      <p className="muted small">{t('character.renameHint')}</p>
     </section>
   );
 }

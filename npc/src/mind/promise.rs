@@ -152,9 +152,7 @@ pub fn render(state: &NpcState) -> Option<String> {
     }
     if let Some(sh) = s.shift {
         let what = match sh.as_str() {
-            "work" | "transmission" => "tu es à ton service",
-            "meal" => "c'est l'heure de ton repas",
-            "mandatory" => "c'est l'heure de tes activités obligatoires",
+            "work" => "tu es à ton service",
             "off" => "tu n'es pas de service",
             _ => "",
         };

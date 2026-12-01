@@ -27,6 +27,28 @@ struct Entry {
 /// catalogue by `NpcSpec.action_profile`, together with each action's timing
 /// and per-session schedule state. The scheduler enforces timing here so
 /// individual actions don't hand-roll cooldowns or once-per-session flags.
+/// Every action an NPC may be given: what the game has (walking, talking, the
+/// depot's work). Driving stays with the gateway's skills, not an NPC's routine.
+pub const KNOWN: [&str; 12] = [
+    "detect_player_and_greet",
+    "llm_turn",
+    "dialogue",
+    "go_to_point",
+    "reception_players",
+    "going_to_work",
+    "depot_store_reception_to_temp_area",
+    "depot_store_item",
+    "depot_reception_coordinator",
+    "go_home",
+    "follow_player",
+    "take_a_walk",
+];
+
+/// Whether an action by this name exists.
+pub fn known(name: &str) -> bool {
+    KNOWN.contains(&name)
+}
+
 pub struct ActionRegistry {
     entries: Vec<Entry>,
 }
@@ -93,28 +115,10 @@ impl ActionRegistry {
                 crate::npc::state::NpcStatus::AtHome,
                 120,
             )),
-            Arc::new(super::go_to_place::GoToPlace::new(
-                "go_to_meal",
-                super::go_to_place::PlaceTarget::Configured(spec.meal_place.clone()),
-                crate::npc::state::NpcStatus::GoingToMeal,
-                crate::npc::state::NpcStatus::AtMeal,
-                120,
-            )),
-            Arc::new(super::go_to_place::GoToPlace::new(
-                "mandatory_activity",
-                super::go_to_place::PlaceTarget::Configured(spec.mandatory_place.clone()),
-                crate::npc::state::NpcStatus::GoingToMandatory,
-                crate::npc::state::NpcStatus::DoingMandatory,
-                120,
-            )),
             // Suit le joueur qu'on l'a prié de suivre (jamais de lui-même).
             Arc::new(super::follow_player::FollowPlayer::default()),
             // Ambient strolling: hop to a random point nearby, pause, repeat.
             take_a_walk,
-            // Mining village → garage kiosk → truck → by road → Factory village.
-            Arc::new(super::drive_to_factory::DriveToFactory::new(spec.drive_to_factory.clone())),
-            Arc::new(super::check_vehicle_components::CheckVehicleComponents),
-            Arc::new(super::go_sell_object::GoSellObject),
         ]
     }
 
@@ -305,7 +309,7 @@ mod tests {
     #[test]
     fn priority_still_ranks_actions_within_a_layer() {
         let r = registry_of(vec![
-            Layered { name: "meal", layer: Layer::Routine, priority: 120 },
+            Layered { name: "home", layer: Layer::Routine, priority: 120 },
             Layered { name: "work", layer: Layer::Routine, priority: 200 },
             Layered { name: "greet", layer: Layer::Routine, priority: 100 },
         ]);

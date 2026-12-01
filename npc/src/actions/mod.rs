@@ -23,8 +23,6 @@ pub mod take_a_walk;
 pub mod vehicle_access;
 
 // stubs — compile, registered, but `can_run` returns false
-pub mod check_vehicle_components;
-pub mod go_sell_object;
 
 pub mod conversations;
 

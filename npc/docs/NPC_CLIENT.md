@@ -8,11 +8,12 @@ actes passent par la gateway (`NPC_GATEWAY.md`, décision du 2026-11-25, qui rem
 §1.1, §4.4 et §9 sur ce point). Même crate que le service : `npc-core`, SDK, Studio
 et distribution restent à faire. Véhicules : compétences demandées à la gateway, si le jeton les accorde.
 **Emploi du temps et lieux** (2026-11-28) : la définition porte un `schedule`
-(grille d'heures planétaires comme `config/schedules.yaml`) ; `home`, `work_place`,
-`meal_place`, `mandatory_place` sont des coordonnées **ou un nom de lieu** (`canteen`,
-`depot`, `mairie`…, liste dans `llm/geography.rs`) que le client cherche parmi les
-structures qu'il voit ; `going_to_work`, `go_to_meal`, `mandatory_activity` et `go_home`
-suivent l'heure (exemple : `config/client/canteen_keeper.yaml`). Restent au service :
+(grille d'heures planétaires comme `config/schedules.yaml` : `T` au travail, `.` repos) ;
+`home`, `work_place` sont des coordonnées **ou un nom de lieu** (`depot`, `garage`…, liste
+dans `llm/geography.rs`) que le client cherche parmi les structures qu'il voit ;
+`going_to_work` et `go_home` suivent l'heure (exemple de définition :
+`config/client/guide.yaml`). Repas et activités obligatoires ont été retirés le 2026-11-30
+(rien en jeu) ; ils reviendront avec le jeu (voir `design/README.md`). Restent au service :
 affectation des rôles, coordination des dépôts, actions de stockage (actes « prendre /
 poser » à ajouter à la gateway).
 **Un client porte plusieurs PNJ** : il demande à la gateway la liste de ceux de son
@@ -378,6 +379,57 @@ dans le studio), plus sous son nom en jeu : on peut le renommer sans perdre ses 
 gardés sous l'ancien nom passent sous la clé au tour suivant). Deux personnages ne peuvent
 pas avoir le même nom en jeu (409). `GET /api/npcs` donne `definition` (la clé) et
 `definitionName` ; le studio relie l'un à l'autre (étiquette d'un PNJ, « Ses PNJ en jeu »).
+
+Dixième lot (fait, 2026-12-01) : **le store du client du cluster sur Postgres**. Le store
+(`client::store`) passe par le pilote `Any` de sqlx : un seul code, deux moteurs. Le client
+d'un joueur garde son fichier SQLite ; avec `NPC_STORE_URL=postgres://…`, celui du cluster a
+**sa propre base** (`npc_client`, rôle `npc_client`, dans l'instance CNPG `npc-db` : ni la base
+ni le rôle de la gateway, qui ne lit pas ses données), et son pod ne garde plus rien. SQL
+portable (paramètres `$n`, `CAST(… AS …)` des paramètres nullables, pas de `LIMIT -1`), schéma
+Postgres dérivé du SQLite (entiers 64 bits, `BIGSERIAL`). Toute la suite de tests passe aussi
+sur Postgres : `NPC_TEST_STORE_ON_POSTGRES=postgres://…/postgres cargo test` (chaque store de
+test est alors une base Postgres neuve). Chart `kubernetes/service-npc` :
+`clusterClient.store.postgres`, `database*/02-client-database.yaml` (CNPG `Database`) et le
+rôle géré dans `00-cnpg-cluster.yaml` ; en preprod, le client du cluster est activé (sans lui,
+les PNJ de develop migrés ne joueraient plus), ses secrets créés hors dépôt.
+
+Neuvième lot (fait, 2026-12-01) : **le modèle de langage réglé dans le studio**. Page
+Réglages : activé ou non, serveur (adresse, clé), modèle, délai, appels simultanés, autres
+serveurs par nom, par-dessus `LLM_*` champ par champ (`client::llm_settings`, table
+`llm_settings` du store). Les clés sont écrites, jamais relues par la page (`apiKeySet`).
+Enregistrés, ils sont en service aussitôt : le client refait son moteur de modèle et reprend
+ses PNJ. « Tester la connexion » (`POST /api/settings/llm/test`) interroge `GET /models` du
+serveur et propose ses modèles. Une clé posée ici passe avant `api_key_env` d'un fournisseur.
+
+Huitième lot (fait, 2026-11-30) : **seulement ce que le jeu a, des ids techniques, et
+develop migré**.
+- Les PNJ ne font que ce que le jeu permet : marcher, parler, le travail du dépôt (porter,
+  ranger, le comptoir), suivre un joueur. Retirés (les mécanismes restent, pour y revenir
+  pas à pas) : faim, fatigue, manger, dormir, repas et activités obligatoires des horaires
+  (lettres `t r a l` → `T` ou `.`), `meal_place`/`mandatory_place`, la cantinière (remplacée
+  par un guide du village, `config/client/guide.yaml`, dialogue `village_guide`), les
+  actions vides (`check_vehicle_components`, `go_sell_object`), la conduite et ses outils
+  pour les PNJ (le jeu refuse leurs actes ; le code reste aux compétences de la gateway).
+  Les données de conception du village vont dans `design/` (jamais chargées).
+- `claim_reception` / `release_reception` passent enfin la gateway (`Act`), contrôlés
+  (« dépôt à portée » pour prendre le comptoir) : la coordination du dépôt marchait à vide.
+- Ids techniques partout (API, YAML) ; le studio les traduit par catégorie
+  (`label(category, id)`, clés `action.*`, `place.*`, `activity.*`, `status.*`…), et un test
+  Rust vérifie que chaque id offert a ses mots en français et en anglais.
+- Develop migré sans perte : la migration 0009 met de côté (`legacy_*`) ce que le service
+  savait de ses PNJ ; au démarrage, le jeton du cluster prend les PNJ que nul jeton ne tient,
+  et le client du cluster reprend une fois rôles, villages, postes, horaires et entrepôts
+  (`GET`/`DELETE /gateway/legacy`, `src/client/legacy.rs`). Test d'intégration :
+  `db::it::the_npcs_of_develop_survive_the_migration`.
+
+Septième lot (fait, 2026-11-30) : **un personnage = un PNJ**. Le menu se réduit à Mes PNJ
+et Modèles : Mes PNJ liste les personnages du propriétaire avec leur PNJ en jeu (et les PNJ
+sans personnage : reçus, rôles) ; un nouveau PNJ se crée d'un modèle et d'un nom unique,
+fixé à la création (plus de déclaration par prénom/nom, ni de « combien de PNJ ») ;
+supprimer efface le personnage puis libère le PNJ. Les dialogues s'éditent sur leur canevas
+dans l'onglet du personnage, les modèles directement. Le client répond une 404 JSON à une
+route `/api/…` qu'il n'a pas (au premier lancement, le studio attend son état avant
+d'afficher quoi que ce soit).
 
 Sixième lot (fait, 2026-11-29) : **Personnages et modèles**. Les écrans Définitions et
 Esprits sont réunis : un personnage est une définition avec sa propre copie d'esprit et

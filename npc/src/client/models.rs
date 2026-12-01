@@ -92,6 +92,7 @@ mod tests {
             crate::llm::ProviderSettings {
                 base_url: "https://x/v1".into(),
                 api_key_env: None,
+                api_key: None,
                 max_concurrency: 1,
                 timeout_ms: None,
             },

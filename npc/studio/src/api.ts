@@ -17,6 +17,8 @@ type Body<O extends keyof operations> = operations[O] extends { requestBody?: { 
 
 export type Npc = Schemas['Npc'];
 export type Status = Schemas['Status'];
+export type LlmSettings = Schemas['LlmSettings'];
+export type LlmSettingsChange = Schemas['LlmSettingsChange'];
 export type Definition = Schemas['DefinitionSummary'];
 export type ContentItem = Schemas['BehaviourItem'];
 export type Version = Schemas['Version'];
@@ -102,6 +104,9 @@ const content = (kind: string, name: string) => `/api/content/${kind}/${enc(name
 export const api = {
   status: () => call<Reply<'status'>>('GET', '/api/status'),
   setup: (b: Body<'setup'>) => call<Reply<'setup'>>('POST', '/api/setup', b),
+  llmSettings: () => call<LlmSettings>('GET', '/api/settings/llm'),
+  setLlmSettings: (b: LlmSettingsChange) => call<LlmSettings>('PUT', '/api/settings/llm', b),
+  testLlm: (b: Body<'testLlm'>) => call<Reply<'testLlm'>>('POST', '/api/settings/llm/test', b),
   npcs: () => call<Reply<'listNpcs'>>('GET', '/api/npcs'),
   definitions: () => call<Reply<'definitions'>>('GET', '/api/definitions'),
   npc: (id: string) => call<Reply<'getNpc'>>('GET', `/api/npcs/${enc(id)}`),

@@ -1163,9 +1163,7 @@ impl Brain {
             let spot = Some(PlaceWhereWork { uuid: p.frame, planet: None, position: p.position });
             match *field {
                 "home" => l.spec.home = spot,
-                "work_place" => l.spec.place_where_work = spot,
-                "meal_place" => l.spec.meal_place = spot,
-                _ => l.spec.mandatory_place = spot,
+                _ => l.spec.place_where_work = spot,
             }
             found = true;
             false

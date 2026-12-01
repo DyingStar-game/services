@@ -58,10 +58,5 @@ export function t(key: Key, vars?: Record<string, unknown>): string {
 /** Marks a key held in a constant, translated where it is shown: `t(CONSTANT)`. */
 export const tx = (key: Key): Key => key;
 
-const FROM_FRENCH = new Map<string, Key>((Object.entries(fr) as [Key, string][]).map(([k, v]) => [v, k]));
-
-/** A text the client sends in French (its catalogs), in the interface language when known. */
-export const fromServer = (text: string): string => {
-  const key = FROM_FRENCH.get(text);
-  return key ? t(key) : text;
-};
+/** Whether a text exists under this key (an id worded per category, `label`). */
+export const has = (key: string): key is Key => key in fr;

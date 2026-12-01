@@ -88,6 +88,12 @@ label.check input { width: auto; }
 
 .editor { display: flex; flex-direction: column; height: calc(100vh - 40px); }
 .editor .note { width: 240px; max-width: 100%; }
+/* A dialogue's canvas inside its character (its Dialogues tab): the rest of the screen. */
+.editor.embedded { height: calc(100vh - 230px); min-height: 480px; }
+.editor.embedded h2 { margin: 0; font-size: 1.1em; }
+.character-dialogues { display: flex; flex-direction: column; gap: 8px; }
+.dialogue-picker { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.dialogue-picker button.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .workspace { flex: 1; display: flex; gap: 14px; min-height: 0; }
 .canvas { flex: 1; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; position: relative; }
 .canvas .hint { position: absolute; bottom: 8px; left: 60px; right: 10px; font-size: 0.8em; color: var(--muted); pointer-events: none; }

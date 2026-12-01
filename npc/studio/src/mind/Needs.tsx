@@ -34,7 +34,7 @@ export function Needs({ m, onChange }: { m: MindForm; onChange: (m: MindForm) =>
           <div className="row">
             <label>
               {t('mind.whenHighNpcFeels')}
-              <input value={d.high ?? ''} placeholder={t('mind.hungry')} onChange={(e) => set(n, { high: e.target.value || undefined })} />
+              <input value={d.high ?? ''} placeholder={t('mind.highExample')} onChange={(e) => set(n, { high: e.target.value || undefined })} />
             </label>
             <label>
               {t('mind.whenLow')}

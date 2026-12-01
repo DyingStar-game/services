@@ -143,12 +143,15 @@ pub async fn rotate(pool: &PgPool, id: Uuid) -> Result<String> {
 }
 
 /// The cluster's token, with this key: created, or its key replaced. Idempotent,
-/// so the service can set it at every start from a secret.
+/// so the service can set it at every start from a secret. The NPCs no token
+/// holds become its own: those of a database migrated from the service that
+/// played them itself (`develop`), whose migration ran before this token was.
 pub async fn ensure_provisioned(pool: &PgPool, key: &str) -> Result<Token> {
     if !key.starts_with(PREFIX) || key.len() < PREFIX.len() + 32 {
         return Err(NpcError::Config(format!("GATEWAY_CLUSTER_KEY must start with '{PREFIX}' and be long enough")));
     }
-    Ok(sqlx::query_as(&format!(
+    let mut tx = pool.begin().await?;
+    let t: Token = sqlx::query_as(&format!(
         "INSERT INTO gateway_tokens (label, key_hash, max_npcs, vehicles, provisioned, services, created_by)
          VALUES ('cluster', $1, $2, TRUE, TRUE, $3, 'service')
          ON CONFLICT (provisioned) WHERE provisioned DO UPDATE SET key_hash = EXCLUDED.key_hash
@@ -157,8 +160,22 @@ pub async fn ensure_provisioned(pool: &PgPool, key: &str) -> Result<Token> {
     .bind(hash(key))
     .bind(MAX_NPCS)
     .bind(sqlx::types::Json(crate::gateway::services::all()))
-    .fetch_one(pool)
-    .await?)
+    .fetch_one(&mut *tx)
+    .await?;
+    let adopted = sqlx::query(
+        "INSERT INTO gateway_token_npcs (npc_id, token_id)
+         SELECT n.id, $1 FROM npcs n
+          WHERE NOT EXISTS (SELECT 1 FROM gateway_token_npcs g WHERE g.npc_id = n.id)",
+    )
+    .bind(t.id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    tx.commit().await?;
+    if adopted > 0 {
+        tracing::info!(adopted, "NPCs no token held are the cluster client's now");
+    }
+    Ok(t)
 }
 
 /// The token only: the caller deletes its NPCs first.

@@ -22,7 +22,7 @@ describe('a mind in the studio', () => {
   it('tells what is wrong in plain words', () => {
     expect(checkMind(blankMind()).filter((i) => i.blocking)).toEqual([]);
     const m = blankMind();
-    m.goals.eat.task = 'nothing';
+    m.goals.chat.task = 'nothing';
     m.goals.wander.consider = [{ input: 'need.thirst', curve: 'linear' }];
     const texts = checkMind(m).map((i) => i.text);
     expect(texts).toContain('La tâche « nothing » n’existe pas.');

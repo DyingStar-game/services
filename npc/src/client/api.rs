@@ -14,7 +14,7 @@ use axum::{
     extract::{Path, Query, Request, State},
     http::{header, StatusCode},
     middleware::{self, Next},
-    response::Response,
+    response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
@@ -135,6 +135,12 @@ struct Page;
 
 async fn page(uri: axum::http::Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
+    // An API this client does not have (yet: the first run has only its own): an error the
+    // page can read, never the page itself in place of JSON.
+    if path == "api" || path.starts_with("api/") {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "not_found", "message": format!("no {}", uri.path()) })))
+            .into_response();
+    }
     let file = Page::get(path).map(|f| (f, path)).or_else(|| Page::get("index.html").map(|f| (f, "index.html")));
     match file {
         Some((f, name)) => Response::builder()
@@ -267,6 +273,8 @@ fn router(state: Api) -> Router {
     let api =
         Router::new()
             .route("/api/status", get(status))
+            .route("/api/settings/llm", get(llm_get).put(llm_put))
+            .route("/api/settings/llm/test", post(llm_test))
             .route("/api/definitions", get(definitions))
             .route("/api/npcs", get(list).post(declare))
             .route("/api/npcs/{id}", get(one).delete(release))
@@ -286,6 +294,71 @@ fn router(state: Api) -> Router {
             .with_state(state);
     // The page asks for nothing; the API behind it does.
     api.fallback(page)
+}
+
+/// The language model: what the studio set over the environment, and what the
+/// environment gives (its keys never shown).
+async fn llm_get(State(api): State<Api>) -> Result<Json<Value>> {
+    let o = api.shared.store.llm_settings().await?.unwrap_or_default();
+    let mut v = o.view(&api.cfg.llm);
+    let (enabled, model) = {
+        let l = api.shared.board.llm.read().unwrap();
+        (l.enabled, l.default_model.clone())
+    };
+    v["inForce"] = json!({ "enabled": enabled, "model": model });
+    Ok(Json(v))
+}
+
+/// Set it: kept, and in force at once (its NPCs start again with it).
+async fn llm_put(State(api): State<Api>, Json(change): Json<super::llm_settings::Change>) -> Result<Json<Value>> {
+    let kept = api.shared.store.llm_settings().await?.unwrap_or_default();
+    let next = kept.changed(change)?;
+    let settings = next.over(&api.cfg.llm);
+    // A model server named by a character must still exist.
+    for d in api.shared.board.defs.read().unwrap().iter() {
+        settings
+            .check_provider(d.llm.as_ref().and_then(|l| l.provider.as_deref()))
+            .map_err(|e| NpcError::BadRequest(format!("{}: {e}", d.name)))?;
+    }
+    api.shared.store.set_llm_settings(&next).await?;
+    *api.shared.board.llm.write().unwrap() = settings;
+    api.shared.board.llm_changed.store(true, std::sync::atomic::Ordering::Relaxed);
+    api.shared.board.wake.notify_one();
+    info!("language model settings changed from the studio");
+    llm_get(State(api)).await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LlmTest {
+    /// Absent: the server in force (or the named one, `provider`).
+    #[serde(default)]
+    base_url: Option<String>,
+    /// Absent: the key kept for that server.
+    #[serde(default)]
+    api_key: Option<String>,
+    #[serde(default)]
+    provider: Option<String>,
+}
+
+/// Whether a server answers with this address and key, and the models it offers.
+async fn llm_test(State(api): State<Api>, Json(b): Json<LlmTest>) -> Result<Json<Value>> {
+    let s = api.shared.board.llm.read().unwrap().clone();
+    let (url, key) = match b.provider.as_deref().filter(|p| *p != crate::llm::DEFAULT_PROVIDER) {
+        Some(p) => {
+            let kept = s.providers.get(p);
+            let key = kept.and_then(|k| {
+                k.api_key.clone().or_else(|| k.api_key_env.as_deref().and_then(|v| std::env::var(v).ok()))
+            });
+            (b.base_url.or_else(|| kept.map(|k| k.base_url.clone())), b.api_key.or(key))
+        }
+        None => (b.base_url.or(Some(s.base_url.clone())), b.api_key.or(s.api_key.clone())),
+    };
+    let url = url.ok_or_else(|| NpcError::BadRequest("no server address".into()))?;
+    match super::llm_settings::models_of(&url, key.as_deref()).await {
+        Ok(models) => Ok(Json(json!({ "ok": true, "models": models }))),
+        Err(e) => Ok(Json(json!({ "ok": false, "error": e.to_string() }))),
+    }
 }
 
 /// Constant time, so the token does not leak through timing.
@@ -377,6 +450,10 @@ async fn view(api: &Api, npc: &RosterNpc) -> Result<Value> {
 
 async fn status(State(api): State<Api>) -> Result<Json<Value>> {
     let (npcs, max) = roster(&api);
+    let model = {
+        let l = api.shared.board.llm.read().unwrap();
+        l.enabled.then(|| l.default_model.clone())
+    };
     Ok(Json(json!({
         "gateway": {
             "urls": api.cfg.gateway_urls,
@@ -387,7 +464,7 @@ async fn status(State(api): State<Api>) -> Result<Json<Value>> {
         "definitions": api.defs().len(),
         "roles": api.shared.roles.is_some(),
         "population": api.cfg.population,
-        "model": api.cfg.llm.enabled.then(|| api.cfg.llm.default_model.clone()),
+        "model": model,
         "remembered": std::path::Path::new(SETTINGS_FILE).exists(),
     })))
 }
@@ -547,6 +624,105 @@ async fn forget_all(State(api): State<Api>, Path(id): Path<Uuid>) -> Result<Json
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_studio_sets_the_model_over_the_environment_and_never_reads_its_key_back() {
+        let mut cfg = ClientConfig::reaching(vec![], "k".into(), false);
+        cfg.llm = crate::llm::LlmSettings { default_model: "env-model".into(), ..Default::default() };
+        let shared = Arc::new(Shared {
+            store: Arc::new(super::super::store::Store::in_memory().await.unwrap()),
+            roles: None,
+            schedule: std::sync::RwLock::new(Arc::new(crate::schedule::Schedule::empty())),
+            workforce: Default::default(),
+            minds: Default::default(),
+            dialogues: Default::default(),
+            social: Default::default(),
+            models: Default::default(),
+            board: Default::default(),
+            overrides: Default::default(),
+        });
+        *shared.board.llm.write().unwrap() = cfg.llm.clone();
+        let api = Api { cfg: Arc::new(cfg), shared, token: None, loopback: true, tickets: Default::default() };
+
+        let change: super::super::llm_settings::Change = serde_json::from_value(json!({
+            "enabled": true, "baseUrl": "https://api.example/v1", "apiKey": "sk-secret", "model": "big",
+        }))
+        .unwrap();
+        let Json(v) = llm_put(State(api.clone()), Json(change)).await.unwrap();
+        assert!(!v.to_string().contains("sk-secret"), "the key is never read back");
+        assert_eq!(v["set"]["apiKeySet"], true);
+        assert_eq!(v["environment"]["model"], "env-model");
+        assert_eq!(v["inForce"], json!({ "enabled": true, "model": "big" }));
+        assert!(api.shared.board.llm_changed.load(std::sync::atomic::Ordering::Relaxed), "its NPCs start again");
+        let s = api.shared.board.llm.read().unwrap().clone();
+        assert_eq!((s.base_url.as_str(), s.api_key.as_deref()), ("https://api.example/v1", Some("sk-secret")));
+        // Kept for the next start.
+        let kept = api.shared.store.llm_settings().await.unwrap().unwrap();
+        assert_eq!(kept.over(&api.cfg.llm).default_model, "big");
+        // A bad address is refused, nothing kept.
+        let bad: super::super::llm_settings::Change =
+            serde_json::from_value(json!({ "baseUrl": "localhost" })).unwrap();
+        assert!(llm_put(State(api.clone()), Json(bad)).await.is_err());
+        assert_eq!(api.shared.board.llm.read().unwrap().default_model, "big");
+    }
+
+    /// Every id the client offers the studio has its words there, in both
+    /// languages (`label(category, id)`): ids stay technical, the studio translates.
+    #[test]
+    fn every_id_offered_has_its_words_in_the_studio() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("studio/src/locales");
+        let fr = std::fs::read_to_string(root.join("fr.ts")).unwrap();
+        let en = std::fs::read_to_string(root.join("en.ts")).unwrap();
+        let mut ids: Vec<String> = Vec::new();
+        let mut add = |cat: &str, id: &str| ids.push(format!("{cat}.{id}"));
+        for a in crate::actions::registry::KNOWN {
+            add("action", a);
+        }
+        for t in crate::llm::ToolKind::ALL.iter().filter(|t| !crate::llm::ToolKind::VEHICLE.contains(t)) {
+            add("tool", t.name());
+        }
+        for p in crate::llm::geography::place_names() {
+            add("place", p);
+        }
+        for a in ["work", "off"] {
+            add("activity", a);
+        }
+        for r in ["storekeeper", "villager"] {
+            add("role", r);
+        }
+        for i in ["need", "trait", "nearby", "invited", "hour", "shift", "at", "role", "has", "want", "money", "owns"] {
+            add("input", i);
+        }
+        use crate::npc::state::NpcStatus as S;
+        for st in [
+            S::Idle,
+            S::AtHome,
+            S::GoingToWork,
+            S::AtWork,
+            S::OnBreak,
+            S::Driving,
+            S::GoingHome,
+            S::Walking,
+            S::WalkPause,
+            S::Following,
+        ] {
+            add("status", serde_json::to_value(st).unwrap().as_str().unwrap());
+        }
+        let missing: Vec<&String> =
+            ids.iter().filter(|k| !fr.contains(&format!("\"{k}\":")) || !en.contains(&format!("\"{k}\":"))).collect();
+        assert!(missing.is_empty(), "no words in the studio for {missing:?}");
+    }
+
+    #[tokio::test]
+    async fn an_unknown_api_is_a_json_404_never_the_page() {
+        for path in ["/api/npcs", "/api"] {
+            let r = page(path.parse().unwrap()).await;
+            assert_eq!(r.status(), StatusCode::NOT_FOUND, "{path}");
+            assert!(r.headers()[header::CONTENT_TYPE].to_str().unwrap().contains("json"), "{path}");
+        }
+        // A page address still gets the page (or says the studio is missing).
+        assert_ne!(page("/characters".parse().unwrap()).await.headers()[header::CONTENT_TYPE], "application/json");
+    }
 
     #[test]
     fn beyond_this_machine_a_token_is_required() {
@@ -1034,19 +1210,20 @@ async fn mind_catalog(State(api): State<Api>) -> Json<Value> {
     let mut dialogues: Vec<String> = api.shared.dialogues.read().unwrap().keys().cloned().collect();
     dialogues.sort();
     Json(json!({
+        // Ids only: the studio words them in its language (`input.<prefix>`).
         "inputs": [
-            { "prefix": "need", "named": true, "label": "un besoin (0 à 100)" },
-            { "prefix": "trait", "named": true, "label": "un trait de caractère (0 à 1)" },
-            { "prefix": "nearby", "named": true, "label": "quelqu'un est près (npc, player)", "names": ["npc", "player"] },
-            { "prefix": "invited", "named": false, "label": "un autre PNJ vient lui parler" },
-            { "prefix": "hour", "named": false, "label": "l'heure de sa planète" },
-            { "prefix": "shift", "named": true, "label": "son emploi du temps dit…", "names": ["work", "transmission", "meal", "mandatory", "off"] },
-            { "prefix": "at", "named": true, "label": "il est à un lieu" },
-            { "prefix": "role", "named": true, "label": "il a ce rôle" },
-            { "prefix": "has", "named": true, "label": "un fait (posé par un dialogue, une étape)" },
-            { "prefix": "want", "named": true, "label": "il a promis ce but" },
-            { "prefix": "money", "named": false, "label": "son argent" },
-            { "prefix": "owns", "named": true, "label": "il possède ce bien" },
+            { "prefix": "need", "named": true },
+            { "prefix": "trait", "named": true },
+            { "prefix": "nearby", "named": true, "names": ["npc", "player"] },
+            { "prefix": "invited", "named": false },
+            { "prefix": "hour", "named": false },
+            { "prefix": "shift", "named": true, "names": ["work", "off"] },
+            { "prefix": "at", "named": true },
+            { "prefix": "role", "named": true },
+            { "prefix": "has", "named": true },
+            { "prefix": "want", "named": true },
+            { "prefix": "money", "named": false },
+            { "prefix": "owns", "named": true },
         ],
         "curves": ["bool", "not", "linear", "inverse", "logistic", "threshold"],
         "primitives": ["walk_to", "wait", "stroll", "meet", "chat", "action", "routine", "achieve"],
@@ -1065,10 +1242,15 @@ async fn definition_catalog(State(api): State<Api>) -> Json<Value> {
     let mut places: Vec<&str> = crate::llm::geography::place_names().collect();
     places.sort();
     places.dedup();
-    let llm = &api.cfg.llm;
+    let llm = api.shared.board.llm.read().unwrap().clone();
     Json(json!({
         "actions": super::definition::ACTIONS,
-        "tools": crate::llm::ToolKind::ALL.iter().map(|t| t.name()).collect::<Vec<_>>(),
+        // Those a definition may name: no driving, no economy (`definition`).
+        "tools": crate::llm::ToolKind::ALL
+            .iter()
+            .filter(|t| !crate::llm::ToolKind::VEHICLE.contains(t) && !super::definition::RESERVED_TOOLS.contains(&t.name()))
+            .map(|t| t.name())
+            .collect::<Vec<_>>(),
         "places": places,
         "minds": minds,
         "dialogues": dialogues,
@@ -1077,6 +1259,7 @@ async fn definition_catalog(State(api): State<Api>) -> Json<Value> {
             "default": llm.default_model,
             "providers": std::iter::once(crate::llm::DEFAULT_PROVIDER.to_string()).chain(llm.providers.keys().cloned()).collect::<Vec<_>>(),
         },
-        "scheduleLetters": { "T": "travail", "t": "relève", "r": "repas", "a": "activités obligatoires", ".": "repos", "l": "loisirs" },
+        // Each grid letter's activity id: the studio words it (`activity.<id>`).
+        "scheduleLetters": { "T": "work", ".": "off" },
     }))
 }

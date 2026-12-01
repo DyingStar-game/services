@@ -52,8 +52,8 @@ describe('characters', () => {
   it('makes a character from a template, with its own copies of its mind and dialogues', async () => {
     const api = mockApi(world);
     render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Nouveau personnage' }));
-    const form = screen.getByRole('form', { name: 'Nouveau personnage' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Nouveau PNJ' }));
+    const form = screen.getByRole('form', { name: 'Nouveau PNJ' });
     fireEvent.click(await within(form).findByRole('radio', { name: /Maija Walter/ }));
     fireEvent.change(within(form).getByLabelText('Son nom en jeu'), { target: { value: 'Maija Walter' } });
     fireEvent.click(within(form).getByRole('button', { name: 'Créer' }));
@@ -79,7 +79,7 @@ describe('characters', () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('tab', { name: 'Comportement' }));
     expect(await screen.findByText(/partagé avec role villager/)).toBeTruthy();
-    fireEvent.change(screen.getAllByPlaceholderText('aller manger')[0], { target: { value: 'se nourrir' } });
+    fireEvent.change(screen.getAllByPlaceholderText('flâner')[0], { target: { value: 'se nourrir' } });
     fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
     await waitFor(() => expect(api.writes().length).toBe(2));
     const [mind, def] = api.writes();
@@ -108,7 +108,7 @@ describe('characters', () => {
     render(<App />);
     const nav = await screen.findByRole('navigation');
     await within(nav).findByText('Connecté au jeu');
-    expect(within(nav).getAllByRole('link').map((a) => a.textContent)).toEqual(['Mes PNJ', 'Personnages', 'Modèles']);
+    expect(within(nav).getAllByRole('link').map((a) => a.textContent)).toEqual(['Mes PNJ', 'Modèles', 'Réglages']);
   });
 
   it('gives a character a basic behaviour, and deletes its dialogue once saved', async () => {
@@ -142,18 +142,28 @@ describe('characters', () => {
     expect(def.form).toMatchObject({ dialogues: [], mind: 'lea_morel' });
   });
 
-  it("lists the owner's characters, not the shipped templates", async () => {
-    mockApi(world);
+  it("lists the owner's characters in My NPCs, not the shipped templates", async () => {
+    mockApi({
+      ...world,
+      'GET /api/definitions': {
+        items: [
+          { key: 'lea_morel', name: 'Léa Morel', npc: null, count: 1, mind: null, dialogues: [], actionProfile: [] },
+          { key: 'canteen_keeper', name: 'Maija Walter', npc: null, count: 1, mind: null, dialogues: [], actionProfile: [] },
+        ],
+      },
+    });
     render(<App />);
-    expect(await screen.findByRole('link', { name: 'lea_morel' })).toBeTruthy();
-    expect(screen.queryByRole('link', { name: 'canteen_keeper' })).toBeNull();
+    const link = await screen.findByRole('link', { name: 'Léa Morel' });
+    expect(link.getAttribute('href')).toBe('#/characters/lea_morel');
+    expect(within(link.closest('li') as HTMLElement).getByText('Pas encore en jeu')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Maija Walter' })).toBeNull();
   });
 
-  it('refuses a name in game another character has', async () => {
+  it('refuses a name in game another character or NPC has', async () => {
     const api = mockApi({ ...world, 'GET /api/definitions': { items: [{ key: 'lea_morel', name: 'Léa Morel', npc: null, count: 1, mind: null, dialogues: [], actionProfile: [] }] } });
     render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Nouveau personnage' }));
-    const form = screen.getByRole('form', { name: 'Nouveau personnage' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Nouveau PNJ' }));
+    const form = screen.getByRole('form', { name: 'Nouveau PNJ' });
     fireEvent.change(within(form).getByLabelText('Son nom en jeu'), { target: { value: 'léa morel' } });
     fireEvent.click(within(form).getByRole('button', { name: 'Créer' }));
     expect((await within(form).findByRole('alert')).textContent).toMatch(/s’appelle déjà « léa morel »/);
@@ -170,7 +180,7 @@ describe('characters', () => {
       },
     });
     render(<App />);
-    const its = (await screen.findByRole('heading', { name: 'Ses PNJ en jeu' })).closest('section') as HTMLElement;
+    const its = (await screen.findByRole('heading', { name: 'En jeu' })).closest('section') as HTMLElement;
     const link = await within(its).findByRole('link', { name: 'Léa Morel' });
     expect(link.getAttribute('href')).toBe('#/npcs/l1');
     expect(within(its).getByText('se promène')).toBeTruthy();
@@ -184,7 +194,7 @@ describe('characters', () => {
     expect(within(card).getByText('livré')).toBeTruthy();
     expect(within(card).queryByRole('button', { name: /Supprimer/ })).toBeNull();
     fireEvent.click(within(card).getByRole('button', { name: 'Créer un personnage' }));
-    const form = screen.getByRole('form', { name: 'Nouveau personnage' });
+    const form = screen.getByRole('form', { name: 'Nouveau PNJ' });
     expect((within(form).getByRole('radio', { name: /Maija Walter/ }) as HTMLInputElement).checked).toBe(true);
   });
 });

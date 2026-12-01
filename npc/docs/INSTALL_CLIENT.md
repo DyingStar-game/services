@@ -38,13 +38,18 @@ client oublie ce qu'il gardait et s'arrête ; relancez-le.
 
 ## 3. Dans le Studio
 
-- **Mes PNJ** : vos PNJ en direct, ce qu'ils font et ce dont ils ont envie. Créez-en,
-  mettez-les en pause, donnez-en à un autre joueur (un fichier valable 15 minutes),
-  recevez-en.
-- **Personnages** : ce dont vos PNJ sont faits : qui ils sont et leur voix, leur journée,
-  leur comportement (besoins, caractère, buts, tâches, règles, avec un banc d'essai) et
-  leurs dialogues, sur un canevas. Enregistré, un personnage fait créer et jouer ses PNJ.
-- **Modèles** : des personnages tout prêts à reprendre, livrés ou les vôtres.
+- **Mes PNJ** : chacun de vos PNJ est un personnage, en direct : ce qu'il fait et ce dont
+  il a envie. Créez-en un (un modèle et son nom en jeu, unique), ouvrez-le pour le
+  modifier (sa voix, sa journée, son comportement avec un banc d'essai, ses dialogues sur
+  un canevas), mettez-le en pause, donnez-le à un autre joueur (un fichier valable
+  15 minutes), recevez-en, supprimez-le (le PNJ et son personnage).
+- **Modèles** : des personnages tout prêts à reprendre, livrés ou les vôtres ; ils se
+  modifient directement.
+- **Réglages** : le modèle de langage avec lequel vos PNJ parlent. Activez-le, choisissez
+  le serveur (boutons LM Studio, Ollama, ou une adresse en ligne avec sa clé), « Tester la
+  connexion » propose ses modèles. Enregistré, il sert tout de suite. Ces réglages passent
+  avant les variables `LLM_*` ; un champ vide reprend la leur. La clé reste sur votre
+  ordinateur et n'est jamais réaffichée.
 
 Tout ce que vous écrivez est gardé dans le programme, avec ses versions (vous pouvez
 revenir en arrière). Les modèles fournis se modifient librement.

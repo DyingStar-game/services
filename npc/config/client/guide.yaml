@@ -1,0 +1,11 @@
+# A guide of the village (docs/NPC_CLIENT.md §5): it strolls, follows a player
+# who asks, and shows the way to what the game has (the depot, the garage, the
+# teleporter, the mine). Its places are named: the nearest it sees.
+format_version: 1
+name: Hugo Marest
+action_profile: [llm_turn, follow_player, take_a_walk]
+take_a_walk: { radius_m: 20, pause_s: 25, max_distance_m: 60 }
+dialogues: [village_guide]
+llm:
+  tools: [say, no_op, go_to_place, follow, stop]
+  persona: "Guide du village minier, connaît chaque bâtiment. Accueillant, va droit au but, tutoie."

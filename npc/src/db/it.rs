@@ -60,3 +60,85 @@ async fn events_batch_survives_a_deleted_npc_and_prunes() {
     assert_eq!(all.len(), 2, "the event of the unknown NPC is skipped");
     assert_eq!(events::prune(&pool, 7).await.unwrap(), 1);
 }
+
+/// A database of the service of `develop` (migration 0001 only, its NPCs in
+/// it) migrated to this one: no NPC is lost, the cluster client's token holds
+/// them all, and what the service knew of them waits for that client, once.
+#[tokio::test]
+async fn the_npcs_of_develop_survive_the_migration() {
+    let Ok(base) = std::env::var("NPC_TEST_DATABASE_URL") else {
+        eprintln!("NPC_TEST_DATABASE_URL unset; skipping database test");
+        return;
+    };
+    let admin = sqlx::PgPool::connect(&base).await.unwrap();
+    let name = format!("npc_test_{}", Uuid::new_v4().simple());
+    sqlx::query(&format!("CREATE DATABASE {name}")).execute(&admin).await.unwrap();
+    let (server, _) = base.rsplit_once('/').unwrap();
+    let pool = sqlx::PgPool::connect(&format!("{server}/{name}")).await.unwrap();
+
+    // `develop`: its one migration, and its data.
+    let all = sqlx::migrate!("./migrations");
+    let mut develop = sqlx::migrate::Migrator::new(std::path::Path::new("./migrations")).await.unwrap();
+    develop.migrations = std::borrow::Cow::Owned(all.migrations.iter().take(1).cloned().collect());
+    develop.run(&pool).await.unwrap();
+    let (keeper, villager, locked, off) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let depot = Uuid::new_v4();
+    sqlx::raw_sql(&format!(
+        "INSERT INTO schedule_patterns (name, days, source, updated_by) VALUES
+           ('storekeeper_1', ARRAY['TTTTTaar.................'], 'import', NULL),
+           ('night', ARRAY['tTTTTaar.................'], 'panel', 'alice');
+         INSERT INTO activity_actions (activity, actions) VALUES ('meal', ARRAY['go_to_meal']);
+         INSERT INTO village_workplaces (village_code, warehouse_id, scenename, source) VALUES
+           ('M0001', '{depot}', 'cargo_depot.tscn', 'manual');
+         INSERT INTO npcs (id, login, password_enc, first_name, last_name, display_name, enabled, role, role_locked,
+                           village_code, storekeeper_slot, schedule_pattern, action_profile, place_where_work) VALUES
+           ('{keeper}', 'npc-k', '\\x00', 'Kai', 'Rive', 'Kai Rive', TRUE, 'storekeeper', FALSE, 'M0001', 1,
+            'storekeeper_1', ARRAY['going_to_work','go_to_meal'],
+            '{{\"uuid\": \"{depot}\", \"planet\": \"tarsis\", \"position\": {{\"x\": 1, \"y\": 0, \"z\": 2}}}}'),
+           ('{villager}', 'npc-v', '\\x00', 'Lia', 'Mont', 'Lia Mont', TRUE, 'villager', FALSE, 'M0001', NULL, NULL,
+            ARRAY['take_a_walk'], NULL),
+           ('{locked}', 'npc-l', '\\x00', 'Eli', 'Sorn', 'Eli Sorn', TRUE, 'villager', TRUE, 'M0001', NULL, 'night',
+            ARRAY['take_a_walk'], NULL),
+           ('{off}', 'npc-o', '\\x00', 'Ora', 'Vel', 'Ora Vel', FALSE, 'unassigned', FALSE, NULL, NULL, NULL,
+            ARRAY[]::TEXT[], NULL);"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // This branch: every other migration, then the service starts.
+    all.run(&pool).await.unwrap();
+    let token = super::gateway_tokens::ensure_provisioned(&pool, &format!("npcgw_{}", "k".repeat(40))).await.unwrap();
+    let mut held = super::gateway_tokens::npcs(&pool, token.id).await.unwrap();
+    held.sort();
+    let mut want = vec![keeper, villager, locked, off];
+    want.sort();
+    assert_eq!(held, want, "no NPC lost: the cluster client holds them all");
+    for id in [keeper, villager, locked, off] {
+        assert!(npcs::require(&pool, id).await.is_ok(), "its identity is kept");
+    }
+    assert_eq!(npcs::require(&pool, keeper).await.unwrap().planet.as_deref(), Some("tarsis"));
+
+    // What the service knew, for the cluster client.
+    let legacy = super::legacy::read(&pool).await.unwrap().expect("waiting for the cluster client");
+    assert_eq!(legacy["npcs"].as_array().unwrap().len(), 4);
+    let k = legacy["npcs"].as_array().unwrap().iter().find(|n| n["npcId"] == keeper.to_string()).unwrap();
+    assert_eq!(
+        (k["role"].as_str(), k["slot"].as_i64(), k["village"].as_str()),
+        (Some("storekeeper"), Some(1), Some("M0001"))
+    );
+    let o = legacy["npcs"].as_array().unwrap().iter().find(|n| n["npcId"] == off.to_string()).unwrap();
+    assert_eq!(o["enabled"], false);
+    assert_eq!(legacy["patterns"].as_array().unwrap().len(), 2);
+    assert_eq!(legacy["workplaces"][0]["warehouseId"], depot.to_string());
+    // It parses as the client reads it.
+    let parsed: crate::client::legacy::Legacy = serde_json::from_value(legacy).unwrap();
+    assert_eq!(parsed.npcs.len(), 4);
+
+    // Taken over: dropped; asked again, nothing.
+    super::legacy::drop_all(&pool).await.unwrap();
+    assert!(super::legacy::read(&pool).await.unwrap().is_none());
+    // A second start adopts nothing more, and loses nothing.
+    super::gateway_tokens::ensure_provisioned(&pool, &format!("npcgw_{}", "k".repeat(40))).await.unwrap();
+    assert_eq!(super::gateway_tokens::npcs(&pool, token.id).await.unwrap().len(), 4);
+}

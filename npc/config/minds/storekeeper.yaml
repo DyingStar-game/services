@@ -1,11 +1,8 @@
-# Esprit d'un magasinier (docs/NPC_CERVEAU.md) : son emploi du temps dit quand
-# travailler, manger, faire ses activités ou rentrer ; ses besoins suivent. Le
-# travail au dépôt reste l'arbitrage éprouvé du service (`routine`), le temps
-# de le découper en étapes.
+# Mind of a storekeeper (docs/NPC_CERVEAU.md): its shift says when to work at
+# the depot and when to go home. The depot's work stays the service's proven
+# arbitration (`routine`), until it is cut into steps. Needs, once the game has
+# some (eating, sleeping), are added here, without code.
 format_version: 1
-needs:
-  hunger:    { start: 20, per_hour: 3, high: "tu as faim" }
-  fatigue: { start: 10, per_hour: 2.5, high: "tu es fatigué" }
 traits:
   friendly:  { min: 0.2, max: 0.9, high: "aimable avec les clients", low: "bourru" }
   rigor:  { min: 0.3, max: 1.0, high: "méticuleux", low: "un peu brouillon" }
@@ -14,15 +11,6 @@ goals:
   work:
     consider: [{ input: shift.work }]
     task: work
-  handover:
-    consider: [{ input: shift.transmission }]
-    task: work
-  team_meal:
-    consider: [{ input: shift.meal }]
-    task: meal
-  activities:
-    consider: [{ input: shift.mandatory }]
-    task: activities
   go_home:
     consider: [{ input: shift.off }]
     task: go_home
@@ -38,19 +26,5 @@ tasks:
               - depot_store_reception_to_temp_area
               - depot_store_item
             seconds: 900
-  meal:
-    - do: [eat]
-  activities:
-    - do: [{ walk_to: mandatory }, { wait: 600 }]
   go_home:
-    - do: [sleep]
-
-operators:
-  eat:
-    primitive: { wait: 600 }
-    requires: [at.meal]
-    effects: { need.hunger: -60 }
-  sleep:
-    primitive: { wait: 1800 }
-    requires: [at.home]
-    effects: { need.fatigue: -80 }
+    - do: [{ walk_to: home }, { wait: 1800 }]

@@ -4,13 +4,13 @@
 //! control channel's queries.
 
 use std::collections::{HashMap, HashSet};
-use std::{path::Path, str::FromStr};
+use std::path::Path;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use sqlx::{
-    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
-    Row, SqlitePool,
+    any::{AnyPoolOptions, AnyRow},
+    AnyPool, Row,
 };
 use time::OffsetDateTime;
 use tokio::sync::Mutex;
@@ -93,6 +93,11 @@ CREATE TABLE IF NOT EXISTS overrides (
     updated_by  TEXT,
     updated_at  TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS llm_settings (
+    id   INTEGER PRIMARY KEY CHECK (id = 1),
+    doc  TEXT    NOT NULL,
+    at   TEXT    NOT NULL
+);
 CREATE TABLE IF NOT EXISTS workplaces (
     village         TEXT PRIMARY KEY,
     warehouse_id    TEXT NOT NULL,
@@ -102,6 +107,12 @@ CREATE TABLE IF NOT EXISTS workplaces (
     updated_at      TEXT NOT NULL
 );
 ";
+
+/// The same tables on Postgres: its integers are 64 bits (as SQLite's), its
+/// serials count the rows.
+fn pg_schema() -> String {
+    SCHEMA.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY").replace("INTEGER", "BIGINT")
+}
 
 /// What an NPC is, as one client hands it to another (`npc-client export`):
 /// its memory, its needs, its promises. Its role is not carried: the client
@@ -143,7 +154,7 @@ pub struct Assignment {
 }
 
 pub struct Store {
-    pool: SqlitePool,
+    pool: AnyPool,
     /// One assignment at a time: the free slot found is the slot taken.
     assigning: Mutex<()>,
 }
@@ -161,27 +172,49 @@ fn db_err(e: sqlx::Error) -> NpcError {
 }
 
 impl Store {
-    /// Open (or create) the store at `path`.
+    /// Open (or create) the store at `path`: one SQLite file, the client of a
+    /// player's computer.
     pub async fn open(path: &Path) -> Result<Self> {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir)?;
         }
-        let opts = SqliteConnectOptions::from_str(&format!("sqlite://{}", path.display()))
-            .map_err(db_err)?
-            .create_if_missing(true)
-            .journal_mode(SqliteJournalMode::Wal);
-        let pool = SqlitePoolOptions::new().max_connections(4).connect_with(opts).await.map_err(db_err)?;
-        sqlx::raw_sql(SCHEMA).execute(&pool).await.map_err(db_err)?;
+        Self::connect(&format!("sqlite://{}?mode=rwc", path.display()), 4).await
+    }
+
+    /// Open the store at `url`: `postgres://…` (a database of its own, the client of
+    /// the cluster: its pod keeps nothing), or `sqlite://…`.
+    pub async fn open_url(url: &str) -> Result<Self> {
+        Self::connect(url, 8).await
+    }
+
+    async fn connect(url: &str, connections: u32) -> Result<Self> {
+        sqlx::any::install_default_drivers();
+        let postgres = url.starts_with("postgres://") || url.starts_with("postgresql://");
+        let pool = AnyPoolOptions::new().max_connections(connections).connect(url).await.map_err(db_err)?;
+        if postgres {
+            sqlx::raw_sql(&pg_schema()).execute(&pool).await.map_err(db_err)?;
+        } else {
+            sqlx::raw_sql("PRAGMA journal_mode = WAL;").execute(&pool).await.map_err(db_err)?;
+            sqlx::raw_sql(SCHEMA).execute(&pool).await.map_err(db_err)?;
+        }
         let store = Self { pool, assigning: Mutex::new(()) };
         store.tasks_interrupted().await?;
         Ok(store)
     }
 
-    /// An in-memory store (tests).
+    /// An in-memory store (tests). With `NPC_TEST_DATABASE_URL`, a fresh Postgres
+    /// database instead: the same tests then prove the cluster's store.
     pub async fn in_memory() -> Result<Self> {
-        let opts = SqliteConnectOptions::from_str("sqlite::memory:").map_err(db_err)?;
+        sqlx::any::install_default_drivers();
+        if let Ok(base) = std::env::var("NPC_TEST_STORE_ON_POSTGRES") {
+            let admin = AnyPoolOptions::new().max_connections(1).connect(&base).await.map_err(db_err)?;
+            let name = format!("npc_store_test_{}", Uuid::new_v4().simple());
+            sqlx::raw_sql(&format!("CREATE DATABASE {name}")).execute(&admin).await.map_err(db_err)?;
+            let (server, _) = base.rsplit_once('/').unwrap_or((&base, ""));
+            return Self::connect(&format!("{server}/{name}"), 4).await;
+        }
         // One connection: each `:memory:` connection is a database of its own.
-        let pool = SqlitePoolOptions::new().max_connections(1).connect_with(opts).await.map_err(db_err)?;
+        let pool = AnyPoolOptions::new().max_connections(1).connect("sqlite::memory:").await.map_err(db_err)?;
         sqlx::raw_sql(SCHEMA).execute(&pool).await.map_err(db_err)?;
         Ok(Self { pool, assigning: Mutex::new(()) })
     }
@@ -222,7 +255,7 @@ impl Store {
     ) -> Result<()> {
         let at = at.format(&time::format_description::well_known::Rfc3339).unwrap_or_else(|_| now());
         sqlx::query(
-            "INSERT INTO memories (npc_id, at, subject, subject_name, note, importance) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO memories (npc_id, at, subject, subject_name, note, importance) VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(npc.to_string())
         .bind(at)
@@ -236,8 +269,8 @@ impl Store {
         // The least important, then oldest, go first.
         sqlx::query(
             "DELETE FROM memories WHERE id IN (
-                 SELECT id FROM memories WHERE npc_id = ?
-                 ORDER BY importance DESC, at DESC, id DESC LIMIT -1 OFFSET ?)",
+                 SELECT id FROM memories WHERE npc_id = $1
+                 ORDER BY importance DESC, at DESC, id DESC LIMIT 1000000000 OFFSET $2)",
         )
         .bind(npc.to_string())
         .bind(KEEP_PER_NPC)
@@ -247,7 +280,7 @@ impl Store {
         Ok(())
     }
 
-    fn note(r: &sqlx::sqlite::SqliteRow) -> Note {
+    fn note(r: &AnyRow) -> Note {
         Note {
             id: r.get("id"),
             at: parse_at(r.get::<&str, _>("at")),
@@ -269,9 +302,9 @@ impl Store {
         let start: i64 = page.and_then(|p| p.parse().ok()).unwrap_or(0).max(0);
         let like = filter.map(|f| format!("%{}%", f.to_lowercase()));
         let rows = sqlx::query(
-            "SELECT * FROM memories WHERE npc_id = ?
-               AND (? IS NULL OR lower(note) LIKE ? OR lower(subject) = lower(?))
-             ORDER BY at DESC, id DESC LIMIT ? OFFSET ?",
+            "SELECT * FROM memories WHERE npc_id = $1
+               AND (CAST($2 AS TEXT) IS NULL OR lower(note) LIKE $3 OR lower(subject) = lower($4))
+             ORDER BY at DESC, id DESC LIMIT $5 OFFSET $6",
         )
         .bind(npc.to_string())
         .bind(filter)
@@ -289,7 +322,7 @@ impl Store {
 
     pub async fn get(&self, npc: Uuid, id: &str) -> Result<Option<Note>> {
         let Ok(id) = id.parse::<i64>() else { return Ok(None) };
-        let row = sqlx::query("SELECT * FROM memories WHERE npc_id = ? AND id = ?")
+        let row = sqlx::query("SELECT * FROM memories WHERE npc_id = $1 AND id = $2")
             .bind(npc.to_string())
             .bind(id)
             .fetch_optional(&self.pool)
@@ -301,17 +334,17 @@ impl Store {
     /// Forget one note, or all of the NPC's; how many went.
     pub async fn forget(&self, npc: Uuid, id: Option<&str>) -> Result<u64> {
         let q = match id {
-            None => sqlx::query("DELETE FROM memories WHERE npc_id = ?").bind(npc.to_string()),
+            None => sqlx::query("DELETE FROM memories WHERE npc_id = $1").bind(npc.to_string()),
             Some(id) => {
                 let Ok(id) = id.parse::<i64>() else { return Ok(0) };
-                sqlx::query("DELETE FROM memories WHERE npc_id = ? AND id = ?").bind(npc.to_string()).bind(id)
+                sqlx::query("DELETE FROM memories WHERE npc_id = $1 AND id = $2").bind(npc.to_string()).bind(id)
             }
         };
         Ok(q.execute(&self.pool).await.map_err(db_err)?.rows_affected())
     }
 
     pub async fn assignment(&self, npc: Uuid) -> Result<Option<Assignment>> {
-        let row = sqlx::query("SELECT * FROM assignments WHERE npc_id = ?")
+        let row = sqlx::query("SELECT * FROM assignments WHERE npc_id = $1")
             .bind(npc.to_string())
             .fetch_optional(&self.pool)
             .await
@@ -341,7 +374,7 @@ impl Store {
         let free = match (village, depot) {
             (Some(v), Some(_)) => {
                 let taken: Vec<i64> =
-                    sqlx::query_scalar("SELECT slot FROM assignments WHERE village = ? AND slot IS NOT NULL")
+                    sqlx::query_scalar("SELECT slot FROM assignments WHERE village = $1 AND slot IS NOT NULL")
                         .bind(v)
                         .fetch_all(&self.pool)
                         .await
@@ -368,7 +401,7 @@ impl Store {
         };
         sqlx::query(
             "INSERT INTO assignments (npc_id, role, village, slot, depot, depot_scene, assigned_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
         )
         .bind(npc.to_string())
         .bind(&a.role)
@@ -405,9 +438,9 @@ impl Store {
     pub async fn latest(&self, kind: &str) -> Result<Vec<Version>> {
         let rows = sqlx::query(
             "SELECT c.* FROM content c
-             JOIN (SELECT name, MAX(version) v FROM content WHERE kind = ? GROUP BY name) m
+             JOIN (SELECT name, MAX(version) v FROM content WHERE kind = $1 GROUP BY name) m
                ON m.name = c.name AND m.v = c.version
-             WHERE c.kind = ? ORDER BY c.name",
+             WHERE c.kind = $2 ORDER BY c.name",
         )
         .bind(kind)
         .bind(kind)
@@ -420,7 +453,7 @@ impl Store {
     /// One version, or the latest.
     pub async fn version(&self, kind: &str, name: &str, version: Option<i64>) -> Result<Option<Version>> {
         let row = sqlx::query(
-            "SELECT * FROM content WHERE kind = ? AND name = ? AND (? IS NULL OR version = ?)
+            "SELECT * FROM content WHERE kind = $1 AND name = $2 AND (CAST($3 AS BIGINT) IS NULL OR version = $4)
              ORDER BY version DESC LIMIT 1",
         )
         .bind(kind)
@@ -438,7 +471,7 @@ impl Store {
     pub async fn history(&self, kind: &str, name: &str) -> Result<Vec<Version>> {
         let rows = sqlx::query(
             "SELECT name, version, CASE WHEN yaml IS NULL THEN NULL ELSE '' END AS yaml, note, at
-             FROM content WHERE kind = ? AND name = ? ORDER BY version DESC",
+             FROM content WHERE kind = $1 AND name = $2 ORDER BY version DESC",
         )
         .bind(kind)
         .bind(name)
@@ -452,13 +485,13 @@ impl Store {
     pub async fn save_version(&self, kind: &str, name: &str, yaml: Option<&str>, note: Option<&str>) -> Result<i64> {
         let mut tx = self.pool.begin().await.map_err(db_err)?;
         let next: i64 =
-            sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) + 1 FROM content WHERE kind = ? AND name = ?")
+            sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) + 1 FROM content WHERE kind = $1 AND name = $2")
                 .bind(kind)
                 .bind(name)
                 .fetch_one(&mut *tx)
                 .await
                 .map_err(db_err)?;
-        sqlx::query("INSERT INTO content (kind, name, version, yaml, note, at) VALUES (?, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO content (kind, name, version, yaml, note, at) VALUES ($1, $2, $3, $4, $5, $6)")
             .bind(kind)
             .bind(name)
             .bind(next)
@@ -468,7 +501,7 @@ impl Store {
             .execute(&mut *tx)
             .await
             .map_err(db_err)?;
-        sqlx::query("DELETE FROM content WHERE kind = ? AND name = ? AND version <= ?")
+        sqlx::query("DELETE FROM content WHERE kind = $1 AND name = $2 AND version <= $3")
             .bind(kind)
             .bind(name)
             .bind(next - KEPT_VERSIONS)
@@ -487,7 +520,7 @@ impl Store {
     }
 
     pub async fn declare(&self, npc: Uuid, definition: &str) -> Result<()> {
-        sqlx::query("INSERT INTO declared (npc_id, definition) VALUES (?, ?) ON CONFLICT (npc_id) DO UPDATE SET definition = excluded.definition")
+        sqlx::query("INSERT INTO declared (npc_id, definition) VALUES ($1, $2) ON CONFLICT (npc_id) DO UPDATE SET definition = excluded.definition")
             .bind(npc.to_string())
             .bind(definition)
             .execute(&self.pool)
@@ -498,7 +531,7 @@ impl Store {
 
     /// Everything kept of an NPC, for another client.
     pub async fn package(&self, npc: Uuid, name: &str, code: &str) -> Result<Package> {
-        let rows = sqlx::query("SELECT * FROM memories WHERE npc_id = ? ORDER BY id")
+        let rows = sqlx::query("SELECT * FROM memories WHERE npc_id = $1 ORDER BY id")
             .bind(npc.to_string())
             .fetch_all(&self.pool)
             .await
@@ -519,7 +552,7 @@ impl Store {
     pub async fn unpack(&self, p: &Package) -> Result<()> {
         for m in &p.memories {
             sqlx::query(
-                "INSERT INTO memories (npc_id, at, subject, subject_name, note, importance) VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO memories (npc_id, at, subject, subject_name, note, importance) VALUES ($1, $2, $3, $4, $5, $6)",
             )
             .bind(p.npc.to_string())
             .bind(m.at.format(&time::format_description::well_known::Rfc3339).unwrap_or_default())
@@ -546,9 +579,9 @@ impl Store {
 
     pub async fn set_paused(&self, npc: Uuid, paused: bool) -> Result<()> {
         let q = if paused {
-            "INSERT INTO paused (npc_id) VALUES (?) ON CONFLICT DO NOTHING"
+            "INSERT INTO paused (npc_id) VALUES ($1) ON CONFLICT DO NOTHING"
         } else {
-            "DELETE FROM paused WHERE npc_id = ?"
+            "DELETE FROM paused WHERE npc_id = $1"
         };
         sqlx::query(q).bind(npc.to_string()).execute(&self.pool).await.map_err(db_err)?;
         Ok(())
@@ -557,7 +590,7 @@ impl Store {
     /// Forget an NPC entirely: it is no longer this client's.
     pub async fn drop_npc(&self, npc: Uuid) -> Result<()> {
         for table in ["memories", "assignments", "needs", "promises", "declared", "paused", "tasks", "overrides"] {
-            sqlx::query(&format!("DELETE FROM {table} WHERE npc_id = ?"))
+            sqlx::query(&format!("DELETE FROM {table} WHERE npc_id = $1"))
                 .bind(npc.to_string())
                 .execute(&self.pool)
                 .await
@@ -568,7 +601,7 @@ impl Store {
 
     /// An NPC's needs as last kept, by name.
     pub async fn needs(&self, npc: Uuid) -> Result<Option<std::collections::HashMap<String, f64>>> {
-        let v: Option<String> = sqlx::query_scalar("SELECT needs FROM needs WHERE npc_id = ?")
+        let v: Option<String> = sqlx::query_scalar("SELECT needs FROM needs WHERE npc_id = $1")
             .bind(npc.to_string())
             .fetch_optional(&self.pool)
             .await
@@ -578,7 +611,7 @@ impl Store {
 
     /// An NPC's promises as last kept (`mind::promise`).
     pub async fn promises(&self, npc: Uuid) -> Result<Vec<crate::mind::promise::Promise>> {
-        let v: Option<String> = sqlx::query_scalar("SELECT promises FROM promises WHERE npc_id = ?")
+        let v: Option<String> = sqlx::query_scalar("SELECT promises FROM promises WHERE npc_id = $1")
             .bind(npc.to_string())
             .fetch_optional(&self.pool)
             .await
@@ -588,7 +621,7 @@ impl Store {
 
     pub async fn save_promises(&self, npc: Uuid, promises: &[crate::mind::promise::Promise]) -> Result<()> {
         sqlx::query(
-            "INSERT INTO promises (npc_id, promises) VALUES (?, ?)
+            "INSERT INTO promises (npc_id, promises) VALUES ($1, $2)
              ON CONFLICT (npc_id) DO UPDATE SET promises = excluded.promises",
         )
         .bind(npc.to_string())
@@ -601,7 +634,7 @@ impl Store {
 
     pub async fn save_needs(&self, npc: Uuid, needs: &std::collections::HashMap<String, f64>) -> Result<()> {
         sqlx::query(
-            "INSERT INTO needs (npc_id, needs, at) VALUES (?, ?, ?)
+            "INSERT INTO needs (npc_id, needs, at) VALUES ($1, $2, $3)
              ON CONFLICT (npc_id) DO UPDATE SET needs = excluded.needs, at = excluded.at",
         )
         .bind(npc.to_string())
@@ -614,7 +647,7 @@ impl Store {
     }
 }
 
-fn version_of(r: &sqlx::sqlite::SqliteRow) -> Version {
+fn version_of(r: &AnyRow) -> Version {
     Version {
         name: r.get("name"),
         version: r.get("version"),
@@ -637,8 +670,8 @@ impl MemoryStore for Store {
         limit: usize,
     ) -> std::result::Result<Vec<Memory>, LlmError> {
         let rows = sqlx::query(
-            "SELECT * FROM memories WHERE npc_id = ? AND (subject IS NULL OR subject = ?)
-             ORDER BY importance DESC, at DESC LIMIT ?",
+            "SELECT * FROM memories WHERE npc_id = $1 AND (subject IS NULL OR subject = $2)
+             ORDER BY importance DESC, at DESC LIMIT $3",
         )
         .bind(npc.to_string())
         .bind(subject)
@@ -839,7 +872,7 @@ impl Task {
     }
 }
 
-fn task_of(r: &sqlx::sqlite::SqliteRow) -> Task {
+fn task_of(r: &AnyRow) -> Task {
     let at = |c: &str| r.get::<Option<String>, _>(c).as_deref().map(parse_at);
     Task {
         id: r.get("id"),
@@ -871,7 +904,7 @@ pub struct Workplace {
     pub updated_by: Option<String>,
 }
 
-fn workplace_of(r: &sqlx::sqlite::SqliteRow) -> Workplace {
+fn workplace_of(r: &AnyRow) -> Workplace {
     Workplace {
         village_code: r.get("village"),
         warehouse_id: r.get::<String, _>("warehouse_id").parse().unwrap_or_default(),
@@ -890,7 +923,7 @@ impl Store {
     /// Tasks that were running when the client stopped: they did not finish.
     async fn tasks_interrupted(&self) -> Result<()> {
         sqlx::query(
-            "UPDATE tasks SET status = 'failed', error = 'the client stopped', finished_at = ?
+            "UPDATE tasks SET status = 'failed', error = 'the client stopped', finished_at = $1
              WHERE status = 'running'",
         )
         .bind(now())
@@ -910,7 +943,7 @@ impl Store {
     ) -> Result<Task> {
         let row = sqlx::query(
             "INSERT INTO tasks (npc_id, kind, params, force_online, status, created_by, created_at)
-             VALUES (?, ?, ?, ?, 'pending', ?, ?) RETURNING *",
+             VALUES ($1, $2, $3, $4, 'pending', $5, $6) RETURNING *",
         )
         .bind(npc.to_string())
         .bind(kind)
@@ -927,8 +960,8 @@ impl Store {
     /// Open tasks first, then the most recent finished ones.
     pub async fn tasks(&self, npc: Uuid) -> Result<Vec<Task>> {
         let rows = sqlx::query(
-            "SELECT * FROM tasks WHERE npc_id = ?
-             ORDER BY (status IN ('pending', 'running')) DESC, id DESC LIMIT ?",
+            "SELECT * FROM tasks WHERE npc_id = $1
+             ORDER BY (status IN ('pending', 'running')) DESC, id DESC LIMIT $2",
         )
         .bind(npc.to_string())
         .bind(TASKS_LISTED)
@@ -939,7 +972,7 @@ impl Store {
     }
 
     pub async fn task(&self, id: i64) -> Result<Option<Task>> {
-        let row = sqlx::query("SELECT * FROM tasks WHERE id = ?")
+        let row = sqlx::query("SELECT * FROM tasks WHERE id = $1")
             .bind(id)
             .fetch_optional(&self.pool)
             .await
@@ -949,7 +982,7 @@ impl Store {
 
     /// The oldest pending task of an NPC.
     pub async fn next_task(&self, npc: Uuid) -> Result<Option<Task>> {
-        let row = sqlx::query("SELECT * FROM tasks WHERE npc_id = ? AND status = 'pending' ORDER BY id LIMIT 1")
+        let row = sqlx::query("SELECT * FROM tasks WHERE npc_id = $1 AND status = 'pending' ORDER BY id LIMIT 1")
             .bind(npc.to_string())
             .fetch_optional(&self.pool)
             .await
@@ -979,19 +1012,20 @@ impl Store {
 
     /// `pending` → `running`; false if it was no longer pending (cancelled).
     pub async fn start_task(&self, id: i64) -> Result<bool> {
-        let r = sqlx::query("UPDATE tasks SET status = 'running', started_at = ? WHERE id = ? AND status = 'pending'")
-            .bind(now())
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map_err(db_err)?;
+        let r =
+            sqlx::query("UPDATE tasks SET status = 'running', started_at = $1 WHERE id = $2 AND status = 'pending'")
+                .bind(now())
+                .bind(id)
+                .execute(&self.pool)
+                .await
+                .map_err(db_err)?;
         Ok(r.rows_affected() == 1)
     }
 
     /// Its outcome, unless it was cancelled meanwhile.
     pub async fn finish_task(&self, id: i64, status: &str, error: Option<&str>) -> Result<()> {
         sqlx::query(
-            "UPDATE tasks SET status = ?, error = ?, finished_at = ? WHERE id = ? AND status IN ('pending', 'running')",
+            "UPDATE tasks SET status = $1, error = $2, finished_at = $3 WHERE id = $4 AND status IN ('pending', 'running')",
         )
         .bind(status)
         .bind(error)
@@ -1020,12 +1054,36 @@ impl Store {
     }
 
     pub async fn workplace(&self, village: &str) -> Result<Option<Workplace>> {
-        let row = sqlx::query("SELECT * FROM workplaces WHERE village = ?")
+        let row = sqlx::query("SELECT * FROM workplaces WHERE village = $1")
             .bind(village)
             .fetch_optional(&self.pool)
             .await
             .map_err(db_err)?;
         Ok(row.as_ref().map(workplace_of))
+    }
+
+    /// The language model as set in the studio (`llm_settings`), if it was.
+    pub async fn llm_settings(&self) -> Result<Option<super::llm_settings::Overrides>> {
+        let doc: Option<String> = sqlx::query_scalar("SELECT doc FROM llm_settings WHERE id = 1")
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db_err)?;
+        doc.map(|d| serde_json::from_str(&d).map_err(|e| NpcError::Config(format!("kept model settings: {e}"))))
+            .transpose()
+    }
+
+    /// Keep them (their keys with them: this store is the owner's, on its machine).
+    pub async fn set_llm_settings(&self, o: &super::llm_settings::Overrides) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO llm_settings (id, doc, at) VALUES (1, $1, $2)
+             ON CONFLICT (id) DO UPDATE SET doc = excluded.doc, at = excluded.at",
+        )
+        .bind(serde_json::to_string(o)?)
+        .bind(now())
+        .execute(&self.pool)
+        .await
+        .map_err(db_err)?;
+        Ok(())
     }
 
     /// Set a village's warehouse; its storekeepers move there at their next session.
@@ -1040,7 +1098,7 @@ impl Store {
         let mut tx = self.pool.begin().await.map_err(db_err)?;
         let row = sqlx::query(
             "INSERT INTO workplaces (village, warehouse_id, warehouse_code, scenename, updated_by, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?)
+             VALUES ($1, $2, $3, $4, $5, $6)
              ON CONFLICT (village) DO UPDATE SET warehouse_id = excluded.warehouse_id,
                warehouse_code = excluded.warehouse_code, scenename = excluded.scenename,
                updated_by = excluded.updated_by, updated_at = excluded.updated_at
@@ -1055,7 +1113,7 @@ impl Store {
         .fetch_one(&mut *tx)
         .await
         .map_err(db_err)?;
-        sqlx::query("UPDATE assignments SET depot = ?, depot_scene = ? WHERE village = ? AND role = 'storekeeper'")
+        sqlx::query("UPDATE assignments SET depot = $1, depot_scene = $2 WHERE village = $3 AND role = 'storekeeper'")
             .bind(warehouse.to_string())
             .bind(scene)
             .bind(village)
@@ -1068,7 +1126,7 @@ impl Store {
 
     /// Back to the nearest warehouse seen; false if none was set.
     pub async fn delete_workplace(&self, village: &str) -> Result<bool> {
-        let r = sqlx::query("DELETE FROM workplaces WHERE village = ?")
+        let r = sqlx::query("DELETE FROM workplaces WHERE village = $1")
             .bind(village)
             .execute(&self.pool)
             .await
@@ -1080,7 +1138,7 @@ impl Store {
     /// storekeepers: `village → (npcs, storekeepers)`.
     pub async fn villages(&self) -> Result<HashMap<String, (i64, i64)>> {
         let rows: Vec<(String, i64, i64)> = sqlx::query_as(
-            "SELECT village, COUNT(*), SUM(role = 'storekeeper') FROM assignments
+            "SELECT village, COUNT(*), SUM(CASE WHEN role = 'storekeeper' THEN 1 ELSE 0 END) FROM assignments
              WHERE village IS NOT NULL GROUP BY village",
         )
         .fetch_all(&self.pool)
@@ -1173,7 +1231,7 @@ impl Store {
         by: Option<&str>,
     ) -> Result<()> {
         if fields.is_empty() {
-            sqlx::query("DELETE FROM overrides WHERE npc_id = ?")
+            sqlx::query("DELETE FROM overrides WHERE npc_id = $1")
                 .bind(npc.to_string())
                 .execute(&self.pool)
                 .await
@@ -1181,7 +1239,7 @@ impl Store {
             return Ok(());
         }
         sqlx::query(
-            "INSERT INTO overrides (npc_id, fields, updated_by, updated_at) VALUES (?, ?, ?, ?)
+            "INSERT INTO overrides (npc_id, fields, updated_by, updated_at) VALUES ($1, $2, $3, $4)
              ON CONFLICT (npc_id) DO UPDATE SET fields = excluded.fields,
                updated_by = excluded.updated_by, updated_at = excluded.updated_at",
         )
@@ -1201,7 +1259,7 @@ impl Store {
         let _one = self.assigning.lock().await;
         let r = sqlx::query(
             "INSERT INTO assignments (npc_id, role, village, slot, depot, depot_scene, assigned_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
              ON CONFLICT (npc_id) DO UPDATE SET role = excluded.role, village = excluded.village,
                slot = excluded.slot, depot = excluded.depot, depot_scene = excluded.depot_scene,
                assigned_at = excluded.assigned_at",
@@ -1228,7 +1286,7 @@ impl Store {
 
     /// Forget its role: it is given one again at its next session. False if it had none.
     pub async fn forget_assignment(&self, npc: Uuid) -> Result<bool> {
-        let r = sqlx::query("DELETE FROM assignments WHERE npc_id = ?")
+        let r = sqlx::query("DELETE FROM assignments WHERE npc_id = $1")
             .bind(npc.to_string())
             .execute(&self.pool)
             .await

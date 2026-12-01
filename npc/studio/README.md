@@ -5,16 +5,19 @@ PNJ, dans son navigateur, sur `http://127.0.0.1:9500` (l'adresse de l'API du cli
 `NPC_CLIENT_API_BIND`). Pensée pour des joueurs qui n'écrivent pas de YAML : modèles à
 reprendre, formulaires guidés, messages en langage courant, réglages avancés repliés.
 
-- **Mes PNJ** : en direct (ce que chacun fait, son envie du moment), créer, mettre en
-  pause, donner à un autre joueur (fichier), recevoir, supprimer (en tapant son nom).
-- **Un PNJ** : ce qu'il fait, ses journaux, ses tâches (en donner, en annuler).
-- **Personnages** : un personnage = une définition avec **sa propre copie** d'esprit et
-  ses dialogues, édités ensemble (qui et sa voix, sa journée, son comportement avec le
-  banc d'essai, ses dialogues sur leur canevas). Un esprit partagé (celui d'un rôle)
-  devient sa copie au premier enregistrement.
+- **Mes PNJ** : **un personnage = un PNJ**. En direct (ce que chacun fait, son envie du
+  moment) ; « Nouveau PNJ » = un modèle (ou rien) et son nom en jeu, unique parmi les
+  personnages et PNJ du client, fixé à la création ; mettre en pause, donner à un autre
+  joueur (fichier), recevoir ; supprimer (en tapant son nom) retire le PNJ du jeu et efface
+  son personnage. Les PNJ sans personnage (reçus, rôles) y sont aussi.
+- **Un personnage** (`#/characters/<clé>`) : une définition avec **sa propre copie**
+  d'esprit et ses dialogues, édités ensemble (sa voix, sa journée, son comportement avec
+  le banc d'essai, ses dialogues sur leur canevas, dans l'onglet). Un esprit partagé
+  (celui d'un rôle) devient sa copie au premier enregistrement.
+- **Un PNJ** (`#/npcs/<id>`) : ce qu'il fait, ses journaux, ses tâches.
 - **Modèles** : des personnages tout prêts (livrés : un par définition fournie, avec son
-  esprit et ses dialogues ; ou les vôtres : « Enregistrer comme modèle »). Créer un
-  personnage part d'un modèle ou de rien.
+  esprit et ses dialogues ; ou les vôtres : « Enregistrer comme modèle »), modifiables
+  directement (`#/templates/<nom>` ; un modèle livré enregistré devient votre version).
 - **Rôles** (seulement sur un client qui joue des rôles, celui du cluster) : les
   comportements des villageois et magasiniers. Ailleurs, rien n'est partagé : l'esprit et
   les dialogues d'un personnage ne se voient que dans ce personnage.

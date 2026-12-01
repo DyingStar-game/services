@@ -1,5 +1,5 @@
 
-import { t, tx, type Key } from '../i18n';
+import { t } from '../i18n';
 // A definition: one NPC (or several alike) as its owner describes it
 // (`config/client/*.yaml`, docs/NPC_CLIENT.md §5).
 
@@ -21,8 +21,6 @@ export type DefinitionForm = {
   action_profile: string[];
   home?: Spot;
   work_place?: Spot;
-  meal_place?: Spot;
-  mandatory_place?: Spot;
   schedule?: Timetable;
   mind?: string;
   dialogues?: string[];
@@ -34,7 +32,8 @@ export type DefinitionForm = {
 export type { DefinitionCatalog } from '../api';
 
 export const HOURS = 25;
-export const LETTERS = ['T', 't', 'r', 'a', '.', 'l'];
+/** The grid's letters: `T` at work, `.` off (what the game has). */
+export const LETTERS = ['T', '.'];
 
 export function blankDefinition(): DefinitionForm {
   return {
@@ -53,32 +52,6 @@ export function nextLetter(c: string): string {
   const i = LETTERS.indexOf(c);
   return LETTERS[(i + 1) % LETTERS.length];
 }
-
-export const ACTION_LABELS: Record<string, Key> = {
-  llm_turn: tx('definition.speakLanguageModel'),
-  detect_player_and_greet: tx('definition.greetPassingPlayers'),
-  go_home: tx('definition.goHome'),
-  going_to_work: tx('definition.goWork'),
-  go_to_meal: tx('common.goEat'),
-  mandatory_activity: tx('definition.goMandatoryActivities'),
-  take_a_walk: tx('definition.takeWalk'),
-  follow_player: tx('definition.followPlayerWhoAsks'),
-};
-
-export const TOOL_LABELS: Record<string, Key> = {
-  say: tx('definition.speak'),
-  no_op: tx('definition.keepQuietWhenHas'),
-  stop: tx('definition.stopWhenAsked'),
-  go_to_place: tx('definition.goPlace'),
-  follow: tx('definition.followSomeone'),
-  remember: tx('definition.remember'),
-  promise: tx('definition.promise'),
-  renounce: tx('definition.takeBackWord'),
-  befriend: tx('definition.makeFriends'),
-  social_status: tx('definition.talkAboutCorporationReputation'),
-  wallet: tx('definition.talkAboutMoney'),
-  pay: tx('definition.giveMoney'),
-};
 
 export type Issue = { text: string; blocking: boolean };
 

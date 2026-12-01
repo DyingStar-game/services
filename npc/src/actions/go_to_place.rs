@@ -42,8 +42,7 @@ impl PlaceTarget {
 
 /// Generic "walk to a place and settle there" action, driven by the schedule.
 ///
-/// It backs the MVP activity behaviours — `go_home` (off-shift), `go_to_meal`
-/// (`r`) and `mandatory_activity` (`a`) — which differ only in their target and
+/// It backs `go_home` (off shift); other such trips would differ only in their target and
 /// the [`NpcStatus`] they travel through / settle into. The choreography mirrors
 /// [`GoingToWork`](super::going_to_work::GoingToWork):
 ///
@@ -249,7 +248,7 @@ mod tests {
         let (c, _rx) = ctx();
         c.state.set_status(NpcStatus::AtWork);
         assert!(go_home_configured().can_run(&c));
-        c.state.set_status(NpcStatus::AtMeal);
+        c.state.set_status(NpcStatus::Walking);
         assert!(go_home_configured().can_run(&c));
     }
 
@@ -307,15 +306,15 @@ mod tests {
     async fn an_unanswered_trip_is_set_off_again() {
         let (mut ctx, mut rx) = ctx();
         let a = GoToPlace::new(
-            "go_to_meal",
+            "go_home",
             PlaceTarget::Configured(Some(place())),
-            NpcStatus::GoingToMeal,
-            NpcStatus::AtMeal,
+            NpcStatus::GoingHome,
+            NpcStatus::AtHome,
             120,
         );
 
         a.run(&mut ctx).await.unwrap();
-        assert_eq!(ctx.state.status(), NpcStatus::GoingToMeal);
+        assert_eq!(ctx.state.status(), NpcStatus::GoingHome);
         while rx.try_recv().is_ok() {}
 
         // En route, no arrival notice yet: stand down.
@@ -327,7 +326,7 @@ mod tests {
         a.run(&mut ctx).await.unwrap();
         assert_eq!(rx.try_recv().unwrap()["data"]["action"], json!("npc_arrived_ack"));
         assert_eq!(rx.try_recv().unwrap()["data"]["action"], json!("npc_go_to_position"));
-        assert_eq!(ctx.state.status(), NpcStatus::GoingToMeal);
+        assert_eq!(ctx.state.status(), NpcStatus::GoingHome);
         assert!(!a.can_run(&ctx));
     }
 }

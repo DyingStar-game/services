@@ -39,8 +39,22 @@ import { useUnsavedGuard } from '../ui/useUnsaved';
 const cards = { line: LineCard, start: StartCard };
 type Tab = 'edit' | 'try' | 'history';
 
+type Props = {
+  name: string;
+  fresh: DialogueFile | null;
+  /** Its own page: the way back. Absent: it sits inside its character, no way back. */
+  onClose?: () => void;
+  /** Told whether it has unsaved changes (its character asks before closing it). */
+  onDirty?: (dirty: boolean) => void;
+  /**
+   * Held by what it is part of (a template): edited in place, no load, save nor versions of
+   * its own. `edited`: a change to keep (not only its cards set apart once drawn).
+   */
+  bound?: { value: DialogueFile; onChange: (d: DialogueFile, edited: boolean) => void };
+};
+
 /** A dialogue on its canvas: lines as cards, answers as arrows. */
-export default function Editor(props: { name: string; fresh: DialogueFile | null; onClose: () => void }) {
+export default function Editor(props: Props) {
   return (
     <ReactFlowProvider>
       <EditorInner {...props} />
@@ -48,8 +62,10 @@ export default function Editor(props: { name: string; fresh: DialogueFile | null
   );
 }
 
-function EditorInner({ name, fresh, onClose }: { name: string; fresh: DialogueFile | null; onClose: () => void }) {
-  const [d, setD] = useState<DialogueFile | null>(fresh);
+function EditorInner({ name, fresh, onClose, onDirty, bound }: Props) {
+  const [own, setOwn] = useState<DialogueFile | null>(fresh);
+  const d = bound ? bound.value : own;
+  const setD = (x: DialogueFile) => (bound ? bound.onChange(x, false) : setOwn(x));
   const [from, setFrom] = useState<'own' | 'template' | 'new'>(fresh ? 'new' : 'own');
   const [version, setVersion] = useState<number | null>(null);
   const [dirty, setDirty] = useState(!!fresh);
@@ -58,13 +74,14 @@ function EditorInner({ name, fresh, onClose }: { name: string; fresh: DialogueFi
   const [message, setMessage] = useState<Message>(null);
   const [note, setNote] = useState('');
   useUnsavedGuard(dirty);
+  useEffect(() => onDirty?.(dirty), [dirty, onDirty]);
 
   const load = useCallback(
     async (v?: number) => {
       try {
         const r = await api.get<DialogueFile>('dialogues', name, v);
         if (!r.form) throw new Error(t('dialogue.unreadableDialogue'));
-        setD(r.form);
+        setOwn(r.form);
         setFrom(r.from);
         setVersion(r.version);
         setDirty(false);
@@ -75,11 +92,13 @@ function EditorInner({ name, fresh, onClose }: { name: string; fresh: DialogueFi
     [name],
   );
   useEffect(() => {
-    if (!fresh) load();
+    if (!fresh && !bound) load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fresh, load]);
 
   const change = (next: DialogueFile) => {
-    setD(next);
+    if (bound) return bound.onChange(next, true);
+    setOwn(next);
     setDirty(true);
   };
 
@@ -206,19 +225,23 @@ function EditorInner({ name, fresh, onClose }: { name: string; fresh: DialogueFi
   if (!d) return <section className="muted">{message ? message.text : t('common.loading')}</section>;
 
   return (
-    <section className="editor">
+    <section className={onClose ? 'editor' : 'editor embedded'} aria-label={onClose ? undefined : name}>
       <header className="bar">
-        <button type="button" onClick={onClose}>
-          {t('dialogue.dialogues')}
-        </button>
-        <h1>{name}</h1>
-        {from === 'template' && <span className="tag">{t('common.template')}</span>}
+        {onClose && (
+          <button type="button" onClick={onClose}>
+            {t('dialogue.dialogues')}
+          </button>
+        )}
+        {onClose ? <h1>{name}</h1> : <h2>{name}</h2>}
+        {!bound && from === 'template' && <span className="tag">{t('common.template')}</span>}
         {version && <span className="tag mine">{t('common.version')} {version}</span>}
         {dirty && <span className="tag warn">{t('common.notSaved')}</span>}
         <div className="grow" />
         <button type="button" onClick={() => addLine()}>
           {t('dialogue.line')}
         </button>
+        {!bound && (
+          <>
         <input className="note" aria-label={t('editor.note')} placeholder={t('editor.note')} value={note} onChange={(e) => setNote(e.target.value)} />
         <button
           className="primary"
@@ -228,8 +251,10 @@ function EditorInner({ name, fresh, onClose }: { name: string; fresh: DialogueFi
         >
           {t('common.save')}
         </button>
+          </>
+        )}
       </header>
-      {from === 'template' && (
+      {!bound && from === 'template' && (
         <div className="notice">
           {t('dialogue.dialogueTemplateShippedClient')}
         </div>
@@ -301,7 +326,7 @@ function EditorInner({ name, fresh, onClose }: { name: string; fresh: DialogueFi
             tabs={[
               ['edit', t('dialogue.settings')],
               ['try', t('dialogue.try')],
-              ['history', t('editor.versions')],
+              ...(bound ? [] : ([['history', t('editor.versions')]] as [Tab, string][])),
             ]}
             value={tab}
             onChange={setTab}

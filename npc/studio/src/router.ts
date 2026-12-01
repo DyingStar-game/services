@@ -8,8 +8,10 @@ export type Kind = 'dialogues' | 'minds' | 'definitions' | 'templates';
 export type Route =
   | { page: 'npcs' }
   | { page: 'npc'; id: string }
-  | { page: 'characters'; name?: string; dialogue?: string }
-  | { page: 'templates' }
+  | { page: 'characters'; name: string; dialogue?: string }
+  | { page: 'templates'; name?: string }
+  /** The client's settings (its language model). */
+  | { page: 'settings' }
   /** The roles' minds (villager, storekeeper), on a client that plays roles. */
   | { page: 'roles'; name?: string };
 
@@ -17,29 +19,31 @@ export function parse(hash: string): Route {
   const parts = hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
   const [page, arg, sub, subArg] = parts;
   if (page === 'npcs' && arg) return { page: 'npc', id: arg };
-  // A character is a definition: the old addresses still lead to it.
-  if (page === 'characters' || page === 'definitions')
-    return sub === 'dialogues' && subArg ? { page: 'characters', name: arg, dialogue: subArg } : { page: 'characters', name: arg || undefined };
-  if (page === 'templates') return { page: 'templates' };
-  // Minds and dialogues are inside their characters now; the old addresses of minds lead
-  // to the roles', those of dialogues to the characters.
+  // A character is an NPC: the list is My NPCs; one opens in its editor. A character is a
+  // definition: the old addresses still lead to it.
+  if ((page === 'characters' || page === 'definitions') && arg)
+    return sub === 'dialogues' && subArg ? { page: 'characters', name: arg, dialogue: subArg } : { page: 'characters', name: arg };
+  if (page === 'templates') return { page: 'templates', name: arg || undefined };
+  if (page === 'settings') return { page: 'settings' };
+  // Minds are inside their characters now; their old addresses lead to the roles'. The
+  // characters' and dialogues' lists are My NPCs.
   if (page === 'roles' || page === 'minds') return { page: 'roles', name: arg || undefined };
-  if (page === 'dialogues') return { page: 'characters' };
   return { page: 'npcs' };
 }
 
 export function href(r: Route): string {
   const e = encodeURIComponent;
   if (r.page === 'npc') return `#/npcs/${e(r.id)}`;
-  if (r.page === 'npcs' || r.page === 'templates') return `#/${r.page}`;
+  if (r.page === 'npcs' || r.page === 'settings') return `#/${r.page}`;
   if (r.page === 'characters')
-    return `#/characters${r.name ? `/${e(r.name)}` : ''}${r.name && r.dialogue ? `/dialogues/${e(r.dialogue)}` : ''}`;
+    return `#/characters/${e(r.name)}${r.dialogue ? `/dialogues/${e(r.dialogue)}` : ''}`;
   return `#/${r.page}${r.name ? `/${e(r.name)}` : ''}`;
 }
 
 /** Asks whether to leave; `true`: go. */
 type Guard = () => Promise<boolean>;
-let guard: Guard | null = null;
+/** The editors holding the way out now (a character and its dialogue can both be). */
+const guards = new Set<Guard>();
 let current = typeof location !== 'undefined' ? location.hash : '';
 let shown = current;
 const listeners = new Set<() => void>();
@@ -49,12 +53,13 @@ if (typeof window !== 'undefined')
   window.addEventListener('hashchange', async () => {
     const target = location.hash;
     if (target === current) return;
+    const guard = guards.values().next().value;
     if (guard) {
       // Back where it was while the question is asked; on, if the answer is yes.
       const from = current;
       history.replaceState(null, '', from || '#/npcs');
       if (!(await guard())) return;
-      guard = null;
+      guards.clear();
       history.pushState(null, '', target);
     }
     current = target;
@@ -83,11 +88,11 @@ export function navigate(r: Route) {
 export function useLeaveGuard(dirty: boolean, ask: Guard) {
   useEffect(() => {
     if (!dirty) return;
-    guard = ask;
+    guards.add(ask);
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', warn);
     return () => {
-      if (guard === ask) guard = null;
+      guards.delete(ask);
       window.removeEventListener('beforeunload', warn);
     };
   }, [dirty, ask]);
@@ -95,7 +100,7 @@ export function useLeaveGuard(dirty: boolean, ask: Guard) {
 
 /** For the tests: start again from an address. */
 export function resetRouter(hash = '') {
-  guard = null;
+  guards.clear();
   history.replaceState(null, '', hash || location.pathname);
   current = hash;
   shown = hash;

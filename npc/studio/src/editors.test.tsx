@@ -20,7 +20,7 @@ describe('the editors', () => {
     resetRouter('#/roles/villager');
     const api = mockApi({ ...answers, 'PUT /api/content/minds/villager': saved });
     render(<App />);
-    const about = (await screen.findAllByPlaceholderText('aller manger'))[0];
+    const about = (await screen.findAllByPlaceholderText('flâner'))[0];
     fireEvent.change(about, { target: { value: 'se nourrir' } });
     fireEvent.change(screen.getByRole('textbox', { name: 'Note pour cette version (facultatif)' }), { target: { value: 'plus gourmand' } });
     fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));

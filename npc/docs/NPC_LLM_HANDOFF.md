@@ -109,7 +109,7 @@ Priorités existantes (vérifiées dans le code, à respecter pour ne pas change
 | `going_to_work` | 200 | `going_to_work.rs:68` |
 | `depot_reception_coordinator` | 130 | `depot_reception_coordinator.rs:179` |
 | `drive_to_factory` | 130 | `drive_to_factory.rs:283` |
-| `go_home`, `go_to_meal`, `mandatory_activity` | 120 (passée au constructeur de `GoToPlace`) | `registry.rs`, `go_to_place.rs` |
+| `go_home` | 120 (passée au constructeur de `GoToPlace`) | `registry.rs`, `go_to_place.rs` |
 | `detect_player_and_greet` | 100 | `detect_player_and_greet.rs` |
 | `reception_players` | 90 | `reception_players.rs:91` |
 | `depot_store_reception_to_temp_area` | 95 | `depot_store_reception_to_temp_area.rs:777` |
@@ -209,8 +209,7 @@ résultat hors `services/npc`) : à confirmer auprès de l'équipe Godot/`generi
 - `config/roles.yaml` : gabarits de rôle (`storekeeper`, `villager`), à utiliser
   pour la persona par défaut.
 - `config/schedules.yaml` : motifs de planning ; la ligne de 25 caractères
-  (`T` travail, `t` transmission, `r` repas, `a` obligatoire, `.` hors service,
-  `l` loisir) détermine `allowed_actions` via `activity_actions`.
+  (`T` travail, `.` hors service) détermine `allowed_actions` via `activity_actions`.
 - `config/village/*.yaml` et `*.generated.md` : contexte de village (chaîne
   d'approvisionnement, budget). **Source d'information précieuse pour la
   persona et les connaissances du PNJ**, à injecter dans le prompt de façon

@@ -120,8 +120,8 @@ impl DepotWorkforce {
     /// right now — i.e. its `reception_owner` claim is stale and must not be
     /// allowed to keep the counter shut.
     ///
-    /// This happens whenever an NPC holds the counter while walking off to a
-    /// meal, a mandatory activity or home (the game server can also grant the
+    /// This happens whenever an NPC holds the counter while walking off
+    /// home (the game server can also grant the
     /// role on its own, so the owner may never have claimed — and therefore
     /// never releases). Every co-worker then reads itself as
     /// [`Stocker`](DepotRole::Stocker) and a box deposited at the reception sits
@@ -226,8 +226,6 @@ mod tests {
             }),
             schedule: pattern.map(str::to_string),
             home: None,
-            meal_place: None,
-            mandatory_place: None,
             action_timing: Default::default(),
             depot_store_reception_to_temp_area: None,
             depot_store_item: None,

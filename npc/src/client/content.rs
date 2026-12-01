@@ -289,9 +289,9 @@ mod tests {
         for (name, yaml) in &all {
             check(Kind::Template, name, yaml).unwrap_or_else(|e| panic!("{name}: {e}"));
         }
-        let canteen = TemplateFile::parse(&all.iter().find(|(n, _)| n == "canteen_keeper").unwrap().1).unwrap();
-        assert_eq!(canteen.dialogues.len(), 1, "its canteen_menu");
-        assert!(canteen.description.is_some());
+        let guide = TemplateFile::parse(&all.iter().find(|(n, _)| n == "guide").unwrap().1).unwrap();
+        assert_eq!(guide.dialogues.len(), 1, "its village_guide");
+        assert!(guide.description.is_some());
     }
 
     #[test]

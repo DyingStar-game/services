@@ -5,14 +5,15 @@ import NpcPage from './pages/NpcPage';
 import Roles from './pages/Roles';
 import Characters from './pages/Characters';
 import Templates from './pages/Templates';
+import Settings from './pages/Settings';
 import { LANGS, setLang, t, useLang, type Key } from './i18n';
 import { href, useRoute, type Route } from './router';
 import { DialogProvider, useDialogs } from './ui/dialogs';
 
 const NAV: [Route['page'], Key][] = [
   ['npcs', 'common.myNpcs'],
-  ['characters', 'characters.title'],
   ['templates', 'templates.title'],
+  ['settings', 'settings.title'],
 ];
 
 
@@ -71,7 +72,16 @@ function Studio() {
 
   if (locked) return <Unlock onDone={() => location.reload()} />;
   if (status?.setup) return <FirstRun />;
-  const section = route.page === 'npc' ? 'npcs' : route.page;
+  // Nothing shown before the client says what it is: on a first run, the pages would ask an
+  // API it does not have yet.
+  if (!status)
+    return (
+      <main className="unlock" role="status">
+        <h1>{t('app.npcStudio')}</h1>
+        <p className={down ? 'ko' : 'muted'}>{down ? t('app.clientDoesNotAnswer') : t('common.loading')}</p>
+      </main>
+    );
+  const section = route.page === 'npc' || route.page === 'characters' ? 'npcs' : route.page;
 
   return (
     <div className="app">
@@ -115,7 +125,8 @@ function Studio() {
         {route.page === 'npcs' && <Hub status={status} />}
         {route.page === 'npc' && <NpcPage id={route.id} />}
         {route.page === 'characters' && <Characters name={route.name} dialogue={route.dialogue} />}
-        {route.page === 'templates' && <Templates />}
+        {route.page === 'templates' && <Templates name={route.name} />}
+        {route.page === 'settings' && <Settings />}
         {route.page === 'roles' && <Roles name={route.name} />}
       </main>
     </div>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type LogLevel, type LogLine, type NewTask, type Task, type TaskKinds } from '../api';
-import { explain, goal, role, status as statusLabel } from '../labels';
+import { explain, goal, role, status as statusLabel, label } from '../labels';
 import { t, tx, type Key } from '../i18n';
 import { href, navigate } from '../router';
 import { useDialogs } from '../ui/dialogs';
@@ -194,7 +194,7 @@ const open = (task: Task) => task.status === 'pending' || task.status === 'runni
 function describe(task: Task): string {
   const p = task.params as Record<string, unknown>;
   if (task.kind === 'wait') return t('npc.describeWait', { s: p.seconds });
-  if (task.kind === 'run_action') return t('npc.describeAction', { action: p.action });
+  if (task.kind === 'run_action') return t('npc.describeAction', { action: label('action', String(p.action)) });
   const at = p.position as { x?: number; y?: number; z?: number } | undefined;
   return t('npc.describeGoTo', { x: at?.x, y: at?.y, z: at?.z });
 }
@@ -353,7 +353,7 @@ function NewTaskForm({ actions, onGive }: { actions: string[]; onGive: (task: Ne
               <option value="">{t('npc.chooseAction')}</option>
               {actions.map((a) => (
                 <option key={a} value={a}>
-                  {a}
+                  {label('action', a)}
                 </option>
               ))}
             </select>

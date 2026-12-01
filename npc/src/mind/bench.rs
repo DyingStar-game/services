@@ -196,7 +196,7 @@ mod tests {
     use super::*;
 
     fn villager() -> Mind {
-        Mind::parse(&std::fs::read_to_string("config/minds/villager.yaml").unwrap()).unwrap()
+        Mind::parse(&std::fs::read_to_string("src/mind/testdata/hungry_villager.yaml").unwrap()).unwrap()
     }
 
     #[test]
@@ -226,7 +226,7 @@ mod tests {
 
     #[test]
     fn a_rule_changes_the_choice_on_the_bench() {
-        let yaml = std::fs::read_to_string("config/minds/villager.yaml").unwrap()
+        let yaml = std::fs::read_to_string("src/mind/testdata/hungry_villager.yaml").unwrap()
             + "rules:\n  hunger_word:\n    about: un joueur parle de manger\n    on: { hears: [manger] }\n    then:\n      - want: { goal: eat, strength: 0.95 }\n      - say: \"J'ai une de ces faims !\"\n";
         let m = Mind::parse(&yaml).unwrap();
         let calm: Inputs = [("need.hunger".to_string(), 10.0)].into();

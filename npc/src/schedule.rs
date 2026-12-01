@@ -16,35 +16,25 @@ use tracing::warn;
 
 use crate::clock::PlanetTime;
 
-/// Grid letters a pattern may use (see `config/schedules.yaml`). `l` (leisure)
-/// has no behaviour yet and reads as off-shift.
-pub const PATTERN_LETTERS: &str = "Ttra.l";
+/// Grid letters a pattern may use (see `config/schedules.yaml`): `T` at work,
+/// `.` off shift. Only what the game has: work at the depot, or away.
+pub const PATTERN_LETTERS: &str = "T.";
 
 /// What an NPC is meant to be doing during a given planetary hour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Activity {
-    /// `T` travail — depot work.
+    /// `T` — at work (the depot).
     Work,
-    /// `t` transmission — shift handoff (treated as work for MVP).
-    Transmission,
-    /// `r` repas — meal in the common zone.
-    Meal,
-    /// `a` activités obligatoires — medical / RH / cleaning / chores.
-    Mandatory,
-    /// blank / `.` — off-shift (home / sleep).
+    /// `.` — off shift (home).
     Off,
 }
 
 impl Activity {
-    /// Map a grid character to an activity. Unknown characters and whitespace
-    /// are treated as [`Activity::Off`].
+    /// Map a grid character to an activity. Anything but `T` is off shift.
     pub fn from_char(c: char) -> Activity {
         match c {
             'T' => Activity::Work,
-            't' => Activity::Transmission,
-            'r' => Activity::Meal,
-            'a' => Activity::Mandatory,
-            _ => Activity::Off, // '.', ' ', anything else
+            _ => Activity::Off,
         }
     }
 }
@@ -110,7 +100,7 @@ pub struct ScheduleFile {
     #[serde(default)]
     pub schedules: BTreeMap<String, RawPattern>,
     /// Optional override of the code-default activity → action-name mapping.
-    /// Keys: `work`, `transmission`, `meal`, `mandatory`, `off`.
+    /// Keys: `work`, `off`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity_actions: Option<BTreeMap<String, Vec<String>>>,
     /// Optional override of the always-allowed (ambient) actions.
@@ -126,7 +116,7 @@ pub struct RawPattern {
 }
 
 /// The activities an `activity_actions` mapping may name (`always` = ambient).
-pub const ACTIVITY_KEYS: [&str; 6] = ["work", "transmission", "meal", "mandatory", "off", "always"];
+pub const ACTIVITY_KEYS: [&str; 3] = ["work", "off", "always"];
 
 /// Check a pattern grid as the admin panel and the import accept it: 1 to 14
 /// days, all the same width, only [`PATTERN_LETTERS`]. Stricter than the
@@ -233,13 +223,13 @@ impl Schedule {
         self.patterns.get(pattern).map(|p| p.activity_at(t.day, t.hour))
     }
 
-    /// Whether `pattern` is on shift (Work or Transmission) at `t`. Unknown
+    /// Whether `pattern` is on shift at `t`. Unknown
     /// pattern counts as not working.
     pub fn is_working(&self, pattern: &str, t: PlanetTime) -> bool {
-        matches!(self.activity_at(pattern, t), Some(Activity::Work | Activity::Transmission))
+        matches!(self.activity_at(pattern, t), Some(Activity::Work))
     }
 
-    /// Number of consecutive Work/Transmission planetary hours ending at `t`
+    /// Number of consecutive work planetary hours ending at `t`
     /// (inclusive), walking backwards through the rota with day/hour wrap. `0`
     /// when `t` is not a work hour or the pattern is unknown. Used to rank
     /// co-workers by shift-arrival order: the one on shift the longest (largest
@@ -260,7 +250,7 @@ impl Schedule {
         for _ in 0..total {
             let day = (idx / hpd) as u32;
             let hour = (idx % hpd) as u32;
-            if matches!(p.activity_at(day, hour), Activity::Work | Activity::Transmission) {
+            if matches!(p.activity_at(day, hour), Activity::Work) {
                 count += 1;
             } else {
                 break;
@@ -286,9 +276,6 @@ impl Activity {
     pub fn key(&self) -> &'static str {
         match self {
             Activity::Work => "work",
-            Activity::Transmission => "transmission",
-            Activity::Meal => "meal",
-            Activity::Mandatory => "mandatory",
             Activity::Off => "off",
         }
     }
@@ -296,17 +283,13 @@ impl Activity {
 
 fn parse_activity_key(k: &str) -> Option<Activity> {
     match k.to_lowercase().as_str() {
-        "work" | "t_upper" => Some(Activity::Work),
-        "transmission" => Some(Activity::Transmission),
-        "meal" => Some(Activity::Meal),
-        "mandatory" => Some(Activity::Mandatory),
+        "work" => Some(Activity::Work),
         "off" => Some(Activity::Off),
         _ => None,
     }
 }
 
-/// Code-default mapping. `t` (transmission) shares `T`'s set for MVP so the box
-/// flow keeps moving during a handoff.
+/// Code-default mapping.
 fn default_activity_actions() -> HashMap<Activity, Vec<String>> {
     let work = vec![
         "going_to_work".to_string(),
@@ -315,10 +298,7 @@ fn default_activity_actions() -> HashMap<Activity, Vec<String>> {
         "reception_players".to_string(),
     ];
     let mut m = HashMap::new();
-    m.insert(Activity::Work, work.clone());
-    m.insert(Activity::Transmission, work);
-    m.insert(Activity::Meal, vec!["go_to_meal".to_string()]);
-    m.insert(Activity::Mandatory, vec!["mandatory_activity".to_string()]);
+    m.insert(Activity::Work, work);
     m.insert(Activity::Off, vec!["go_home".to_string()]);
     m
 }
@@ -328,9 +308,8 @@ fn default_always_allowed() -> Vec<String> {
         "detect_player_and_greet".to_string(),
         // Dialogue par modèle local : éligible à toute heure (inerte sans bloc `llm:`).
         "llm_turn".to_string(),
-        // Eligible in every activity so a magasinier can hand its reception claim
-        // back (release) the moment it stops working — meal, mandatory, or home —
-        // not only during Work. `can_run` is edge-triggered, so it stays inert
+        // Eligible in every activity so a storekeeper can hand its reception claim
+        // back (release) the moment it stops working, not only during Work. `can_run` is edge-triggered, so it stays inert
         // unless a claim/line/release is actually owed.
         "depot_reception_coordinator".to_string(),
     ]
@@ -344,26 +323,25 @@ mod tests {
         PlanetTime { day, hour, hour_f: hour as f64 }
     }
 
-    // Day 0: hour 0-4 = T, 5-7 = a, 8 = r, 9-13 = T, 14-15 = a, 16 = r, 17-24 = off.
-    // Day 1: hour 0-1 = r, rest off. Both lines exactly 25 chars.
+    // Day 0: hours 0-8 at work, 9-24 off. Day 1: hours 0-1 at work, rest off.
     const YAML: &str = r#"
 schedules:
   storekeeper_1:
     days:
-      - "TTTTTaaarTTTTTaar........"
-      - "rr......................."
+      - "TTTTTTTTT................"
+      - "TT......................."
 "#;
 
     #[test]
     fn parses_and_reads_activities() {
         let s = Schedule::from_yaml(YAML).unwrap();
         assert!(s.has_pattern("storekeeper_1"));
-        assert_eq!(s.activity_at("storekeeper_1", pt(0, 0)), Some(Activity::Work)); // 'T'
-        assert_eq!(s.activity_at("storekeeper_1", pt(0, 5)), Some(Activity::Mandatory)); // 'a'
-        assert_eq!(s.activity_at("storekeeper_1", pt(0, 8)), Some(Activity::Meal)); // 'r'
-        assert_eq!(s.activity_at("storekeeper_1", pt(0, 24)), Some(Activity::Off)); // '.'
-        assert_eq!(s.activity_at("storekeeper_1", pt(1, 0)), Some(Activity::Meal));
-        // day 2 'r'
+        assert_eq!(s.activity_at("storekeeper_1", pt(0, 0)), Some(Activity::Work));
+        assert_eq!(s.activity_at("storekeeper_1", pt(0, 8)), Some(Activity::Work));
+        assert_eq!(s.activity_at("storekeeper_1", pt(0, 9)), Some(Activity::Off));
+        assert_eq!(s.activity_at("storekeeper_1", pt(1, 1)), Some(Activity::Work));
+        assert_eq!(s.activity_at("storekeeper_1", pt(1, 2)), Some(Activity::Off));
+        assert_eq!(s.work_run_length("storekeeper_1", pt(0, 3)), 4);
     }
 
     #[test]
@@ -380,15 +358,11 @@ schedules:
         assert!(work.contains("depot_store_item"));
         assert!(work.contains("going_to_work"));
         assert!(work.contains("detect_player_and_greet")); // ambient
-        assert!(!work.contains("go_to_meal"));
-
-        let meal = s.allowed_actions_at("storekeeper_1", pt(0, 8)).unwrap();
-        assert!(meal.contains("go_to_meal"));
-        assert!(meal.contains("detect_player_and_greet"));
-        assert!(!meal.contains("depot_store_item"));
+        assert!(!work.contains("go_home"));
 
         let off = s.allowed_actions_at("storekeeper_1", pt(0, 24)).unwrap();
         assert!(off.contains("go_home"));
+        assert!(off.contains("depot_reception_coordinator"), "a claim is handed back off shift");
         assert!(!off.contains("depot_store_item"));
     }
 
@@ -409,26 +383,32 @@ schedules:
     #[test]
     fn from_parts_builds_patterns_and_mapping() {
         let s = Schedule::from_parts(
-            [("p".to_string(), vec!["TTTTTaaarTTTTTaar........".to_string()])],
-            [("work".to_string(), vec!["drive_to_factory".to_string()]), ("always".to_string(), vec![])],
+            [("p".to_string(), vec!["TTTTT....................".to_string()])],
+            [("work".to_string(), vec!["going_to_work".to_string()]), ("always".to_string(), vec![])],
         );
         let work = s.allowed_actions_at("p", pt(0, 0)).unwrap();
-        assert!(work.contains("drive_to_factory"));
+        assert!(work.contains("going_to_work"));
         assert!(!work.contains("depot_store_item"), "row replaces the code default");
         assert!(!work.contains("detect_player_and_greet"), "empty `always` row clears ambient");
-        // No `meal` row: code default kept.
-        assert!(s.allowed_actions_at("p", pt(0, 8)).unwrap().contains("go_to_meal"));
+        // No `off` row: code default kept.
+        assert!(s.allowed_actions_at("p", pt(0, 8)).unwrap().contains("go_home"));
         assert!(s.has_pattern("p"));
     }
 
     #[test]
     fn validates_pattern_grids() {
-        let ok = vec!["TTTTTaaarTTTTTaar........".to_string(); 5];
+        let ok = vec!["TTTTT....................".to_string(); 5];
         assert!(validate_pattern("storekeeper_1", &ok).is_ok());
         assert!(validate_pattern("Bad-Name", &ok).is_err());
         assert!(validate_pattern("p", &[]).is_err());
-        assert!(validate_pattern("p", &["TTx".to_string()]).is_err());
+        assert!(validate_pattern("p", &["TTr".to_string()]).is_err(), "no meal: not in the game");
         assert!(validate_pattern("p", &["TTT".to_string(), "TT".to_string()]).is_err());
+    }
+
+    #[test]
+    fn unknown_activity_keys_are_ignored() {
+        let s = Schedule::from_parts([], [("meal".to_string(), vec!["x".to_string()])]);
+        assert!(!s.activity_actions().contains_key("meal"));
     }
 
     #[test]

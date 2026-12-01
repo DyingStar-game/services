@@ -355,7 +355,7 @@ mod tests {
         // co-workers still on shift stay locked out of the reception.
         let world = world_with_owner(Some(ME));
         let (mut ctx, mut rx) = ctx_for(world);
-        ctx.state.set_status(NpcStatus::GoingToMandatory);
+        ctx.state.set_status(NpcStatus::GoingHome);
         let a = DepotReceptionCoordinator::new(Some(DEPOT.into()));
         assert!(!DepotReceptionCoordinator::claim_sent(&ctx));
         assert_eq!(a.next_step(&ctx), Some(Step::Release));
@@ -391,8 +391,8 @@ mod tests {
         let a = DepotReceptionCoordinator::new(Some(DEPOT.into()));
         a.run(&mut ctx).await.unwrap(); // says take, marks claim_sent
         let _ = rx.try_recv();
-        // Off to a meal: should release.
-        ctx.state.set_status(NpcStatus::GoingToMeal);
+        // Off home: should release.
+        ctx.state.set_status(NpcStatus::GoingHome);
         assert_eq!(a.next_step(&ctx), Some(Step::Release));
         a.run(&mut ctx).await.unwrap();
         assert_eq!(rx.try_recv().unwrap()["data"]["action"], json!("release_reception"));

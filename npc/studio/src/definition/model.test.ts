@@ -14,7 +14,9 @@ describe('a definition in the studio', () => {
 
   it('cycles the letters of a day', () => {
     expect(offDay()).toHaveLength(HOURS);
-    expect(nextLetter('T')).toBe('t');
-    expect(nextLetter('l')).toBe('T');
+    // Only what the game has: at work, off.
+    expect(nextLetter('T')).toBe('.');
+    expect(nextLetter('.')).toBe('T');
+    expect(nextLetter('r')).toBe('T');
   });
 });

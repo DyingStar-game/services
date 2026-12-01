@@ -15,15 +15,15 @@ use crate::{
 };
 
 const PATTERN: &str = "npc";
-const ACTIVITIES: [&str; 5] = ["work", "transmission", "meal", "mandatory", "off"];
+const ACTIVITIES: [&str; 2] = ["work", "off"];
 /// Going somewhere and staying: only makes sense at given hours.
-pub const PLACE_ACTIONS: [&str; 4] = ["go_home", "going_to_work", "go_to_meal", "mandatory_activity"];
+pub const PLACE_ACTIONS: [&str; 2] = ["go_home", "going_to_work"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Timetable {
     /// One line per day of the rota, one letter per planetary hour, as in
-    /// `config/schedules.yaml`: `T` `t` work, `r` meal, `a` duties, `.` `l` off.
+    /// `config/schedules.yaml`: `T` at work, `.` off.
     pub days: Vec<String>,
     /// What may be done in each activity; those left out take the defaults.
     #[serde(default)]
@@ -61,13 +61,8 @@ impl Timetable {
         // With a work place, work hours are spent there: the free actions would
         // walk it off.
         let work = if profile.iter().any(|a| a == "going_to_work") { vec!["going_to_work".into()] } else { free };
-        let mut actions: HashMap<String, Vec<String>> = HashMap::from([
-            ("work".into(), work.clone()),
-            ("transmission".into(), work),
-            ("meal".into(), vec!["go_to_meal".into()]),
-            ("mandatory".into(), vec!["mandatory_activity".into()]),
-            ("off".into(), vec!["go_home".into()]),
-        ]);
+        let mut actions: HashMap<String, Vec<String>> =
+            HashMap::from([("work".into(), work), ("off".into(), vec!["go_home".into()])]);
         actions.extend(self.actions.clone());
         actions.insert("always".into(), self.always.clone());
         Schedule::from_parts([(PATTERN.to_string(), self.days.clone())], actions)
@@ -158,15 +153,15 @@ mod tests {
 
     #[test]
     fn hours_decide_what_may_be_done() {
-        let profile: Vec<String> = ["llm_turn", "take_a_walk", "go_home", "go_to_meal"].map(String::from).to_vec();
-        let t: Timetable = serde_yaml::from_str("days: ['.TTr.']").unwrap();
+        let profile: Vec<String> = ["llm_turn", "take_a_walk", "go_home"].map(String::from).to_vec();
+        let t: Timetable = serde_yaml::from_str("days: ['.TT..']").unwrap();
         t.validate(&profile).unwrap();
+        assert!(serde_yaml::from_str::<Timetable>("days: ['.TTr.']").unwrap().validate(&profile).is_err(), "no meals");
         let r = Routine::new(&t, &profile);
         let at = |hour| PlanetTime { day: 0, hour, hour_f: f64::from(hour) };
         let may = |hour, a: &str| r.allowed(at(hour)).unwrap().contains(a);
-        assert!(may(1, "take_a_walk") && !may(1, "go_home") && !may(1, "go_to_meal"));
-        assert!(may(3, "go_to_meal") && !may(3, "take_a_walk"));
-        assert!(may(4, "go_home") && may(4, "llm_turn"));
+        assert!(may(1, "take_a_walk") && !may(1, "go_home"));
+        assert!(may(4, "go_home") && may(4, "llm_turn") && !may(4, "take_a_walk"));
         assert!(r.may_leave(at(0)) && !r.may_leave(at(1)));
         let worker: Vec<String> = ["llm_turn", "take_a_walk", "going_to_work"].map(String::from).to_vec();
         let r = Routine::new(&t, &worker);

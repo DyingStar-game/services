@@ -6,6 +6,7 @@ use axum::{
 use tower_http::trace::TraceLayer;
 
 use super::{gateway_tokens, misc, moderation, npcs};
+
 use crate::{auth, state::AppState};
 
 pub fn build_router(st: AppState) -> Router {
@@ -40,6 +41,8 @@ pub fn build_router(st: AppState) -> Router {
         .route("/healthz", get(misc::healthz))
         // Clients of remote NPCs: their gateway key, no staff role.
         .route("/gateway/control", get(crate::gateway::remote::control))
+        // The cluster client takes over what the service knew of its NPCs, once.
+        .route("/gateway/legacy", get(super::legacy::read).delete(super::legacy::done))
         .nest("/api/admin", admin)
         .layer(TraceLayer::new_for_http())
         .with_state(st)

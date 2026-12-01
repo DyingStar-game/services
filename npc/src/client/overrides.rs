@@ -13,16 +13,8 @@ use crate::{
 };
 
 /// The fields an override may set, as the admin panel names them.
-pub const KEYS: [&str; 8] = [
-    "schedulePattern",
-    "actionProfile",
-    "placeWhereWork",
-    "home",
-    "mealPlace",
-    "mandatoryPlace",
-    "actionTiming",
-    "actionConfig",
-];
+pub const KEYS: [&str; 6] =
+    ["schedulePattern", "actionProfile", "placeWhereWork", "home", "actionTiming", "actionConfig"];
 
 /// `fields` with what was set by hand over them. `actionConfig` and
 /// `actionTiming` are merged action by action.
@@ -38,8 +30,6 @@ pub fn apply(f: &mut RoleFields, o: &Map<String, Value>) {
             }
             "placeWhereWork" => f.place_where_work = place(v),
             "home" => f.home = place(v),
-            "mealPlace" => f.meal_place = place(v),
-            "mandatoryPlace" => f.mandatory_place = place(v),
             "actionTiming" => merge_blocks(&mut f.action_timing, v),
             "actionConfig" => merge_blocks(&mut f.action_config, v),
             _ => {}
@@ -90,8 +80,6 @@ pub fn effective(f: &RoleFields) -> Value {
         "actionProfile": f.action_profile,
         "placeWhereWork": f.place_where_work,
         "home": f.home,
-        "mealPlace": f.meal_place,
-        "mandatoryPlace": f.mandatory_place,
         "actionTiming": f.action_timing,
         "actionConfig": f.action_config,
     })
@@ -109,8 +97,6 @@ mod tests {
             schedule: Some("crew_1".into()),
             action_profile: vec!["go_home".into()],
             place_where_work: None,
-            meal_place: None,
-            mandatory_place: None,
             home: None,
             action_timing: json!({}),
             action_config: json!({ "take_a_walk": { "radius_m": 50 }, "go_home": {} }),

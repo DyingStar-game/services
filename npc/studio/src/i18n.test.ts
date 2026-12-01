@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { fromServer, setLang, t } from './i18n';
+import { setLang, t } from './i18n';
+import { label } from './labels';
 import { en } from './locales/en';
 import { fr, type Key } from './locales/fr';
 
@@ -21,7 +22,9 @@ describe('i18n', () => {
   it('has no key left unused', () => {
     const used = named();
     expect(used.size).toBeGreaterThan(400);
-    expect(Object.keys(fr).filter((k) => !used.has(k))).toEqual([]);
+    // The words of the client's ids are used through `label(category, id)`.
+    const byId = /^(action|tool|place|activity|status|role|goal|need|trait|input)\./;
+    expect(Object.keys(fr).filter((k) => !used.has(k) && !byId.test(k))).toEqual([]);
   });
 
   it('keeps the slots of each text in both languages', () => {
@@ -37,9 +40,12 @@ describe('i18n', () => {
     expect(t('hub.namePaused', { name: 'Zoé' })).toBe('Zoé is paused.');
   });
 
-  it("translates the client's French words it knows", () => {
+  it("words the client's ids per category, and shows unknown ones as written", () => {
     setLang('en');
-    expect(fromServer('son argent')).toBe('its money');
-    expect(fromServer('un mot inconnu')).toBe('un mot inconnu');
+    expect(label('place', 'depot')).toBe('the cargo depot');
+    expect(label('activity', 'off')).toBe('off');
+    setLang('fr');
+    expect(label('action', 'take_a_walk')).toBe('se promener');
+    expect(label('need', 'thirst_for_glory')).toBe('thirst for glory');
   });
 });

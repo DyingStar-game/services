@@ -57,7 +57,7 @@ export function makeTrigger(k: TriggerKind): Trigger {
     case 'hears':
       return { hears: ['bonjour'] };
     case 'becomes':
-      return { becomes: 'need.hunger > 80' };
+      return { becomes: 'need.social < 20' };
     case 'meets_npc':
       return { meets: 'npc' };
     default:
@@ -88,20 +88,32 @@ export function makeEffect(k: EffectKind, m: MindForm): RuleEffect {
   }
 }
 
-/** A small mind that works: hungry, it eats; otherwise it strolls. */
+/**
+ * A small mind that works with what the game has: alone, it goes to talk to someone near;
+ * otherwise it strolls. Its ids are technical; its words (what it feels, what a goal is
+ * about) are written in the interface language, for its model.
+ */
 export function blankMind(): MindForm {
   return {
     format_version: 1,
-    needs: { hunger: { start: 20, per_hour: 4, high: t('mind.hungry') } },
+    needs: { social: { start: 60, per_hour: -5, low: t('mind.lonely') } },
     traits: { curious: { min: 0.2, max: 0.9, high: t('mind.curiousAboutEverything'), low: t('mind.homebody') } },
     goals: {
-      eat: { about: t('common.goEat'), consider: [{ input: 'need.hunger', curve: { logistic: { mid: 65, steep: 0.15 } } }], task: 'eat' },
+      chat: {
+        about: t('labels.chat'),
+        consider: [
+          { input: 'need.social', curve: { inverse: { from: 0, to: 100 } } },
+          { input: 'nearby.npc', curve: 'bool' },
+        ],
+        task: 'chat',
+      },
       wander: { weight: 0.2, about: t('common.wander'), consider: [{ input: 'trait.curious', curve: 'linear' }], task: 'wander' },
     },
     tasks: {
-      eat: [{ do: [{ walk_to: 'canteen' }, { wait: 900 }] }],
+      chat: [{ do: [{ meet: 'someone' }, 'talk'] }],
       wander: [{ do: [{ stroll: 40 }] }],
     },
+    operators: { talk: { primitive: { chat: 45 }, effects: { 'need.social': 50 } } },
   };
 }
 
@@ -208,7 +220,7 @@ export function makeStep(kind: StepKind, tasks: string[]): Step {
     case 'named':
       return tasks[0] ?? 'wander';
     case 'walk_to':
-      return { walk_to: 'canteen' };
+      return { walk_to: 'depot' };
     case 'wait':
       return { wait: 600 };
     case 'stroll':

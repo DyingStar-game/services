@@ -76,6 +76,8 @@ sqlx = { version = "0.8", features = [
     "postgres",
     # The client's own store (memory, roles): one file, no server.
     "sqlite",
+    # The same store on Postgres (the client of the cluster): one code, two engines.
+    "any",
     "uuid",
     "migrate",
     "time",

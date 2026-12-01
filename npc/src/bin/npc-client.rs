@@ -52,6 +52,7 @@ fn config(paths: &[String]) -> anyhow::Result<ClientConfig> {
         wt_insecure: var("NPC_GATEWAY_INSECURE").is_some_and(|v| v == "true" || v == "1"),
         key: var("NPC_GATEWAY_KEY").context("NPC_GATEWAY_KEY is not set")?,
         memory_dir,
+        store_url: var("NPC_STORE_URL"),
         // With role templates, it gives roles to the NPCs it keeps for them.
         roles: var("NPC_ROLES").map(PathBuf::from),
         schedules: var("NPC_SCHEDULES").map(PathBuf::from).unwrap_or_else(|| "config/schedules.yaml".into()),

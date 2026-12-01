@@ -10,7 +10,7 @@ use crate::{error::Result, npc::spec::PlaceWhereWork, npc::state::NpcStatus};
 ///
 /// Lifecycle, driven by [`NpcStatus`]:
 /// - any settled status other than `AtWork`/`GoingToWork` (`AtHome` at spawn,
-///   or `AtMeal`/`DoingMandatory`/`GoingHome` when a work window follows a
+///   or `GoingHome` when a work window follows a
 ///   break): dispatch the go-to-position command and advance to `GoingToWork`.
 /// - `GoingToWork`: wait until the server sets the `npc_arrived` player
 ///   property, then acknowledge it and advance to `AtWork`.
@@ -77,7 +77,7 @@ impl Action for GoingToWork {
             // can be re-dispatched. Otherwise yield the slot so other actions
             // still run during the trip.
             NpcStatus::GoingToWork => ctx.world.npc_arrived() || self.trip.timed_out(),
-            // Any other settled status (home, meal, mandatory, …): go to work.
+            // Any other settled status (home, …): go to work.
             _ => true,
         }
     }
@@ -228,10 +228,8 @@ mod tests {
         // Dispatches from home…
         ctx.state.set_status(NpcStatus::AtHome);
         assert!(a.can_run(&ctx));
-        // …and when resuming work after a break (meal / mandatory).
-        ctx.state.set_status(NpcStatus::AtMeal);
-        assert!(a.can_run(&ctx));
-        ctx.state.set_status(NpcStatus::DoingMandatory);
+        // …and on the way home, when a work window starts again.
+        ctx.state.set_status(NpcStatus::GoingHome);
         assert!(a.can_run(&ctx));
     }
 

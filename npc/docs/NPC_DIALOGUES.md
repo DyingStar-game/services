@@ -2,7 +2,8 @@
 
 Statut : **fait, avec et sans modèle, conditions et envoi en direct** (2026-11-28) : format, lecture et validation, déroulé sur le texte
 libre des joueurs, branchement dans `llm_turn`, effets lus par l'esprit. Code :
-`src/dialogue/` ; exemple : `config/dialogues/canteen_menu.yaml`.
+`src/dialogue/` ; exemple livré : `config/dialogues/village_guide.yaml` (l'exemple ci-dessous,
+une cantine, est illustratif : le jeu n'a pas encore de repas).
 
 ## 1. Principe (choix du 2026-11-28)
 

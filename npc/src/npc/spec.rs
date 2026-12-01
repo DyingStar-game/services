@@ -146,14 +146,6 @@ pub struct NpcSpec {
     #[serde(default)]
     pub home: Option<PlaceWhereWork>,
 
-    /// Common zone the NPC goes to for meals (`r`). Target of `go_to_meal`.
-    #[serde(default)]
-    pub meal_place: Option<PlaceWhereWork>,
-
-    /// Area for mandatory activities (`a`). Target of `mandatory_activity`.
-    #[serde(default)]
-    pub mandatory_place: Option<PlaceWhereWork>,
-
     /// Per-action timing overrides, keyed by `Action::name()`. Actions not
     /// listed here use their code-default [`ActionTiming`]. Lets designers tune
     /// cadence per NPC without recompiling.

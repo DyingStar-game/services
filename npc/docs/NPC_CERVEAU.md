@@ -16,6 +16,10 @@ Le module vit dans `src/mind/`, pur (sans Horizon ni base), et tourne dans le cl
 
 ## 1. Les quatre étages
 
+Les exemples ci-dessous parlent de faim et de cantine pour illustrer le moteur ; les esprits
+livrés (`config/minds/`) n'ont que ce que le jeu a (le besoin `social`, le travail au
+dépôt). Un besoin s'ajoute en YAML, sans code, quand le jeu le permet.
+
 ```
  capteurs (Rust)          faits : need.hunger, shift, at.canteen, role, nearby.npc…
       │

@@ -21,6 +21,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/llm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The language model as set in the studio, over the environment's (keys never read back) */
+        get: operations["getLlmSettings"];
+        /**
+         * Set it; kept, and in force at once (its NPCs start again with it)
+         * @description Each field set wins over the environment (`LLM_*`); left out or null, the environment's. A key left out is kept, `""` takes it away, a value sets it.
+         */
+        put: operations["setLlmSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/llm/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Whether a model server answers (with this address and key), and the models it offers */
+        post: operations["testLlm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/setup": {
         parameters: {
             query?: never;
@@ -725,6 +763,59 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        LlmProviderView: {
+            baseUrl: string;
+            apiKeySet: boolean;
+            timeoutMs?: number | null;
+            maxConcurrency?: number | null;
+        };
+        LlmSettings: {
+            /** @description What the studio set (null, the environment's) */
+            set: {
+                enabled: boolean | null;
+                baseUrl: string | null;
+                apiKeySet: boolean;
+                model: string | null;
+                timeoutMs: number | null;
+                maxConcurrency: number | null;
+                providers: {
+                    [key: string]: components["schemas"]["LlmProviderView"];
+                };
+            };
+            /** @description What the environment gives under it (its keys neither) */
+            environment: {
+                enabled: boolean;
+                baseUrl: string;
+                apiKeySet: boolean;
+                model: string | null;
+                timeoutMs: number;
+                maxConcurrency: number;
+                providers: {
+                    [key: string]: components["schemas"]["LlmProviderView"];
+                };
+            };
+            inForce: {
+                enabled: boolean;
+                model: string;
+            };
+        };
+        LlmSettingsChange: {
+            enabled?: boolean | null;
+            baseUrl?: string | null;
+            /** @description Left out: kept; "": taken away */
+            apiKey?: string | null;
+            model?: string | null;
+            timeoutMs?: number | null;
+            maxConcurrency?: number | null;
+            providers?: {
+                [key: string]: {
+                    baseUrl: string;
+                    apiKey?: string | null;
+                    timeoutMs?: number | null;
+                    maxConcurrency?: number | null;
+                };
+            };
+        };
         Status: {
             /** @description First run: no gateway yet (the only field then; see /api/setup) */
             setup?: boolean;
@@ -845,8 +936,6 @@ export interface components {
             inputs: {
                 prefix: string;
                 named: boolean;
-                /** @description In French (the studio translates the ones it knows) */
-                label: string;
                 names?: string[];
             }[];
             curves: string[];
@@ -865,9 +954,9 @@ export interface components {
                 default: string;
                 providers: string[];
             };
-            /** @description Letter -> its meaning, in French */
+            /** @description Letter -> its activity id (`T` work, `.` off) */
             scheduleLetters: {
-                [key: string]: string;
+                [key: string]: components["schemas"]["Activity"];
             };
         };
         /** @description A position local to the object `uuid` (a depot, a building…) */
@@ -889,8 +978,6 @@ export interface components {
             actionProfile?: string[] | null;
             placeWhereWork?: components["schemas"]["Place"] | null;
             home?: components["schemas"]["Place"] | null;
-            mealPlace?: components["schemas"]["Place"] | null;
-            mandatoryPlace?: components["schemas"]["Place"] | null;
             actionTiming?: {
                 [key: string]: Record<string, never>;
             } | null;
@@ -927,8 +1014,6 @@ export interface components {
                 actionProfile?: string[];
                 placeWhereWork?: components["schemas"]["Place"] | null;
                 home?: components["schemas"]["Place"] | null;
-                mealPlace?: components["schemas"]["Place"] | null;
-                mandatoryPlace?: components["schemas"]["Place"] | null;
                 actionTiming?: {
                     [key: string]: unknown;
                 };
@@ -967,8 +1052,11 @@ export interface components {
                 [key: string]: string[];
             };
         };
-        /** @enum {string} */
-        Activity: "work" | "transmission" | "meal" | "mandatory" | "off";
+        /**
+         * @description Only what the game has; a meal or other activities come back with it
+         * @enum {string}
+         */
+        Activity: "work" | "off";
         Workplace: {
             villageCode: string;
             /** Format: uuid */
@@ -1140,6 +1228,91 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Status"];
+                };
+            };
+        };
+    };
+    getLlmSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmSettings"];
+                };
+            };
+        };
+    };
+    setLlmSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LlmSettingsChange"];
+            };
+        };
+        responses: {
+            /** @description As kept now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmSettings"];
+                };
+            };
+            /** @description An address */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    testLlm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Absent */
+                    baseUrl?: string;
+                    /** @description Absent */
+                    apiKey?: string;
+                    provider?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Its answer */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ok: boolean;
+                        models?: string[];
+                        error?: string;
+                    };
                 };
             };
         };
@@ -2144,7 +2317,6 @@ export interface operations {
                         letters: {
                             letter: string;
                             activity: components["schemas"]["Activity"];
-                            label: string;
                         }[];
                     };
                 };

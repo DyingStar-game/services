@@ -1,4 +1,5 @@
 // The tasks of a mind: how it reaches a goal, step by step.
+import { label } from '../labels';
 import { type MindCatalog } from '../api';
 import { t } from '../i18n';
 import { NameField, rename } from './fields';
@@ -23,7 +24,7 @@ export function StepEditor({ s, onChange, tasks, catalog }: { s: Step; onChange:
         <select value={s as string} onChange={(e) => onChange(e.target.value)}>
           {tasks.map((t) => (
             <option key={t} value={t}>
-              {t.replace(/_/g, ' ')}
+              {label('goal', t)}
             </option>
           ))}
         </select>
@@ -37,7 +38,7 @@ export function StepEditor({ s, onChange, tasks, catalog }: { s: Step; onChange:
         <select value={String(value)} onChange={(e) => onChange({ action: e.target.value })}>
           {(catalog?.actions ?? [String(value)]).map((a) => (
             <option key={a} value={a}>
-              {a}
+              {label('action', a)}
             </option>
           ))}
         </select>

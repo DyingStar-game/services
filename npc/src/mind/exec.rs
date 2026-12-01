@@ -45,7 +45,7 @@ fn dist(a: Vec3, b: Vec3) -> f64 {
     ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt()
 }
 
-/// A place by name: the NPC's own (`work`, `home`, `meal`, `mandatory`, or
+/// A place by name: the NPC's own (`work`, `home`, or
 /// their English names), else the nearest building of that kind it sees.
 /// `(frame, position in it)`.
 pub fn place(
@@ -59,8 +59,6 @@ pub fn place(
         // The place of the promise behind the goal under way.
         super::promise::PROMISED => super::promise::current(state)?.place.map(|p| (p.frame, p.position)),
         "work" => own(&spec.place_where_work),
-        "meal" => own(&spec.meal_place),
-        "mandatory" => own(&spec.mandatory_place),
         "home" => own(&spec.home).or_else(|| {
             let pos = serde_json::from_value(state.get(HOME_POSITION_KEY)?).ok()?;
             let frame = state.get(HOME_PARENT_KEY).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();

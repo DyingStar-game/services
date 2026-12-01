@@ -17,23 +17,14 @@ const MAX_NAME: usize = 64;
 const MAX_PERSONA: usize = 4000;
 
 /// What a client may run (§4.1); the rest stays with the service.
-pub const ACTIONS: [&str; 8] = [
-    "llm_turn",
-    "detect_player_and_greet",
-    "go_home",
-    "going_to_work",
-    "go_to_meal",
-    "mandatory_activity",
-    "follow_player",
-    "take_a_walk",
-];
+pub const ACTIONS: [&str; 6] =
+    ["llm_turn", "detect_player_and_greet", "go_home", "going_to_work", "follow_player", "take_a_walk"];
 /// The place each of these actions goes to; without it, the action has nowhere to go.
-const NEEDS_PLACE: [(&str, &str); 3] =
-    [("going_to_work", "work_place"), ("go_to_meal", "meal_place"), ("mandatory_activity", "mandatory_place")];
+const NEEDS_PLACE: [(&str, &str); 1] = [("going_to_work", "work_place")];
 /// Economy tools are never offered to a player's NPC.
-const RESERVED_TOOLS: [&str; 3] = ["pay", "wallet", "social_status"];
+pub const RESERVED_TOOLS: [&str; 3] = ["pay", "wallet", "social_status"];
 
-/// A place: a kind of building the NPC goes to the nearest of (`cantine`,
+/// A place: a kind of building the NPC goes to the nearest of (`canteen`,
 /// `depot`…, see [`geography::place_names`]), or a fixed point in a frame.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -71,10 +62,6 @@ pub struct Definition {
     pub home: Option<Spot>,
     #[serde(default)]
     pub work_place: Option<Spot>,
-    #[serde(default)]
-    pub meal_place: Option<Spot>,
-    #[serde(default)]
-    pub mandatory_place: Option<Spot>,
     /// When to do what. Without it, any action at any hour.
     #[serde(default)]
     pub schedule: Option<Timetable>,
@@ -199,6 +186,10 @@ impl Definition {
             if let Some(t) = l.tools.iter().find(|t| RESERVED_TOOLS.contains(&t.as_str())) {
                 return bad(format!("tool '{t}' is reserved to the service"));
             }
+            // The game lets no NPC drive yet: the acts would be dropped.
+            if let Some(t) = l.tools.iter().find(|t| ToolKind::VEHICLE.iter().any(|v| v.name() == t.as_str())) {
+                return bad(format!("tool '{t}': NPCs do not drive in the game yet"));
+            }
             if l.pay_max > 0 {
                 return bad("pay_max is reserved to the service".into());
             }
@@ -210,13 +201,8 @@ impl Definition {
     }
 
     /// Each place of the definition, by field.
-    pub fn spots(&self) -> [(&'static str, Option<&Spot>); 4] {
-        [
-            ("home", self.home.as_ref()),
-            ("work_place", self.work_place.as_ref()),
-            ("meal_place", self.meal_place.as_ref()),
-            ("mandatory_place", self.mandatory_place.as_ref()),
-        ]
+    pub fn spots(&self) -> [(&'static str, Option<&Spot>); 2] {
+        [("home", self.home.as_ref()), ("work_place", self.work_place.as_ref())]
     }
 
     /// Places named rather than fixed: found in game by the brain.
@@ -247,8 +233,6 @@ impl Definition {
             "action_profile": self.action_profile,
             "home": self.home.as_ref().and_then(Spot::fixed),
             "place_where_work": self.work_place.as_ref().and_then(Spot::fixed),
-            "meal_place": self.meal_place.as_ref().and_then(Spot::fixed),
-            "mandatory_place": self.mandatory_place.as_ref().and_then(Spot::fixed),
             "take_a_walk": self.take_a_walk,
             "action_timing": self.action_timing,
             "goap": self.goap,
@@ -269,9 +253,7 @@ mod tests {
         assert_eq!(s.name.as_deref(), Some("Zoé"));
         let llm = s.llm.unwrap();
         assert!(llm.tools == ["say"] && !llm.vehicle, "not granted");
-        let d = Definition::parse(&OK.replace("[say]", "[drive_to]")).unwrap();
-        assert_eq!(d.to_spec("u", false).unwrap().llm.unwrap().tools, ["no_op"]);
-        assert!(d.to_spec("u", true).unwrap().llm.unwrap().vehicle);
+        assert!(Definition::parse(&OK.replace("[say]", "[drive_to]")).is_err(), "NPCs do not drive in the game");
     }
 
     #[test]
@@ -308,15 +290,16 @@ mod tests {
     fn places_are_named_or_fixed_and_required_by_their_actions() {
         let d = |rest: &str| {
             Definition::parse(&format!(
-                "format_version: 1\nname: Z\naction_profile: [going_to_work, go_to_meal]\nschedule: {{days: ['.T']}}\n{rest}"
+                "format_version: 1\nname: Z\naction_profile: [going_to_work, go_home]\nschedule: {{days: ['.T']}}\n{rest}"
             ))
         };
-        assert!(d("meal_place: canteen").is_err(), "no work_place");
-        assert!(d("work_place: depot\nmeal_place: hammam").is_err(), "unknown place");
-        let ok = d("work_place: depot\nmeal_place: {uuid: f, position: {x: 1, y: 2, z: 3}}").unwrap();
+        assert!(d("home: depot").is_err(), "no work_place");
+        assert!(d("work_place: hammam").is_err(), "unknown place");
+        assert!(d("work_place: depot\nmeal_place: canteen").is_err(), "no meals in the game");
+        let ok = d("work_place: depot\nhome: {uuid: f, position: {x: 1, y: 2, z: 3}}").unwrap();
         assert_eq!(ok.named_spots(), [("work_place", "depot".to_string())]);
         let spec = ok.to_spec("u", false).unwrap();
         assert!(spec.place_where_work.is_none(), "found in game");
-        assert_eq!(spec.meal_place.unwrap().uuid, "f");
+        assert_eq!(spec.home.unwrap().uuid, "f");
     }
 }

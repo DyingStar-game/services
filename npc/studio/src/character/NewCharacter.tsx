@@ -48,14 +48,16 @@ export function NewCharacter({ templates, chosen, onCancel }: { templates: Templ
     setBusy(true);
     setError(null);
     try {
-      const [defs, minds, dialogues, inPlay] = await Promise.all([
+      const [defs, minds, dialogues, inPlay, npcs] = await Promise.all([
         api.content('definitions'),
         api.content('minds'),
         api.content('dialogues'),
         api.definitions(),
+        api.npcs(),
       ]);
-      // Its name in game is its NPC's: two characters cannot share it.
-      if (inPlay.items.some((x) => !x.npc && x.name.toLowerCase() === display.trim().toLowerCase())) {
+      // Its name in game is its NPC's: no other character nor NPC of this client has it.
+      const same = (x: string) => x.trim().toLowerCase() === display.trim().toLowerCase();
+      if (inPlay.items.some((x) => same(x.name)) || npcs.items.some((n) => same(n.name))) {
         setError(t('characters.nameTaken', { name: display.trim() }));
         setBusy(false);
         return;

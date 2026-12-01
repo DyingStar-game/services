@@ -1,4 +1,5 @@
 // The goals of a mind: what it weighs (curves) to want each.
+import { label } from '../labels';
 import { type MindCatalog } from '../api';
 import { t, tx, type Key } from '../i18n';
 import { NameField, Slider, rename } from './fields';
@@ -28,15 +29,15 @@ export const CURVES: [CurveKind, Key][] = [
 
 export function inputChoices(m: MindForm, catalog: MindCatalog | null): { value: string; label: string }[] {
   const out: { value: string; label: string }[] = [];
-  for (const n of Object.keys(m.needs ?? {})) out.push({ value: `need.${n}`, label: t('mind.inputNeed', { n }) });
-  for (const n of Object.keys(m.traits ?? {})) out.push({ value: `trait.${n}`, label: t('mind.inputTrait', { n: n }) });
+  for (const n of Object.keys(m.needs ?? {})) out.push({ value: `need.${n}`, label: t('mind.inputNeed', { n: label('need', n) }) });
+  for (const n of Object.keys(m.traits ?? {})) out.push({ value: `trait.${n}`, label: t('mind.inputTrait', { n: label('trait', n) }) });
   out.push({ value: 'nearby.npc', label: t('mind.anotherNpcNear') });
   out.push({ value: 'nearby.player', label: t('mind.playerNear') });
   out.push({ value: 'invited', label: t('mind.npcComesTalk') });
   out.push({ value: 'hour', label: t('mind.planetHour') });
-  for (const s of ['work', 'meal', 'mandatory', 'off']) out.push({ value: `shift.${s}`, label: t('mind.timetable', { s: s }) });
-  out.push({ value: 'money', label: t('server.money') });
-  for (const g of Object.keys(m.goals ?? {})) out.push({ value: `want.${g}`, label: t('mind.promised', { g: g }) });
+  for (const s of ['work', 'off']) out.push({ value: `shift.${s}`, label: t('mind.timetable', { s: label('activity', s) }) });
+  out.push({ value: 'money', label: label('input', 'money') });
+  for (const g of Object.keys(m.goals ?? {})) out.push({ value: `want.${g}`, label: t('mind.promised', { g: label('goal', g) }) });
   void catalog;
   return out;
 }
@@ -144,7 +145,7 @@ export function Goals({ m, onChange, catalog, tasks }: { m: MindForm; onChange: 
           </div>
           <label>
             {t('mind.whatFewWords')}
-            <input value={g.about ?? ''} placeholder={t('common.goEat')} onChange={(e) => set(n, { about: e.target.value || undefined })} />
+            <input value={g.about ?? ''} placeholder={t('common.wander')} onChange={(e) => set(n, { about: e.target.value || undefined })} />
           </label>
           <div className="label">{t('mind.whatDrives')}</div>
           {(g.consider ?? []).map((c, i) => (

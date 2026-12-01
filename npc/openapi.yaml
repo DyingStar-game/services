@@ -46,6 +46,30 @@ paths:
                 type: string
                 const: ok
 
+  /gateway/legacy:
+    get:
+      operationId: getLegacy
+      tags: [Gateway]
+      summary: What the service of develop knew of its NPCs, for the cluster client to take over once
+      description: >-
+        Roles, villages, storekeeper slots, shifts, places, and the shift patterns and warehouses
+        the admin panel had set, archived by migration 0009. Only the cluster client's token
+        (`Authorization: Bearer npcgw_…`); 204 once taken over.
+      security: []
+      responses:
+        '200': { description: The archive (npcs, patterns, activityActions, workplaces) }
+        '204': { description: Nothing left }
+        '401': { description: No or unknown key }
+        '403': { description: Not the cluster client's token }
+    delete:
+      operationId: dropLegacy
+      tags: [Gateway]
+      summary: Taken over; the archive is dropped
+      security: []
+      responses:
+        '204': { description: Dropped }
+        '401': { description: No or unknown key }
+        '403': { description: Not the cluster client's token }
   /api/admin/settings:
     get:
       tags: [Settings]

@@ -78,7 +78,10 @@ impl LlmRuntime {
     fn router(settings: &LlmSettings) -> Result<backend::Router, LlmError> {
         let mut named: std::collections::HashMap<String, std::sync::Arc<dyn ModelBackend>> = Default::default();
         for (name, p) in &settings.providers {
-            let key = p.api_key_env.as_deref().and_then(|v| env::var(v).ok()).filter(|k| !k.trim().is_empty());
+            let key =
+                p.api_key.clone().filter(|k| !k.trim().is_empty()).or_else(|| {
+                    p.api_key_env.as_deref().and_then(|v| env::var(v).ok()).filter(|k| !k.trim().is_empty())
+                });
             if p.api_key_env.is_some() && key.is_none() {
                 tracing::warn!(provider = %name, var = ?p.api_key_env, "clé d'API absente de l'environnement");
             }
@@ -149,6 +152,10 @@ pub struct ProviderSettings {
     /// La **variable d'environnement** qui porte la clé (jamais la clé elle-même ici).
     #[serde(default)]
     pub api_key_env: Option<String>,
+    /// La clé elle-même, posée dans le studio du client (jamais lue d'un fichier) ;
+    /// elle passe avant `api_key_env`.
+    #[serde(skip)]
+    pub api_key: Option<String>,
     #[serde(default = "default_concurrency")]
     pub max_concurrency: usize,
     /// Budget d'un tour pour ce serveur ; absent = `LLM_TIMEOUT_MS`. Un serveur en
@@ -448,6 +455,7 @@ mod tests {
             ProviderSettings {
                 base_url: "https://x/v1".into(),
                 api_key_env: None,
+                api_key: None,
                 max_concurrency: 1,
                 timeout_ms: Some(20_000),
             },
@@ -546,7 +554,6 @@ persona: "Magasinier bourru mais honnête."
 #[cfg(test)]
 mod optional_tests {
     use super::*;
-    use crate::npc::spec::RosterFile;
 
     /// Aucune variable `LLM_*` : le service démarre avec le LLM coupé.
     #[test]
@@ -555,25 +562,6 @@ mod optional_tests {
         assert!(!s.enabled);
         assert!(s.default_model.is_empty());
         assert!(s.api_key.is_none());
-    }
-
-    /// Les rosters livrés avec le dépôt n'ont pas de bloc `llm` : tous les PNJ
-    /// restent scriptés, et ils se lisent toujours.
-    #[test]
-    fn shipped_rosters_have_no_llm_block() {
-        let mut seen = 0;
-        for entry in std::fs::read_dir("config").unwrap().flatten() {
-            let path = entry.path();
-            let name = path.file_name().unwrap().to_string_lossy().to_string();
-            if !(name.starts_with("npcs") && name.ends_with(".yaml")) {
-                continue;
-            }
-            let roster: RosterFile = serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap())
-                .unwrap_or_else(|e| panic!("{name} : {e}"));
-            assert!(roster.npcs.iter().all(|n| n.llm.is_none()), "{name}");
-            seen += roster.npcs.len();
-        }
-        assert!(seen > 0, "aucun PNJ lu : le test ne vérifie rien");
     }
 
     /// Un spec sérialisé sans LLM ne change pas : `llm: null` est relu comme `None`.

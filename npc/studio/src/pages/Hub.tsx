@@ -1,23 +1,39 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, download, live, type Definition, type Npc, type Status } from '../api';
+import { api, download, live, type Npc, type Status } from '../api';
+import { NewCharacter, useTemplates } from '../character/NewCharacter';
 import { explain, goal, role, status as statusLabel } from '../labels';
 import { t } from '../i18n';
-import { href } from '../router';
+import { href, navigate } from '../router';
 import { useDialogs } from '../ui/dialogs';
 import { Notice, type Message } from '../ui/Notice';
 
-/** The NPCs this client plays, live; declare, pause, hand over, let go. */
+/**
+ * My NPCs: each one a character (`#/characters/<key>`), played in game under its name, live;
+ * a new one from a template and its name, pause, hand over, delete (the NPC and its
+ * character). NPCs without a character of the owner's (received ones, the roles') too.
+ */
 export default function Hub({ status }: { status: Status | null }) {
   const [npcs, setNpcs] = useState<Npc[]>([]);
-  const [defs, setDefs] = useState<Definition[]>([]);
+  /** The owner's characters: key and name in game. */
+  const [chars, setChars] = useState<{ key: string; name: string }[]>([]);
   const [message, setMessage] = useState<Message>(null);
   const [creating, setCreating] = useState(false);
+  const templates = useTemplates();
   const importInput = useRef<HTMLInputElement>(null);
   const dialogs = useDialogs();
 
+  const loadChars = async () => {
+    try {
+      const [own, all] = await Promise.all([api.content('definitions'), api.definitions()]);
+      const mine = new Set(own.items.filter((i) => i.own).map((i) => i.name));
+      setChars(all.items.filter((d) => mine.has(d.key)).map((d) => ({ key: d.key, name: d.name })));
+    } catch (e) {
+      say(explain(e), true);
+    }
+  };
   useEffect(() => {
     api.npcs().then((r) => setNpcs(r.items), (e) => say(explain(e), true));
-    api.definitions().then((r) => setDefs(r.items.filter((d) => !d.npc)), () => {});
+    void loadChars();
     return live(setNpcs, () => {});
   }, []);
 
@@ -53,19 +69,81 @@ export default function Hub({ status }: { status: Status | null }) {
     }
   };
 
-  /** Deleted for good: its name typed back first, since its memory goes with it. */
-  const release = async (n: Npc) => {
+  /**
+   * Deleted for good, its name typed back first: its character first (the client would
+   * make it again otherwise), then the NPC in game, with its memory.
+   */
+  const release = async (name: string, npc: Npc | undefined, character: string | undefined) => {
     const ok = await dialogs.confirm({
-      title: t('hub.deleteTitle', { name: n.name }),
+      title: t('hub.deleteTitle', { name }),
       body: t('hub.deleteBody'),
       confirm: t('hub.deleteForGood'),
       danger: true,
-      typeToConfirm: n.name,
+      typeToConfirm: name,
     });
-    if (ok) await act(() => api.release(n.id), t('hub.nameDeleted', { name: n.name }));
+    if (!ok) return;
+    await act(async () => {
+      if (character) await api.remove('definitions', character);
+      if (npc) await api.release(npc.id);
+    }, t('hub.nameDeleted', { name }));
+    await loadChars();
   };
 
   const full = status ? status.npcs.held >= status.npcs.max : false;
+  const keys = new Set(chars.map((c) => c.key));
+  const others = npcs.filter((n) => !n.definition || !keys.has(n.definition));
+
+  /** One card: a character and its NPC in game (if made yet), or an NPC alone. */
+  const card = (key: string, name: string, n: Npc | undefined, character: string | undefined) => (
+    <li key={key} className={`card ${n?.playing ? 'live' : ''}`} aria-labelledby={`npc-${key}`}>
+      <h2 id={`npc-${key}`}>
+        <a href={character ? href({ page: 'characters', name: character }) : href({ page: 'npc', id: n!.id })}>{name}</a>
+      </h2>
+      <div className="tags">
+        {n?.role && <span className="tag">{role(n.role.role)}</span>}
+        {!character && n?.definition && <span className="tag">{n.definitionName ?? n.definition}</span>}
+        {n?.paused && <span className="tag warn">{t('hub.paused')}</span>}
+        {n && !n.mayPlay && <span className="tag warn">{t('hub.blockedGame')}</span>}
+      </div>
+      <p className="now">
+        {!n ? (
+          <span className="muted">{t('hub.notInGameYet')}</span>
+        ) : n.playing ? (
+          statusLabel(n.status)
+        ) : n.paused ? (
+          t('hub.pausedNow')
+        ) : (
+          t('hub.outGame')
+        )}
+        {n?.playing && goal(n.goal) && <span className="muted"> {t('hub.wants')} {goal(n.goal)}</span>}
+      </p>
+      <footer>
+        {character && (
+          <button type="button" aria-label={t('hub.editOf', { name })} onClick={() => navigate({ page: 'characters', name: character })}>
+            {t('hub.edit')}
+          </button>
+        )}
+        {n &&
+          (n.paused ? (
+            <button type="button" aria-label={t('hub.resumeOf', { name })} onClick={() => act(() => api.resume(n.id), t('hub.resumes', { name }))}>
+              {t('hub.resume')}
+            </button>
+          ) : (
+            <button type="button" aria-label={t('hub.pauseOf', { name })} onClick={() => act(() => api.pause(n.id), t('hub.namePaused', { name }))}>
+              {t('hub.pause')}
+            </button>
+          ))}
+        {n && (
+          <button type="button" aria-label={t('hub.giveOf', { name })} onClick={() => handOver(n)}>
+            {t('hub.give')}
+          </button>
+        )}
+        <button type="button" className="danger" aria-label={t('hub.deleteOf', { name })} onClick={() => void release(name, n, character)}>
+          {t('common.delete')}
+        </button>
+      </footer>
+    </li>
+  );
 
   return (
     <section aria-labelledby="hub-title">
@@ -88,134 +166,14 @@ export default function Hub({ status }: { status: Status | null }) {
           {t('hub.newNpc')}
         </button>
       </header>
-      <Notice message={message} onClose={() => setMessage(null)} />
-      {creating && (
-        <Create
-          defs={defs}
-          onCancel={() => setCreating(false)}
-          onDone={(n) => {
-            setCreating(false);
-            say(
-              n.definition
-                ? t('hub.wasCreatedEntersGame', { name: n.name, definition: n.definitionName ?? n.definition })
-                : t('hub.createdEntersGame', { name: n.name }),
-            );
-            api.npcs().then((r) => setNpcs(r.items));
-          }}
-          onError={(e) => say(explain(e), true)}
-        />
-      )}
-      {npcs.length === 0 && <p className="muted">{t('hub.noNpcYetCreate')}</p>}
+      <Notice message={message ?? (templates.error ? { text: templates.error, bad: true } : null)} onClose={() => setMessage(null)} />
+      <p className="muted">{t('hub.intro')}</p>
+      {creating && templates.items && <NewCharacter templates={templates.items} onCancel={() => setCreating(false)} />}
+      {chars.length === 0 && npcs.length === 0 && <p className="muted">{t('hub.noNpcYetCreate')}</p>}
       <ul className="cards" aria-label={t('common.myNpcs')}>
-        {npcs.map((n) => (
-          <li key={n.id} className={`card ${n.playing ? 'live' : ''}`} aria-labelledby={`npc-${n.id}`}>
-            <h2 id={`npc-${n.id}`}>
-              <a href={href({ page: 'npc', id: n.id })}>{n.name}</a>
-            </h2>
-            <div className="tags">
-              {n.role && <span className="tag">{role(n.role.role)}</span>}
-              {n.definition && (
-                <a className="tag link-tag" href={href({ page: 'characters', name: n.definition })} title={t('hub.openCharacter')}>
-                  {n.definitionName ?? n.definition}
-                </a>
-              )}
-              {n.paused && <span className="tag warn">{t('hub.paused')}</span>}
-              {!n.mayPlay && <span className="tag warn">{t('hub.blockedGame')}</span>}
-            </div>
-            <p className="now">
-              {n.playing ? statusLabel(n.status) : n.paused ? t('hub.pausedNow') : t('hub.outGame')}
-              {n.playing && goal(n.goal) && <span className="muted"> {t('hub.wants')} {goal(n.goal)}</span>}
-            </p>
-            <footer>
-              {n.paused ? (
-                <button type="button" aria-label={t('hub.resumeOf', { name: n.name })} onClick={() => act(() => api.resume(n.id), t('hub.resumes', { name: n.name }))}>
-                  {t('hub.resume')}
-                </button>
-              ) : (
-                <button type="button" aria-label={t('hub.pauseOf', { name: n.name })} onClick={() => act(() => api.pause(n.id), t('hub.namePaused', { name: n.name }))}>
-                  {t('hub.pause')}
-                </button>
-              )}
-              <button type="button" aria-label={t('hub.giveOf', { name: n.name })} onClick={() => handOver(n)}>
-                {t('hub.give')}
-              </button>
-              <button type="button" className="danger" aria-label={t('hub.deleteOf', { name: n.name })} onClick={() => void release(n)}>
-                {t('common.delete')}
-              </button>
-            </footer>
-          </li>
-        ))}
+        {chars.map((c) => card(c.key, c.name, npcs.find((n) => n.definition === c.key), c.key))}
+        {others.map((n) => card(n.id, n.name, n, undefined))}
       </ul>
     </section>
-  );
-}
-
-function Create(props: { defs: Definition[]; onCancel: () => void; onDone: (n: Npc) => void; onError: (e: unknown) => void }) {
-  const [first, setFirst] = useState('');
-  const [last, setLast] = useState('');
-  const [random, setRandom] = useState(false);
-  const [definition, setDefinition] = useState('');
-  const [busy, setBusy] = useState(false);
-  const submit = async () => {
-    setBusy(true);
-    try {
-      props.onDone(
-        await api.declare({
-          firstName: random ? undefined : first.trim(),
-          lastName: random ? undefined : last.trim(),
-          definition: definition || undefined,
-        }),
-      );
-    } catch (e) {
-      props.onError(e);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <form
-      className="panel"
-      aria-labelledby="create-title"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!busy && (random || (first.trim() && last.trim()))) void submit();
-      }}
-    >
-      <h2 id="create-title">{t('hub.newNpc')}</h2>
-      <label className="check">
-        <input type="checkbox" checked={random} onChange={(e) => setRandom(e.target.checked)} /> {t('hub.letGamePickName')}
-      </label>
-      {!random && (
-        <div className="row">
-          <label>
-            {t('hub.firstName')}
-            <input value={first} onChange={(e) => setFirst(e.target.value)} autoComplete="off" autoFocus />
-          </label>
-          <label>
-            {t('hub.lastName')}
-            <input value={last} onChange={(e) => setLast(e.target.value)} />
-          </label>
-        </div>
-      )}
-      <label>
-        {t('hub.whatDoes')}
-        <select value={definition} onChange={(e) => setDefinition(e.target.value)}>
-          <option value="">{t('hub.roleGivenClientVillager')}</option>
-          {props.defs.map((d) => (
-            <option key={d.key} value={d.key}>
-              {d.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <footer>
-        <button type="button" onClick={props.onCancel}>
-          {t('common.cancel')}
-        </button>
-        <button type="submit" className="primary" disabled={busy || (!random && (!first.trim() || !last.trim()))}>
-          {busy ? t('hub.creating') : t('hub.create')}
-        </button>
-      </footer>
-    </form>
   );
 }

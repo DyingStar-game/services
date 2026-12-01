@@ -265,7 +265,7 @@ position, and `traffic` (`mode`, `lead`, `lead_gap_m`, `blocked_s`,
 
 ## Mining-village archetype (250 inhabitants)
 
-`config/village/mining_village.yaml` describes a mining village once: its buildings (from the
+`design/village/mining_village.yaml` describes a mining village once: its buildings (from the
 village sketch), its roles and headcounts, a dwelling for each NPC, and the coefficients of
 its resource budget. `scripts/village_gen.py` expands it, with the rotas of
 `config/schedules.yaml` (`equipe_*`, `jour_*`, `soir_*`, `child`, `retired`, `refugee`):
@@ -275,12 +275,12 @@ python3 scripts/village_gen.py --check                 # validate, write nothing
 python3 scripts/village_gen.py --village-uuid <uuid>   # regenerate the outputs
 ```
 
-- `config/npcs.mining_village.yaml` and `config/npcs.farm_village.yaml` are the generated rosters
+- `design/npcs.mining_village.yaml` and `design/npcs.farm_village.yaml` are the generated rosters
   (250 and 200 NPCs, each with its own home). The service no longer loads YAML rosters (NPCs
   live in the database); they remain a design reference for staffing and budgets.
-- `config/village/budget.<archetype>.generated.md` gives staffing per hour, the load of each building,
+- `design/village/budget.<archetype>.generated.md` gives staffing per hour, the load of each building,
   water, food and ore per day, truck trips and stock levels.
-- `config/village/usim_profile.generated.json` holds the values copied into
+- `design/village/usim_profile.generated.json` holds the values copied into
   `universesimulator/seeds/tarsis_3-ares.json`.
 
 `scripts/village_geology.py` finds the outcrop rock under every village of tarsis_3, using
@@ -289,10 +289,10 @@ The generator uses it for each mining village's ore. With `--write-seed`, it als
 universesimulator seed: resources, profiles of mining villages, factories, railway cities and
 spaceports, and route links.
 
-The farm villages (sealed greenhouses above 4,800 m, `config/village/farm_village.yaml`) do
+The farm villages (sealed greenhouses above 4,800 m, `design/village/farm_village.yaml`) do
 not exist in QGIS yet: `scripts/village_farms.py` proposes them from the heightmap, the biomes
 and the roads (`config/world/tarsis_3/farm_villages.json`, plus a `.geojson` to import into
-QGIS). The food is the consumables of the narrative design (`config/food/consumables.yaml`),
+QGIS). The food is the consumables of the narrative design (`design/food/consumables.yaml`),
 eaten by diet and made from the farm produce.
 
 ```bash

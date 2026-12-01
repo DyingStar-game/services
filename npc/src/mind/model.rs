@@ -459,7 +459,7 @@ const INPUTS: [(&str, bool); 12] = [
     ("nearby", true),
     ("hour", false),
 ];
-const SHIFTS: [&str; 5] = ["work", "transmission", "meal", "mandatory", "off"];
+const SHIFTS: [&str; 2] = ["work", "off"];
 const NEARBY: [&str; 2] = ["npc", "player"];
 
 impl Mind {

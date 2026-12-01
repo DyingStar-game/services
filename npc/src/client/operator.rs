@@ -32,7 +32,7 @@ use super::{
 };
 use crate::{
     error::{NpcError, Result},
-    schedule::{validate_pattern, Schedule, ScheduleFile, ACTIVITY_KEYS},
+    schedule::{validate_pattern, RawPattern, Schedule, ScheduleFile, ACTIVITY_KEYS},
     world_data::{poi::VillageKind, WorldData},
 };
 
@@ -114,16 +114,20 @@ async fn kept(store: &Store) -> Result<Option<Doc>> {
 
 /// The patterns in force: as kept, else the file the client was started with.
 async fn doc(op: &Operator) -> Result<Doc> {
-    if let Some(d) = kept(&op.shared.store).await? {
+    doc_of(&op.shared.store, &op.cfg.schedules).await
+}
+
+async fn doc_of(store: &Store, schedules: &std::path::Path) -> Result<Doc> {
+    if let Some(d) = kept(store).await? {
         return Ok(d);
     }
-    let file = match std::fs::read_to_string(&op.cfg.schedules) {
+    let file = match std::fs::read_to_string(schedules) {
         Ok(text) => {
-            serde_yaml::from_str(&text).map_err(|e| NpcError::Config(format!("{}: {e}", op.cfg.schedules.display())))?
+            serde_yaml::from_str(&text).map_err(|e| NpcError::Config(format!("{}: {e}", schedules.display())))?
         }
         Err(_) => ScheduleFile::default(),
     };
-    let at = std::fs::metadata(&op.cfg.schedules)
+    let at = std::fs::metadata(schedules)
         .and_then(|m| m.modified())
         .map(OffsetDateTime::from)
         .unwrap_or(OffsetDateTime::UNIX_EPOCH);
@@ -133,6 +137,59 @@ async fn doc(op: &Operator) -> Result<Doc> {
         .map(|n| (n.clone(), Meta { source: "import".into(), updated_at: at, updated_by: None }))
         .collect();
     Ok(Doc { file, meta })
+}
+
+/// A pattern the admin panel had set on the service: name, description, days, by whom.
+pub(crate) type FormerPattern = (String, Option<String>, Vec<String>, Option<String>);
+
+/// The shift patterns and activity → actions rows the admin panel had set on the
+/// service of `develop`, kept over the file's (`legacy`). Its letters are this
+/// client's: at work (`T`, and `t`, a handover) or off (the rest: meals and
+/// mandatory activities are not in the game). Returns how many patterns.
+pub(crate) async fn take_over_patterns(
+    store: &Store,
+    schedules: &std::path::Path,
+    patterns: &[FormerPattern],
+    activity_actions: &[(String, Vec<String>)],
+) -> Result<usize> {
+    if patterns.is_empty() && activity_actions.is_empty() {
+        return Ok(0);
+    }
+    let mut d = doc_of(store, schedules).await?;
+    for (name, description, days, by) in patterns {
+        let days: Vec<String> = days
+            .iter()
+            .map(|row| row.chars().map(|c| if matches!(c, 'T' | 't') { 'T' } else { '.' }).collect())
+            .collect();
+        if let Err(e) = crate::schedule::validate_pattern(name, &days) {
+            tracing::warn!(pattern = %name, error = %e, "former pattern not taken over");
+            continue;
+        }
+        d.file.schedules.insert(name.clone(), RawPattern { days, description: description.clone() });
+        touched(&mut d, name, "panel", by.clone());
+    }
+    let known = |a: &String| crate::actions::registry::known(a);
+    for (activity, actions) in activity_actions {
+        let actions: Vec<String> = actions.iter().filter(|a| known(a)).cloned().collect();
+        match activity.as_str() {
+            "always" => d.file.always_allowed = Some(actions),
+            "work" | "transmission" | "off" => {
+                let key = if activity == "off" { "off" } else { "work" };
+                let map = d.file.activity_actions.get_or_insert_with(Default::default);
+                // A handover was work: its actions join work's, never replace them.
+                let slot = map.entry(key.to_string()).or_default();
+                for a in actions {
+                    if !slot.contains(&a) {
+                        slot.push(a);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let yaml = serde_yaml::to_string(&d).map_err(|e| NpcError::Config(e.to_string()))?;
+    store.save_version(KIND, NAME, Some(&yaml), Some("taken over from the service")).await?;
+    Ok(patterns.len())
 }
 
 /// Keep `d`, and play it from now on: the NPCs pick it up at their next tick.
@@ -373,17 +430,14 @@ async fn set_activity_actions(
     Ok(Json(json!({ "items": op.shared.schedule().activity_actions() })))
 }
 
-/// What each grid letter means, for the pattern editor.
+/// What each grid letter means, for the pattern editor: activity ids, which
+/// the interface words in its own language.
 async fn legend() -> Json<Value> {
     Json(json!({
         "hoursPerDay": 25,
         "letters": [
-            { "letter": "T", "activity": "work", "label": "travail" },
-            { "letter": "t", "activity": "transmission", "label": "transmission (relève)" },
-            { "letter": "r", "activity": "meal", "label": "repas" },
-            { "letter": "a", "activity": "mandatory", "label": "activités obligatoires" },
-            { "letter": ".", "activity": "off", "label": "repos (maison)" },
-            { "letter": "l", "activity": "off", "label": "loisir (pas encore d'action : comme repos)" },
+            { "letter": "T", "activity": "work" },
+            { "letter": ".", "activity": "off" },
         ],
     }))
 }
@@ -756,7 +810,7 @@ mod tests {
         (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
     }
 
-    const DAY: &str = "TTTTTaaratTTTTTaar.......";
+    const DAY: &str = "TTTTTTTTTTTTTTTTTT.......";
 
     #[tokio::test]
     async fn patterns_are_edited_kept_and_played() {
@@ -793,10 +847,10 @@ mod tests {
         assert_eq!(s, StatusCode::OK);
         assert_eq!(v["report"]["skipped"], json!(["shipped"]));
 
-        let (s, v) = call(&op, "PUT", "/api/schedule/activity-actions", Some(json!({ "meal": ["go_home"] }))).await;
+        let (s, v) = call(&op, "PUT", "/api/schedule/activity-actions", Some(json!({ "off": ["go_home"] }))).await;
         assert_eq!(s, StatusCode::OK);
-        assert_eq!(v["items"]["meal"], json!(["go_home"]));
-        let bad = json!({ "meal": ["fly"] });
+        assert_eq!(v["items"]["off"], json!(["go_home"]));
+        let bad = json!({ "off": ["fly"] });
         assert_eq!(call(&op, "PUT", "/api/schedule/activity-actions", Some(bad)).await.0, StatusCode::BAD_REQUEST);
 
         assert_eq!(call(&op, "DELETE", "/api/schedule/patterns/night", None).await.0, StatusCode::NO_CONTENT);
@@ -870,12 +924,12 @@ mod tests {
         let patch = json!({
             "role": "villager",
             "villageCode": "M0001",
-            "schedulePattern": "crew_1",
+            "schedulePattern": "storekeeper_2",
             "actionConfig": { "take_a_walk": { "radius_m": 10 } },
         });
         let (s, v) = call(&op, "PATCH", &uri, Some(patch)).await;
         assert_eq!(s, StatusCode::OK, "{v}");
-        assert_eq!(v["effective"]["schedulePattern"], "crew_1");
+        assert_eq!(v["effective"]["schedulePattern"], "storekeeper_2");
         assert_eq!(v["effective"]["actionConfig"]["take_a_walk"]["radius_m"], 10);
         assert_eq!(v["assignment"]["role"], "villager");
         assert!(op.shared.board.reconfigured.lock().unwrap().remove(&npc), "its brain takes it now");
@@ -887,7 +941,7 @@ mod tests {
         op.shared.store.set_workplace("M0001", Uuid::new_v4(), None, None, None).await.unwrap();
         let (s, v) = call(&op, "PATCH", &uri, Some(keeper)).await;
         assert_eq!((s, v["assignment"]["storekeeperSlot"].as_u64()), (StatusCode::OK, Some(1)));
-        assert_eq!(v["effective"]["schedulePattern"], "crew_1", "set by hand, over the slot's own");
+        assert_eq!(v["effective"]["schedulePattern"], "storekeeper_2", "set by hand, over the slot's own");
 
         let (_, v) = call(&op, "PATCH", &uri, Some(json!({ "schedulePattern": null }))).await;
         assert_eq!(v["overrides"].get("schedulePattern"), None, "back to its role");

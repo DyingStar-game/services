@@ -1,38 +1,24 @@
 
 // Plain words for what the client reports.
 import { ApiError } from './api';
-import { t, tx, type Key } from './i18n';
+import { has, t } from './i18n';
 
-const STATUS: Record<string, Key> = {
-  idle: tx('labels.idle'),
-  at_home: tx('labels.home'),
-  going_to_work: tx('labels.headingWork'),
-  at_work: tx('labels.work'),
-  going_home: tx('labels.headingHome'),
-  going_to_meal: tx('labels.goingEat'),
-  at_meal: tx('labels.eating'),
-  walking: tx('labels.takingWalk'),
-  talking: tx('labels.chatting'),
-  driving: tx('labels.driving'),
-  following: tx('labels.followingSomeone'),
-};
+/** The kinds of ids the client names: each worded in `locales` as `<category>.<id>`. */
+export type Category = 'action' | 'tool' | 'place' | 'activity' | 'status' | 'role' | 'goal' | 'need' | 'trait' | 'input';
 
-const ROLE: Record<string, Key> = { storekeeper: tx('labels.storekeeper'), villager: tx('labels.villager') };
+/**
+ * An id the client names (an action, a place, a need…), in the interface language. Ids
+ * stay technical in the files and the API; one without words (a need or a goal the owner
+ * made up) is shown as written, its `_` as spaces.
+ */
+export function label(category: Category, id: string): string {
+  const key = `${category}.${id}`;
+  return has(key) ? t(key) : id.replace(/_/g, ' ');
+}
 
-const GOAL: Record<string, Key> = {
-  eat: tx('common.goEat'),
-  sleep: tx('labels.sleep'),
-  chat: tx('labels.chat'),
-  wander: tx('common.wander'),
-  answer: tx('labels.answerSomeone'),
-  work: tx('labels.goalWork'),
-  join: tx('labels.meetSomeone'),
-  visit: tx('labels.goSeePlace'),
-};
-
-export const status = (s: string | null) => (s ? (STATUS[s] ? t(STATUS[s]) : s.replace(/_/g, ' ')) : t('labels.outGame'));
-export const role = (r: string | undefined) => (r ? (ROLE[r] ? t(ROLE[r]) : r) : null);
-export const goal = (g: string | null) => (g ? (GOAL[g] ? t(GOAL[g]) : g.replace(/_/g, ' ')) : null);
+export const status = (s: string | null) => (s ? label('status', s) : t('labels.outGame'));
+export const role = (r: string | undefined) => (r ? label('role', r) : null);
+export const goal = (g: string | null) => (g ? label('goal', g) : null);
 
 /** What an API error means for someone who does not read code. */
 export function explain(e: unknown): string {

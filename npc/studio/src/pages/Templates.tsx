@@ -1,9 +1,11 @@
 import { useRef, useState } from 'react';
 import { api, download } from '../api';
 import { NewCharacter, useTemplates, type TemplateEntry } from '../character/NewCharacter';
+import TemplateEditor from '../character/TemplateEditor';
 import { validName } from '../character/model';
 import { explain } from '../labels';
 import { t } from '../i18n';
+import { navigate } from '../router';
 import { useDialogs } from '../ui/dialogs';
 import { Notice, type Message } from '../ui/Notice';
 
@@ -11,7 +13,12 @@ import { Notice, type Message } from '../ui/Notice';
  * The templates (`#/templates`): whole characters to start from (a definition, a mind,
  * dialogues). Shipped with the client, or the owner's (`Save as a template` in a character).
  */
-export default function Templates() {
+export default function Templates({ name }: { name?: string }) {
+  if (name) return <TemplateEditor key={name} name={name} onClose={() => navigate({ page: 'templates' })} />;
+  return <TemplateList />;
+}
+
+function TemplateList() {
   const { items, error, reload } = useTemplates();
   const [using, setUsing] = useState<string | null>(null);
   const [message, setMessage] = useState<Message>(null);
@@ -86,6 +93,9 @@ export default function Templates() {
             <footer>
               <button type="button" className="primary" onClick={() => setUsing(x.name)}>
                 {t('templates.use')}
+              </button>
+              <button type="button" aria-label={t('templates.editOf', { name: x.form.title || x.name })} onClick={() => navigate({ page: 'templates', name: x.name })}>
+                {t('templates.edit')}
               </button>
               <button
                 type="button"

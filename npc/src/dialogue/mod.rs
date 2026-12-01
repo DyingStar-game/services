@@ -801,11 +801,9 @@ mod shipped {
     #[test]
     fn the_shipped_dialogues_load() {
         let d = crate::client::load_dialogues(std::path::Path::new("config/dialogues")).unwrap();
-        assert!(d.contains_key("canteen_menu"));
-        crate::client::definition::Definition::parse(
-            &std::fs::read_to_string("config/client/canteen_keeper.yaml").unwrap(),
-        )
-        .unwrap();
+        assert!(d.contains_key("village_guide"));
+        crate::client::definition::Definition::parse(&std::fs::read_to_string("config/client/guide.yaml").unwrap())
+            .unwrap();
     }
 
     #[test]

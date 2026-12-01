@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type ContentItem } from '../api';
-import { explain } from '../labels';
+import { explain, label } from '../labels';
 import MindEditor from '../mind/Editor';
 import { t } from '../i18n';
 import { href, navigate } from '../router';
@@ -42,7 +42,7 @@ function RoleList() {
             <tr key={i.name}>
               <th scope="row">
                 <a className="link" href={href({ page: 'roles', name: i.name })}>
-                  {i.name}
+                  {label('role', i.name)}
                 </a>
               </th>
               <td className="muted">{i.usedBy.join(', ')}</td>
