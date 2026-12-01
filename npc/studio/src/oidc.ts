@@ -7,6 +7,7 @@
 // already, back at once with a code; otherwise Keycloak answers `login_required` and the
 // studio shows its sign-in button. Tried once per tab, so it never loops.
 import { setToken } from './api';
+import { digest } from './sha256';
 
 export type Oidc = { issuer: string; clientId: string };
 
@@ -36,7 +37,8 @@ export const mayTrySilently = () => !sessionStorage.getItem(SILENT);
 export async function signIn(o: Oidc, { silent = false }: { silent?: boolean } = {}) {
   const verifier = random(48);
   const state = random(16);
-  const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+  // `crypto.subtle` only on secure pages: the cluster's studio is on http in development.
+  const challenge = b64url(await digest(new TextEncoder().encode(verifier)));
   sessionStorage.setItem(FLOW, JSON.stringify({ verifier, state, hash: location.hash }));
   if (silent) sessionStorage.setItem(SILENT, '1');
   const q = new URLSearchParams({

@@ -114,6 +114,27 @@ describe('signing in and the connection', () => {
     leave();
   });
 
+  it('signs in from an http page too, where the browser has no crypto.subtle', async () => {
+    mockApi({
+      ...answers,
+      'GET /api/auth': { token: true, oidc: { issuer: 'http://auth.example/realms/dyingstar', clientId: 'npc-studio' } },
+      'GET /api/status': () => json({ error: 'UNAUTHORIZED', message: 'no' }, 401),
+    });
+    const real = globalThis.crypto;
+    vi.stubGlobal('crypto', { getRandomValues: (a: Uint8Array) => real.getRandomValues(a) });
+    sessionStorage.setItem('studio.oidc.silent', '1');
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...location, assign, search: '', origin: 'http://npc-studio.dyingstar.local', pathname: '/', hash: '#/npcs' });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Se connecter avec mon compte DyingStar' }));
+    await waitFor(() => expect(assign).toHaveBeenCalled());
+    const url = new URL(assign.mock.calls[0][0]);
+    expect(url.searchParams.get('code_challenge')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    vi.unstubAllGlobals();
+    sessionStorage.clear();
+    browserStubs();
+  });
+
   it('keeps the connection for the next starts when it was not', async () => {
     const status = answers['GET /api/status'] as Record<string, unknown>;
     const api = mockApi({
