@@ -6,6 +6,7 @@ import { href, navigate } from '../router';
 import { useDialogs } from '../ui/dialogs';
 import { Notice, type Message } from '../ui/Notice';
 import { Tabs } from '../ui/Tabs';
+import { moderationLink } from '../admin';
 
 type Tab = 'logs' | 'tasks';
 type Detail = Awaited<ReturnType<typeof api.npc>>;
@@ -67,6 +68,11 @@ export default function NpcPage({ id }: { id: string }) {
         )}
         {npc.paused && <span className="tag warn">{t('hub.paused')}</span>}
         <div className="grow" />
+        {moderationLink(id) && (
+          <a className="link-tag" href={moderationLink(id) ?? undefined} target="_blank" rel="noopener" title={t('common.newTab')}>
+            {t('npc.moderateInPanel')} ↗
+          </a>
+        )}
         <button type="button" onClick={() => void toggle()}>
           {npc.paused ? t('hub.resume') : t('hub.pause')}
         </button>

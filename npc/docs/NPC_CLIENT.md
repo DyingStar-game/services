@@ -380,6 +380,16 @@ gardés sous l'ancien nom passent sous la clé au tour suivant). Deux personnage
 pas avoir le même nom en jeu (409). `GET /api/npcs` donne `definition` (la clé) et
 `definitionName` ; le studio relie l'un à l'autre (étiquette d'un PNJ, « Ses PNJ en jeu »).
 
+Douzième lot (fait, 2026-12-01) : **le studio et le panneau d'administration, un seul
+utilisateur**. Le panneau supervise (modération, jetons) et renvoie au studio du cluster pour
+la vie des PNJ (ADR 0027 de l'adminpanel). Sans session, le studio demande d'abord à Keycloak
+sans rien afficher (`prompt=none`) : connecté au panneau (même realm), on revient aussitôt,
+sur la page demandée ; sinon le bouton de connexion (un essai par onglet, jamais de boucle).
+Un rechargement garde l'onglet connecté (jeton de renouvellement). Avec
+`NPC_CLIENT_ADMIN_URL` (chart : `clusterClient.adminUrl`), `GET /api/auth` donne `adminUrl`
+et le studio relie le panneau (menu) et, sur la page d'un PNJ, sa modération
+(`/npcs/<id>?tab=moderation`, nouvel onglet).
+
 Onzième lot (fait, 2026-12-01) : **connexion Keycloak au studio du client du cluster**.
 Avec `NPC_CLIENT_OIDC_ISSUER` (et `_JWKS_URL`, `_CLIENT_ID`, défaut `npc-studio`), l'API du
 client accepte les jetons du staff, validés par le module `auth` du service : lecture avec un

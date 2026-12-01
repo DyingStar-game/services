@@ -4,6 +4,7 @@ export const fr = {
   // app
   "app.acceptUnverifiedCertificateDevelopment": "Accepter un certificat non vérifié (serveur de développement)",
   "app.addressHint": "L’adresse que donne le jeu. En développement local : https://npc.dyingstar.local:30102/gateway/control (WebTransport, le plus rapide ; cochez « Accepter un certificat non vérifié » sous Avancé), ou ws://npc.dyingstar.local/gateway/control.",
+  "app.adminPanel": "Panneau d’administration",
   "app.cannotReachGameAddress": "Impossible de joindre le jeu à cette adresse. Vérifiez-la, et votre connexion.",
   "app.changeKey": "Changer de jeu ou de clé…",
   "app.changeKeyBody": "L’adresse et la clé gardées sur cet ordinateur sont oubliées et le client s’arrête. Relancez-le : il vous les redemandera. Vos personnages et leur mémoire restent.",
@@ -108,6 +109,7 @@ export const fr = {
   "common.error": "Erreur : {m}",
   "common.loading": "Chargement…",
   "common.myNpcs": "Mes PNJ",
+  "common.newTab": "s’ouvre dans un nouvel onglet",
   "common.notSaved": "non enregistré",
   "common.remove": "Retirer",
   "common.save": "Enregistrer",
@@ -554,6 +556,7 @@ export const fr = {
   "npc.logs": "Journaux",
   "npc.logsKeptInMemory": "Gardés en mémoire par le client : perdus à son redémarrage.",
   "npc.minLevel": "Niveau",
+  "npc.moderateInPanel": "Modérer dans le panneau d’administration",
   "npc.newTask": "Nouvelle tâche",
   "npc.newTaskHint": "Une tâche passe avant son emploi du temps jusqu’à sa fin.",
   "npc.noLogs": "Aucune ligne pour l’instant.",

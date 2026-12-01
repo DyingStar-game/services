@@ -119,6 +119,8 @@ fn api_config() -> anyhow::Result<Option<client::api::ApiConfig>> {
                 audience: var("NPC_CLIENT_OIDC_AUDIENCE"),
                 issuer,
             }),
+            // The admin panel, which the studio links an NPC's moderation to.
+            admin_url: var("NPC_CLIENT_ADMIN_URL"),
         }),
     })
 }

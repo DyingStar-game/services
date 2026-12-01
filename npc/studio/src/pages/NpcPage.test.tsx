@@ -46,6 +46,22 @@ beforeEach(() => resetRouter('#/npcs/a'));
 afterEach(cleanup);
 
 describe("an NPC's page", () => {
+  it('links to its moderation in the admin panel, when the client names one', async () => {
+    mockApi({ ...page, 'GET /api/auth': { token: false, oidc: null, adminUrl: 'https://admin.example/' } });
+    render(<App />);
+    const link = await screen.findByRole('link', { name: /Modérer dans le panneau d’administration/ });
+    expect(link.getAttribute('href')).toBe('https://admin.example/npcs/a?tab=moderation');
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(screen.getByRole('link', { name: /Panneau d’administration/ }).getAttribute('href')).toBe('https://admin.example/');
+  });
+
+  it('has no such link without a panel', async () => {
+    mockApi({ ...page, 'GET /api/auth': { token: false, oidc: null, adminUrl: null } });
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Zoé Vernier' });
+    expect(screen.queryByRole('link', { name: /panneau d’administration/i })).toBeNull();
+  });
+
   it('shows what it does and follows its log lines', async () => {
     mockApi(page);
     render(<App />);

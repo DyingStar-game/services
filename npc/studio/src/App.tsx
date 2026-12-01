@@ -10,6 +10,7 @@ import { LANGS, setLang, t, useLang, type Key } from './i18n';
 import { href, useRoute, type Route } from './router';
 import { DialogProvider, useDialogs } from './ui/dialogs';
 import { mayTrySilently, resume, signIn, signOut, type Oidc } from './oidc';
+import { adminLink, setAdminUrl } from './admin';
 
 const NAV: [Route['page'], Key][] = [
   ['npcs', 'common.myNpcs'],
@@ -58,6 +59,7 @@ function Studio() {
     // refresh token).
     const boot = async () => {
       const a = await api.auth().catch(() => null);
+      setAdminUrl(a?.adminUrl);
       if (a?.oidc) {
         setOidc(a.oidc);
         await resume(a.oidc);
@@ -147,6 +149,11 @@ function Studio() {
           )}
           {down && <div className="ko">{t('app.clientDoesNotAnswer')}</div>}
         </div>
+        {adminLink() && (
+          <a href={adminLink() ?? undefined} target="_blank" rel="noopener" title={t('common.newTab')}>
+            {t('app.adminPanel')} ↗
+          </a>
+        )}
         {status && !oidc && <ChangeKey remembered={status.remembered} />}
         {oidc && (
           <button type="button" className="small" onClick={() => signOut(oidc)}>

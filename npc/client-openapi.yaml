@@ -57,9 +57,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [token, oidc]
+                required: [token, oidc, adminUrl]
                 properties:
                   token: { type: boolean }
+                  adminUrl: { type: [string, 'null'], description: 'The admin panel (`NPC_CLIENT_ADMIN_URL`): an NPC links to its moderation there (`/npcs/{id}?tab=moderation`)' }
                   oidc:
                     oneOf:
                       - type: 'null'

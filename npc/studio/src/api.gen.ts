@@ -1303,6 +1303,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         token: boolean;
+                        /** @description The admin panel (`NPC_CLIENT_ADMIN_URL`): an NPC links to its moderation there (`/npcs/{id}?tab=moderation`) */
+                        adminUrl: string | null;
                         oidc: null | {
                             issuer: string;
                             clientId: string;

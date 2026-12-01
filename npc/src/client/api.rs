@@ -38,6 +38,9 @@ pub struct ApiConfig {
     /// Staff sign in with the game's Keycloak (the cluster client's studio), as
     /// on the admin panel; the token above stays for machines (the panel's BFF).
     pub oidc: Option<OidcConfig>,
+    /// The admin panel's address (`NPC_CLIENT_ADMIN_URL`, the cluster client's): the studio
+    /// links an NPC to its moderation there. A public address, given to anyone.
+    pub admin_url: Option<String>,
 }
 
 /// Where staff tokens come from (`NPC_CLIENT_OIDC_*`).
@@ -85,6 +88,8 @@ struct Api {
     tickets: Tickets,
     /// Staff tokens accepted (and how the studio gets one).
     oidc: Option<Arc<(OidcConfig, crate::auth::Auth)>>,
+    /// The admin panel's address, for the studio's links.
+    admin_url: Option<Arc<str>>,
 }
 
 /// How long a live view's ticket may wait to be used.
@@ -137,6 +142,7 @@ pub async fn serve(api: ApiConfig, cfg: Arc<ClientConfig>, shared: Arc<Shared>) 
             );
             Arc::new((o, auth))
         }),
+        admin_url: api.admin_url.map(|u| Arc::from(u.trim_end_matches('/'))),
     };
     let listener = match tokio::net::TcpListener::bind(api.bind).await {
         Ok(l) => l,
@@ -510,11 +516,12 @@ async fn check_name(State(api): State<Api>, Query(q): Query<NameQuery>) -> Json<
 }
 
 /// How to sign in to this client: its token, the game's Keycloak (issuer and
-/// the studio's public client), or nothing.
+/// the studio's public client), or nothing; and the admin panel the studio links to.
 async fn auth_info(State(api): State<Api>) -> Json<Value> {
     Json(json!({
         "token": api.token.is_some(),
         "oidc": api.oidc.as_ref().map(|o| json!({ "issuer": o.0.issuer, "clientId": o.0.client_id })),
+        "adminUrl": api.admin_url.as_deref(),
     }))
 }
 
@@ -746,7 +753,7 @@ mod tests {
         });
         *shared.board.llm.write().unwrap() = cfg.llm.clone();
         let api =
-            Api { cfg: Arc::new(cfg), shared, token: None, loopback: true, tickets: Default::default(), oidc: None };
+            Api { cfg: Arc::new(cfg), shared, token: None, loopback: true, tickets: Default::default(), oidc: None, admin_url: None };
 
         let change: super::super::llm_settings::Change = serde_json::from_value(json!({
             "enabled": true, "baseUrl": "https://api.example/v1", "apiKey": "sk-secret", "model": "big",
@@ -860,6 +867,7 @@ mod tests {
             loopback: false,
             tickets: Default::default(),
             oidc: Some(Arc::new((o, auth))),
+            admin_url: Some(Arc::from("https://admin.example")),
         };
         let call = |path: &str, bearer: Option<&str>| {
             let mut b = axum::http::Request::builder().uri(path);
@@ -872,6 +880,7 @@ mod tests {
         assert_eq!(r.status(), StatusCode::OK);
         let v: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap()).unwrap();
         assert_eq!(v["oidc"], json!({ "issuer": "http://auth.example/realms/dyingstar", "clientId": "npc-studio" }));
+        assert_eq!(v["adminUrl"], "https://admin.example", "the studio links to the admin panel");
         assert_eq!(call("/api/status", None).await.unwrap().status(), StatusCode::UNAUTHORIZED);
         assert_eq!(call("/api/status", Some("not.a.jwt")).await.unwrap().status(), StatusCode::UNAUTHORIZED);
         assert_eq!(call("/api/status", Some("npccli_machine_token_1234")).await.unwrap().status(), StatusCode::OK);
@@ -879,6 +888,7 @@ mod tests {
             bind: "0.0.0.0:9500".parse().unwrap(),
             token: None,
             oidc: api.oidc.as_ref().map(|o| o.0.clone()),
+            admin_url: None,
         };
         assert!(oidc_only.check().is_ok(), "Keycloak alone guards it");
     }
@@ -886,7 +896,7 @@ mod tests {
     #[test]
     fn beyond_this_machine_a_token_is_required() {
         let at = |b: &str, t: Option<&str>| {
-            ApiConfig { bind: b.parse().unwrap(), token: t.map(str::to_string), oidc: None }.check()
+            ApiConfig { bind: b.parse().unwrap(), token: t.map(str::to_string), oidc: None, admin_url: None }.check()
         };
         assert!(at("127.0.0.1:9500", None).is_ok());
         assert!(at("[::1]:9500", None).is_ok());

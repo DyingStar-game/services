@@ -5,6 +5,7 @@ export const en: Record<Key, string> = {
   // app
   "app.acceptUnverifiedCertificateDevelopment": "Accept an unverified certificate (development server)",
   "app.addressHint": "The address the game gives. In local development: https://npc.dyingstar.local:30102/gateway/control (WebTransport, the fastest; tick “Accept an unverified certificate” under Advanced), or ws://npc.dyingstar.local/gateway/control.",
+  "app.adminPanel": "Admin panel",
   "app.cannotReachGameAddress": "Cannot reach the game at this address. Check it, and your connection.",
   "app.changeKey": "Change game or key…",
   "app.changeKeyBody": "The address and the key kept on this computer are forgotten and the client stops. Start it again: it will ask for them. Your characters and their memory stay.",
@@ -109,6 +110,7 @@ export const en: Record<Key, string> = {
   "common.error": "Error: {m}",
   "common.loading": "Loading…",
   "common.myNpcs": "My NPCs",
+  "common.newTab": "opens in a new tab",
   "common.notSaved": "not saved",
   "common.remove": "Remove",
   "common.save": "Save",
@@ -555,6 +557,7 @@ export const en: Record<Key, string> = {
   "npc.logs": "Logs",
   "npc.logsKeptInMemory": "Kept in the client's memory: lost when it restarts.",
   "npc.minLevel": "Level",
+  "npc.moderateInPanel": "Moderate in the admin panel",
   "npc.newTask": "New task",
   "npc.newTaskHint": "A task comes before its timetable until it ends.",
   "npc.noLogs": "No line yet.",
