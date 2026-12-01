@@ -24,8 +24,8 @@ describe('the studio', () => {
     expect(screen.getByText('villageois')).toBeTruthy();
     expect(screen.getByText(/se promène/)).toBeTruthy();
     expect(screen.getByText(/envie : flâner/)).toBeTruthy();
-    expect(screen.getByText('en pause')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Reprendre Paul Roc' })).toBeTruthy();
+    expect(screen.getByText('désactivé')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Activer Paul Roc' })).toBeTruthy();
     await waitFor(() => expect(screen.getByText('Connecté au jeu')).toBeTruthy());
     // The section shown is marked as such.
     expect(screen.getByRole('link', { name: 'Mes PNJ' }).getAttribute('aria-current')).toBe('page');
@@ -88,7 +88,7 @@ describe('the studio', () => {
     render(<App />);
     expect(await screen.findByDisplayValue('Cantinière du village')).toBeTruthy();
     // Its name in game is its NPC's, fixed.
-    expect(screen.getByText(/Fixé à sa création/)).toBeTruthy();
+    expect(screen.getByText(/unique dans tout le jeu/)).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'Sa journée' }));
     expect(screen.getByText('aller au travail')).toBeTruthy();
     // Its day: 25 hours, a click changes one.

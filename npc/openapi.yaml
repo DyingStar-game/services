@@ -249,6 +249,33 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/EventList' }
 
+  /api/admin/npcs/{id}/names:
+    get:
+      operationId: npcNames
+      tags: [NPCs]
+      summary: The names it was known by, newest first (its moderation follows its id, not its name)
+      parameters: [{ $ref: '#/components/parameters/npcId' }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [oldName, newName, byWhom, byClient, at]
+                      properties:
+                        oldName: { type: string }
+                        newName: { type: string }
+                        byWhom: { type: string }
+                        byClient: { type: boolean }
+                        at: { type: string, format: date-time }
+        '404': { description: No such NPC }
   /api/admin/events:
     get:
       tags: [NPCs]

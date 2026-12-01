@@ -142,3 +142,29 @@ async fn the_npcs_of_develop_survive_the_migration() {
     super::gateway_tokens::ensure_provisioned(&pool, &format!("npcgw_{}", "k".repeat(40))).await.unwrap();
     assert_eq!(super::gateway_tokens::npcs(&pool, token.id).await.unwrap().len(), 4);
 }
+
+/// A renamed NPC keeps its id, its moderation and its former names, by which a
+/// moderator still finds it.
+#[tokio::test]
+async fn a_renamed_npc_is_found_by_its_former_name() {
+    let Some(pool) = testdb::fresh().await else { return };
+    let id = npcs::insert(&pool, &new_npc(1)).await.unwrap().id;
+    super::moderation::set_banned(&pool, id, true).await.unwrap();
+    npcs::name_changed(&pool, id, "Test N1", "Hugo Marest", "token local", true).await.unwrap();
+    let mut row = npcs::require(&pool, id).await.unwrap();
+    row.first_name = "Hugo".into();
+    row.last_name = "Marest".into();
+    row.display_name = "Hugo Marest".into();
+    npcs::save(&pool, &row).await.unwrap();
+
+    let names = npcs::names(&pool, id).await.unwrap();
+    assert_eq!(
+        (names[0].old_name.as_str(), names[0].new_name.as_str(), names[0].by_client),
+        ("Test N1", "Hugo Marest", true)
+    );
+    assert!(npcs::last_client_rename(&pool, id).await.unwrap().is_some());
+    let (found, _) =
+        npcs::list(&pool, &npcs::NpcFilter { q: Some("test n1".into()), ..Default::default() }).await.unwrap();
+    assert_eq!(found.iter().map(|r| r.id).collect::<Vec<_>>(), [id], "found by its former name");
+    assert!(super::moderation::get(&pool, id).await.unwrap().banned, "its sanction follows it");
+}

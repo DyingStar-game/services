@@ -214,6 +214,7 @@ impl Remote {
             // Management requests go on a channel of their own (`manage`).
             | ClientMessage::Declare { .. }
             | ClientMessage::NameFree { .. }
+            | ClientMessage::Rename { .. }
             | ClientMessage::Release { .. }
             | ClientMessage::Export { .. }
             | ClientMessage::Claim { .. } => {}
@@ -395,6 +396,21 @@ async fn manage(st: &AppState, token: &db::gateway_tokens::Token, l: &mut Link<C
                     .await
                     .map(|()| (None, None)),
             ),
+            ClientMessage::Rename { request_id, npc, first_name, last_name } => {
+                let who = crate::npc::provision::Renamer::Client { token: token.id, label: &token.label };
+                let r = crate::npc::provision::rename(&st.mgr, npc, &first_name, &last_name, who).await;
+                if r.is_ok() {
+                    // Its session ends: it comes back under its new name.
+                    st.remotes.close(npc);
+                }
+                (
+                    request_id,
+                    match r {
+                        Ok(row) => Ok((Some(roster_npc(st, row.id, row.display_name, true).await), None)),
+                        Err(e) => Err(e),
+                    },
+                )
+            }
             ClientMessage::Release { request_id, npc } => {
                 st.remotes.close(npc);
                 let r = crate::npc::provision::release(&st.mgr, token.id, npc).await;
@@ -425,6 +441,7 @@ async fn manage(st: &AppState, token: &db::gateway_tokens::Token, l: &mut Link<C
                     NpcError::BadRequest(_) => "bad_request",
                     NpcError::NotFound(_) => "not_found",
                     NpcError::Conflict(_) => "conflict",
+                    NpcError::Forbidden(_) => "forbidden",
                     _ => "unavailable",
                 };
                 ServerMessage::Answer {

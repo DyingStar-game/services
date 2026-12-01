@@ -91,6 +91,14 @@ pub enum ClientMessage {
         first_name: String,
         last_name: String,
     },
+    /// Rename one of its NPCs in game (its history kept, its moderation following
+    /// it; once a day): answered by `Answer` with the NPC as now named.
+    Rename {
+        request_id: u64,
+        npc: Uuid,
+        first_name: String,
+        last_name: String,
+    },
     /// Let one of its NPCs go for good (its account is deleted).
     Release {
         request_id: u64,
@@ -123,7 +131,7 @@ pub enum ServerMessage {
     },
     /// To `Declare`, `Release`, `Export`, `Claim`: the NPC concerned, the
     /// transfer code, or why not (`refusal`: `bad_request`, `not_found`,
-    /// `conflict`, `unavailable`).
+    /// `conflict`, `forbidden`, `unavailable`).
     Answer {
         request_id: u64,
         npc: Option<RosterNpc>,

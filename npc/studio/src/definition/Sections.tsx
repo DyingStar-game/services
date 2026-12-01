@@ -24,7 +24,7 @@ export const toggle = (list: string[], x: string, on: boolean) => (on ? [...new 
  * Who it is: its name in game, fixed once its NPC is made (`fixed`), or none (`hidden`: a
  * template, whose characters get theirs when made). One character is one NPC.
  */
-export function Who({ d, name }: { d: DefinitionForm; name: 'fixed' | 'hidden' }) {
+export function Who({ d, name, onRename }: { d: DefinitionForm; name: 'fixed' | 'hidden'; onRename?: () => void }) {
   if (name === 'hidden') return null;
   return (
     <section className="card-edit">
@@ -32,7 +32,12 @@ export function Who({ d, name }: { d: DefinitionForm; name: 'fixed' | 'hidden' }
       <p>
         <span className="muted small">{t('definition.nameGame')}</span>
         <br />
-        <strong>{d.name}</strong>
+        <strong>{d.name}</strong>{' '}
+        {onRename && (
+          <button type="button" className="small" onClick={onRename}>
+            {t('definition.rename')}
+          </button>
+        )}
       </p>
       <small className="muted">{t('definition.nameFixed')}</small>
     </section>

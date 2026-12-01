@@ -37,7 +37,7 @@ describe('i18n', () => {
     expect(t('common.myNpcs')).toBe('Mes PNJ');
     setLang('en');
     expect(t('common.myNpcs')).toBe('My NPCs');
-    expect(t('hub.namePaused', { name: 'Zoé' })).toBe('Zoé is paused.');
+    expect(t('hub.namePaused', { name: 'Zoé' })).toBe('Zoé is off: it leaves the game.');
   });
 
   it("words the client's ids per category, and shows unknown ones as written", () => {

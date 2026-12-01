@@ -127,19 +127,30 @@ pub async fn patch(
     let mut row = db::npcs::require(st.mgr.pool(), id).await?;
     let renamed = apply_patch(&mut row, p)?;
     if renamed {
-        if db::npcs::display_name_taken(st.mgr.pool(), &row.display_name).await? {
-            return Err(NpcError::Conflict(format!("an NPC is already named {}", row.display_name)));
-        }
-        st.mgr.kc.update_profile(id, &row.first_name, &row.last_name, &row.display_name).await?;
+        // Its name in game, its history kept (`npc_names`); the rest saved after.
+        let label = caller.label();
+        let r = crate::npc::provision::rename(
+            &st.mgr,
+            id,
+            &row.first_name,
+            &row.last_name,
+            crate::npc::provision::Renamer::Staff(&label),
+        )
+        .await?;
+        row.first_name = r.first_name;
+        row.last_name = r.last_name;
+        row.display_name = r.display_name;
+        st.remotes.close(id);
     }
     let row = db::npcs::save(st.mgr.pool(), &row).await?;
     st.mgr.events().info(id, "updated", format!("edited by {}", caller.label()), None);
-    if renamed {
-        // The name is in the token: log in again so Horizon shows the new one
-        // at the next connection.
-        st.mgr.svc.tokens.forget(id).await;
-    }
     Ok(Json(json!({ "npc": NpcView { live: live(&st, id), row } })))
+}
+
+/// The names it was known by, newest first: for its moderation.
+pub async fn names(State(st): State<AppState>, Path(id): Path<Uuid>) -> Result<Json<Value>> {
+    db::npcs::require(st.mgr.pool(), id).await?;
+    Ok(Json(json!({ "items": db::npcs::names(st.mgr.pool(), id).await? })))
 }
 
 pub async fn delete(

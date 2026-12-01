@@ -104,6 +104,7 @@ const content = (kind: string, name: string) => `/api/content/${kind}/${enc(name
 export const api = {
   status: () => call<Reply<'status'>>('GET', '/api/status'),
   auth: () => call<Reply<'authInfo'>>('GET', '/api/auth'),
+  renameCharacter: (key: string, name: string) => call<Reply<'renameCharacter'>>('POST', `/api/characters/${enc(key)}/rename`, { name }),
   checkName: (name: string) => call<Reply<'checkName'>>('GET', `/api/names/check?name=${enc(name)}`),
   rememberConnection: () => call<Reply<'rememberConnection'>>('POST', '/api/settings/connection'),
   setup: (b: Body<'setup'>) => call<Reply<'setup'>>('POST', '/api/setup', b),

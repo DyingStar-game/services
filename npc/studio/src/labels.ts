@@ -25,6 +25,10 @@ export function explain(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e);
   // The client's own refusals, by what they say.
   if (/another character is already named '([^']+)'/.test(m)) return t('characters.nameTaken', { name: m.match(/named '([^']+)'/)![1] });
+  if (/renamed less than 24 hours ago/.test(m)) return t('labels.renamedRecently');
+  if (/sanctioned NPC keeps its name/.test(m)) return t('labels.sanctionedKeepsName');
+  if (/an NPC is already named (.+)/.test(m)) return t('characters.nameTakenInGame', { name: m.match(/an NPC is already named (.+?)\s*$/)![1] });
+  if (/a first and a last name|firstName and lastName/.test(m)) return t('characters.nameFirstLast');
   if (/already named/.test(m)) return t('labels.nameAlreadyTakenAnother');
   if (/may hold \d+ NPCs/.test(m)) return t('labels.haveReachedMaximumNumber');
   if (/letters, spaces, hyphens/.test(m)) return t('labels.firstLastNamesMay');

@@ -51,7 +51,7 @@ describe('my NPCs', () => {
     const link = await screen.findByRole('link', { name: 'Paul Roc' });
     expect(link.getAttribute('href')).toBe('#/characters/garde');
     const card = link.closest('li') as HTMLElement;
-    expect(within(card).getByText('en pause')).toBeTruthy();
+    expect(within(card).getByText('désactivé')).toBeTruthy();
     fireEvent.click(within(card).getByRole('button', { name: 'Modifier Paul Roc' }));
     await waitFor(() => expect(location.hash).toBe('#/characters/garde'));
   });

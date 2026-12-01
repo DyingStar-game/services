@@ -82,6 +82,39 @@ paths:
                 type: object
                 required: [remembered]
                 properties: { remembered: { type: boolean } }
+  /api/characters/{key}/rename:
+    post:
+      operationId: renameCharacter
+      summary: Rename a character, and its NPC in game with it
+      description: >-
+        Asked of the gateway: the name must be a first and a last name, free in the whole game;
+        a client renames an NPC once a day at most, never while it is sanctioned (its moderation
+        follows its id). The gateway keeps the names it had. Without an NPC yet, the character alone.
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties: { name: { type: string } }
+      responses:
+        '200':
+          description: Renamed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name]
+                properties:
+                  name: { type: string }
+                  npc: { type: [string, 'null'] }
+        '400': { description: Not a first and a last name }
+        '403': { description: Its NPC is sanctioned }
+        '409': { description: Taken in game, or renamed less than 24 hours ago }
   /api/names/check:
     get:
       operationId: checkName

@@ -17,6 +17,7 @@ pub fn build_router(st: AppState) -> Router {
         .route("/npcs/{id}", get(npcs::get).patch(npcs::patch).delete(npcs::delete))
         .route("/npcs/{id}/reset-credentials", post(npcs::reset_credentials))
         .route("/npcs/{id}/events", get(npcs::npc_events))
+        .route("/npcs/{id}/names", get(npcs::names))
         .route("/npcs/{id}/moderation", get(moderation::status))
         .route("/npcs/{id}/quiet", post(moderation::quiet).delete(moderation::unquiet))
         .route("/npcs/{id}/move", post(moderation::move_npc))

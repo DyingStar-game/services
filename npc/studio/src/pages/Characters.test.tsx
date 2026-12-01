@@ -5,7 +5,7 @@ import App from '../App';
 import { blank } from '../dialogue/model';
 import { blankMind } from '../mind/model';
 import { resetRouter } from '../router';
-import { browserStubs, mockApi } from '../test/api';
+import { browserStubs, json, mockApi } from '../test/api';
 import { answers } from '../test/fixtures';
 
 const menu = blank('canteen_menu');
@@ -196,5 +196,27 @@ describe('characters', () => {
     fireEvent.click(within(card).getByRole('button', { name: 'Créer un personnage' }));
     const form = screen.getByRole('form', { name: 'Nouveau PNJ' });
     expect((within(form).getByRole('radio', { name: /Maija Walter/ }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('renames a character and its NPC in game, and says why not when the gateway refuses', async () => {
+    resetRouter('#/characters/lea_morel');
+    let n = 0;
+    const api = mockApi({
+      ...world,
+      'POST /api/characters/lea_morel/rename': () =>
+        ++n === 1 ? { name: 'Léa Durand', npc: 'l1' } : json({ error: 'CONFLICT', message: 'renamed less than 24 hours ago' }, 409),
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Renommer…' }));
+    const ask = screen.getByRole('dialog');
+    fireEvent.change(within(ask).getByRole('textbox'), { target: { value: 'Léa Durand' } });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Renommer…' }));
+    await screen.findByText(/Renommé « Léa Durand » : son PNJ revient en jeu/);
+    expect(api.writes()).toEqual([{ call: 'POST /api/characters/lea_morel/rename', body: { name: 'Léa Durand' } }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Renommer…' }));
+    const again = screen.getByRole('dialog');
+    fireEvent.change(within(again).getByRole('textbox'), { target: { value: 'Léa Martin' } });
+    fireEvent.click(within(again).getByRole('button', { name: 'Renommer…' }));
+    await screen.findByText(/moins de 24 heures/);
   });
 });

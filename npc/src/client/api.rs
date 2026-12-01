@@ -323,6 +323,7 @@ fn router(state: Api) -> Router {
             .route("/api/status", get(status))
             .route("/api/auth", get(auth_info))
             .route("/api/names/check", get(check_name))
+            .route("/api/characters/{key}/rename", post(rename_character))
             .route("/api/settings/connection", post(remember_connection))
             .route("/api/settings/llm", get(llm_get).put(llm_put))
             .route("/api/settings/llm/test", post(llm_test))
@@ -513,6 +514,53 @@ async fn check_name(State(api): State<Api>, Query(q): Query<NameQuery>) -> Json<
         Err(NpcError::BadRequest(m)) => json!({ "free": false, "reason": "invalid", "message": m }),
         Err(e) => json!({ "free": true, "reason": "unchecked", "message": e.to_string() }),
     })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RenameBody {
+    name: String,
+}
+
+/// Rename a character, and its NPC in game with it (asked of the gateway: the
+/// name free in the whole game, once a day, not while sanctioned; its history
+/// kept there). Without an NPC yet, the character alone.
+async fn rename_character(
+    State(api): State<Api>,
+    Path(key): Path<String>,
+    Json(b): Json<RenameBody>,
+) -> Result<Json<Value>> {
+    let name = b.name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let kept = api
+        .shared
+        .store
+        .version(Kind::Definition.key(), &key, None)
+        .await?
+        .and_then(|v| v.yaml)
+        .ok_or_else(|| NpcError::NotFound(format!("character '{key}'")))?;
+    let mut form: serde_yaml::Value = serde_yaml::from_str(&kept)?;
+    let old = form["name"].as_str().unwrap_or_default().to_string();
+    if old == name {
+        return Ok(Json(json!({ "name": name })));
+    }
+    let taken_here = api.defs().iter().any(|d| d.npc.is_none() && d.key() != key && d.name.eq_ignore_ascii_case(&name))
+        || roster(&api).0.iter().any(|n| n.name.eq_ignore_ascii_case(&name) && !n.name.eq_ignore_ascii_case(&old));
+    if taken_here {
+        return Err(NpcError::Conflict(format!("another character is already named '{name}'")));
+    }
+    let npc = api.shared.store.declared().await?.into_iter().find(|(_, d)| *d == key).map(|(id, _)| id);
+    let mut m = manage::Manager::open(&api.cfg).await?;
+    match npc {
+        Some(id) => {
+            m.rename(id, &name).await?;
+        }
+        None => m.name_free(&name).await?,
+    }
+    form["name"] = serde_yaml::Value::String(name.clone());
+    let yaml = serde_yaml::to_string(&form)?;
+    save(&api, Kind::Definition, &key, &yaml, Some(&format!("renamed from {old}"))).await?;
+    info!(character = %key, %old, new = %name, "character renamed");
+    Ok(Json(json!({ "name": name, "npc": npc })))
 }
 
 /// How to sign in to this client: its token, the game's Keycloak (issuer and
@@ -752,8 +800,15 @@ mod tests {
             overrides: Default::default(),
         });
         *shared.board.llm.write().unwrap() = cfg.llm.clone();
-        let api =
-            Api { cfg: Arc::new(cfg), shared, token: None, loopback: true, tickets: Default::default(), oidc: None, admin_url: None };
+        let api = Api {
+            cfg: Arc::new(cfg),
+            shared,
+            token: None,
+            loopback: true,
+            tickets: Default::default(),
+            oidc: None,
+            admin_url: None,
+        };
 
         let change: super::super::llm_settings::Change = serde_json::from_value(json!({
             "enabled": true, "baseUrl": "https://api.example/v1", "apiKey": "sk-secret", "model": "big",

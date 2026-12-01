@@ -58,7 +58,7 @@ pub struct NewNpc {
 pub struct NpcFilter {
     /// The NPCs of one token.
     pub token: Option<Uuid>,
-    /// Matches display name or login (case-insensitive substring).
+    /// Matches display name, login or a former name (case-insensitive substring).
     pub q: Option<String>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
@@ -67,7 +67,9 @@ pub struct NpcFilter {
 pub async fn list(pool: &PgPool, f: &NpcFilter) -> Result<(Vec<NpcRow>, i64)> {
     let filter =
         "($1::UUID IS NULL OR EXISTS (SELECT 1 FROM gateway_token_npcs g WHERE g.npc_id = npcs.id AND g.token_id = $1))
-        AND ($2::TEXT IS NULL OR display_name ILIKE '%' || $2 || '%' OR login ILIKE '%' || $2 || '%')";
+        AND ($2::TEXT IS NULL OR display_name ILIKE '%' || $2 || '%' OR login ILIKE '%' || $2 || '%'
+             -- A former name finds it too: its moderation follows it, not its name.
+             OR EXISTS (SELECT 1 FROM npc_names h WHERE h.npc_id = npcs.id AND h.old_name ILIKE '%' || $2 || '%'))";
     let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM npcs WHERE {filter}"))
         .bind(f.token)
         .bind(&f.q)
@@ -183,5 +185,48 @@ pub async fn set_kc_state(pool: &PgPool, id: Uuid, state: &str, error: Option<&s
 /// Stamp a game session start.
 pub async fn touch_seen(pool: &PgPool, id: Uuid) -> Result<()> {
     sqlx::query("UPDATE npcs SET last_seen_at = now() WHERE id = $1").bind(id).execute(pool).await?;
+    Ok(())
+}
+
+/// One name an NPC was known by (`npc_names`).
+#[derive(Debug, Clone, serde::Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct NameChange {
+    pub old_name: String,
+    pub new_name: String,
+    pub by_whom: String,
+    pub by_client: bool,
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: time::OffsetDateTime,
+}
+
+/// Its names, newest first.
+pub async fn names(pool: &PgPool, npc: Uuid) -> Result<Vec<NameChange>> {
+    Ok(sqlx::query_as(
+        "SELECT old_name, new_name, by_whom, by_client, at FROM npc_names WHERE npc_id = $1 ORDER BY id DESC LIMIT 100",
+    )
+    .bind(npc)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// When its client last renamed it.
+pub async fn last_client_rename(pool: &PgPool, npc: Uuid) -> Result<Option<time::OffsetDateTime>> {
+    Ok(sqlx::query_scalar("SELECT max(at) FROM npc_names WHERE npc_id = $1 AND by_client")
+        .bind(npc)
+        .fetch_one(pool)
+        .await?)
+}
+
+/// Keep a rename in its history.
+pub async fn name_changed(pool: &PgPool, npc: Uuid, old: &str, new: &str, by: &str, by_client: bool) -> Result<()> {
+    sqlx::query("INSERT INTO npc_names (npc_id, old_name, new_name, by_whom, by_client) VALUES ($1, $2, $3, $4, $5)")
+        .bind(npc)
+        .bind(old)
+        .bind(new)
+        .bind(by)
+        .bind(by_client)
+        .execute(pool)
+        .await?;
     Ok(())
 }

@@ -187,6 +187,26 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
     set({ dialogues: (d.dialogues ?? []).filter((x) => x !== id) });
   };
 
+  /** Its name, and its NPC's in game: asked of the gateway, which keeps the former ones. */
+  const renameIt = async () => {
+    const two = (v: string) => v.trim().split(/\s+/).length >= 2;
+    const next = await dialogs.prompt({
+      title: t('character.renameTitle'),
+      label: t('definition.nameGame'),
+      value: d.name,
+      confirm: t('definition.rename'),
+      validate: (v) => (!two(v) ? t('characters.nameFirstLast') : null),
+    });
+    if (!next || next.trim() === d.name) return;
+    try {
+      const r = await api.renameCharacter(name, next.trim());
+      setD({ ...d, name: r.name });
+      setMessage({ text: r.npc ? t('character.renamedInGame', { name: r.name }) : t('character.renamed', { name: r.name }) });
+    } catch (e) {
+      setMessage({ text: explain(e), bad: true });
+    }
+  };
+
   const dropMind = async () => {
     const ok = await dialogs.confirm({ title: t('character.dropMindTitle'), body: t('character.dropMindBody'), confirm: t('character.dropMind'), danger: true });
     if (!ok) return;
@@ -314,7 +334,7 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
       >
         {tab === 'who' && (
           <div className="sheet definition">
-            <Who d={d} name="fixed" />
+            <Who d={d} name="fixed" onRename={() => void renameIt()} />
             <ItsNpcs name={name} />
             <Voice d={d} set={set} catalog={catalog} />
           </div>
@@ -441,7 +461,19 @@ function ItsNpcs({ name }: { name: string }) {
           {npcs.map((n) => (
             <li key={n.id}>
               <a href={href({ page: 'npc', id: n.id })}>{n.name}</a>{' '}
-              <span className="muted small">{n.playing ? statusLabel(n.status) : n.paused ? t('hub.pausedNow') : t('hub.outGame')}</span>
+              <span className="muted small">{n.playing ? statusLabel(n.status) : n.paused ? t('hub.pausedNow') : t('hub.outGame')}</span>{' '}
+              <label className="check inline">
+                <input
+                  type="checkbox"
+                  checked={!n.paused}
+                  onChange={async (e) => {
+                    const on = e.target.checked;
+                    const r = await (on ? api.resume(n.id) : api.pause(n.id)).catch(() => null);
+                    if (r) setNpcs((all) => (all ?? []).map((x) => (x.id === r.id ? r : x)));
+                  }}
+                />{' '}
+                {t('character.active')}
+              </label>
             </li>
           ))}
         </ul>

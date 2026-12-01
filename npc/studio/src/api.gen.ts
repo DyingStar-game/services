@@ -58,6 +58,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/characters/{key}/rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rename a character, and its NPC in game with it
+         * @description Asked of the gateway: the name must be a first and a last name, free in the whole game; a client renames an NPC once a day at most, never while it is sanctioned (its moderation follows its id). The gateway keeps the names it had. Without an NPC yet, the character alone.
+         */
+        post: operations["renameCharacter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/names/check": {
         parameters: {
             query?: never;
@@ -1333,6 +1353,58 @@ export interface operations {
                         remembered: boolean;
                     };
                 };
+            };
+        };
+    };
+    renameCharacter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Renamed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        name: string;
+                        npc?: string | null;
+                    };
+                };
+            };
+            /** @description Not a first and a last name */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Its NPC is sanctioned */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Taken in game */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

@@ -69,6 +69,7 @@ impl Manager {
                             Some("bad_request") => NpcError::BadRequest(e),
                             Some("not_found") => NpcError::NotFound(e),
                             Some("conflict") => NpcError::Conflict(e),
+                            Some("forbidden") => NpcError::Forbidden(e),
                             _ => NpcError::upstream("gateway", 503, e),
                         }),
                     };
@@ -94,6 +95,17 @@ impl Manager {
             return Err(NpcError::BadRequest("a first and a last name".into()));
         };
         self.ask(TIMEOUT, |request_id| ClientMessage::NameFree { request_id, first_name, last_name }).await.map(|_| ())
+    }
+
+    /// Rename one of its NPCs in game (`Prénom Nom`).
+    pub async fn rename(&mut self, npc: Uuid, name: &str) -> Result<RosterNpc> {
+        let (Some(first_name), Some(last_name)) = split_name(name) else {
+            return Err(NpcError::BadRequest("a first and a last name".into()));
+        };
+        let (npc, _) = self
+            .ask(DECLARE_TIMEOUT, |request_id| ClientMessage::Rename { request_id, npc, first_name, last_name })
+            .await?;
+        npc.ok_or_else(lost)
     }
 
     /// Let one of its NPCs go for good.

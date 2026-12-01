@@ -146,6 +146,72 @@ async fn pick_name(mgr: &NpcManager, req: &Declaration) -> Result<(String, Strin
     Err(NpcError::Conflict("no free generated name after 10 tries".into()))
 }
 
+/// How often a client may rename one of its NPCs: a name is how players know
+/// it, and how they report it.
+pub const CLIENT_RENAME_EVERY: time::Duration = time::Duration::hours(24);
+
+/// Who renames: its client (by its token) or a staff member.
+pub enum Renamer<'a> {
+    /// The token that holds it; rate-limited.
+    Client {
+        token: Uuid,
+        label: &'a str,
+    },
+    Staff(&'a str),
+}
+
+/// Rename an NPC in game: its account (Keycloak) and its row, its history kept
+/// (`npc_names`). Its moderation follows it (by its id): a quarantined or banned
+/// NPC keeps its name, and its client renames it once a day at most. Its session
+/// ends, so that it comes back under the new name.
+pub async fn rename(mgr: &NpcManager, npc: Uuid, first: &str, last: &str, who: Renamer<'_>) -> Result<NpcRow> {
+    let (first, last) = (first.trim(), last.trim());
+    let mut row = db::npcs::require(mgr.pool(), npc).await?;
+    let new = format!("{first} {last}");
+    let by_client = matches!(who, Renamer::Client { .. });
+    if let Renamer::Client { token, .. } = &who {
+        if db::gateway_tokens::owner(mgr.pool(), npc).await? != Some(*token) {
+            return Err(NpcError::NotFound(format!("NPC {npc} of this token")));
+        }
+        let m = db::moderation::get(mgr.pool(), npc).await?;
+        if m.quarantined || m.banned {
+            return Err(NpcError::Forbidden("a sanctioned NPC keeps its name".into()));
+        }
+        if let Some(at) = db::npcs::last_client_rename(mgr.pool(), npc).await? {
+            if time::OffsetDateTime::now_utc() - at < CLIENT_RENAME_EVERY {
+                return Err(NpcError::Conflict("renamed less than 24 hours ago".into()));
+            }
+        }
+    }
+    if row.display_name == new {
+        return Ok(row);
+    }
+    // Free, unless only its case changes.
+    if row.display_name.to_lowercase() == new.to_lowercase() {
+        if !name_ok(first) || !name_ok(last) {
+            return Err(NpcError::BadRequest(
+                "firstName and lastName: 1 to 32 letters, spaces, hyphens or apostrophes each".into(),
+            ));
+        }
+    } else {
+        name_free(mgr, first, last).await?;
+    }
+    mgr.kc.update_profile(npc, first, last, &new).await?;
+    let old = std::mem::replace(&mut row.display_name, new.clone());
+    row.first_name = first.to_string();
+    row.last_name = last.to_string();
+    let row = db::npcs::save(mgr.pool(), &row).await?;
+    let by = match who {
+        Renamer::Client { label, .. } => format!("token {label}"),
+        Renamer::Staff(s) => s.to_string(),
+    };
+    db::npcs::name_changed(mgr.pool(), npc, &old, &new, &by, by_client).await?;
+    mgr.events().info(npc, "renamed", format!("{old} → {new}, by {by}"), None);
+    // The name is in its token: logged in again, it comes back under the new one.
+    mgr.svc.tokens.forget(npc).await;
+    Ok(row)
+}
+
 /// A client lets one of its NPCs go: its account and its row are deleted.
 pub async fn release(mgr: &NpcManager, owner: Uuid, npc: Uuid) -> Result<()> {
     if db::gateway_tokens::owner(mgr.pool(), npc).await? != Some(owner) {
