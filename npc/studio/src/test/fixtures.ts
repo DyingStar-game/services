@@ -27,6 +27,7 @@ export const answers: Record<string, unknown> = {
       { id: 'b', name: 'Paul Roc', mayPlay: true, playing: false, paused: true, definition: 'garde', definitionName: 'Paul Roc', role: null, status: null, goal: null, doing: null },
     ],
   },
+  'GET /api/names/check': { free: true },
   'GET /api/definitions': { items: [{ key: 'garde', name: 'Paul Roc', npc: null, count: 1, mind: null, dialogues: [], actionProfile: [] }] },
   'GET /api/content/dialogues': { items: [{ name: 'accueil', template: true, own: { version: 2, at: '2026-11-29T08:00:00Z' }, usedBy: ['mind villager'] }] },
   'GET /api/content/dialogues/accueil': { name: 'accueil', from: 'own', version: 2, template: true, yaml: '', form: dialogue },

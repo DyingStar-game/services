@@ -41,6 +41,66 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Status' }
+  /api/auth:
+    get:
+      operationId: authInfo
+      summary: How to sign in to this client (answered to anyone)
+      description: >-
+        `token`: it asks for its API token; `oidc`: staff sign in with the game's Keycloak
+        (the cluster client's studio: code + PKCE on this public client), then send the access
+        token as `Authorization: Bearer`. Reads need a moderation role, changes `admin` or `supervisor`.
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, oidc]
+                properties:
+                  token: { type: boolean }
+                  oidc:
+                    oneOf:
+                      - type: 'null'
+                      - type: object
+                        required: [issuer, clientId]
+                        properties:
+                          issuer: { type: string }
+                          clientId: { type: string }
+  /api/settings/connection:
+    post:
+      operationId: rememberConnection
+      summary: Keep the gateway's address and key this client runs with (npc-client.env), for its next starts
+      responses:
+        '200':
+          description: Kept
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [remembered]
+                properties: { remembered: { type: boolean } }
+  /api/names/check:
+    get:
+      operationId: checkName
+      summary: Whether a new NPC could take this name in game (asked of the gateway)
+      parameters:
+        - { name: name, in: query, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: >-
+            `free`; else `reason`: `taken` (an NPC of the game has it), `invalid` (not a first
+            and a last name). `unchecked`: the gateway could not say (the declaration will).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [free]
+                properties:
+                  free: { type: boolean }
+                  reason: { type: string, enum: [taken, invalid, unchecked] }
+                  message: { type: string }
   /api/settings/llm:
     get:
       operationId: getLlmSettings

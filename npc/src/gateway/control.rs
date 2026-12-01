@@ -83,6 +83,14 @@ pub enum ClientMessage {
         request_id: u64,
         declaration: crate::npc::provision::Declaration,
     },
+    /// Whether a new NPC could be declared under this name (no NPC of the game
+    /// has it): answered by `Answer`, `conflict` if taken, `bad_request` if not
+    /// a first and a last name. Nothing is kept.
+    NameFree {
+        request_id: u64,
+        first_name: String,
+        last_name: String,
+    },
     /// Let one of its NPCs go for good (its account is deleted).
     Release {
         request_id: u64,
@@ -285,6 +293,17 @@ mod tests {
         };
         assert!(check_hello(&old).is_err());
         assert!(check_hello(&ClientMessage::Report { event: "x".into(), detail: None }).is_err());
+    }
+
+    #[test]
+    fn a_name_is_asked_of_the_gateway_on_the_management_channel() {
+        let m = ClientMessage::NameFree { request_id: 7, first_name: "Hugo".into(), last_name: "Marest".into() };
+        let v = serde_json::to_value(&m).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({ "type": "name_free", "request_id": 7, "first_name": "Hugo", "last_name": "Marest" })
+        );
+        assert!(serde_json::from_value::<ClientMessage>(v).unwrap() == m);
     }
 
     #[test]

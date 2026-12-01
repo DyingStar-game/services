@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, type LlmSettings, type LlmSettingsChange } from '../api';
+import { api, type LlmSettings, type LlmSettingsChange, type Status } from '../api';
 import { explain } from '../labels';
 import { t } from '../i18n';
 import { Notice, type Message } from '../ui/Notice';
@@ -67,6 +67,55 @@ function changeOf(f: Form): LlmSettingsChange {
  * this computer; the keys are never shown again.
  */
 export default function Settings() {
+  return (
+    <>
+      <LanguageModel />
+      <Connection />
+    </>
+  );
+}
+
+/** The game this client plays in: kept for its next starts, or not. */
+function Connection() {
+  const [status, setStatus] = useState<Status | null>(null);
+  const [message, setMessage] = useState<Message>(null);
+  useEffect(() => {
+    api.status().then(setStatus, () => {});
+  }, []);
+  if (!status || status.setup) return null;
+  const remember = async () => {
+    try {
+      await api.rememberConnection();
+      setStatus({ ...status, remembered: true });
+      setMessage({ text: t('settings.connectionKept') });
+    } catch (e) {
+      setMessage({ text: explain(e), bad: true });
+    }
+  };
+  return (
+    <section className="panel wide" aria-labelledby="connection-title">
+      <h2 id="connection-title">{t('settings.connectionTitle')}</h2>
+      <Notice message={message} onClose={() => setMessage(null)} />
+      <p>
+        {t('settings.connectionAddress')} <code>{status.gateway.urls.join(', ')}</code>
+      </p>
+      {status.remembered ? (
+        <p className="muted small">{t('settings.connectionRemembered')}</p>
+      ) : (
+        <>
+          <p className="muted small">{t('settings.connectionNotRemembered')}</p>
+          <div className="row-buttons">
+            <button type="button" className="primary" onClick={() => void remember()}>
+              {t('settings.connectionRemember')}
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+function LanguageModel() {
   const [s, setS] = useState<LlmSettings | null>(null);
   const [f, setF] = useState<Form | null>(null);
   const [models, setModels] = useState<string[]>([]);

@@ -213,6 +213,7 @@ impl Remote {
             | ClientMessage::Call { .. }
             // Management requests go on a channel of their own (`manage`).
             | ClientMessage::Declare { .. }
+            | ClientMessage::NameFree { .. }
             | ClientMessage::Release { .. }
             | ClientMessage::Export { .. }
             | ClientMessage::Claim { .. } => {}
@@ -388,6 +389,12 @@ async fn manage(st: &AppState, token: &db::gateway_tokens::Token, l: &mut Link<C
                     },
                 )
             }
+            ClientMessage::NameFree { request_id, first_name, last_name } => (
+                request_id,
+                crate::npc::provision::name_free(&st.mgr, first_name.trim(), last_name.trim())
+                    .await
+                    .map(|()| (None, None)),
+            ),
             ClientMessage::Release { request_id, npc } => {
                 st.remotes.close(npc);
                 let r = crate::npc::provision::release(&st.mgr, token.id, npc).await;

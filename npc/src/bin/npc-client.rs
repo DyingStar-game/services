@@ -111,6 +111,14 @@ fn api_config() -> anyhow::Result<Option<client::api::ApiConfig>> {
         bind => Some(client::api::ApiConfig {
             bind: bind.unwrap_or("127.0.0.1:9500").parse().context("NPC_CLIENT_API_BIND (ip:port or off)")?,
             token: var("NPC_CLIENT_API_TOKEN"),
+            // Staff sign in with the game's Keycloak (the cluster client's studio).
+            oidc: var("NPC_CLIENT_OIDC_ISSUER").map(|issuer| client::api::OidcConfig {
+                jwks_url: var("NPC_CLIENT_OIDC_JWKS_URL")
+                    .unwrap_or_else(|| format!("{}/protocol/openid-connect/certs", issuer.trim_end_matches('/'))),
+                client_id: var("NPC_CLIENT_OIDC_CLIENT_ID").unwrap_or_else(|| "npc-studio".into()),
+                audience: var("NPC_CLIENT_OIDC_AUDIENCE"),
+                issuer,
+            }),
         }),
     })
 }

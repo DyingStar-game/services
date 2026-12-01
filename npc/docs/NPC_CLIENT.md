@@ -380,6 +380,17 @@ gardés sous l'ancien nom passent sous la clé au tour suivant). Deux personnage
 pas avoir le même nom en jeu (409). `GET /api/npcs` donne `definition` (la clé) et
 `definitionName` ; le studio relie l'un à l'autre (étiquette d'un PNJ, « Ses PNJ en jeu »).
 
+Onzième lot (fait, 2026-12-01) : **connexion Keycloak au studio du client du cluster**.
+Avec `NPC_CLIENT_OIDC_ISSUER` (et `_JWKS_URL`, `_CLIENT_ID`, défaut `npc-studio`), l'API du
+client accepte les jetons du staff, validés par le module `auth` du service : lecture avec un
+rôle de modération, modification avec `admin` / `supervisor` ; l'auteur des changements est
+celui qui s'est connecté (`X-Npc-Actor` réécrit). Le jeton technique reste pour le BFF du
+panneau. `GET /api/auth` dit comment se connecter ; le studio fait code + PKCE sur le client
+public `npc-studio` (créé par le job de bootstrap Keycloak, section 5b), garde ses jetons pour
+l'onglet et les renouvelle. En dev, le studio du cluster est à http://npc-studio.dyingstar.local.
+Côté joueur : l'exemple d'adresse du premier lancement est en `https://…`, et Réglages ›
+Connexion au jeu garde après coup une connexion non mémorisée (`POST /api/settings/connection`).
+
 Dixième lot (fait, 2026-12-01) : **le store du client du cluster sur Postgres**. Le store
 (`client::store`) passe par le pilote `Any` de sqlx : un seul code, deux moteurs. Le client
 d'un joueur garde son fichier SQLite ; avec `NPC_STORE_URL=postgres://…`, celui du cluster a

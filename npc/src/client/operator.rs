@@ -40,7 +40,7 @@ use crate::{
 const KIND: &str = "schedules";
 const NAME: &str = "schedules";
 /// Who changes something, as the admin panel's BFF says it.
-const ACTOR: &str = "x-npc-actor";
+pub(crate) const ACTOR: &str = "x-npc-actor";
 
 #[derive(Clone)]
 pub struct Operator {

@@ -35,12 +35,27 @@ use crate::{
 pub struct ApiConfig {
     pub bind: SocketAddr,
     pub token: Option<String>,
+    /// Staff sign in with the game's Keycloak (the cluster client's studio), as
+    /// on the admin panel; the token above stays for machines (the panel's BFF).
+    pub oidc: Option<OidcConfig>,
+}
+
+/// Where staff tokens come from (`NPC_CLIENT_OIDC_*`).
+#[derive(Clone, Debug)]
+pub struct OidcConfig {
+    /// As the tokens name it (`iss`), the address browsers sign in at.
+    pub issuer: String,
+    /// The keys, from inside the cluster if need be.
+    pub jwks_url: String,
+    /// The studio's public client (code + PKCE).
+    pub client_id: String,
+    pub audience: Option<String>,
 }
 
 impl ApiConfig {
     /// Refused: listening beyond this machine without a token.
     pub fn check(&self) -> Result<()> {
-        if !self.bind.ip().is_loopback() && self.token.as_deref().is_none_or(|t| t.len() < 16) {
+        if !self.bind.ip().is_loopback() && self.oidc.is_none() && self.token.as_deref().is_none_or(|t| t.len() < 16) {
             return Err(NpcError::Config(format!(
                 "the client API listens on {}: NPC_CLIENT_API_TOKEN (16+ characters) is required beyond this machine",
                 self.bind
@@ -68,6 +83,8 @@ struct Api {
     /// asks for a ticket (with its token) and gives it in the stream's address. Used once,
     /// within `TICKET_TTL`: the token itself never appears in an address.
     tickets: Tickets,
+    /// Staff tokens accepted (and how the studio gets one).
+    oidc: Option<Arc<(OidcConfig, crate::auth::Auth)>>,
 }
 
 /// How long a live view's ticket may wait to be used.
@@ -111,6 +128,15 @@ pub async fn serve(api: ApiConfig, cfg: Arc<ClientConfig>, shared: Arc<Shared>) 
         token: api.token.map(Arc::from),
         loopback: api.bind.ip().is_loopback(),
         tickets: Tickets::default(),
+        oidc: api.oidc.map(|o| {
+            let auth = crate::auth::Auth::for_client(
+                o.issuer.clone(),
+                o.jwks_url.clone(),
+                o.audience.clone(),
+                reqwest::Client::new(),
+            );
+            Arc::new((o, auth))
+        }),
     };
     let listener = match tokio::net::TcpListener::bind(api.bind).await {
         Ok(l) => l,
@@ -218,11 +244,7 @@ pub async fn setup(api: ApiConfig, settings: std::path::PathBuf) -> Result<Reach
                     let cfg = ClientConfig::reaching(vec![url.clone()], key.clone(), b.insecure);
                     let m = manage::Manager::open(&cfg).await?;
                     if b.remember {
-                        let line = |k: &str, v: &str| format!("{k}={}\n", v.replace('\n', ""));
-                        let text = line("NPC_GATEWAY_URL", &url)
-                            + &line("NPC_GATEWAY_KEY", &key)
-                            + &if b.insecure { line("NPC_GATEWAY_INSECURE", "1") } else { String::new() };
-                        write_private(&settings, &text)?;
+                        write_private(&settings, &settings_text(&url, &key, b.insecure))?;
                     }
                     info!(npcs = m.npcs.len(), max = m.max, remembered = b.remember, "gateway reached");
                     if let Some(d) = done.lock().unwrap().take() {
@@ -258,6 +280,26 @@ pub async fn setup(api: ApiConfig, settings: std::path::PathBuf) -> Result<Reach
     r.ok_or_else(|| NpcError::Config("the first run stopped before a gateway was given".into()))
 }
 
+/// The gateway and key as `npc-client.env` keeps them.
+fn settings_text(url: &str, key: &str, insecure: bool) -> String {
+    let line = |k: &str, v: &str| format!("{k}={}\n", v.replace('\n', ""));
+    line("NPC_GATEWAY_URL", url)
+        + &line("NPC_GATEWAY_KEY", key)
+        + &if insecure { line("NPC_GATEWAY_INSECURE", "1") } else { String::new() }
+}
+
+/// Keep the gateway and key this client runs with, for its next starts (a first run
+/// that did not keep them). On a player's computer only.
+async fn remember_connection(State(api): State<Api>) -> Result<Json<Value>> {
+    if !api.loopback {
+        return Err(NpcError::Forbidden("kept on a player's computer only".into()));
+    }
+    let text = settings_text(&api.cfg.gateway_urls.join(","), &api.cfg.key, api.cfg.wt_insecure);
+    write_private(std::path::Path::new(SETTINGS_FILE), &text)?;
+    info!("gateway and key kept for the next starts");
+    Ok(Json(json!({ "remembered": true })))
+}
+
 /// Settings readable by their owner only (they hold the key).
 fn write_private(path: &std::path::Path, text: &str) -> Result<()> {
     std::fs::write(path, text)?;
@@ -273,6 +315,9 @@ fn router(state: Api) -> Router {
     let api =
         Router::new()
             .route("/api/status", get(status))
+            .route("/api/auth", get(auth_info))
+            .route("/api/names/check", get(check_name))
+            .route("/api/settings/connection", post(remember_connection))
             .route("/api/settings/llm", get(llm_get).put(llm_put))
             .route("/api/settings/llm/test", post(llm_test))
             .route("/api/definitions", get(definitions))
@@ -388,31 +433,89 @@ fn local_only(req: &Request) -> bool {
     }
 }
 
-async fn auth(State(api): State<Api>, req: Request, next: Next) -> std::result::Result<Response, StatusCode> {
+async fn auth(State(api): State<Api>, mut req: Request, next: Next) -> std::result::Result<Response, StatusCode> {
     if api.loopback && !local_only(&req) {
         return Err(StatusCode::FORBIDDEN);
     }
-    if let Some(token) = &api.token {
-        // A browser's event stream cannot send a header: the live view gives a
-        // ticket, asked for with the token, in its address.
-        let ticket = (req.uri().path() == "/api/live")
-            .then(|| req.uri().query())
-            .flatten()
-            .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("ticket=")));
-        if ticket.is_some_and(|t| api.tickets.redeem(t)) {
-            return Ok(next.run(req).await);
-        }
-        let given = req
-            .headers()
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-            .unwrap_or_default();
-        if !same(given.as_bytes(), token.as_bytes()) {
+    // How to sign in: asked before signing in.
+    if api.token.is_none() && api.oidc.is_none() || req.uri().path() == "/api/auth" {
+        return Ok(next.run(req).await);
+    }
+    // A browser's event stream cannot send a header: the live view gives a
+    // ticket, asked for signed in, in its address.
+    let ticket = (req.uri().path() == "/api/live")
+        .then(|| req.uri().query())
+        .flatten()
+        .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("ticket=")));
+    if ticket.is_some_and(|t| api.tickets.redeem(t)) {
+        return Ok(next.run(req).await);
+    }
+    let given = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or_default()
+        .to_string();
+    // The machines' token (the admin panel's BFF, which says who acts).
+    if api.token.as_deref().is_some_and(|t| same(given.as_bytes(), t.as_bytes())) {
+        return Ok(next.run(req).await);
+    }
+    // A staff member signed in with the game's Keycloak: reads with a moderation
+    // role, changes with `admin` or `supervisor`, as on the admin panel.
+    if let Some(o) = &api.oidc {
+        if given.is_empty() {
             return Err(StatusCode::UNAUTHORIZED);
         }
+        let caller = o.1.caller(req.headers()).await.map_err(|_| StatusCode::UNAUTHORIZED)?;
+        let reads = matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD);
+        if !caller.is_staff() || (!reads && caller.require_admin().is_err()) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        // Who acts is who signed in, never what a header claims.
+        if let Ok(v) = axum::http::HeaderValue::from_str(&caller.label()) {
+            req.headers_mut().insert(super::operator::ACTOR, v);
+        }
+        return Ok(next.run(req).await);
     }
-    Ok(next.run(req).await)
+    Err(StatusCode::UNAUTHORIZED)
+}
+
+#[derive(Debug, Deserialize)]
+struct NameQuery {
+    name: String,
+}
+
+/// Whether a new NPC could take this name in game, asked of the gateway (the
+/// game's names are its own): `free`, else `taken` or `invalid` (not a first and
+/// a last name), or `unchecked` when the gateway cannot say (then the declaration
+/// tells).
+async fn check_name(State(api): State<Api>, Query(q): Query<NameQuery>) -> Json<Value> {
+    let name = q.name.trim();
+    let mine = api.defs().iter().any(|d| d.npc.is_none() && d.name.eq_ignore_ascii_case(name))
+        || roster(&api).0.iter().any(|n| n.name.eq_ignore_ascii_case(name));
+    if mine {
+        return Json(json!({ "free": false, "reason": "taken" }));
+    }
+    let r = match manage::Manager::open(&api.cfg).await {
+        Ok(mut m) => m.name_free(name).await,
+        Err(e) => Err(e),
+    };
+    Json(match r {
+        Ok(()) => json!({ "free": true }),
+        Err(NpcError::Conflict(_)) => json!({ "free": false, "reason": "taken" }),
+        Err(NpcError::BadRequest(m)) => json!({ "free": false, "reason": "invalid", "message": m }),
+        Err(e) => json!({ "free": true, "reason": "unchecked", "message": e.to_string() }),
+    })
+}
+
+/// How to sign in to this client: its token, the game's Keycloak (issuer and
+/// the studio's public client), or nothing.
+async fn auth_info(State(api): State<Api>) -> Json<Value> {
+    Json(json!({
+        "token": api.token.is_some(),
+        "oidc": api.oidc.as_ref().map(|o| json!({ "issuer": o.0.issuer, "clientId": o.0.client_id })),
+    }))
 }
 
 fn roster(api: &Api) -> (Vec<RosterNpc>, u32) {
@@ -642,7 +745,8 @@ mod tests {
             overrides: Default::default(),
         });
         *shared.board.llm.write().unwrap() = cfg.llm.clone();
-        let api = Api { cfg: Arc::new(cfg), shared, token: None, loopback: true, tickets: Default::default() };
+        let api =
+            Api { cfg: Arc::new(cfg), shared, token: None, loopback: true, tickets: Default::default(), oidc: None };
 
         let change: super::super::llm_settings::Change = serde_json::from_value(json!({
             "enabled": true, "baseUrl": "https://api.example/v1", "apiKey": "sk-secret", "model": "big",
@@ -724,10 +828,66 @@ mod tests {
         assert_ne!(page("/characters".parse().unwrap()).await.headers()[header::CONTENT_TYPE], "application/json");
     }
 
+    /// Beyond this machine (the cluster client): the machines' token, or a staff
+    /// member's Keycloak token; how to sign in is said to anyone.
+    #[tokio::test]
+    async fn the_cluster_studio_asks_staff_to_sign_in_with_keycloak() {
+        use tower::ServiceExt;
+        let shared = Arc::new(Shared {
+            store: Arc::new(super::super::store::Store::in_memory().await.unwrap()),
+            roles: None,
+            schedule: std::sync::RwLock::new(Arc::new(crate::schedule::Schedule::empty())),
+            workforce: Default::default(),
+            minds: Default::default(),
+            dialogues: Default::default(),
+            social: Default::default(),
+            models: Default::default(),
+            board: Default::default(),
+            overrides: Default::default(),
+        });
+        let o = OidcConfig {
+            issuer: "http://auth.example/realms/dyingstar".into(),
+            // Nothing answers there: no token can be checked.
+            jwks_url: "http://127.0.0.1:9/certs".into(),
+            client_id: "npc-studio".into(),
+            audience: None,
+        };
+        let auth = crate::auth::Auth::for_client(o.issuer.clone(), o.jwks_url.clone(), None, reqwest::Client::new());
+        let api = Api {
+            cfg: Arc::new(ClientConfig::reaching(vec![], "k".into(), false)),
+            shared,
+            token: Some(Arc::from("npccli_machine_token_1234")),
+            loopback: false,
+            tickets: Default::default(),
+            oidc: Some(Arc::new((o, auth))),
+        };
+        let call = |path: &str, bearer: Option<&str>| {
+            let mut b = axum::http::Request::builder().uri(path);
+            if let Some(t) = bearer {
+                b = b.header("authorization", format!("Bearer {t}"));
+            }
+            router(api.clone()).oneshot(b.body(axum::body::Body::empty()).unwrap())
+        };
+        let r = call("/api/auth", None).await.unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        let v: Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(v["oidc"], json!({ "issuer": "http://auth.example/realms/dyingstar", "clientId": "npc-studio" }));
+        assert_eq!(call("/api/status", None).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(call("/api/status", Some("not.a.jwt")).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(call("/api/status", Some("npccli_machine_token_1234")).await.unwrap().status(), StatusCode::OK);
+        let oidc_only = ApiConfig {
+            bind: "0.0.0.0:9500".parse().unwrap(),
+            token: None,
+            oidc: api.oidc.as_ref().map(|o| o.0.clone()),
+        };
+        assert!(oidc_only.check().is_ok(), "Keycloak alone guards it");
+    }
+
     #[test]
     fn beyond_this_machine_a_token_is_required() {
-        let at =
-            |b: &str, t: Option<&str>| ApiConfig { bind: b.parse().unwrap(), token: t.map(str::to_string) }.check();
+        let at = |b: &str, t: Option<&str>| {
+            ApiConfig { bind: b.parse().unwrap(), token: t.map(str::to_string), oidc: None }.check()
+        };
         assert!(at("127.0.0.1:9500", None).is_ok());
         assert!(at("[::1]:9500", None).is_ok());
         assert!(at("0.0.0.0:9500", None).is_err());

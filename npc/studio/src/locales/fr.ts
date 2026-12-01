@@ -20,7 +20,7 @@ export const fr = {
   "app.gameDoesNotRecognise": "Le jeu ne reconnaît pas cette clé. Vérifiez-la, ou demandez-en une nouvelle.",
   "app.gameNpcs": "{playing} en jeu · {held}/{max} PNJ",
   "app.gameUnreachable": "Jeu injoignable",
-  "app.httpsGatewayControl": "wss://…/gateway/control",
+  "app.httpsGatewayControl": "https://…/gateway/control",
   "app.key": "Votre clé",
   "app.keyHint": "Votre clé de PNJ vient du jeu ; un administrateur la crée dans l’interface d’administration (PNJ › Jetons), où elle n’est montrée qu’une fois.",
   "app.keyStaysComputerNpc": "Votre clé reste sur cet ordinateur, dans le fichier npc-client.env à côté du programme.",
@@ -33,6 +33,9 @@ export const fr = {
   "app.open": "Ouvrir",
   "app.programBringsNpcsLife": "Ce programme fait vivre vos PNJ dans DyingStar, depuis votre ordinateur. Pour commencer, il lui faut l’adresse du jeu et votre clé de PNJ (elle commence par",
   "app.remember": "Se souvenir de l’adresse et de la clé sur cet ordinateur",
+  "app.signIn": "Se connecter avec mon compte DyingStar",
+  "app.signInWhy": "Ce studio est celui des PNJ du jeu : connectez-vous avec un compte de modération (lecture) ou d’administration (modification).",
+  "app.signOut": "Se déconnecter",
   "app.skipToContent": "Aller au contenu",
   "app.stoppedRelaunch": "Le client est arrêté : relancez-le pour saisir une autre adresse ou une autre clé.",
   "app.token": "Jeton",
@@ -92,6 +95,8 @@ export const fr = {
   "character.yours": "le vôtre",
 
   // characters
+  "characters.nameFirstLast": "Son nom en jeu : un prénom et un nom (par exemple « Hugo Marest »), en lettres, espaces, traits d’union ou apostrophes.",
+  "characters.nameTakenInGame": "Un PNJ du jeu s’appelle déjà « {name} » : choisissez un autre nom.",
   "characters.nameTaken": "Un autre de vos PNJ s’appelle déjà « {name} » : choisissez un autre nom.",
 
   // common
@@ -579,6 +584,12 @@ export const fr = {
   "settings.baseUrl": "Adresse du serveur (se termine par /v1)",
   "settings.concurrency": "Questions en même temps au serveur",
   "settings.dropKey": "Retirer la clé",
+  "settings.connectionAddress": "Adresse du jeu :",
+  "settings.connectionKept": "Gardées : le client se reconnectera seul.",
+  "settings.connectionNotRemembered": "Adresse et clé utilisées pour ce lancement seulement : au prochain, le client vous les redemandera.",
+  "settings.connectionRemember": "Se souvenir de cette connexion",
+  "settings.connectionRemembered": "Adresse et clé gardées sur cet ordinateur : le client se reconnecte seul au prochain lancement. Pour en changer : « Changer de jeu ou de clé… ».",
+  "settings.connectionTitle": "Connexion au jeu",
   "settings.enabled": "Mes PNJ parlent avec un modèle de langage",
   "settings.inForceOff": "En service : vos PNJ parlent sans modèle (dialogues écrits seulement).",
   "settings.inForceOn": "En service : vos PNJ parlent avec « {model} ».",

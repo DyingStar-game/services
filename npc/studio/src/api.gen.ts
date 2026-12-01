@@ -21,6 +21,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How to sign in to this client (answered to anyone)
+         * @description `token`: it asks for its API token; `oidc`: staff sign in with the game's Keycloak (the cluster client's studio: code + PKCE on this public client), then send the access token as `Authorization: Bearer`. Reads need a moderation role, changes `admin` or `supervisor`.
+         */
+        get: operations["authInfo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Keep the gateway's address and key this client runs with (npc-client.env), for its next starts */
+        post: operations["rememberConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/names/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether a new NPC could take this name in game (asked of the gateway) */
+        get: operations["checkName"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings/llm": {
         parameters: {
             query?: never;
@@ -1228,6 +1282,81 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Status"];
+                };
+            };
+        };
+    };
+    authInfo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        token: boolean;
+                        oidc: null | {
+                            issuer: string;
+                            clientId: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    rememberConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Kept */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        remembered: boolean;
+                    };
+                };
+            };
+        };
+    };
+    checkName: {
+        parameters: {
+            query: {
+                name: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description `free`; else `reason`: `taken` (an NPC of the game has it), `invalid` (not a first and a last name). `unchecked`: the gateway could not say (the declaration will). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        free: boolean;
+                        /** @enum {string} */
+                        reason?: "taken" | "invalid" | "unchecked";
+                        message?: string;
+                    };
                 };
             };
         };

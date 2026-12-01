@@ -84,4 +84,25 @@ describe('my NPCs', () => {
     fireEvent.click(await screen.findByRole('link', { name: 'Zoé Vernier' }));
     await waitFor(() => expect(location.hash).toBe('#/npcs/a'));
   });
+
+  it("refuses a name another NPC of the game has, as the gateway says", async () => {
+    const api = mockApi({ ...answers, 'GET /api/names/check': { free: false, reason: 'taken' } });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Nouveau PNJ' }));
+    const form = await screen.findByRole('form', { name: 'Nouveau PNJ' });
+    fireEvent.change(within(form).getByLabelText('Son nom en jeu'), { target: { value: 'Omer Boutin' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Créer' }));
+    expect((await within(form).findByRole('alert')).textContent).toMatch(/Un PNJ du jeu s’appelle déjà « Omer Boutin »/);
+    expect(api.writes()).toEqual([]);
+  });
+
+  it('asks for a first and a last name', async () => {
+    mockApi({ ...answers, 'GET /api/names/check': { free: false, reason: 'invalid' } });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Nouveau PNJ' }));
+    const form = await screen.findByRole('form', { name: 'Nouveau PNJ' });
+    fireEvent.change(within(form).getByLabelText('Son nom en jeu'), { target: { value: 'Hugo' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Créer' }));
+    expect((await within(form).findByRole('alert')).textContent).toMatch(/un prénom et un nom/);
+  });
 });

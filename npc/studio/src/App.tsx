@@ -9,6 +9,7 @@ import Settings from './pages/Settings';
 import { LANGS, setLang, t, useLang, type Key } from './i18n';
 import { href, useRoute, type Route } from './router';
 import { DialogProvider, useDialogs } from './ui/dialogs';
+import { finishSignIn, signIn, signOut, type Oidc } from './oidc';
 
 const NAV: [Route['page'], Key][] = [
   ['npcs', 'common.myNpcs'],
@@ -32,10 +33,13 @@ function Studio() {
   const [status, setStatus] = useState<Status | null>(null);
   const [locked, setLocked] = useState(false);
   const [down, setDown] = useState(false);
+  /** The game's Keycloak, when this client asks staff to sign in with it (the cluster's). */
+  const [oidc, setOidc] = useState<Oidc | null>(null);
   const main = useRef<HTMLElement>(null);
 
   useEffect(() => {
     let stop = false;
+    let t: ReturnType<typeof setInterval> | undefined;
     const tick = async () => {
       try {
         const s = await api.status();
@@ -50,8 +54,18 @@ function Studio() {
         else setDown(true);
       }
     };
-    tick();
-    const t = setInterval(tick, 5000);
+    // How to sign in first; back from Keycloak, its code for a token.
+    const boot = async () => {
+      const a = await api.auth().catch(() => null);
+      if (a?.oidc) {
+        setOidc(a.oidc);
+        await finishSignIn(a.oidc).catch(() => false);
+      }
+      if (stop) return;
+      void tick();
+      t = setInterval(tick, 5000);
+    };
+    void boot();
     return () => {
       stop = true;
       clearInterval(t);
@@ -70,7 +84,7 @@ function Studio() {
     main.current?.focus();
   }, [where]);
 
-  if (locked) return <Unlock onDone={() => location.reload()} />;
+  if (locked) return oidc ? <SignIn oidc={oidc} /> : <Unlock onDone={() => location.reload()} />;
   if (status?.setup) return <FirstRun />;
   // Nothing shown before the client says what it is: on a first run, the pages would ask an
   // API it does not have yet.
@@ -118,7 +132,12 @@ function Studio() {
           )}
           {down && <div className="ko">{t('app.clientDoesNotAnswer')}</div>}
         </div>
-        {status && <ChangeKey remembered={status.remembered} />}
+        {status && !oidc && <ChangeKey remembered={status.remembered} />}
+        {oidc && (
+          <button type="button" className="small" onClick={() => signOut(oidc)}>
+            {t('app.signOut')}
+          </button>
+        )}
         <LangSwitch />
       </nav>
       <main id="main" ref={main} tabIndex={-1}>
@@ -130,6 +149,20 @@ function Studio() {
         {route.page === 'roles' && <Roles name={route.name} />}
       </main>
     </div>
+  );
+}
+
+/** The cluster client's studio: staff sign in with their game account (Keycloak). */
+function SignIn({ oidc }: { oidc: Oidc }) {
+  return (
+    <main className="unlock">
+      <LangSwitch />
+      <h1>{t('app.npcStudio')}</h1>
+      <p>{t('app.signInWhy')}</p>
+      <button type="button" className="primary" autoFocus onClick={() => void signIn(oidc)}>
+        {t('app.signIn')}
+      </button>
+    </main>
   );
 }
 

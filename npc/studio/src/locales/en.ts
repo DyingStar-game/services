@@ -21,7 +21,7 @@ export const en: Record<Key, string> = {
   "app.gameDoesNotRecognise": "The game does not recognise this key. Check it, or ask for a new one.",
   "app.gameNpcs": "{playing} in game · {held}/{max} NPCs",
   "app.gameUnreachable": "Game unreachable",
-  "app.httpsGatewayControl": "wss://…/gateway/control",
+  "app.httpsGatewayControl": "https://…/gateway/control",
   "app.key": "Your key",
   "app.keyHint": "Your NPC key comes from the game; an administrator makes it in the admin panel (NPCs › Tokens), where it is shown only once.",
   "app.keyStaysComputerNpc": "Your key stays on this computer, in the npc-client.env file next to the program.",
@@ -34,6 +34,9 @@ export const en: Record<Key, string> = {
   "app.open": "Open",
   "app.programBringsNpcsLife": "This program brings your NPCs to life in DyingStar, from your computer. To start, it needs the game's address and your NPC key (it starts with",
   "app.remember": "Remember the address and the key on this computer",
+  "app.signIn": "Sign in with my DyingStar account",
+  "app.signInWhy": "This studio is the game's NPCs': sign in with a moderation account (read) or an administration account (change).",
+  "app.signOut": "Sign out",
   "app.skipToContent": "Skip to content",
   "app.stoppedRelaunch": "The client is stopped: start it again to enter another address or key.",
   "app.token": "Token",
@@ -93,6 +96,8 @@ export const en: Record<Key, string> = {
   "character.yours": "yours",
 
   // characters
+  "characters.nameFirstLast": "Its name in game: a first and a last name (for instance “Hugo Marest”), in letters, spaces, hyphens or apostrophes.",
+  "characters.nameTakenInGame": "An NPC of the game is already called “{name}”: pick another name.",
   "characters.nameTaken": "Another of your NPCs is already called “{name}”: pick another name.",
 
   // common
@@ -580,6 +585,12 @@ export const en: Record<Key, string> = {
   "settings.baseUrl": "Server address (ends with /v1)",
   "settings.concurrency": "Questions to the server at once",
   "settings.dropKey": "Remove the key",
+  "settings.connectionAddress": "Game address:",
+  "settings.connectionKept": "Kept: the client will connect on its own.",
+  "settings.connectionNotRemembered": "Address and key used for this run only: at the next start, the client will ask for them again.",
+  "settings.connectionRemember": "Remember this connection",
+  "settings.connectionRemembered": "Address and key kept on this computer: the client connects on its own at its next start. To change them: “Change game or key…”.",
+  "settings.connectionTitle": "Connection to the game",
   "settings.enabled": "My NPCs speak with a language model",
   "settings.inForceOff": "In force: your NPCs speak without a model (written dialogues only).",
   "settings.inForceOn": "In force: your NPCs speak with “{model}”.",

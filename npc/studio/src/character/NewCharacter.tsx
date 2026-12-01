@@ -62,6 +62,13 @@ export function NewCharacter({ templates, chosen, onCancel }: { templates: Templ
         setBusy(false);
         return;
       }
+      // The game's names: asked of the gateway (no NPC of the game may share one).
+      const check = await api.checkName(display.trim());
+      if (!check.free) {
+        setError(check.reason === 'invalid' ? t('characters.nameFirstLast') : t('characters.nameTakenInGame', { name: display.trim() }));
+        setBusy(false);
+        return;
+      }
       const names = (r: { items: { name: string }[] }) => r.items.map((i) => i.name);
       const made = makeCharacter(template, display, { definitions: names(defs), minds: names(minds), dialogues: names(dialogues) });
       const note = template ? t('character.madeFrom', { template: pick }) : undefined;

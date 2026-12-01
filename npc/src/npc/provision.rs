@@ -116,18 +116,25 @@ pub async fn declare(mgr: &NpcManager, owner: Uuid, req: &Declaration, by: &str)
     }
 }
 
+/// Whether an NPC may be declared under this name: a first and a last name of
+/// the allowed letters, no NPC of the game named so (whoever holds it).
+pub async fn name_free(mgr: &NpcManager, first: &str, last: &str) -> Result<()> {
+    if !name_ok(first) || !name_ok(last) {
+        return Err(NpcError::BadRequest(
+            "firstName and lastName: 1 to 32 letters, spaces, hyphens or apostrophes each".into(),
+        ));
+    }
+    if db::npcs::display_name_taken(mgr.pool(), &format!("{first} {last}")).await? {
+        return Err(NpcError::Conflict(format!("an NPC is already named {first} {last}")));
+    }
+    Ok(())
+}
+
 async fn pick_name(mgr: &NpcManager, req: &Declaration) -> Result<(String, String)> {
     if req.first_name.is_some() || req.last_name.is_some() {
         let first = req.first_name.clone().unwrap_or_default().trim().to_string();
         let last = req.last_name.clone().unwrap_or_default().trim().to_string();
-        if !name_ok(&first) || !name_ok(&last) {
-            return Err(NpcError::BadRequest(
-                "firstName and lastName: 1 to 32 letters, spaces, hyphens or apostrophes each".into(),
-            ));
-        }
-        if db::npcs::display_name_taken(mgr.pool(), &format!("{first} {last}")).await? {
-            return Err(NpcError::Conflict(format!("an NPC is already named {first} {last}")));
-        }
+        name_free(mgr, &first, &last).await?;
         return Ok((first, last));
     }
     for _ in 0..10 {

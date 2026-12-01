@@ -87,6 +87,15 @@ impl Manager {
         npc.ok_or_else(lost)
     }
 
+    /// Whether an NPC could be declared under `name` in game (`Prénom Nom`): `Ok`
+    /// free, `Conflict` taken, `BadRequest` not a first and a last name.
+    pub async fn name_free(&mut self, name: &str) -> Result<()> {
+        let (Some(first_name), Some(last_name)) = split_name(name) else {
+            return Err(NpcError::BadRequest("a first and a last name".into()));
+        };
+        self.ask(TIMEOUT, |request_id| ClientMessage::NameFree { request_id, first_name, last_name }).await.map(|_| ())
+    }
+
     /// Let one of its NPCs go for good.
     pub async fn release(&mut self, npc: Uuid) -> Result<()> {
         self.ask(DECLARE_TIMEOUT, |request_id| ClientMessage::Release { request_id, npc }).await.map(|_| ())

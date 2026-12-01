@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import App from '../App';
 import { resetRouter } from '../router';
-import { browserStubs, mockApi } from '../test/api';
+import { browserStubs, json, mockApi } from '../test/api';
 import { answers } from '../test/fixtures';
 
 const view = (over: Record<string, unknown> = {}) => ({
@@ -41,5 +41,41 @@ describe('settings', () => {
     // Kept: the field is empty again, the key only said kept.
     await waitFor(() => expect((screen.getByLabelText(/Clé d’API/) as HTMLInputElement).value).toBe(''));
     expect(screen.getByText('clé enregistrée')).toBeTruthy();
+  });
+});
+
+describe('signing in and the connection', () => {
+  it('asks staff to sign in with Keycloak when the client wants it', async () => {
+    mockApi({
+      ...answers,
+      'GET /api/auth': { token: true, oidc: { issuer: 'http://auth.example/realms/dyingstar', clientId: 'npc-studio' } },
+      // Not signed in.
+      'GET /api/status': () => json({ error: 'UNAUTHORIZED', message: 'no' }, 401),
+    });
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...location, assign, search: '', origin: 'http://localhost:9500', pathname: '/', hash: '#/npcs' });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Se connecter avec mon compte DyingStar' }));
+    await waitFor(() => expect(assign).toHaveBeenCalled());
+    const url = new URL(assign.mock.calls[0][0]);
+    expect(url.origin + url.pathname).toBe('http://auth.example/realms/dyingstar/protocol/openid-connect/auth');
+    expect(url.searchParams.get('client_id')).toBe('npc-studio');
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+    vi.unstubAllGlobals();
+    browserStubs();
+  });
+
+  it('keeps the connection for the next starts when it was not', async () => {
+    const status = answers['GET /api/status'] as Record<string, unknown>;
+    const api = mockApi({
+      ...answers,
+      'GET /api/status': { ...status, remembered: false },
+      'GET /api/settings/llm': view(),
+      'POST /api/settings/connection': { remembered: true },
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Se souvenir de cette connexion' }));
+    await screen.findByText(/le client se reconnectera seul/);
+    expect(api.writes().map((w) => w.call)).toContain('POST /api/settings/connection');
   });
 });

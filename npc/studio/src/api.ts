@@ -103,6 +103,9 @@ const content = (kind: string, name: string) => `/api/content/${kind}/${enc(name
 
 export const api = {
   status: () => call<Reply<'status'>>('GET', '/api/status'),
+  auth: () => call<Reply<'authInfo'>>('GET', '/api/auth'),
+  checkName: (name: string) => call<Reply<'checkName'>>('GET', `/api/names/check?name=${enc(name)}`),
+  rememberConnection: () => call<Reply<'rememberConnection'>>('POST', '/api/settings/connection'),
   setup: (b: Body<'setup'>) => call<Reply<'setup'>>('POST', '/api/setup', b),
   llmSettings: () => call<LlmSettings>('GET', '/api/settings/llm'),
   setLlmSettings: (b: LlmSettingsChange) => call<LlmSettings>('PUT', '/api/settings/llm', b),
