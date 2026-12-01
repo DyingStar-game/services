@@ -12,7 +12,7 @@ const template = {
   format_version: 1,
   title: 'Maija Walter',
   description: 'Cantinière du village',
-  definition: { format_version: 1, name: 'Maija Walter', action_profile: ['llm_turn'], dialogues: ['canteen_menu'] },
+  definition: { format_version: 1, name: 'Maija Walter', action_profile: ['llm_turn'], llm: { tools: ['say'] }, dialogues: ['canteen_menu'] },
   mind: blankMind(),
   dialogues: [blank('canteen_menu')],
 };

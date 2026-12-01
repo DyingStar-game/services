@@ -38,7 +38,7 @@ client oublie ce qu'il gardait et s'arrête ; relancez-le.
 
 ## 3. Dans le Studio
 
-- **Mes PNJ** : chacun de vos PNJ est un personnage, en direct : ce qu'il fait et ce dont
+- **Mes PNJ** : (recherche et filtres en haut, « Dupliquer… » sur chaque carte) chacun de vos PNJ est un personnage, en direct : ce qu'il fait et ce dont
   il a envie. Créez-en un (un modèle et son nom en jeu, unique), ouvrez-le pour le
   modifier (sa voix, sa journée, son comportement avec un banc d'essai, ses dialogues sur
   un canevas), mettez-le en pause, donnez-le à un autre joueur (un fichier valable

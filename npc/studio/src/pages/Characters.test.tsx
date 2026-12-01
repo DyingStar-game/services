@@ -18,7 +18,7 @@ const canteenTemplate = {
   dialogues: [menu],
 };
 const saved = (name: string) => ({ name, version: 1 });
-const lea = { format_version: 1, name: 'Léa Morel', action_profile: ['llm_turn'], mind: 'villager', dialogues: [] };
+const lea = { format_version: 1, name: 'Léa Morel', action_profile: ['llm_turn'], llm: { tools: ['say'] }, mind: 'villager', dialogues: [] };
 
 const world = {
   ...answers,
@@ -53,7 +53,7 @@ describe('characters', () => {
     const api = mockApi(world);
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Nouveau PNJ' }));
-    const form = screen.getByRole('form', { name: 'Nouveau PNJ' });
+    const form = await screen.findByRole('form', { name: 'Nouveau PNJ' });
     fireEvent.click(await within(form).findByRole('radio', { name: /Maija Walter/ }));
     fireEvent.change(within(form).getByLabelText('Son nom en jeu'), { target: { value: 'Maija Walter' } });
     fireEvent.click(within(form).getByRole('button', { name: 'Créer' }));
@@ -163,7 +163,7 @@ describe('characters', () => {
     const api = mockApi({ ...world, 'GET /api/definitions': { items: [{ key: 'lea_morel', name: 'Léa Morel', npc: null, count: 1, mind: null, dialogues: [], actionProfile: [] }] } });
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Nouveau PNJ' }));
-    const form = screen.getByRole('form', { name: 'Nouveau PNJ' });
+    const form = await screen.findByRole('form', { name: 'Nouveau PNJ' });
     fireEvent.change(within(form).getByLabelText('Son nom en jeu'), { target: { value: 'léa morel' } });
     fireEvent.click(within(form).getByRole('button', { name: 'Créer' }));
     expect((await within(form).findByRole('alert')).textContent).toMatch(/s’appelle déjà « léa morel »/);
@@ -194,7 +194,7 @@ describe('characters', () => {
     expect(within(card).getByText('livré')).toBeTruthy();
     expect(within(card).queryByRole('button', { name: /Supprimer/ })).toBeNull();
     fireEvent.click(within(card).getByRole('button', { name: 'Créer un personnage' }));
-    const form = screen.getByRole('form', { name: 'Nouveau PNJ' });
+    const form = await screen.findByRole('form', { name: 'Nouveau PNJ' });
     expect((within(form).getByRole('radio', { name: /Maija Walter/ }) as HTMLInputElement).checked).toBe(true);
   });
 
@@ -218,5 +218,23 @@ describe('characters', () => {
     fireEvent.change(within(again).getByRole('textbox'), { target: { value: 'Léa Martin' } });
     fireEvent.click(within(again).getByRole('button', { name: 'Renommer…' }));
     await screen.findByText(/moins de 24 heures/);
+  });
+
+  it('duplicates a character under another name, with its own copies', async () => {
+    const api = mockApi({
+      ...answers,
+      'GET /api/content/definitions': { items: [{ name: 'garde', template: false, own: { version: 1, at: '2026-11-29T08:00:00Z' }, usedBy: [] }] },
+      'GET /api/content/definitions/garde': { kind: 'definition', name: 'garde', from: 'own', version: 1, template: false, yaml: '', form: { format_version: 1, name: 'Paul Roc', action_profile: ['llm_turn'], dialogues: [] } },
+      'PUT /api/content/definitions/hugo_marest': { name: 'hugo_marest', version: 1 },
+    });
+    resetRouter('#/npcs');
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Dupliquer Paul Roc' }));
+    const ask = screen.getByRole('dialog');
+    fireEvent.change(within(ask).getByRole('textbox'), { target: { value: 'Hugo Marest' } });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Dupliquer…' }));
+    await waitFor(() => expect(location.hash).toBe('#/characters/hugo_marest'));
+    const put = api.writes().find((w) => w.call === 'PUT /api/content/definitions/hugo_marest')!;
+    expect((put.body as { form: { name: string } }).form.name).toBe('Hugo Marest');
   });
 });

@@ -47,6 +47,11 @@ type Props = {
   /** Told whether it has unsaved changes (its character asks before closing it). */
   onDirty?: (dirty: boolean) => void;
   /**
+   * Inside its character, which saves it with itself: gives it the way to save this one
+   * (`false`: it cannot, its lines are not valid), `null` when it goes.
+   */
+  onSaveReady?: (save: ((note?: string) => Promise<boolean>) | null) => void;
+  /**
    * Held by what it is part of (a template): edited in place, no load, save nor versions of
    * its own. `edited`: a change to keep (not only its cards set apart once drawn).
    */
@@ -62,7 +67,7 @@ export default function Editor(props: Props) {
   );
 }
 
-function EditorInner({ name, fresh, onClose, onDirty, bound }: Props) {
+function EditorInner({ name, fresh, onClose, onDirty, onSaveReady, bound }: Props) {
   const [own, setOwn] = useState<DialogueFile | null>(fresh);
   const d = bound ? bound.value : own;
   const setD = (x: DialogueFile) => (bound ? bound.onChange(x, false) : setOwn(x));
@@ -208,19 +213,34 @@ function EditorInner({ name, fresh, onClose, onDirty, bound }: Props) {
     requestAnimationFrame(() => void flowView.setCenter(at[0] + 110, at[1] + 50, { zoom: Math.max(flowView.getZoom(), 0.8), duration: 300 }));
   };
 
-  const save = async () => {
-    if (!d) return;
+  const saveWith = async (withNote?: string): Promise<boolean> => {
+    if (!d) return false;
+    if (blocking.length > 0) {
+      setMessage({ text: blocking.map((b) => b.text).join(' '), bad: true });
+      return false;
+    }
     try {
-      const r = await api.save('dialogues', name, { form: clean(d), note: note.trim() || undefined });
+      const r = await api.save('dialogues', name, { form: clean(d), note: (withNote ?? note).trim() || undefined });
       setVersion(r.version);
       setFrom('own');
       setDirty(false);
       setNote('');
       setMessage({ text: t('dialogue.savedVersionNpcsGame', { version: r.version }) });
+      return true;
     } catch (e) {
       setMessage({ text: explain(e), bad: true });
+      return false;
     }
   };
+  const save = () => void saveWith();
+  // Always the latest, for the character that saves it with itself.
+  const latest = useRef(saveWith);
+  latest.current = saveWith;
+  useEffect(() => {
+    onSaveReady?.((n) => latest.current(n));
+    return () => onSaveReady?.(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (!d) return <section className="muted">{message ? message.text : t('common.loading')}</section>;
 
@@ -240,7 +260,7 @@ function EditorInner({ name, fresh, onClose, onDirty, bound }: Props) {
         <button type="button" onClick={() => addLine()}>
           {t('dialogue.line')}
         </button>
-        {!bound && (
+        {!bound && onClose && (
           <>
         <input className="note" aria-label={t('editor.note')} placeholder={t('editor.note')} value={note} onChange={(e) => setNote(e.target.value)} />
         <button

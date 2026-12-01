@@ -21,7 +21,7 @@ describe('the studio', () => {
   it('shows its NPCs in plain words', async () => {
     render(<App />);
     await screen.findByText('Zoé Vernier');
-    expect(screen.getByText('villageois')).toBeTruthy();
+    expect(screen.getAllByText('villageois').length).toBeGreaterThan(0); // its tag, and the role filter
     expect(screen.getByText(/se promène/)).toBeTruthy();
     expect(screen.getByText(/envie : flâner/)).toBeTruthy();
     expect(screen.getByText('désactivé')).toBeTruthy();
@@ -43,10 +43,17 @@ describe('the studio', () => {
     await inCanvas.findByText('« Bonjour voyageur »');
     expect(inCanvas.getByText('« Va voir le chef. »')).toBeTruthy();
     expect(inCanvas.getByText('Le dialogue s’ouvre quand le joueur dit')).toBeTruthy();
-    expect((inCanvas.getByRole('button', { name: 'Enregistrer' }) as HTMLButtonElement).disabled).toBe(true);
+    // One Save for the character and its dialogue: none of the dialogue's own.
+    expect(inCanvas.queryByRole('button', { name: 'Enregistrer' })).toBeNull();
+    const save = () => screen.getByRole('button', { name: 'Enregistrer' }) as HTMLButtonElement;
+    expect(save().disabled).toBe(true);
     fireEvent.click(inCanvas.getAllByRole('button', { name: '+ Réplique' })[0]);
     await inCanvas.findByText('Le PNJ dit');
-    expect((inCanvas.getByRole('button', { name: 'Enregistrer' }) as HTMLButtonElement).disabled).toBe(true);
+    // Its tab says it is not saved, the one Save is on; an empty line keeps it from saving.
+    expect(screen.getByRole('tab', { name: 'Dialogues ●' })).toBeTruthy();
+    expect(save().disabled).toBe(false);
+    fireEvent.click(save());
+    await screen.findByText(/Le dialogue ouvert n’est pas valide/);
     expect(inCanvas.getAllByText(/Cette réplique est vide/).length).toBeGreaterThan(0);
     // Leaving the tab with that line unsaved asks first.
     fireEvent.click(screen.getByRole('tab', { name: 'Qui et sa voix' }));

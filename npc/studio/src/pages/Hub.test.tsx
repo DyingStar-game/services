@@ -105,4 +105,23 @@ describe('my NPCs', () => {
     fireEvent.click(within(form).getByRole('button', { name: 'Créer' }));
     expect((await within(form).findByRole('alert')).textContent).toMatch(/un prénom et un nom/);
   });
+
+  it('finds an NPC among many by a word, and by what it does now', async () => {
+    mockApi(answers);
+    render(<App />);
+    await screen.findByText('Zoé Vernier');
+    const box = screen.getByRole('searchbox', { name: 'Chercher un PNJ' });
+    // A word, with or without its accents.
+    fireEvent.change(box, { target: { value: 'zoe' } });
+    expect(screen.queryByText('Paul Roc')).toBeNull();
+    expect(screen.getByText('Zoé Vernier')).toBeTruthy();
+    expect(screen.getByText('1 sur 2')).toBeTruthy();
+    fireEvent.change(box, { target: { value: 'personne' } });
+    expect(screen.getByText('Aucun PNJ ne correspond.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Tout afficher' }));
+    // What it does now: Paul Roc is off.
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filtrer : actifs ou désactivés' }), { target: { value: 'off' } });
+    expect(screen.getByText('Paul Roc')).toBeTruthy();
+    expect(screen.queryByText('Zoé Vernier')).toBeNull();
+  });
 });

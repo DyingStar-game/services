@@ -380,6 +380,16 @@ gardés sous l'ancien nom passent sous la clé au tour suivant). Deux personnage
 pas avoir le même nom en jeu (409). `GET /api/npcs` donne `definition` (la clé) et
 `definitionName` ; le studio relie l'un à l'autre (étiquette d'un PNJ, « Ses PNJ en jeu »).
 
+Quatorzième lot (fait, 2026-12-01) : **confort du studio**. Mes PNJ : recherche (nom, rôle,
+village, sans tenir compte des accents) et filtres (actifs / désactivés, en jeu / hors jeu,
+rôle), « 12 sur 46 », « Tout afficher » ; « Dupliquer… » un personnage sous un autre nom (son
+esprit et ses dialogues copiés, son propre PNJ ; la création et la copie partagent
+`createCharacter`). Un seul « Enregistrer » dans le personnage : le dialogue ouvert s'enregistre
+avec lui, l'onglet porte un ● tant qu'il ne l'est pas. Contrôle de cohérence avant
+d'enregistrer : ce que le client refuserait (aller travailler sans lieu de travail ni emploi du
+temps, parler sans voix) bloque ; ce qui le laisserait muet ou perdu (voix sans modèle activé,
+dialogue nommé inexistant) avertit.
+
 Treizième lot (fait, 2026-12-01) : **le client du cluster en WebTransport d'abord**.
 `NPC_GATEWAY_URL` peut lister plusieurs adresses (essayées dans l'ordre) : en dev, le client
 du cluster prend `https://<release>-gateway:9443/gateway/control` (QUIC, positions en

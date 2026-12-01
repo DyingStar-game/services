@@ -3,7 +3,10 @@ import { api } from '../api';
 import { explain } from '../labels';
 import { t } from '../i18n';
 import { navigate } from '../router';
-import { makeCharacter, type TemplateForm } from './model';
+import type { DefinitionForm } from '../definition/model';
+import type { DialogueFile } from '../dialogue/model';
+import type { MindForm } from '../mind/model';
+import { makeCharacter, toTemplate, type TemplateForm } from './model';
 
 export type TemplateEntry = { name: string; shipped: boolean; form: TemplateForm };
 
@@ -32,6 +35,48 @@ export function useTemplates() {
   return { items, error, reload: load };
 }
 
+/** Why a name is refused, in words. */
+export class NameRefused extends Error {}
+
+/**
+ * A new character under `display` (its name in game), from a template or from nothing: its
+ * own copies of the template's mind and dialogues, then itself; returns its key. The name
+ * must be a first and a last name, free among this client's characters and NPCs and in the
+ * whole game (asked of the gateway).
+ */
+export async function createCharacter(template: TemplateForm | null, display: string, note?: string): Promise<string> {
+  const [defs, minds, dialogues, inPlay, npcs] = await Promise.all([
+    api.content('definitions'),
+    api.content('minds'),
+    api.content('dialogues'),
+    api.definitions(),
+    api.npcs(),
+  ]);
+  const same = (x: string) => x.trim().toLowerCase() === display.trim().toLowerCase();
+  if (inPlay.items.some((x) => same(x.name)) || npcs.items.some((n) => same(n.name)))
+    throw new NameRefused(t('characters.nameTaken', { name: display.trim() }));
+  const check = await api.checkName(display.trim());
+  if (!check.free)
+    throw new NameRefused(check.reason === 'invalid' ? t('characters.nameFirstLast') : t('characters.nameTakenInGame', { name: display.trim() }));
+  const names = (r: { items: { name: string }[] }) => r.items.map((i) => i.name);
+  const made = makeCharacter(template, display, { definitions: names(defs), minds: names(minds), dialogues: names(dialogues) });
+  // What it names first: its dialogues, its mind, then itself.
+  for (const dlg of made.dialogues) await api.save('dialogues', dlg.id, { form: dlg, note });
+  if (made.mind) await api.save('minds', made.mind.name, { form: made.mind.form, note });
+  await api.save('definitions', made.name, { form: made.definition, note });
+  return made.name;
+}
+
+/** A character as a template, read whole (its definition, its mind, its dialogues). */
+export async function templateOf(key: string): Promise<TemplateForm> {
+  const def = await api.get<DefinitionForm>('definitions', key);
+  if (!def.form) throw new Error(t('character.unreadable'));
+  const mind = def.form.mind ? (await api.get<MindForm>('minds', def.form.mind)).form : null;
+  const ids = [...new Set([...(def.form.dialogues ?? []), ...(mind?.dialogues ?? [])])];
+  const forms = await Promise.all(ids.map((id) => api.get<DialogueFile>('dialogues', id).then((r) => r.form)));
+  return toTemplate(def.form.name, def.form, mind ?? null, forms.filter((f): f is DialogueFile => !!f));
+}
+
 /**
  * A new character: a template to start from (or blank), and its name in game. It gets its
  * own copies of the template's mind and dialogues, then its editor opens.
@@ -48,37 +93,10 @@ export function NewCharacter({ templates, chosen, onCancel }: { templates: Templ
     setBusy(true);
     setError(null);
     try {
-      const [defs, minds, dialogues, inPlay, npcs] = await Promise.all([
-        api.content('definitions'),
-        api.content('minds'),
-        api.content('dialogues'),
-        api.definitions(),
-        api.npcs(),
-      ]);
-      // Its name in game is its NPC's: no other character nor NPC of this client has it.
-      const same = (x: string) => x.trim().toLowerCase() === display.trim().toLowerCase();
-      if (inPlay.items.some((x) => same(x.name)) || npcs.items.some((n) => same(n.name))) {
-        setError(t('characters.nameTaken', { name: display.trim() }));
-        setBusy(false);
-        return;
-      }
-      // The game's names: asked of the gateway (no NPC of the game may share one).
-      const check = await api.checkName(display.trim());
-      if (!check.free) {
-        setError(check.reason === 'invalid' ? t('characters.nameFirstLast') : t('characters.nameTakenInGame', { name: display.trim() }));
-        setBusy(false);
-        return;
-      }
-      const names = (r: { items: { name: string }[] }) => r.items.map((i) => i.name);
-      const made = makeCharacter(template, display, { definitions: names(defs), minds: names(minds), dialogues: names(dialogues) });
-      const note = template ? t('character.madeFrom', { template: pick }) : undefined;
-      // What it names first: its dialogues, its mind, then itself.
-      for (const dlg of made.dialogues) await api.save('dialogues', dlg.id, { form: dlg, note });
-      if (made.mind) await api.save('minds', made.mind.name, { form: made.mind.form, note });
-      await api.save('definitions', made.name, { form: made.definition, note });
-      navigate({ page: 'characters', name: made.name });
+      const made = await createCharacter(template, display, pick ? t('character.madeFrom', { template: pick }) : undefined);
+      navigate({ page: 'characters', name: made });
     } catch (e) {
-      setError(explain(e));
+      setError(e instanceof NameRefused ? e.message : explain(e));
       setBusy(false);
     }
   };

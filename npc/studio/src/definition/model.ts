@@ -55,7 +55,13 @@ export function nextLetter(c: string): string {
 
 export type Issue = { text: string; blocking: boolean };
 
-export function checkDefinition(d: DefinitionForm): Issue[] {
+/**
+ * What the client knows around a definition: whether a language model is on, and the
+ * dialogues that exist. Without it, only what the definition says on its own is checked.
+ */
+export type Around = { modelOn?: boolean; dialogues?: string[] };
+
+export function checkDefinition(d: DefinitionForm, around: Around = {}): Issue[] {
   const out: Issue[] = [];
   if (!d.name.trim() || d.name.length > 64) out.push({ text: t('definition.name164Characters'), blocking: true });
   if (!d.npc && d.count !== undefined && (d.count < 1 || d.count > 500)) out.push({ text: t('definition.countHint'), blocking: true });
@@ -68,5 +74,17 @@ export function checkDefinition(d: DefinitionForm): Issue[] {
     if ([...day].some((c) => !LETTERS.includes(c))) out.push({ text: t('definition.dayHasUnknownLetter', { v1: i + 1 }), blocking: true });
   }
   if (d.schedule && !d.schedule.days.length) out.push({ text: t('definition.timetableHasLeastOne'), blocking: true });
+  // What the client would refuse, said before saving.
+  if (d.action_profile.includes('going_to_work') && !d.work_place)
+    out.push({ text: t('definition.workNeedsPlace'), blocking: true });
+  if (d.action_profile.some((a) => a === 'going_to_work' || a === 'go_home') && !d.schedule)
+    out.push({ text: t('definition.hoursNeedTimetable'), blocking: true });
+  if (d.action_profile.includes('llm_turn') && !d.llm) out.push({ text: t('definition.speechNeedsVoice'), blocking: true });
+  // What would leave it silent or lost.
+  if (d.llm && around.modelOn === false) out.push({ text: t('definition.noModelOn'), blocking: false });
+  if (around.dialogues) {
+    const known = new Set(around.dialogues);
+    for (const id of d.dialogues ?? []) if (!known.has(id)) out.push({ text: t('definition.dialogueMissing', { id }), blocking: false });
+  }
   return out;
 }

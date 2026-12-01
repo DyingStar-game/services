@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, download, live, type Npc, type Status } from '../api';
-import { NewCharacter, useTemplates } from '../character/NewCharacter';
-import { explain, goal, role, status as statusLabel } from '../labels';
+import { NewCharacter, createCharacter, templateOf, useTemplates } from '../character/NewCharacter';
+import { explain, goal, label, role, status as statusLabel } from '../labels';
 import { t } from '../i18n';
 import { href, navigate } from '../router';
 import { useDialogs } from '../ui/dialogs';
@@ -18,6 +18,11 @@ export default function Hub({ status }: { status: Status | null }) {
   const [chars, setChars] = useState<{ key: string; name: string }[]>([]);
   const [message, setMessage] = useState<Message>(null);
   const [creating, setCreating] = useState(false);
+  // Finding one among many: a word, and what it does now.
+  const [q, setQ] = useState('');
+  const [onOff, setOnOff] = useState<'all' | 'on' | 'off'>('all');
+  const [inGame, setInGame] = useState<'all' | 'in' | 'out'>('all');
+  const [roleOf, setRoleOf] = useState('');
   const templates = useTemplates();
   const importInput = useRef<HTMLInputElement>(null);
   const dialogs = useDialogs();
@@ -89,9 +94,44 @@ export default function Hub({ status }: { status: Status | null }) {
     await loadChars();
   };
 
+  /** The same character under another name: its mind and dialogues copied, its own NPC. */
+  const duplicate = async (key: string, from: string) => {
+    const display = await dialogs.prompt({
+      title: t('hub.duplicateTitle', { name: from }),
+      label: t('definition.nameGame'),
+      value: '',
+      confirm: t('hub.duplicate'),
+      validate: (v) => (v.trim().split(/\s+/).length < 2 ? t('characters.nameFirstLast') : null),
+    });
+    if (!display) return;
+    try {
+      const made = await createCharacter(await templateOf(key), display.trim(), t('hub.copyOf', { name: from }));
+      navigate({ page: 'characters', name: made });
+    } catch (e) {
+      say(explain(e), true);
+    }
+  };
+
   const full = status ? status.npcs.held >= status.npcs.max : false;
   const keys = new Set(chars.map((c) => c.key));
   const others = npcs.filter((n) => !n.definition || !keys.has(n.definition));
+  const entries = [
+    ...chars.map((c) => ({ key: c.key, name: c.name, npc: npcs.find((n) => n.definition === c.key), character: c.key as string | undefined })),
+    ...others.map((n) => ({ key: n.id, name: n.name, npc: n as Npc | undefined, character: undefined as string | undefined })),
+  ];
+  const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const words = plain(q).split(/\s+/).filter(Boolean);
+  const roles = [...new Set(entries.map((e) => e.npc?.role?.role).filter((r): r is string => !!r))].sort();
+  const shown = entries.filter((e) => {
+    const hay = plain(`${e.name} ${e.npc?.definitionName ?? ''} ${e.npc?.role ? role(e.npc.role.role) : ''} ${e.npc?.role?.village ?? ''}`);
+    if (!words.every((w) => hay.includes(w))) return false;
+    if (onOff === 'on' && !(e.npc && !e.npc.paused)) return false;
+    if (onOff === 'off' && !e.npc?.paused) return false;
+    if (inGame === 'in' && !e.npc?.playing) return false;
+    if (inGame === 'out' && e.npc?.playing) return false;
+    return !roleOf || e.npc?.role?.role === roleOf;
+  });
+  const filtering = !!words.length || onOff !== 'all' || inGame !== 'all' || !!roleOf;
 
   /** One card: a character and its NPC in game (if made yet), or an NPC alone. */
   const card = (key: string, name: string, n: Npc | undefined, character: string | undefined) => (
@@ -121,6 +161,11 @@ export default function Hub({ status }: { status: Status | null }) {
         {character && (
           <button type="button" aria-label={t('hub.editOf', { name })} onClick={() => navigate({ page: 'characters', name: character })}>
             {t('hub.edit')}
+          </button>
+        )}
+        {character && (
+          <button type="button" disabled={full} aria-label={t('hub.duplicateOf', { name })} onClick={() => void duplicate(character, name)}>
+            {t('hub.duplicate')}
           </button>
         )}
         {n &&
@@ -170,9 +215,51 @@ export default function Hub({ status }: { status: Status | null }) {
       <p className="muted">{t('hub.intro')}</p>
       {creating && templates.items && <NewCharacter templates={templates.items} onCancel={() => setCreating(false)} />}
       {chars.length === 0 && npcs.length === 0 && <p className="muted">{t('hub.noNpcYetCreate')}</p>}
+      {entries.length > 1 && (
+        <div className="filters" role="search" aria-label={t('hub.search')}>
+          <input type="search" value={q} placeholder={t('hub.searchPlaceholder')} aria-label={t('hub.search')} onChange={(e) => setQ(e.target.value)} />
+          <select value={onOff} aria-label={t('hub.filterOnOff')} onChange={(e) => setOnOff(e.target.value as typeof onOff)}>
+            <option value="all">{t('hub.allStates')}</option>
+            <option value="on">{t('hub.onlyOn')}</option>
+            <option value="off">{t('hub.onlyOff')}</option>
+          </select>
+          <select value={inGame} aria-label={t('hub.filterInGame')} onChange={(e) => setInGame(e.target.value as typeof inGame)}>
+            <option value="all">{t('hub.everywhere')}</option>
+            <option value="in">{t('hub.onlyInGame')}</option>
+            <option value="out">{t('hub.onlyOutGame')}</option>
+          </select>
+          {roles.length > 0 && (
+            <select value={roleOf} aria-label={t('hub.filterRole')} onChange={(e) => setRoleOf(e.target.value)}>
+              <option value="">{t('hub.allRoles')}</option>
+              {roles.map((r) => (
+                <option key={r} value={r}>
+                  {label('role', r)}
+                </option>
+              ))}
+            </select>
+          )}
+          <span className="muted small" role="status">
+            {t('hub.shownOf', { n: shown.length, total: entries.length })}
+          </span>
+          {filtering && (
+            <button
+              type="button"
+              className="small"
+              onClick={() => {
+                setQ('');
+                setOnOff('all');
+                setInGame('all');
+                setRoleOf('');
+              }}
+            >
+              {t('hub.clearFilters')}
+            </button>
+          )}
+        </div>
+      )}
+      {filtering && shown.length === 0 && <p className="muted">{t('hub.nothingMatches')}</p>}
       <ul className="cards" aria-label={t('common.myNpcs')}>
-        {chars.map((c) => card(c.key, c.name, npcs.find((n) => n.definition === c.key), c.key))}
-        {others.map((n) => card(n.id, n.name, n, undefined))}
+        {shown.map((e) => card(e.key, e.name, e.npc, e.character))}
       </ul>
     </section>
   );

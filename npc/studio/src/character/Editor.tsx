@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type ContentItem, type DefinitionCatalog, type MindCatalog, type Npc } from '../api';
 import { checkDefinition, type DefinitionForm } from '../definition/model';
 import { Actions, FixedTraits, Places, Schedule, Voice, Who } from '../definition/Sections';
@@ -73,6 +73,8 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
   const dialogs = useDialogs();
   const dirty = dirtyDef || dirtyMind;
   useUnsavedGuard(dirty);
+  /** The open dialogue's own way to save (it is saved with the character, one Save). */
+  const dialogueSave = useRef<((note?: string) => Promise<boolean>) | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -104,7 +106,14 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
     api.mindCatalog().then(setMindCatalog, () => {});
   }, [load]);
 
-  const issues = useMemo(() => [...(d ? checkDefinition(d) : []), ...(mind ? checkMind(mind.form) : [])], [d, mind]);
+  const [modelOn, setModelOn] = useState<boolean | undefined>(undefined);
+  useEffect(() => {
+    api.status().then((s) => setModelOn(!!s.model), () => {});
+  }, []);
+  const issues = useMemo(
+    () => [...(d ? checkDefinition(d, { modelOn, dialogues: catalog?.dialogues }) : []), ...(mind ? checkMind(mind.form) : [])],
+    [d, mind, modelOn, catalog],
+  );
   const blocking = issues.filter((i) => i.blocking);
 
   if (!d)
@@ -134,6 +143,11 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
 
   const save = async () => {
     try {
+      // The dialogue on its canvas goes with it: one Save for the whole character.
+      if (dialogueDirty && dialogueSave.current && !(await dialogueSave.current(note.trim() || undefined))) {
+        setMessage({ text: t('character.dialogueNotValid'), bad: true });
+        return;
+      }
       let mindName = d.mind;
       if (mind && dirtyMind) {
         // A shared mind is left as it is: this character gets its own copy.
@@ -268,7 +282,7 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
         </button>
         <h1 id="character-title">{d.name}</h1>
         <span className="tag">{name}</span>
-        {dirty && <span className="tag warn">{t('common.notSaved')}</span>}
+        {(dirty || dialogueDirty) && <span className="tag warn">{t('common.notSaved')}</span>}
         <div className="grow" />
         <button type="button" onClick={() => void saveAsTemplate()}>
           {t('character.asTemplate')}
@@ -277,7 +291,7 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
           {history ? t('editor.hideVersions') : t('editor.versions')}
         </button>
         <input className="note" aria-label={t('editor.note')} placeholder={t('editor.note')} value={note} onChange={(e) => setNote(e.target.value)} />
-        <button type="button" className="primary" disabled={!dirty || blocking.length > 0} title={blocking.map((b) => b.text).join('\n')} onClick={() => void save()}>
+        <button type="button" className="primary" disabled={!(dirty || dialogueDirty) || blocking.length > 0} title={blocking.map((b) => b.text).join('\n')} onClick={() => void save()}>
           {t('common.save')}
         </button>
       </header>
@@ -326,8 +340,8 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
         tabs={[
           ['who', t('character.tabWho')],
           ['day', t('character.tabDay')],
-          ['behaviour', t('character.tabBehaviour')],
-          ['dialogues', t('character.tabDialogues')],
+          ['behaviour', t('character.tabBehaviour') + (dirtyMind ? ' ●' : '')],
+          ['dialogues', t('character.tabDialogues') + (dialogueDirty ? ' ●' : '')],
         ]}
         value={tab}
         onChange={(k) => void switchTab(k)}
@@ -422,7 +436,7 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
             </div>
             {dirtyDef && <p className="muted small">{t('character.saveToKeep')}</p>}
             {shownDialogue ? (
-              <DialogueEditor key={shownDialogue} name={shownDialogue} fresh={null} onDirty={setDialogueDirty} />
+              <DialogueEditor key={shownDialogue} name={shownDialogue} fresh={null} onDirty={setDialogueDirty} onSaveReady={(f) => (dialogueSave.current = f)} />
             ) : (
               <p className="muted">{t('character.noDialogue')}</p>
             )}

@@ -53,7 +53,7 @@ describe('the editors', () => {
     fireEvent.click(await screen.findByRole('button', { name: '+ Réponse vers une nouvelle réplique' }));
     // The new line is selected, empty; the line before now answers towards it.
     expect(await screen.findByText('Le PNJ dit')).toBeTruthy();
-    expect(screen.getByText('non enregistré')).toBeTruthy();
+    expect(screen.getAllByText('non enregistré').length).toBeGreaterThan(0); // the dialogue's, and its character's
     const picker = screen.getByLabelText('Réplique') as HTMLSelectElement;
     expect(picker.value).not.toBe('boulot');
     fireEvent.change(picker, { target: { value: 'boulot' } });
