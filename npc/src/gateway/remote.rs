@@ -214,6 +214,7 @@ impl Remote {
             // Management requests go on a channel of their own (`manage`).
             | ClientMessage::Declare { .. }
             | ClientMessage::NameFree { .. }
+            | ClientMessage::SuggestName { .. }
             | ClientMessage::Rename { .. }
             | ClientMessage::Release { .. }
             | ClientMessage::Export { .. }
@@ -396,6 +397,9 @@ async fn manage(st: &AppState, token: &db::gateway_tokens::Token, l: &mut Link<C
                     .await
                     .map(|()| (None, None)),
             ),
+            ClientMessage::SuggestName { request_id } => {
+                (request_id, crate::npc::provision::suggest_name(&st.mgr).await.map(|n| (None, Some(n))))
+            }
             ClientMessage::Rename { request_id, npc, first_name, last_name } => {
                 let who = crate::npc::provision::Renamer::Client { token: token.id, label: &token.label };
                 let r = crate::npc::provision::rename(&st.mgr, npc, &first_name, &last_name, who).await;

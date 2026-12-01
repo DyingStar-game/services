@@ -82,6 +82,43 @@ paths:
                 type: object
                 required: [remembered]
                 properties: { remembered: { type: boolean } }
+  /api/characters/talk:
+    post:
+      operationId: talkToCharacter
+      summary: Talk to a character without it being in game (its model answers a line)
+      description: >-
+        With the character as it is on the screen (saved or not): its persona and voice, the
+        language model in force (Settings). Nothing is kept. Refused (409) with no model on.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [form, text]
+              properties:
+                form: { type: object, additionalProperties: true }
+                text: { type: string, maxLength: 300 }
+                history:
+                  type: array
+                  description: 'The talk so far: [who, what], who being `player` or `npc`'
+                  items: { type: array, minItems: 2, maxItems: 2, items: { type: string } }
+      responses:
+        '200':
+          description: 'What it says (null, it keeps quiet)'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [say, model, latencyMs]
+                properties:
+                  say: { type: [string, 'null'] }
+                  model: { type: string }
+                  latencyMs: { type: integer }
+        '400': { description: No voice, or a line not 1 to 300 characters }
+        '409': { description: No language model is on }
+        '502': { description: The model server did not answer }
   /api/characters/{key}/rename:
     post:
       operationId: renameCharacter
@@ -115,6 +152,19 @@ paths:
         '400': { description: Not a first and a last name }
         '403': { description: Its NPC is sanctioned }
         '409': { description: Taken in game, or renamed less than 24 hours ago }
+  /api/names/suggest:
+    get:
+      operationId: suggestName
+      summary: A name free in the whole game, drawn by the gateway, to propose
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name]
+                properties: { name: { type: string } }
   /api/names/check:
     get:
       operationId: checkName

@@ -97,6 +97,12 @@ impl Manager {
         self.ask(TIMEOUT, |request_id| ClientMessage::NameFree { request_id, first_name, last_name }).await.map(|_| ())
     }
 
+    /// A name free in the whole game, to propose (`Prénom Nom`).
+    pub async fn suggest_name(&mut self) -> Result<String> {
+        let (_, name) = self.ask(TIMEOUT, |request_id| ClientMessage::SuggestName { request_id }).await?;
+        name.ok_or_else(lost)
+    }
+
     /// Rename one of its NPCs in game (`Prénom Nom`).
     pub async fn rename(&mut self, npc: Uuid, name: &str) -> Result<RosterNpc> {
         let (Some(first_name), Some(last_name)) = split_name(name) else {

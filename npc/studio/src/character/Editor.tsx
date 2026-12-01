@@ -9,6 +9,7 @@ import { BenchPanel } from '../mind/Bench';
 import { Goals } from '../mind/Goals';
 import { blankMind, checkMind, type MindForm } from '../mind/model';
 import { Advanced } from '../mind/More';
+import { Talk } from './Talk';
 import { Needs, Traits } from '../mind/Needs';
 import { Rules } from '../mind/Rules';
 import { Tasks } from '../mind/Tasks';
@@ -21,7 +22,7 @@ import { Tabs } from '../ui/Tabs';
 import { useUnsavedGuard } from '../ui/useUnsaved';
 import { free, toTemplate, validName } from './model';
 
-type Tab = 'who' | 'day' | 'behaviour' | 'dialogues';
+type Tab = 'who' | 'day' | 'behaviour' | 'dialogues' | 'talk';
 type MindTab = 'needs' | 'traits' | 'goals' | 'tasks' | 'rules' | 'advanced';
 const MIND_TABS: [MindTab, Key][] = [
   ['goals', tx('mind.goals')],
@@ -342,6 +343,7 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
           ['day', t('character.tabDay')],
           ['behaviour', t('character.tabBehaviour') + (dirtyMind ? ' ●' : '')],
           ['dialogues', t('character.tabDialogues') + (dialogueDirty ? ' ●' : '')],
+          ['talk', t('talk.tab')],
         ]}
         value={tab}
         onChange={(k) => void switchTab(k)}
@@ -408,6 +410,7 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
               </button>
             </div>
           ))}
+        {tab === 'talk' && <Talk d={d} />}
         {tab === 'dialogues' && (
           <div className="character-dialogues">
             <p className="muted small">{t('character.dialoguesHint')}</p>

@@ -58,6 +58,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/characters/talk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Talk to a character without it being in game (its model answers a line)
+         * @description With the character as it is on the screen (saved or not): its persona and voice, the language model in force (Settings). Nothing is kept. Refused (409) with no model on.
+         */
+        post: operations["talkToCharacter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/characters/{key}/rename": {
         parameters: {
             query?: never;
@@ -72,6 +92,23 @@ export interface paths {
          * @description Asked of the gateway: the name must be a first and a last name, free in the whole game; a client renames an NPC once a day at most, never while it is sanctioned (its moderation follows its id). The gateway keeps the names it had. Without an NPC yet, the character alone.
          */
         post: operations["renameCharacter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/names/suggest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A name free in the whole game, drawn by the gateway, to propose */
+        get: operations["suggestName"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1356,6 +1393,62 @@ export interface operations {
             };
         };
     };
+    talkToCharacter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    form: {
+                        [key: string]: unknown;
+                    };
+                    text: string;
+                    /** @description The talk so far: [who, what], who being `player` or `npc` */
+                    history?: string[][];
+                };
+            };
+        };
+        responses: {
+            /** @description What it says (null, it keeps quiet) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        say: string | null;
+                        model: string;
+                        latencyMs: number;
+                    };
+                };
+            };
+            /** @description No voice */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No language model is on */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The model server did not answer */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     renameCharacter: {
         parameters: {
             query?: never;
@@ -1405,6 +1498,28 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    suggestName: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        name: string;
+                    };
+                };
             };
         };
     };

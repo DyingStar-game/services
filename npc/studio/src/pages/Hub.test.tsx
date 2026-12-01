@@ -91,7 +91,7 @@ describe('my NPCs', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Nouveau PNJ' }));
     const form = await screen.findByRole('form', { name: 'Nouveau PNJ' });
     fireEvent.change(within(form).getByLabelText('Son nom en jeu'), { target: { value: 'Omer Boutin' } });
-    fireEvent.click(within(form).getByRole('button', { name: 'Créer' }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Suivant' }));
     expect((await within(form).findByRole('alert')).textContent).toMatch(/Un PNJ du jeu s’appelle déjà « Omer Boutin »/);
     expect(api.writes()).toEqual([]);
   });
@@ -102,7 +102,7 @@ describe('my NPCs', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Nouveau PNJ' }));
     const form = await screen.findByRole('form', { name: 'Nouveau PNJ' });
     fireEvent.change(within(form).getByLabelText('Son nom en jeu'), { target: { value: 'Hugo' } });
-    fireEvent.click(within(form).getByRole('button', { name: 'Créer' }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Suivant' }));
     expect((await within(form).findByRole('alert')).textContent).toMatch(/un prénom et un nom/);
   });
 

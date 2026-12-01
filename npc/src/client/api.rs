@@ -323,7 +323,9 @@ fn router(state: Api) -> Router {
             .route("/api/status", get(status))
             .route("/api/auth", get(auth_info))
             .route("/api/names/check", get(check_name))
+            .route("/api/names/suggest", get(suggest_name))
             .route("/api/characters/{key}/rename", post(rename_character))
+            .route("/api/characters/talk", post(talk_to_character))
             .route("/api/settings/connection", post(remember_connection))
             .route("/api/settings/llm", get(llm_get).put(llm_put))
             .route("/api/settings/llm/test", post(llm_test))
@@ -488,6 +490,13 @@ async fn auth(State(api): State<Api>, mut req: Request, next: Next) -> std::resu
     Err(StatusCode::UNAUTHORIZED)
 }
 
+/// A name nobody has in the whole game, from the gateway's generator, to propose.
+async fn suggest_name(State(api): State<Api>) -> Result<Json<Value>> {
+    let mut m = manage::Manager::open(&api.cfg).await?;
+    let name = m.suggest_name().await?;
+    Ok(Json(json!({ "name": name })))
+}
+
 #[derive(Debug, Deserialize)]
 struct NameQuery {
     name: String,
@@ -514,6 +523,80 @@ async fn check_name(State(api): State<Api>, Query(q): Query<NameQuery>) -> Json<
         Err(NpcError::BadRequest(m)) => json!({ "free": false, "reason": "invalid", "message": m }),
         Err(e) => json!({ "free": true, "reason": "unchecked", "message": e.to_string() }),
     })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TalkBody {
+    /// The character as it is on the screen (saved or not).
+    form: Value,
+    /// What the player says now.
+    text: String,
+    /// The talk so far: `(who, what)`, who being `player` or `npc`.
+    #[serde(default)]
+    history: Vec<(String, String)>,
+}
+
+/// Talk to a character without it being in game: its model answers a line as it
+/// would to a player (its persona, its voice), asked from the studio. The form is the one
+/// on screen, so a change is tried before it is saved. Nothing is kept anywhere.
+async fn talk_to_character(State(api): State<Api>, Json(b): Json<TalkBody>) -> Result<Json<Value>> {
+    use crate::llm::{HistoryLine, Intent, ToolKind, Turn, ValidationContext};
+    let text = b.text.trim();
+    if text.is_empty() || text.chars().count() > 300 {
+        return Err(NpcError::BadRequest("text: 1 to 300 characters".into()));
+    }
+    let yaml = serde_yaml::to_string(&b.form)?;
+    let def = Definition::parse_as(&yaml, "talk")?;
+    let Some(cfg) = def.llm.clone() else {
+        return Err(NpcError::BadRequest("this character has no voice (no `llm`)".into()));
+    };
+    let settings = api.shared.board.llm.read().unwrap().clone();
+    let Some(runtime) = crate::llm::LlmRuntime::from_settings(&settings, None, crate::events::EventSink::log()) else {
+        return Err(NpcError::Conflict("no language model is on: turn one on in Settings".into()));
+    };
+    let history = b
+        .history
+        .iter()
+        .rev()
+        .take(12)
+        .rev()
+        .map(|(who, t)| {
+            if who == "player" {
+                HistoryLine::Player(t.chars().take(300).collect())
+            } else {
+                HistoryLine::Npc(t.chars().take(300).collect())
+            }
+        })
+        .collect();
+    let turn = Turn {
+        persona: cfg.persona.clone().unwrap_or_default(),
+        situation: "Un joueur s'approche de toi et te parle (essai dans le studio : tu n'es pas en jeu).".into(),
+        heard: Some(("Vous".into(), text.to_string())),
+        history,
+        memories: Vec::new(),
+    };
+    let ctx = ValidationContext {
+        allowed_tools: vec![ToolKind::Say, ToolKind::NoOp],
+        nearby_players: vec!["studio".into()],
+        default_target: Some("studio".into()),
+        player_names: vec![("studio".into(), "Vous".into())],
+        max_text_chars: cfg.max_text_chars,
+        ..Default::default()
+    };
+    // Always the say tool, whatever the character may be given in game.
+    let mut cfg = cfg;
+    cfg.tools = vec!["say".into(), "no_op".into()];
+    let d = crate::llm::decide(runtime.backend.as_ref(), &runtime.settings, &cfg, &turn, &ctx)
+        .await
+        .map_err(|e| NpcError::upstream("model", 502, e.to_string()))?;
+    let said = match d.intent {
+        Intent::Say { text, .. } => Some(text),
+        _ => None,
+    };
+    Ok(Json(
+        json!({ "say": said, "model": cfg.effective_model(&runtime.settings), "latencyMs": d.latency.as_millis() as u64 }),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -782,6 +865,58 @@ async fn forget_all(State(api): State<Api>, Path(id): Path<Uuid>) -> Result<Json
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The studio's "talk to it": the character's model answers a line, with the form
+    /// on the screen, without it being in game; refused with no model on.
+    #[tokio::test]
+    async fn a_character_answers_in_the_studio_without_being_in_game() {
+        let app = axum::Router::new().route(
+            "/v1/chat/completions",
+            axum::routing::post(|| async {
+                Json(json!({ "choices": [{ "message": { "role": "assistant", "content": "{\"tool\":\"say\",\"text\":\"Des boulons ? Au fond du dépôt.\"}" } }] }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let shared = Arc::new(Shared {
+            store: Arc::new(super::super::store::Store::in_memory().await.unwrap()),
+            roles: None,
+            schedule: std::sync::RwLock::new(Arc::new(crate::schedule::Schedule::empty())),
+            workforce: Default::default(),
+            minds: Default::default(),
+            dialogues: Default::default(),
+            social: Default::default(),
+            models: Default::default(),
+            board: Default::default(),
+            overrides: Default::default(),
+        });
+        let api = Api {
+            cfg: Arc::new(ClientConfig::reaching(vec![], "k".into(), false)),
+            shared: Arc::clone(&shared),
+            token: None,
+            loopback: true,
+            tickets: Default::default(),
+            oidc: None,
+            admin_url: None,
+        };
+        let body = |text: &str| -> TalkBody {
+            serde_json::from_value(json!({
+                "form": { "format_version": 1, "name": "Hugo Marest", "action_profile": ["llm_turn"],
+                          "llm": { "persona": "Guide du village", "tools": ["say"], "model": "m" } },
+                "text": text,
+                "history": [["player", "Salut"], ["npc", "Salut !"]],
+            }))
+            .unwrap()
+        };
+        // No model on: said plainly.
+        assert!(talk_to_character(State(api.clone()), Json(body("Où sont les boulons ?"))).await.is_err());
+        *shared.board.llm.write().unwrap() =
+            crate::llm::LlmSettings { enabled: true, base_url: base, default_model: "m".into(), ..Default::default() };
+        let Json(v) = talk_to_character(State(api.clone()), Json(body("Où sont les boulons ?"))).await.unwrap();
+        assert_eq!(v["say"], "Des boulons ? Au fond du dépôt.");
+        assert!(talk_to_character(State(api), Json(body("  "))).await.is_err(), "an empty line is not sent");
+    }
 
     #[tokio::test]
     async fn the_studio_sets_the_model_over_the_environment_and_never_reads_its_key_back() {

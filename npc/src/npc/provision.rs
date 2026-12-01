@@ -130,6 +130,20 @@ pub async fn name_free(mgr: &NpcManager, first: &str, last: &str) -> Result<()> 
     Ok(())
 }
 
+/// A name nobody has, drawn like a generated NPC's (`Prénom Nom`), to propose to its client.
+pub async fn suggest_name(mgr: &NpcManager) -> Result<String> {
+    for _ in 0..10 {
+        let (first, last) = mgr.names.generate();
+        if name_ok(&first)
+            && name_ok(&last)
+            && !db::npcs::display_name_taken(mgr.pool(), &format!("{first} {last}")).await?
+        {
+            return Ok(format!("{first} {last}"));
+        }
+    }
+    Err(NpcError::Conflict("no free name found after 10 tries".into()))
+}
+
 async fn pick_name(mgr: &NpcManager, req: &Declaration) -> Result<(String, String)> {
     if req.first_name.is_some() || req.last_name.is_some() {
         let first = req.first_name.clone().unwrap_or_default().trim().to_string();

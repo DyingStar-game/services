@@ -91,6 +91,11 @@ pub enum ClientMessage {
         first_name: String,
         last_name: String,
     },
+    /// A name free in the whole game, drawn like a generated NPC's: answered by
+    /// `Answer`, the name in `code`. Nothing is kept.
+    SuggestName {
+        request_id: u64,
+    },
     /// Rename one of its NPCs in game (its history kept, its moderation following
     /// it; once a day): answered by `Answer` with the NPC as now named.
     Rename {
@@ -311,6 +316,14 @@ mod tests {
             v,
             serde_json::json!({ "type": "name_free", "request_id": 7, "first_name": "Hugo", "last_name": "Marest" })
         );
+        assert!(serde_json::from_value::<ClientMessage>(v).unwrap() == m);
+    }
+
+    #[test]
+    fn a_name_is_proposed_by_the_gateway_on_the_management_channel() {
+        let m = ClientMessage::SuggestName { request_id: 3 };
+        let v = serde_json::to_value(&m).unwrap();
+        assert_eq!(v, serde_json::json!({ "type": "suggest_name", "request_id": 3 }));
         assert!(serde_json::from_value::<ClientMessage>(v).unwrap() == m);
     }
 

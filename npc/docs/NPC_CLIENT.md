@@ -380,6 +380,15 @@ gardés sous l'ancien nom passent sous la clé au tour suivant). Deux personnage
 pas avoir le même nom en jeu (409). `GET /api/npcs` donne `definition` (la clé) et
 `definitionName` ; le studio relie l'un à l'autre (étiquette d'un PNJ, « Ses PNJ en jeu »).
 
+Quinzième lot (fait, 2026-12-01) : **créer et essayer un PNJ**. La création est un assistant
+en trois étapes : *Qui* (le nom en jeu, tapé ou proposé par la gateway — `GET /api/names/suggest`,
+message `suggest_name` —, vérifié dès « Suivant » : prénom et nom, libre dans tout le jeu),
+*Quoi* (un modèle, ou rien), *Comment* (une phrase de caractère, et pour chaque trait de son
+esprit : au hasard, plutôt bas, plutôt haut, avec les mots de l'esprit). Dans l'éditeur du
+personnage, un onglet « Parler à lui » (`POST /api/characters/talk`) fait répondre son modèle à
+une réplique, avec le personnage tel qu'il est à l'écran (enregistré ou non), sans l'envoyer en
+jeu ; rien n'est gardé ; 409 si aucun modèle n'est activé (Réglages).
+
 Quatorzième lot (fait, 2026-12-01) : **confort du studio**. Mes PNJ : recherche (nom, rôle,
 village, sans tenir compte des accents) et filtres (actifs / désactivés, en jeu / hors jeu,
 rôle), « 12 sur 46 », « Tout afficher » ; « Dupliquer… » un personnage sous un autre nom (son

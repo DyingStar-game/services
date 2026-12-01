@@ -54,9 +54,12 @@ describe('characters', () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Nouveau PNJ' }));
     const form = await screen.findByRole('form', { name: 'Nouveau PNJ' });
-    fireEvent.click(await within(form).findByRole('radio', { name: /Maija Walter/ }));
+    // Who, then what, then how.
     fireEvent.change(within(form).getByLabelText('Son nom en jeu'), { target: { value: 'Maija Walter' } });
-    fireEvent.click(within(form).getByRole('button', { name: 'Créer' }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Suivant' }));
+    fireEvent.click(await within(form).findByRole('radio', { name: /Maija Walter/ }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Suivant' }));
+    fireEvent.click(await within(form).findByRole('button', { name: 'Créer' }));
     await waitFor(() => expect(location.hash).toBe('#/characters/maija_walter'));
     const writes = api.writes();
     expect(writes.map((w) => w.call)).toEqual([
@@ -165,7 +168,7 @@ describe('characters', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Nouveau PNJ' }));
     const form = await screen.findByRole('form', { name: 'Nouveau PNJ' });
     fireEvent.change(within(form).getByLabelText('Son nom en jeu'), { target: { value: 'léa morel' } });
-    fireEvent.click(within(form).getByRole('button', { name: 'Créer' }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Suivant' }));
     expect((await within(form).findByRole('alert')).textContent).toMatch(/s’appelle déjà « léa morel »/);
     expect(api.writes()).toEqual([]);
   });
@@ -195,7 +198,41 @@ describe('characters', () => {
     expect(within(card).queryByRole('button', { name: /Supprimer/ })).toBeNull();
     fireEvent.click(within(card).getByRole('button', { name: 'Créer un personnage' }));
     const form = await screen.findByRole('form', { name: 'Nouveau PNJ' });
-    expect((within(form).getByRole('radio', { name: /Maija Walter/ }) as HTMLInputElement).checked).toBe(true);
+    // The template chosen on its card stays chosen at the step of the role.
+    fireEvent.change(within(form).getByLabelText('Son nom en jeu'), { target: { value: 'Maija Walter' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Suivant' }));
+    expect(((await within(form).findByRole('radio', { name: /Maija Walter/ })) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('proposes a name, and gives the character a line of persona and chosen traits', async () => {
+    const api = mockApi({
+      ...world,
+      'GET /api/names/suggest': { name: 'Hugo Marest' },
+      'GET /api/content/templates/canteen_keeper': {
+        kind: 'template', name: 'canteen_keeper', from: 'template', version: null, template: true, yaml: '',
+        form: { ...canteenTemplate, mind: { ...blankMind(), traits: { curious: { min: 0.2, max: 0.9, high: 'curieux de tout', low: 'casanier' } } } },
+      },
+      'PUT /api/content/definitions/hugo_marest': saved('hugo_marest'),
+      'PUT /api/content/minds/hugo_marest': saved('hugo_marest'),
+      'PUT /api/content/dialogues/hugo_marest_canteen_menu': saved('hugo_marest_canteen_menu'),
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Nouveau PNJ' }));
+    const form = await screen.findByRole('form', { name: 'Nouveau PNJ' });
+    fireEvent.click(within(form).getByRole('button', { name: 'Proposer un nom' }));
+    await waitFor(() => expect((within(form).getByLabelText('Son nom en jeu') as HTMLInputElement).value).toBe('Hugo Marest'));
+    fireEvent.click(within(form).getByRole('button', { name: 'Suivant' }));
+    fireEvent.click(await within(form).findByRole('radio', { name: /Maija Walter/ }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Suivant' }));
+    fireEvent.change(await within(form).findByLabelText(/Son caractère, en une phrase/), { target: { value: 'Un guide bourru, au grand cœur' } });
+    fireEvent.change(within(form).getByRole('combobox'), { target: { value: 'high' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Créer' }));
+    await waitFor(() => expect(location.hash).toBe('#/characters/hugo_marest'));
+    const def = api.writes().find((w) => w.call === 'PUT /api/content/definitions/hugo_marest')!;
+    expect((def.body as { form: { llm: { persona: string }; traits: Record<string, number> } }).form).toMatchObject({
+      llm: { persona: 'Un guide bourru, au grand cœur' },
+      traits: { curious: 0.85 },
+    });
   });
 
   it('renames a character and its NPC in game, and says why not when the gateway refuses', async () => {
@@ -236,5 +273,24 @@ describe('characters', () => {
     await waitFor(() => expect(location.hash).toBe('#/characters/hugo_marest'));
     const put = api.writes().find((w) => w.call === 'PUT /api/content/definitions/hugo_marest')!;
     expect((put.body as { form: { name: string } }).form.name).toBe('Hugo Marest');
+  });
+
+  it('talks to a character that is not in game, with the form as on screen', async () => {
+    resetRouter('#/characters/lea_morel');
+    const api = mockApi({ ...world, 'POST /api/characters/talk': { say: 'Bienvenue au village !', model: 'qwen', latencyMs: 420 } });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Parler à lui' }));
+    fireEvent.change(await screen.findByLabelText('Votre réplique'), { target: { value: 'Bonjour' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Dire' }));
+    await screen.findByText('Bienvenue au village !');
+    expect(screen.getByText(/Répondu par « qwen » en 420 ms/)).toBeTruthy();
+    const w = api.writes().find((x) => x.call === 'POST /api/characters/talk')!;
+    expect(w.body).toMatchObject({ text: 'Bonjour', history: [], form: { name: 'Léa Morel' } });
+    // The next line carries what was said.
+    fireEvent.change(screen.getByLabelText('Votre réplique'), { target: { value: 'Et ensuite ?' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Dire' }));
+    await waitFor(() => expect(api.writes().filter((x) => x.call === 'POST /api/characters/talk')).toHaveLength(2));
+    const second = api.writes().filter((x) => x.call === 'POST /api/characters/talk')[1];
+    expect((second.body as { history: string[][] }).history).toEqual([['player', 'Bonjour'], ['npc', 'Bienvenue au village !']]);
   });
 });
