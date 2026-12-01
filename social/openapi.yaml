@@ -1308,6 +1308,22 @@ paths:
   /api/groups/{groupId}/invitations:
     parameters:
       - $ref: '#/components/parameters/groupId'
+    get:
+      tags: [groups]
+      operationId: listGroupInvitations
+      summary: Pending invitations the group sent, with the invitees' names (owner only, oldest first)
+      parameters:
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/offset'
+      responses:
+        '200':
+          description: Pending invitations
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SentGroupInvitationPage'}
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
     post:
       tags: [groups]
       operationId: inviteGroupPlayer
@@ -3818,6 +3834,15 @@ components:
         invitedBy: { type: [string, 'null'], format: uuid }
         createdAt: { type: string, format: date-time }
 
+    SentGroupInvitation:
+      description: A pending invitation as the group owner sees it, with the invitee's display name.
+      allOf:
+        - $ref: '#/components/schemas/GroupInvitation'
+        - type: object
+          required: [displayName]
+          properties:
+            displayName: { type: string }
+
     PlayerGroupInvitation:
       allOf:
         - $ref: '#/components/schemas/GroupInvitation'
@@ -4311,6 +4336,30 @@ components:
         items:
           items:
             $ref: '#/components/schemas/PlayerGroupInvitation'
+          type: array
+        limit:
+          default: 20
+          maximum: 100
+          minimum: 1
+          type: integer
+        offset:
+          default: 0
+          minimum: 0
+          type: integer
+        total:
+          minimum: 0
+          type: integer
+      required:
+      - items
+      - total
+      - limit
+      - offset
+      type: object
+    SentGroupInvitationPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/SentGroupInvitation'
           type: array
         limit:
           default: 20

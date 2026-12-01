@@ -35,6 +35,7 @@ use axum::Json;
 use serde::Serialize;
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
@@ -116,19 +117,41 @@ pub struct AtmosphereRun {
     pub status: RwLock<RunStatus>,
     pub tables: RwLock<TableSet>,
     pub field: RwLock<Option<FieldFrame>>,
+    /// Whether the last frame was found stale (see [frame_stale]), to log the change once.
+    pub stalled: AtomicBool,
 }
 
 impl AtmosphereRun {
-    /// The frame to publish, if the model is `running` and has one.
+    /// The frame to publish, if the model is `running` and has one that is not stale.
     pub fn running_frame(&self) -> Option<FieldFrame> {
-        let running = self.status.read().map(|s| s.status == "running").unwrap_or(false);
-        publish_mode(running, self.field.read().ok().and_then(|f| f.clone()))
+        let (running, chunk_s) = self.status.read().map(|s| (s.status == "running", s.chunk_s)).unwrap_or((false, 0.0));
+        let frame = self.field.read().ok().and_then(|f| f.clone());
+        let stale = frame.as_ref().is_some_and(|f| running && frame_stale(f.valid_at, now_unix(), chunk_s));
+        if stale != self.stalled.swap(stale, Ordering::Relaxed) {
+            match (stale, &frame) {
+                (true, Some(f)) => warn!(body = %self.name, valid_at = f.valid_at, model_day = f.model_day, "atmosphere model stalled: its field is stale, the seed-based systems are published instead"),
+                _ => info!(body = %self.name, "atmosphere model moving again: its field is published"),
+            }
+        }
+        publish_mode(running && !stale, frame)
     }
 }
 
-/// Coexistence with the seed-based systems: a body whose model is `running` and has a frame
+/// How many chunks past its `valid_at` a frame is stale. In pace, the model publishes each frame
+/// one chunk ahead and computes the next one when the clock reaches it: a frame more than a chunk
+/// old means the model stopped moving (preprod, 2026-11-28: Sandbox's model sat on model day
+/// 251.25 for days, still `running`, and the game fell back to its climatology).
+pub const STALE_AFTER_CHUNKS: f64 = 1.0;
+
+/// Whether a frame valid at Unix `valid_at` no longer stands for the weather at Unix `now`.
+pub fn frame_stale(valid_at: f64, now: f64, chunk_s: f64) -> bool {
+    now - valid_at > STALE_AFTER_CHUNKS * chunk_s.max(60.0)
+}
+
+/// Coexistence with the seed-based systems: a body whose model is `running` and has a fresh frame
 /// publishes its `weather_field` and NO `weather_system`; any other body (warming, catching up,
-/// failed, off, no frame yet) publishes its systems and NO field. Returns the frame to publish.
+/// failed, stalled, off, no frame yet) publishes its systems and NO field. Returns the frame to
+/// publish.
 pub fn publish_mode(running: bool, frame: Option<FieldFrame>) -> Option<FieldFrame> {
     if running {
         frame
@@ -151,7 +174,7 @@ pub fn plan(cfg: &AtmosphereConfig, bodies: &[ServiceBody]) -> HashMap<String, A
             continue;
         }
         let status = RunStatus { status: "starting".into(), ..Default::default() };
-        out.insert(b.inputs.name.to_lowercase(), Arc::new(AtmosphereRun { body_index: i, name: b.inputs.name.clone(), status: RwLock::new(status), tables: RwLock::new(TableSet::default()), field: RwLock::new(None) }));
+        out.insert(b.inputs.name.to_lowercase(), Arc::new(AtmosphereRun { body_index: i, name: b.inputs.name.clone(), status: RwLock::new(status), tables: RwLock::new(TableSet::default()), field: RwLock::new(None), stalled: AtomicBool::new(false) }));
     }
     out
 }
@@ -491,6 +514,37 @@ mod pacing_tests {
         assert_eq!(publish_mode(true, Some(frame.clone())), Some(frame.clone()));
         assert_eq!(publish_mode(false, Some(frame)), None, "warming / catching up / failed: no field");
         assert_eq!(publish_mode(true, None), None, "running without a frame yet: systems go on");
+    }
+
+    /// A frame more than a chunk past its `valid_at` is stale: the model stopped moving.
+    #[test]
+    fn a_frame_a_chunk_old_is_stale() {
+        let chunk = 90_551.5 / 24.0;
+        let now = 1_795_600_000.0;
+        assert!(!frame_stale(now + chunk, now, chunk), "in pace: one chunk ahead");
+        assert!(!frame_stale(now - 600.0, now, chunk), "the next chunk being computed");
+        assert!(frame_stale(now - 1.5 * chunk, now, chunk));
+        assert!(frame_stale(now - 3.0 * 86_400.0, now, chunk), "preprod 2026-11-30: three days old");
+    }
+
+    /// A running model whose frame went stale publishes its systems, and its field again once it moves.
+    #[test]
+    fn a_stalled_model_gives_way_to_the_systems() {
+        let run = AtmosphereRun {
+            body_index: 0,
+            name: "Sandbox".into(),
+            status: RwLock::new(RunStatus { status: "running".into(), chunk_s: 3_773.0, ..Default::default() }),
+            tables: RwLock::new(TableSet::default()),
+            field: RwLock::new(None),
+            stalled: AtomicBool::new(false),
+        };
+        let frame = |valid_at| FieldFrame { valid_at, model_day: 251.25, scales: vec![[0.0, 1.0]; 5], fields: String::new() };
+        *run.field.write().unwrap() = Some(frame(now_unix() - 3.0 * 86_400.0));
+        assert_eq!(run.running_frame(), None, "stale: the systems instead");
+        assert!(run.stalled.load(Ordering::Relaxed));
+        *run.field.write().unwrap() = Some(frame(now_unix() + 3_773.0));
+        assert!(run.running_frame().is_some(), "moving again: the field");
+        assert!(!run.stalled.load(Ordering::Relaxed));
     }
 
     /// The size of one `update_object` of a real-sized field, as sent to the bridge.

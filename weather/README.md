@@ -74,7 +74,11 @@ planet at its centre, scene `scenes/_universe/environment/weather/weather_field.
 `FIELD_DEF_JSON` of `ds-weather-proto`, the same file as Horizon's and the game's
 `weather_field_def.json`) and NO `weather_system` for that body (the model makes its own
 depressions and storms). While it is not `running` (warming, catching up, failed, off), it publishes
-no field (deletes it if it existed) and the seed-based systems as before.
+no field (deletes it if it existed) and the seed-based systems as before. The same when the model
+**stalls**: a `running` model whose newest frame is more than one chunk past its `valid_at` (log
+`atmosphere model stalled`) gives way to the systems until a new frame comes (`moving again`). The
+game drops a field 2 h past its `valid_at` and falls back to its climatology, flat weather that no
+longer changes (preprod, 2026-11-28/30: Sandbox's model sat on one frame for days, still `running`).
 
 - Grid 128 × 64 equirectangular: column i at longitude −180 + (i + 0.5) · 360 / 128, increasing
   eastward (the convention of `/point` and `weather_core::spin::dir_of`), row j at latitude

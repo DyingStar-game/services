@@ -30,8 +30,11 @@ pub struct Config {
     pub sim_political_refresh_minutes: i64,
     /// Days of stock and price history kept.
     pub sim_history_days: i64,
-    /// Machines broken at once, a federation (ADR 0020); 0: none breaks.
+    /// Machines broken at once, a federation, at least (ADR 0020); 0: none breaks.
     pub sim_breakdowns_open: usize,
+    /// Share of the villages whose machines the game server listed in the last day that have one broken
+    /// at once, when it makes more than `sim_breakdowns_open`.
+    pub sim_breakdowns_share: f64,
 
     // ── Inbound auth (ADR 0011) ──
     pub oidc_issuer: String,
@@ -86,6 +89,7 @@ impl Config {
             sim_political_refresh_minutes: parsed("SIM_POLITICAL_REFRESH_MINUTES", 15),
             sim_history_days: parsed("SIM_HISTORY_DAYS", 14),
             sim_breakdowns_open: parsed("SIM_BREAKDOWNS_OPEN", 2),
+            sim_breakdowns_share: parsed("SIM_BREAKDOWNS_SHARE", 0.5),
             oidc_jwks_url: env::var("OIDC_JWKS_URL")
                 .unwrap_or_else(|_| format!("{oidc_issuer}/protocol/openid-connect/certs")),
             oidc_token_url: env::var("OIDC_TOKEN_URL")

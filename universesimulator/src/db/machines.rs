@@ -87,6 +87,18 @@ pub async fn next_to_break(pool: &PgPool, federation: Uuid) -> Result<Option<Uui
     .await?)
 }
 
+/// The active villages with a machine the game server listed in the last day: those players go to.
+pub async fn villages_with_machines(pool: &PgPool, federation: Uuid) -> Result<usize> {
+    let n: i64 = sqlx::query_scalar(
+        "SELECT count(DISTINCT m.village_id) FROM machines m JOIN villages v ON v.id = m.village_id
+         WHERE m.federation_id = $1 AND v.active AND m.seen_at > now() - INTERVAL '1 day'",
+    )
+    .bind(federation)
+    .fetch_one(pool)
+    .await?;
+    Ok(n as usize)
+}
+
 pub async fn break_machine(pool: &PgPool, machine: Uuid) -> Result<()> {
     sqlx::query("INSERT INTO machine_breakdowns (machine_id) VALUES ($1) ON CONFLICT DO NOTHING").bind(machine).execute(pool).await?;
     Ok(())
