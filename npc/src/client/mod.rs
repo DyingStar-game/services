@@ -55,6 +55,12 @@ pub struct ClientConfig {
     pub gateway_urls: Vec<String>,
     /// Accept any certificate on WebTransport (development only).
     pub wt_insecure: bool,
+    /// A certificate (PEM) the gateway's WebTransport is trusted by, beside the
+    /// system's authorities (`NPC_GATEWAY_CA`: the cluster client, its gateway's own).
+    pub wt_ca: Option<PathBuf>,
+    /// The gateway's HTTP address (`NPC_GATEWAY_HTTP`), for what is not on its
+    /// channel (`/gateway/legacy`); else derived from a `ws(s)://` address.
+    pub gateway_http: Option<String>,
     pub key: String,
     /// The client's store (`client.sqlite`: notes, roles), and the old JSON
     /// memory files taken in from there.
@@ -89,6 +95,8 @@ impl ClientConfig {
             llm: LlmSettings::default(),
             gateway_urls,
             wt_insecure,
+            wt_ca: None,
+            gateway_http: None,
             key,
             memory_dir: PathBuf::from("memory"),
             store_url: None,

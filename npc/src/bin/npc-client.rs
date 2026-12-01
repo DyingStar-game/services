@@ -50,6 +50,8 @@ fn config(paths: &[String]) -> anyhow::Result<ClientConfig> {
         llm: LlmSettings::from_env(),
         gateway_urls,
         wt_insecure: var("NPC_GATEWAY_INSECURE").is_some_and(|v| v == "true" || v == "1"),
+        wt_ca: var("NPC_GATEWAY_CA").map(PathBuf::from),
+        gateway_http: var("NPC_GATEWAY_HTTP").map(|u| u.trim_end_matches('/').to_string()),
         key: var("NPC_GATEWAY_KEY").context("NPC_GATEWAY_KEY is not set")?,
         memory_dir,
         store_url: var("NPC_STORE_URL"),

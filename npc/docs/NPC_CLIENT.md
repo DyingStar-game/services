@@ -380,6 +380,16 @@ gardés sous l'ancien nom passent sous la clé au tour suivant). Deux personnage
 pas avoir le même nom en jeu (409). `GET /api/npcs` donne `definition` (la clé) et
 `definitionName` ; le studio relie l'un à l'autre (étiquette d'un PNJ, « Ses PNJ en jeu »).
 
+Treizième lot (fait, 2026-12-01) : **le client du cluster en WebTransport d'abord**.
+`NPC_GATEWAY_URL` peut lister plusieurs adresses (essayées dans l'ordre) : en dev, le client
+du cluster prend `https://<release>-gateway:9443/gateway/control` (QUIC, positions en
+datagrammes, comme les joueurs) puis `ws://<release>:9400/gateway/control` en repli (UDP
+bloqué). `NPC_GATEWAY_CA` (un PEM) s'ajoute aux autorités du système : le client du cluster
+fait confiance au certificat de la gateway lui-même (monté depuis son Secret, noms du Service
+ajoutés à ses `dnsNames`), sans désactiver la vérification. `NPC_GATEWAY_HTTP` donne l'adresse
+HTTP de la gateway (reprise des PNJ de develop, `/gateway/legacy`) : elle ne se déduit plus
+de l'URL `ws://`, qu'une adresse WebTransport n'a pas.
+
 Douzième lot (fait, 2026-12-01) : **le studio et le panneau d'administration, un seul
 utilisateur**. Le panneau supervise (modération, jetons) et renvoie au studio du cluster pour
 la vie des PNJ (ADR 0027 de l'adminpanel). Sans session, le studio demande d'abord à Keycloak

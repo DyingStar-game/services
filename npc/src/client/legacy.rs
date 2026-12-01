@@ -99,6 +99,9 @@ const BY: &str = "migration";
 /// The gateway's HTTP address for `/gateway/legacy`, from its control URL
 /// (`ws://host:port/gateway/control`). WebTransport (`https://`, UDP) has none.
 fn legacy_url(cfg: &ClientConfig) -> Option<String> {
+    if let Some(h) = &cfg.gateway_http {
+        return Some(format!("{h}/gateway/legacy"));
+    }
     cfg.gateway_urls.iter().find_map(|u| {
         let (scheme, rest) = u.split_once("://")?;
         let http = match scheme {
@@ -266,6 +269,10 @@ mod tests {
     fn its_http_address_comes_from_its_websocket_one() {
         let mut cfg = ClientConfig::reaching(vec!["https://npc.x:30102/gateway/control".into()], String::new(), false);
         assert_eq!(legacy_url(&cfg), None, "WebTransport has no HTTP side");
+        // Said outright, it needs no WebSocket address to be found from.
+        cfg.gateway_http = Some("http://service-npc:9400".into());
+        assert_eq!(legacy_url(&cfg).as_deref(), Some("http://service-npc:9400/gateway/legacy"));
+        cfg.gateway_http = None;
         cfg.gateway_urls.push("ws://service-npc:9400/gateway/control".into());
         assert_eq!(legacy_url(&cfg).as_deref(), Some("http://service-npc:9400/gateway/legacy"));
     }
