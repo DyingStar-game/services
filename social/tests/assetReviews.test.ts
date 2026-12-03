@@ -82,8 +82,9 @@ async function list(): Promise<{ status: number; body: any }> {
   return { status: res.status, body: await res.json() };
 }
 
-async function history(asset: string): Promise<{ status: number; body: any }> {
-  const res = await realFetch(`${baseUrl}/api/asset-reviews/history?asset=${encodeURIComponent(asset)}`);
+async function history(asset: string, roles: string | null = 'asset-viewer'): Promise<{ status: number; body: any }> {
+  const headers: Record<string, string> = roles === null ? {} : { 'x-player-id': REVIEWER.id, 'x-player-roles': roles };
+  const res = await realFetch(`${baseUrl}/api/asset-reviews/history?asset=${encodeURIComponent(asset)}`, { headers });
   return { status: res.status, body: await res.json() };
 }
 
@@ -262,6 +263,23 @@ describe('GET /api/asset-reviews/history', () => {
     });
     expect((await history('assets/x/new.glb')).status).toBe(400);
     expect((await history('res://assets/../secrets.glb')).status).toBe(400);
+  });
+
+  it("is read with an account of the reviewers' realm only, never by anyone: the team's words are in it", async () => {
+    active = [post('6001', 'assets/x/crate.glb', ['83'])];
+    messages = { '6001': [{ id: '6103', type: 0, timestamp: '2026-12-03T10:02:00Z', author: { id: '2', username: 'mapper' }, content: 'Private words.', attachments: [] }] };
+    const anonymous = await history('res://assets/x/crate.glb', null);
+    expect(anonymous.status).toBe(401);
+    expect(JSON.stringify(anonymous.body)).not.toContain('Private words');
+    const noRole = await history('res://assets/x/crate.glb', '');
+    expect(noRole.status).toBe(403);
+    expect(noRole.body.error).toBe('ASSET_REVIEWS_READ_FORBIDDEN');
+    expect((await history('res://assets/x/crate.glb', 'asset-viewer')).status).toBe(200);
+    expect((await history('res://assets/x/crate.glb', 'asset-reviewer')).status).toBe(200);
+    // Where it stands stays public: the list carries no message.
+    const listed = await list();
+    expect(listed.status).toBe(200);
+    expect(JSON.stringify(listed.body)).not.toContain('Private words');
   });
 });
 
