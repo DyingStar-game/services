@@ -1458,6 +1458,143 @@ paths:
         '502': { description: 'Discord refused the report (`BUG_REPORT_UPSTREAM`)' }
         '503': { description: 'No webhook on this environment (`BUG_REPORT_DISABLED`)' }
 
+  /api/asset-reviews:
+    get:
+      tags: [reports]
+      operationId: listAssetReviews
+      summary: Every asset reviewed in the asset forum, with where it stands
+      description: >-
+        Public. Read from the Discord forum of asset reviews (`DISCORD_ASSETS_FORUM_ID`) by its bot and kept
+        two minutes; active and archived posts (a Validated post is archived). Where an asset stands is the
+        tag of its post, known by its emoji (blue Pending, green Validated, orange To fix, red Refused; any
+        other status tag beside the green one wins over it; no status tag is Pending). The game's pull
+        requests ask it whether an asset they change is Validated. `enabled: false` without forum or bot.
+      security: []
+      responses:
+        '200':
+          description: The assets that have a post, by path
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, reviews]
+                properties:
+                  enabled: { type: boolean }
+                  reviews:
+                    type: array
+                    items:
+                      type: object
+                      required: [asset, status, post_id, url]
+                      properties:
+                        asset: { type: string, example: 'res://assets/x/crate.glb' }
+                        status: { type: string, enum: [PENDING, VALIDATED, TO_FIX, REFUSED] }
+                        post_id: { type: string }
+                        url: { type: string, description: The post in Discord }
+        '502': { description: 'Discord could not be read (`ASSET_REVIEWS_UPSTREAM`): never an empty or stale list' }
+    post:
+      tags: [reports]
+      operationId: createAssetReview
+      summary: Write a decision or a comment on an asset's post
+      description: >-
+        Role `asset-reviewer`. Opens the asset's post when it has none (Pending for a comment), or adds a
+        message to it; a status replaces the post's status tag (its other tags are kept). A Validated post is
+        archived after its message; a message on an archived post brings it back first. On To fix and Refused
+        the given authors are mentioned, and only they can be. Body up to 12 MB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [asset]
+              description: Says something - a status, a comment or a capture.
+              properties:
+                asset: { type: string, description: 'res:// path, no `..` part', example: 'res://assets/x/crate.glb' }
+                status: { type: string, enum: [PENDING, VALIDATED, TO_FIX, REFUSED], description: None for a comment alone }
+                comment: { type: string, maxLength: 1500 }
+                issues:
+                  type: array
+                  maxItems: 30
+                  items:
+                    type: object
+                    required: [code]
+                    properties:
+                      code: { type: string, maxLength: 60 }
+                      severity: { type: string, maxLength: 20 }
+                      description: { type: string, maxLength: 300 }
+                fingerprint: { type: string, pattern: '^[0-9a-f]{32}$', description: MD5 of the asset's file }
+                commit: { type: string, pattern: '^[0-9a-f]{7,40}$', description: The game commit looked at }
+                captures:
+                  type: array
+                  maxItems: 4
+                  items: { type: string }
+                  description: 'JPEG or PNG, base64, under 4 MB each and 8 MB together decoded'
+                authors:
+                  type: array
+                  maxItems: 5
+                  items: { type: string, pattern: '^\d{15,22}$' }
+                  description: Discord ids of the asset's authors (its credit file)
+      responses:
+        '201':
+          description: Written to the post
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  delivered: { type: boolean }
+                  status: { type: string, enum: [PENDING, VALIDATED, TO_FIX, REFUSED] }
+                  post_id: { type: string }
+                  url: { type: string }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: 'Without the `asset-reviewer` role (`ASSET_REVIEWS_FORBIDDEN`), or sanctioned (`SANCTIONED`)' }
+        '502': { description: 'Discord refused (`ASSET_REVIEWS_UPSTREAM`)' }
+        '503': { description: 'Reviews off (`ASSET_REVIEWS_DISABLED`), or the forum lacks a status tag (`ASSET_REVIEWS_TAGS_MISSING`)' }
+
+  /api/asset-reviews/history:
+    get:
+      tags: [reports]
+      operationId: assetReviewHistory
+      summary: Where one asset stands and what was said of it
+      description: >-
+        Public. The status of the asset (null when it has no post yet) and the messages of its post, oldest
+        first: the decisions and comments written through the Asset TurnTable (read back from their embed)
+        and what people of the team wrote there. Kept two minutes.
+      security: []
+      parameters:
+        - { name: asset, in: query, required: true, schema: { type: string }, example: 'res://assets/x/crate.glb' }
+      responses:
+        '200':
+          description: The asset's review
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, asset, status, post_id, url, entries]
+                properties:
+                  enabled: { type: boolean }
+                  asset: { type: string }
+                  status: { type: string, nullable: true, enum: [PENDING, VALIDATED, TO_FIX, REFUSED, null] }
+                  post_id: { type: string, nullable: true }
+                  url: { type: string, nullable: true }
+                  entries:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        date: { type: string, format: date-time }
+                        author: { type: string }
+                        status: { type: string, nullable: true, enum: [PENDING, VALIDATED, TO_FIX, REFUSED, null] }
+                        text: { type: string }
+                        fingerprint: { type: string, nullable: true }
+                        commit: { type: string, nullable: true }
+                        issues: { type: array, items: { type: string } }
+                        captures: { type: array, items: { type: string } }
+                        from_tool: { type: boolean, description: Written through the Asset TurnTable }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '502': { description: 'Discord could not be read (`ASSET_REVIEWS_UPSTREAM`)' }
+
   /api/reports:
     post:
       tags: [reports]

@@ -12,6 +12,7 @@
 import { env } from '../config/env.js';
 import { t } from '../i18n/index.js';
 import { HttpError } from '../lib/httpError.js';
+import { imageAttachment, type ImageAttachment } from '../lib/imageAttachment.js';
 import type { AuthenticatedPlayer } from '../middleware/auth.js';
 import { newReportTagId, openBugs } from './bugThreads.service.js';
 
@@ -137,18 +138,13 @@ export function reportBody(input: BugReportInput): string {
  * A capture as an attachment named `<stem>.jpg` or `.png`, or null when none was sent. Refuses
  * anything but JPEG / PNG.
  */
-function screenshotFile(base64: string | undefined, stem = 'screenshot'): { blob: Blob; name: string } | null {
+function screenshotFile(base64: string | undefined, stem = 'screenshot'): ImageAttachment | null {
   if (!base64) return null;
-  const bytes = Buffer.from(base64, 'base64');
-  const jpeg = bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-  const png = bytes.length > 8 && bytes.subarray(0, 8).equals(Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'));
-  if ((!jpeg && !png) || bytes.length > SCREENSHOT_MAX_BYTES) {
+  const file = imageAttachment(base64, stem, SCREENSHOT_MAX_BYTES);
+  if (!file) {
     throw new HttpError(400, 'BUG_REPORT_BAD_SCREENSHOT', 'The capture must be a JPEG or PNG image under 4 MB');
   }
-  return {
-    blob: new Blob([bytes], { type: jpeg ? 'image/jpeg' : 'image/png' }),
-    name: `${stem}.${jpeg ? 'jpg' : 'png'}`,
-  };
+  return file;
 }
 
 /**
@@ -206,7 +202,7 @@ export async function submitBugReport(player: AuthenticatedPlayer, input: BugRep
   // The first capture is the embed's picture; the others follow it as plain attachments.
   const extras = (input.extra_screenshots ?? [])
     .map((picture, index) => screenshotFile(picture, `screenshot-${index + 2}`))
-    .filter((file): file is { blob: Blob; name: string } => file !== null);
+    .filter((file): file is ImageAttachment => file !== null);
   const weight = [image, ...extras].reduce((sum, file) => sum + (file?.blob.size ?? 0), 0);
   if (weight > SCREENSHOTS_TOTAL_MAX_BYTES) {
     throw new HttpError(400, 'BUG_REPORT_BAD_SCREENSHOT', 'The captures of a report must weigh under 8 MB together');
