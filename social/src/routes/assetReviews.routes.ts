@@ -1,12 +1,12 @@
 /**
  * Asset reviews (`/api/asset-reviews`), kept in a Discord forum: read by anyone (the game's pull
- * requests check an asset they change), written by a player holding the `asset-reviewer` role.
+ * requests check an asset they change), written by a reviewer holding the `asset-reviewer` role in
+ * the reviewers' realm (the editor's accounts, not the players').
  */
 import { Router, type IRouter } from 'express';
 
 import { asyncHandler } from '../lib/asyncHandler.js';
-import { playerAuth, requirePlayer } from '../middleware/auth.js';
-import { enforceSanctions } from '../middleware/sanctions.js';
+import { assetReviewerAuth, requirePlayer } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { assetReviewHistory, assetReviewList, writeAssetReview } from '../services/assetReviews.service.js';
 import { assetReviewQuery, createAssetReviewBody } from './schemas.js';
@@ -31,11 +31,13 @@ assetReviewsRoutes.get(
   }),
 );
 
-/** POST / — Write a decision or a comment on an asset's post (role `asset-reviewer`). */
+/**
+ * POST / — Write a decision or a comment on an asset's post (role `asset-reviewer`), with a token of
+ * the reviewers' own realm (the editor's), never a player's: no sanction to check there.
+ */
 assetReviewsRoutes.post(
   '/',
-  playerAuth,
-  enforceSanctions,
+  assetReviewerAuth,
   validate(createAssetReviewBody),
   asyncHandler(async (req, res) => {
     res.status(201).json(await writeAssetReview(requirePlayer(req), req.body));

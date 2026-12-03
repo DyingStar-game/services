@@ -1496,7 +1496,9 @@ paths:
       operationId: createAssetReview
       summary: Write a decision or a comment on an asset's post
       description: >-
-        Role `asset-reviewer`. Opens the asset's post when it has none (Pending for a comment), or adds a
+        A token of the reviewers' own realm (`ASSET_REVIEWS_OIDC_ISSUER`, the editor's accounts: never the
+        players' realm, whose tokens are refused here), issued to the editor's client
+        (`ASSET_REVIEWS_OIDC_CLIENT`, `dyingstar-editor`), with the realm role `asset-reviewer`. Opens the asset's post when it has none (Pending for a comment), or adds a
         message to it; a status replaces the post's status tag (its other tags are kept). A Validated post is
         archived after its message; a message on an archived post brings it back first. On To fix and Refused
         the given authors are mentioned, and only they can be. Body up to 12 MB.
@@ -1548,9 +1550,9 @@ paths:
                   url: { type: string }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { description: 'Without the `asset-reviewer` role (`ASSET_REVIEWS_FORBIDDEN`), or sanctioned (`SANCTIONED`)' }
+        '403': { description: 'Without the `asset-reviewer` role (`ASSET_REVIEWS_FORBIDDEN`), or a token of another client than the editor''s (`ASSET_REVIEWS_WRONG_CLIENT`)' }
         '502': { description: 'Discord refused (`ASSET_REVIEWS_UPSTREAM`)' }
-        '503': { description: 'Reviews off (`ASSET_REVIEWS_DISABLED`), or the forum lacks a status tag (`ASSET_REVIEWS_TAGS_MISSING`)' }
+        '503': { description: 'Reviews off (`ASSET_REVIEWS_DISABLED`), no reviewers'' realm given (`ASSET_REVIEWS_NO_ACCOUNTS`), or the forum lacks a status tag (`ASSET_REVIEWS_TAGS_MISSING`)' }
 
   /api/asset-reviews/history:
     get:

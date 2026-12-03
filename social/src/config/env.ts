@@ -101,6 +101,19 @@ export const env = {
     repoUrl: process.env.ASSET_REVIEWS_REPO_URL || 'https://github.com/DyingStar-game/DyingStar',
     /** Branch the file links point at. */
     repoBranch: process.env.ASSET_REVIEWS_REPO_BRANCH || 'develop',
+    /**
+     * The accounts a reviewer writes with: a realm of their own (the editor's), never the players'
+     * one, so a token the editor keeps opens nothing else of the game. An empty issuer turns writing
+     * off; reading stays open.
+     */
+    oidc: {
+      /** e.g. `https://auth.dev.dyingstar-game.space/realms/dyingstar-tools`. */
+      issuer: process.env.ASSET_REVIEWS_OIDC_ISSUER ?? '',
+      /** Defaults to `${ASSET_REVIEWS_OIDC_ISSUER}/protocol/openid-connect/certs`. */
+      jwksUrl: process.env.ASSET_REVIEWS_OIDC_JWKS_URL ?? '',
+      /** The only client (`azp`) whose tokens are taken: the editor's. */
+      clientId: process.env.ASSET_REVIEWS_OIDC_CLIENT || 'dyingstar-editor',
+    },
   },
   /** Temporary groups (squads): one nobody came back to is disbanded by itself. */
   groups: {

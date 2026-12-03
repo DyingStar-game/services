@@ -112,6 +112,70 @@ export async function playerAuth(req: Request, _res: Response, next: NextFunctio
   }
 }
 
+/** JWKS of the asset reviewers' realm, by URL (one realm in practice). */
+const reviewerJwks = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
+
+function getReviewerJwks(url: string) {
+  let set = reviewerJwks.get(url);
+  if (!set) {
+    set = createRemoteJWKSet(new URL(url));
+    reviewerJwks.set(url, set);
+  }
+  return set;
+}
+
+/**
+ * Requires a token of the asset reviewers' realm (`env.assetReviews.oidc`), issued to the editor's
+ * client, and sets `req.player` from it. That realm is not the players' one: a player token is
+ * refused here, and the editor's token, issued elsewhere, is refused by every player route. The
+ * role (`asset-reviewer`) is checked by the service. With `AUTH_DEV_BYPASS`, `X-Player-Id` (+
+ * `X-Player-Name`, `X-Player-Roles`) is accepted instead, as by `playerAuth`.
+ */
+export async function assetReviewerAuth(req: Request, _res: Response, next: NextFunction): Promise<void> {
+  if (env.authDevBypass) {
+    const id = req.header('x-player-id');
+    if (id && UUID_RE.test(id)) {
+      const roles = (req.header('x-player-roles') ?? '').split(',').map((r) => r.trim()).filter(Boolean);
+      req.player = { id, username: req.header('x-player-name') ?? id, roles };
+      next();
+      return;
+    }
+  }
+
+  const { issuer, jwksUrl, clientId } = env.assetReviews.oidc;
+  if (!issuer) {
+    next(new HttpError(503, 'ASSET_REVIEWS_NO_ACCOUNTS', t('auth.reviewer_realm_off')));
+    return;
+  }
+  const token = extractBearer(req);
+  if (!token) {
+    next(new HttpError(401, 'UNAUTHORIZED', t('auth.missing_bearer')));
+    return;
+  }
+  let payload: JWTPayload;
+  try {
+    ({ payload } = await jwtVerify(token, getReviewerJwks(jwksUrl || `${issuer}/protocol/openid-connect/certs`), {
+      issuer,
+    }));
+  } catch {
+    next(new HttpError(401, 'UNAUTHORIZED', t('auth.invalid_token')));
+    return;
+  }
+  const azp = payload.azp as string | undefined;
+  if (azp !== clientId) {
+    const params = { clientId: azp ?? '(none)' };
+    next(new HttpError(403, 'ASSET_REVIEWS_WRONG_CLIENT', t('auth.reviewer_client', params), params));
+    return;
+  }
+  const player = playerFromClaims(payload);
+  if (!player) {
+    next(new HttpError(401, 'UNAUTHORIZED', t('auth.bad_subject')));
+    return;
+  }
+  req.player = player;
+  next();
+}
+
 /**
  * Highest moderation role held by a player, or null.
  * @param player - Authenticated player.
