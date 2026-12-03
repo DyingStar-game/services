@@ -1560,10 +1560,11 @@ paths:
       operationId: assetReviewHistory
       summary: Where one asset stands and what was said of it
       description: >-
-        Public. The status of the asset (null when it has no post yet) and the messages of its post, oldest
-        first: the decisions and comments written through the Asset TurnTable (read back from their embed)
-        and what people of the team wrote there. Kept two minutes.
-      security: []
+        A token of the reviewers' realm (as for writing), with the realm role `asset-viewer` or
+        `asset-reviewer`: what the team wrote in Discord is in it, so it is never public (where every asset
+        stands is, on `GET /api/asset-reviews`). The status of the asset (null when it has no post yet) and
+        the messages of its post, oldest first: the decisions and comments written through the Asset
+        TurnTable (read back from their embed) and what people of the team wrote there. Kept two minutes.
       parameters:
         - { name: asset, in: query, required: true, schema: { type: string }, example: 'res://assets/x/crate.glb' }
       responses:
@@ -1595,7 +1596,10 @@ paths:
                         captures: { type: array, items: { type: string } }
                         from_tool: { type: boolean, description: Written through the Asset TurnTable }
         '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: 'Without the `asset-viewer` or `asset-reviewer` role (`ASSET_REVIEWS_READ_FORBIDDEN`), or a token of another client than the editor''s (`ASSET_REVIEWS_WRONG_CLIENT`)' }
         '502': { description: 'Discord could not be read (`ASSET_REVIEWS_UPSTREAM`)' }
+        '503': { description: 'No reviewers'' realm given (`ASSET_REVIEWS_NO_ACCOUNTS`)' }
 
   /api/reports:
     post:

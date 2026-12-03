@@ -45,8 +45,10 @@ const CAPTURES_TOTAL_MAX_BYTES = 8 * 1024 * 1024;
 export const AUTHORS_MAX = 5;
 /** Issues of the quality check a decision may carry. */
 export const ISSUES_MAX = 30;
-/** The realm role that may write a decision. */
+/** The realm role that may write a decision (and read the history). */
 export const ASSET_REVIEWER_ROLE = 'asset-reviewer';
+/** The realm role that may read an asset's history (its post's messages) without writing. */
+export const ASSET_VIEWER_ROLE = 'asset-viewer';
 
 export const ASSET_STATUSES = ['PENDING', 'VALIDATED', 'TO_FIX', 'REFUSED'] as const;
 export type AssetStatus = (typeof ASSET_STATUSES)[number];

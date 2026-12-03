@@ -288,6 +288,7 @@ export const frCodeMessages: Record<string, string> = {
   "BUG_REPORT_UPSTREAM": "Le rapport de bug n'a pas pu être transmis",
   "ASSET_REVIEWS_DISABLED": "Les revues d'assets ne sont pas tenues sur cet environnement",
   "ASSET_REVIEWS_FORBIDDEN": "Écrire une revue d'asset demande le rôle asset-reviewer",
+  "ASSET_REVIEWS_READ_FORBIDDEN": "Lire l'historique d'un asset demande le rôle asset-viewer ou asset-reviewer",
   "ASSET_REVIEWS_NO_ACCOUNTS": "Les revues d'assets ne prennent aucun compte sur cet environnement",
   "ASSET_REVIEWS_WRONG_CLIENT": "Les revues d'assets s'écrivent depuis l'éditeur seulement, pas avec un token de {clientId}",
   "ASSET_REVIEWS_BAD_CAPTURE": "Chaque capture doit être une image JPEG ou PNG de moins de 4 Mo, 8 Mo au total",
