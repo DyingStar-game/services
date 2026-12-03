@@ -282,6 +282,11 @@ export const frCodeMessages: Record<string, string> = {
   "BUG_REPORT_BAD_SCREENSHOT": "Chaque capture doit être une image JPEG ou PNG de moins de 4 Mo, 8 Mo au total",
   "BUG_REPORT_UNKNOWN_BUG": "Ce bug ne fait pas partie des bugs ouverts",
   "BUG_REPORT_UPSTREAM": "Le rapport de bug n'a pas pu être transmis",
+  "ASSET_REVIEWS_DISABLED": "Les revues d'assets ne sont pas tenues sur cet environnement",
+  "ASSET_REVIEWS_FORBIDDEN": "Écrire une revue d'asset demande le rôle asset-reviewer",
+  "ASSET_REVIEWS_BAD_CAPTURE": "Chaque capture doit être une image JPEG ou PNG de moins de 4 Mo, 8 Mo au total",
+  "ASSET_REVIEWS_TAGS_MISSING": "Le forum des assets n'a pas d'étiquette pour : {marks}",
+  "ASSET_REVIEWS_UPSTREAM": "Les revues d'assets n'ont pas pu être lues ou écrites sur Discord",
   "INVALID_JSON": "Corps JSON malformé",
   "INTERNAL_ERROR": "Erreur interne du serveur",
 };

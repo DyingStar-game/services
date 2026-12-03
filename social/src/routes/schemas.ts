@@ -18,6 +18,7 @@ import {
   SANCTION_TYPES,
 } from '../db/schema/index.js';
 import { pageQuery } from '../lib/pagination.js';
+import { ASSET_STATUSES, AUTHORS_MAX, CAPTURES_MAX, ISSUES_MAX } from '../services/assetReviews.service.js';
 import { BUG_SEVERITIES, EXTRA_SCREENSHOTS_MAX } from '../services/bugReports.service.js';
 import { ACTION_MAX_LENGTH, ACTION_RE } from '../services/permissionCatalog.js';
 
@@ -377,6 +378,48 @@ export const createReportBody = z.object({
   reason: z.enum(REPORT_REASONS),
   message: z.string().trim().max(1000).optional(),
 });
+
+/**
+ * An asset as the game's project names it (`res://assets/x/crate.glb`): no line break, no bracket
+ * (it is written in a Markdown link), no `..` part.
+ */
+const assetPathSchema = z
+  .string()
+  .trim()
+  .regex(/^res:\/\/[^\r\n[\]]{1,400}$/, 'An asset path starts with res://')
+  .refine((path) => !path.split('/').includes('..'), 'An asset path has no .. part');
+
+export const assetReviewQuery = z.object({ asset: assetPathSchema });
+
+/**
+ * An asset review from the Asset TurnTable: a decision (a status) or a comment alone, what the
+ * quality check saw, the file's fingerprint and commit, captures, and the Discord ids of the
+ * asset's authors (its credit file). A message says something: a status, words or a capture.
+ */
+export const createAssetReviewBody = z
+  .object({
+    asset: assetPathSchema,
+    status: z.enum(ASSET_STATUSES).optional(),
+    comment: z.string().trim().max(1500).optional(),
+    issues: z
+      .array(
+        z.object({
+          code: z.string().trim().min(1).max(60),
+          severity: z.string().trim().max(20).optional(),
+          description: z.string().trim().max(300).optional(),
+        }),
+      )
+      .max(ISSUES_MAX)
+      .optional(),
+    fingerprint: z.string().regex(/^[0-9a-f]{32}$/).optional(),
+    commit: z.string().regex(/^[0-9a-f]{7,40}$/).optional(),
+    captures: z.array(z.string().max(6_000_000)).max(CAPTURES_MAX).optional(),
+    authors: z.array(z.string().regex(/^\d{15,22}$/)).max(AUTHORS_MAX).optional(),
+  })
+  .refine(
+    (review) => review.status !== undefined || (review.comment ?? '') !== '' || (review.captures ?? []).length > 0,
+    'A review says something: a status, a comment or a capture',
+  );
 
 /**
  * An in-game bug report, on the QA template: how bad it is, what is wrong, how to get there, what

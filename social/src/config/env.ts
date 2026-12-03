@@ -85,6 +85,23 @@ export const env = {
     /** Reports one player may send in 24 hours. */
     dailyMax: int('BUG_REPORT_DAILY_MAX', 20),
   },
+  /**
+   * Asset reviews (the Asset TurnTable's decisions), kept in a Discord forum: one post per asset,
+   * its status the post's tag. No forum or no bot turns the feature off.
+   */
+  assetReviews: {
+    /** Id of the forum channel (`cc-assets-verif`): not a secret. */
+    forumId: process.env.DISCORD_ASSETS_FORUM_ID ?? '',
+    /**
+     * Token of the Discord bot that writes there — a SECRET, never logged. The bug forum's bot when
+     * none of its own is given.
+     */
+    botToken: process.env.DISCORD_ASSETS_BOT_TOKEN || process.env.DISCORD_BUG_BOT_TOKEN || '',
+    /** The game's repository, where an asset's file is linked from its post. */
+    repoUrl: process.env.ASSET_REVIEWS_REPO_URL || 'https://github.com/DyingStar-game/DyingStar',
+    /** Branch the file links point at. */
+    repoBranch: process.env.ASSET_REVIEWS_REPO_BRANCH || 'develop',
+  },
   /** Temporary groups (squads): one nobody came back to is disbanded by itself. */
   groups: {
     /** Hours with no member online after which a group is disbanded; 0 keeps groups for ever. */
