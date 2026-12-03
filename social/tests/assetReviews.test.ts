@@ -14,6 +14,8 @@ const review = vi.hoisted(() => ({
   botToken: 'bot-secret',
   repoUrl: 'https://github.com/DyingStar-game/DyingStar',
   repoBranch: 'develop',
+  // The reviewers' realm: never reached here (the dev bypass stands for its token).
+  oidc: { issuer: 'https://auth.test/realms/dyingstar-tools', jwksUrl: '', clientId: 'dyingstar-editor' },
 }));
 
 vi.mock('../src/config/env.js', async (importOriginal) => {

@@ -9,8 +9,9 @@
  * every list. A Validated post is archived (out of the active list) and comes back when the asset
  * is reopened.
  *
- * A reviewer (realm role `asset-reviewer`) writes through this service, which alone holds the bot:
- * the editor and the repository never see the token. Each decision or comment is a message of the
+ * A reviewer (realm role `asset-reviewer` of the reviewers' own realm, see `assetReviewerAuth`)
+ * writes through this service, which alone holds the bot: the editor and the repository never see
+ * the token. Each decision or comment is a message of the
  * post, an embed whose fields the history reads back (reviewer, file fingerprint, commit, issues);
  * on To fix and Refused the asset's authors are mentioned, and nobody else can be.
  *
