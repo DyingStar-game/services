@@ -42,6 +42,14 @@ export function inputChoices(m: MindForm, catalog: MindCatalog | null): { value:
   return out;
 }
 
+/** The curve in words: how much it counts at the low end, the middle and the high end. */
+export function curveSentence(curve: Curve | undefined, input: string): string {
+  const [lo, hi] = range(input);
+  const word = (y: number) => (y < 0.15 ? t('mind.countsNot') : y < 0.45 ? t('mind.countsLittle') : y < 0.8 ? t('mind.countsHalf') : t('mind.countsMuch'));
+  const at = (x: number) => `${t('mind.atValue', { x: Math.round(x) })} : ${word(curveValue(curve, x, input))}`;
+  return [at(lo), at((lo + hi) / 2), at(hi)].join(' · ');
+}
+
 export function CurveGraph({ curve, input, mark }: { curve: Curve | undefined; input: string; mark?: number }) {
   const [lo, hi] = range(input);
   const W = 140;
@@ -80,7 +88,7 @@ export function CurveEditor({ c, onChange }: { c: Consider; onChange: (c: Consid
         ))}
       </select>
       {typeof curve === 'object' && 'logistic' in curve && (
-        <div className="row">
+        <div className="row" title={t('mind.fineHint')}>
           <label>
             {t('mind.around')}
             <input type="number" value={curve.logistic.mid} onChange={(e) => onChange({ ...c, curve: { logistic: { ...curve.logistic, mid: num(e.target.value) } } })} />
@@ -161,7 +169,10 @@ export function Goals({ m, onChange, catalog, tasks }: { m: MindForm; onChange: 
                 </select>
                 <CurveEditor c={c} onChange={(nc) => set(n, { consider: (g.consider ?? []).map((x, j) => (j === i ? nc : x)) })} />
               </div>
-              <CurveGraph curve={c.curve} input={c.input} />
+              <div className="curve-box">
+                <CurveGraph curve={c.curve} input={c.input} />
+                <small className="muted">{curveSentence(c.curve, c.input)}</small>
+              </div>
               <button className="icon" title={t('common.remove')} onClick={() => set(n, { consider: (g.consider ?? []).filter((_, j) => j !== i) })}>
                 {t('common.text')}
               </button>
