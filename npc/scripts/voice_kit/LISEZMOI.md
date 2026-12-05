@@ -32,3 +32,16 @@ sans Python.
 - Les voix les plus expressives (clonage de voix, XTTS, Chatterbox…) ne sont **pas** dans ce kit : elles
   demandent un autre programme et la carte graphique. Si aucune voix ici ne vous convainc, c'est la
   suite logique.
+
+## Tour 2 : régler les deux meilleures voix
+
+Après le tour 1, `essai_voix_2.sh` reprend les voix retenues (Piper *upmc*, voix 1 et 2) avec des réglages
+différents, toujours à l'aveugle :
+
+```bash
+./essai_voix_2.sh        # dans le même dossier ./kit-voix (les voix y sont déjà) → ./kit-voix/tour2
+```
+
+Il compare le rythme (`--vits-noise-scale-w`, qui, trop haut, écourte ou « coupe » des mots), la variété
+d'intonation (`--vits-noise-scale`), le débit (`--vits-length-scale`) et un nettoyage du texte (« … » remplacé
+par « ... », point final ajouté). Même méthode : écoutez, notez dans `tour2/notes.txt`, puis ouvrez `tour2/cle.txt`.
