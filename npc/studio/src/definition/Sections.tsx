@@ -57,7 +57,7 @@ export function Personality({ d, set, catalog }: { d: DefinitionForm; set: (patc
           checked={!!d.llm}
           onChange={(e) =>
             e.target.checked
-              ? set({ llm: { tools: ['say', 'no_op', 'remember'], persona: '' }, action_profile: toggle(d.action_profile, 'llm_turn', true) })
+              ? set({ llm: { tools: catalog?.tools?.length ? [...catalog.tools] : ['say', 'no_op', 'remember'], persona: '' }, action_profile: toggle(d.action_profile, 'llm_turn', true) })
               : set({ llm: undefined, action_profile: toggle(d.action_profile, 'llm_turn', false) })
           }
         />{' '}
@@ -93,15 +93,14 @@ export function Personality({ d, set, catalog }: { d: DefinitionForm; set: (patc
             </label>
           </div>
           {catalog && !catalog.model.enabled && <small className="warn">{t('definition.clientHasNoModel')}</small>}
-          <div className="label">{t('definition.whatCanDoWhile')}</div>
-          <div className="checks">
-            {(catalog?.tools ?? []).map((tool) => (
-              <label key={tool} className="check">
-                <input type="checkbox" checked={(d.llm?.tools ?? []).includes(tool)} onChange={(e) => setLlm({ tools: toggle(d.llm?.tools ?? [], tool, e.target.checked) })} />{' '}
-                {label('tool', tool)}
-              </label>
-            ))}
-          </div>
+          {catalog && catalog.tools.some((tool) => !(d.llm?.tools ?? []).includes(tool)) && (
+            <p className="muted small">
+              {t('definition.limitedTools')}{' '}
+              <button className="small" onClick={() => setLlm({ tools: [...catalog.tools] })}>
+                {t('definition.allowEverything')}
+              </button>
+            </p>
+          )}
         </>
       )}
     </section>
