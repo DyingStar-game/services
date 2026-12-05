@@ -38,6 +38,10 @@ le nom. Un modèle sans déclaration est traité comme avant.
 | jetons générés (au moins) | ceux du PNJ | 160 | 320 |
 | outils d'action | seulement si la phrase les demande (toujours) | selon `gate_actions` du PNJ | tous, d'emblée |
 
+Pour régler ces chiffres sur son propre modèle : `LLM_ENABLED=true LLM_MODEL=… cargo test llm_live_tiers --
+--ignored --nocapture` rejoue les mêmes tours sans déclaration puis en petit, moyen et grand, et affiche pour
+chacun les tours valides, le bon outil choisi, le temps et les jetons par tour.
+
 La limite `max_tokens` d'un PNJ reste si elle est plus haute que le minimum de sa taille. Le niveau
 de `gate_actions` d'un PNJ ne compte que pour un modèle moyen ou sans déclaration.
 
