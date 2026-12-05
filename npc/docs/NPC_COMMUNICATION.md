@@ -15,7 +15,7 @@ Légende des statuts : **[existant]** = présent dans le code ou la config,
 |---|---|---|---|---|
 | **Dialogue in-world** (bulle au-dessus du personnage) | joueurs et PNJ proches | Horizon GORC, propriété `conversation` sur le channel joueur | ~200 m (commentaire `view.rs`) | émission **[existant]**, réception **[existant]** (lecture seule via `WorldView`) |
 | **Chat texte global / DM / groupe / corporation** | abonnés MQTT autorisés | MQTT (Mosquitto) + service `chatauth` + `social` | global, ou ciblé | **[à faire]** : le PNJ n'est pas client MQTT |
-| **Vocal** | participants de la salle LiveKit | WebRTC via LiveKit (`vocal.dyingstar.local`) | abonnements par zone (jeu) | **[à faire]** : aucun audio côté PNJ ; STT/TTS côté client, voir §4 |
+| **Vocal** | participants de la salle LiveKit | WebRTC via LiveKit (`vocal.dyingstar.local`) | abonnements par zone (jeu) | **[mis de côté]** (2026-12) : aucune voix à la fois naturelle et assez rapide ; voir §4 |
 | **Notifications** | un joueur donné | MQTT `notify/{playerId}` (services de confiance seulement) | ciblé | **[à vérifier]** : utile pour des messages système, pas pour parler |
 
 Principe directeur : **un seul cerveau (harnais LLM), plusieurs adaptateurs
@@ -228,6 +228,27 @@ Règles d'accès :
 ---
 
 ## 4. Vocal (LiveKit) — révisé le 2026-12 : tout se passe côté client
+
+> **Statut (2026-12-05) : MIS DE CÔTÉ.** Le STT/TTS des PNJ n'est pas poursuivi pour le moment : aucune solution
+> n'est à la fois assez naturelle **et** assez rapide pour du direct (critère n° 1 : la voix ne doit sonner ni
+> robot ni IA, sinon elle nuit à l'immersion plus qu'elle n'y aide). Ce qui a été mesuré, à l'oreille (notes du
+> propriétaire) et au chronomètre, sur sa machine (Ryzen + Radeon RX 7900, jeu non lancé) :
+>
+> | Moteur | Qualité entendue | Vitesse | Verdict |
+> |---|---|---|---|
+> | Piper (upmc, siwis, tom, miro) | 2 à 3 / 5, mots parfois coupés, intonation inégale | ~0,6 s par phrase, CPU | trop synthétique |
+> | Kokoro (`ff_siwis`) | 1 / 5 | ~3 s par phrase, CPU | écarté |
+> | Supertonic 3 | « voix robot » | ×0,23 (1,3 s pour 5,6 s de voix), CPU | rapide mais trop synthétique |
+> | Qwen3-TTS 0.6B (Python) | **suffisante** | ×4,6 sur la carte AMD **comme** sur le processeur, carte à plein régime | trop lent, injouable avec le jeu |
+>
+> **À reprendre si** un moteur atteint la qualité de Qwen3-TTS avec un rapport calcul/voix nettement sous 1 sans
+> saturer la carte du joueur. Pistes non essayées : le portage C++/GGUF de Qwen3-TTS sur Vulkan
+> (`qwen3-tts.cpp`, gain annoncé de 3 à 4 fois, donc probablement encore ~×1,3), Kyutai TTS et Chatterbox
+> (plus lourds), des voix Piper affinées sur un comédien. Entre-temps, une piste sans temps réel : **pré-rendre**
+> les répliques écrites (dialogues en arbre) avec le meilleur moteur, hors ligne.
+> Les kits d'écoute et de mesure sont dans `scripts/voice_kit/` (voir son `LISEZMOI.md`). Le reste de cette section
+> décrit l'architecture visée si on reprend : elle reste valable.
+
 
 Révision : cette section supposait un PNJ qui tourne dans le service. Depuis, le cerveau est
 au **client** (`NPC_CLIENT.md`) et la gateway est un **portail** (`NPC_GATEWAY.md` : elle contrôle,
