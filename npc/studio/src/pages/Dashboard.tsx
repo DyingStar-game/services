@@ -65,6 +65,21 @@ export function Dashboard() {
           )}
         </div>
       </div>
+      {d.model.costly.length > 0 && (
+        <div className="attention">
+          <h2>{t('dash.costly')}</h2>
+          <ul>
+            {d.model.costly.map((c) => (
+              <li key={c.id}>
+                <a href={href({ page: 'npc', id: c.id })}>{c.name}</a>{' '}
+                <span className="muted small">
+                  {t('dash.costlyLine', { turns: c.turns, tokens: c.tokensIn + c.tokensOut, fallbacks: c.fallbacks, latency: seconds(c.latencyMs) })}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {d.attention.length > 0 && (
         <div className="attention">
           <h2>{t('dash.attention', { minutes: d.windowMinutes })}</h2>

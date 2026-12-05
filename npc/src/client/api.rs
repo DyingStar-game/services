@@ -802,8 +802,28 @@ async fn dashboard(State(api): State<Api>) -> Result<Json<Value>> {
     let off = npcs.iter().filter(|n| paused.contains(&n.id)).count();
     let settings = api.shared.board.llm.read().unwrap().clone();
     let model = match api.shared.board.llm_runtime.read().unwrap().as_ref() {
-        Some(rt) => json!({ "on": true, "model": settings.default_model, "stats": rt.stats.snapshot() }),
-        None => json!({ "on": false, "model": settings.default_model, "stats": null }),
+        Some(rt) => {
+            let names: std::collections::HashMap<_, _> = npcs.iter().map(|n| (n.id, n.name.clone())).collect();
+            // The NPCs that cost the most tokens, for the dashboard.
+            let costly: Vec<Value> = rt
+                .stats
+                .costliest(5)
+                .into_iter()
+                .filter_map(|(id, u)| {
+                    Some(json!({
+                        "id": id,
+                        "name": names.get(&id)?,
+                        "turns": u.turns,
+                        "fallbacks": u.fallbacks,
+                        "tokensIn": u.tokens_in,
+                        "tokensOut": u.tokens_out,
+                        "latencyMs": u.mean_latency_ms(),
+                    }))
+                })
+                .collect();
+            json!({ "on": true, "model": settings.default_model, "stats": rt.stats.snapshot(), "costly": costly })
+        }
+        None => json!({ "on": false, "model": settings.default_model, "stats": null, "costly": [] }),
     };
     // The NPCs with something to say in the last minutes, the most vocal first.
     let since = time::OffsetDateTime::now_utc() - WINDOW;

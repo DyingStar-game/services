@@ -5,7 +5,7 @@
 //! `npc_events` (`llm_turn`, `llm_fallback`).
 
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     sync::{
         atomic::{AtomicU64, Ordering::Relaxed},
         Mutex,
@@ -13,6 +13,7 @@ use std::{
 };
 
 use serde::Serialize;
+use uuid::Uuid;
 
 use super::{Decision, LlmError};
 
@@ -30,6 +31,27 @@ pub struct LlmStats {
     tokens_in: AtomicU64,
     tokens_out: AtomicU64,
     latencies_ms: Mutex<VecDeque<u32>>,
+    by_npc: Mutex<HashMap<Uuid, NpcUsage>>,
+}
+
+/// What one NPC's turns cost since the model was set.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NpcUsage {
+    pub turns: u64,
+    pub fallbacks: u64,
+    pub tokens_in: u64,
+    pub tokens_out: u64,
+    #[serde(skip)]
+    latency_ms_total: u64,
+}
+
+impl NpcUsage {
+    /// Mean time a successful turn took.
+    pub fn mean_latency_ms(&self) -> Option<u64> {
+        let ok = self.turns.saturating_sub(self.fallbacks);
+        (ok > 0).then(|| self.latency_ms_total / ok)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -93,6 +115,31 @@ impl LlmStats {
             _ => &self.other_errors,
         };
         counter.fetch_add(1, Relaxed);
+    }
+
+    /// The same turn, charged to the NPC that took it.
+    pub fn charge_ok(&self, npc: Uuid, d: &Decision) {
+        let mut m = self.by_npc.lock().unwrap();
+        let u = m.entry(npc).or_default();
+        u.turns += 1;
+        u.tokens_in += u64::from(d.prompt_tokens.unwrap_or(0));
+        u.tokens_out += u64::from(d.completion_tokens.unwrap_or(0));
+        u.latency_ms_total += d.latency.as_millis().min(u128::from(u32::MAX)) as u64;
+    }
+
+    pub fn charge_fallback(&self, npc: Uuid) {
+        let mut m = self.by_npc.lock().unwrap();
+        let u = m.entry(npc).or_default();
+        u.turns += 1;
+        u.fallbacks += 1;
+    }
+
+    /// The NPCs that spent the most tokens, the costliest first.
+    pub fn costliest(&self, n: usize) -> Vec<(Uuid, NpcUsage)> {
+        let mut all: Vec<_> = self.by_npc.lock().unwrap().iter().map(|(k, v)| (*k, v.clone())).collect();
+        all.sort_by_key(|(_, u)| std::cmp::Reverse(u.tokens_in + u.tokens_out));
+        all.truncate(n);
+        all
     }
 
     pub fn snapshot(&self) -> StatsSnapshot {
@@ -163,6 +210,21 @@ mod tests {
         assert_eq!(s.fallbacks, Fallbacks { timeout: 1, backend: 2, rejected: 1, other: 1, total: 5 });
         assert!((s.fallback_rate - 5.0 / 7.0).abs() < 1e-9);
         assert_eq!((s.tokens_in, s.tokens_out), (600, 40));
+    }
+
+    #[test]
+    fn turns_are_charged_to_their_npc_and_the_costliest_come_first() {
+        let st = LlmStats::default();
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        st.charge_ok(a, &ok(100, 1));
+        st.charge_ok(b, &ok(200, 1));
+        st.charge_ok(b, &ok(400, 1));
+        st.charge_fallback(a);
+        let top = st.costliest(5);
+        assert_eq!(top[0].0, b);
+        assert_eq!((top[0].1.turns, top[0].1.tokens_in, top[0].1.mean_latency_ms()), (2, 600, Some(300)));
+        assert_eq!((top[1].1.turns, top[1].1.fallbacks), (2, 1));
+        assert_eq!(st.costliest(1).len(), 1);
     }
 
     #[test]

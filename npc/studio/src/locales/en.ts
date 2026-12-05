@@ -131,6 +131,8 @@ export const en: Record<Key, string> = {
   "dash.attention": "Worth a look (warnings of the last {minutes} minutes)",
   "dash.blocked": "blocked by the game",
   "dash.connected": "Connected",
+  "dash.costly": "What the model costs, by NPC",
+  "dash.costlyLine": "{turns} turns · {tokens} tokens · {fallbacks} fallback(s) · {latency}",
   "dash.errors": "{n} error(s)",
   "dash.game": "the game",
   "dash.inGame": "in game",

@@ -130,6 +130,8 @@ export const fr = {
   "dash.attention": "À surveiller (avertissements des {minutes} dernières minutes)",
   "dash.blocked": "bloqués par le jeu",
   "dash.connected": "Connecté",
+  "dash.costly": "Ce que coûte le modèle, par PNJ",
+  "dash.costlyLine": "{turns} tours · {tokens} jetons · {fallbacks} repli(s) · {latency}",
   "dash.errors": "{n} erreur(s)",
   "dash.game": "le jeu",
   "dash.inGame": "en jeu",

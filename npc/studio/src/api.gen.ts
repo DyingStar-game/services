@@ -1654,6 +1654,17 @@ export interface operations {
                         model: {
                             on: boolean;
                             model: string;
+                            /** @description The NPCs that spent the most tokens since the model was set, the costliest first */
+                            costly: {
+                                id: string;
+                                name: string;
+                                turns: number;
+                                fallbacks: number;
+                                tokensIn: number;
+                                tokensOut: number;
+                                /** @description Mean time of its successful turns */
+                                latencyMs?: number | null;
+                            }[];
                             /** @description Counters since the model was set (null, no model on) */
                             stats: null | {
                                 turns: number;

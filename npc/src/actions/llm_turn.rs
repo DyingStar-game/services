@@ -643,6 +643,9 @@ impl LlmTurn {
         match decide(rt.backend.as_ref(), &rt.settings, cfg, &turn, &vctx).await {
             Ok(d) => {
                 rt.stats.record_ok(&d);
+                if let Some(id) = ctx.npc_id {
+                    rt.stats.charge_ok(id, &d);
+                }
                 if let Intent::Say { text, .. } = d.intent {
                     let mut data = data;
                     data["latency_ms"] = json!(d.latency.as_millis() as u64);
@@ -654,6 +657,9 @@ impl LlmTurn {
             }
             Err(e) => {
                 rt.stats.record_err(&e);
+                if let Some(id) = ctx.npc_id {
+                    rt.stats.charge_fallback(id);
+                }
                 warn!(npc = %ctx.npc_name, kind = error_kind(&e), error = %e, "réplique non formulée : le PNJ se tait");
                 self.trace("warn", &format!("{kind}_failed"), e.to_string(), data);
                 Ok(false)
@@ -1400,6 +1406,7 @@ impl LlmTurn {
             Err(e) => {
                 rt.stats.record_err(&e);
                 if let Some(id) = npc_id {
+                    rt.stats.charge_fallback(id);
                     // Repli : le PNJ reste scripté, rien n'est envoyé.
                     let mut data = trigger_data;
                     data["error"] = json!(error_kind(&e));
@@ -1411,6 +1418,9 @@ impl LlmTurn {
             }
         };
         rt.stats.record_ok(&decision);
+        if let Some(id) = npc_id {
+            rt.stats.charge_ok(id, &decision);
+        }
         if let Some(id) = npc_id {
             let mut data = trigger_data;
             data["tool"] = json!(decision.intent.tool().name());

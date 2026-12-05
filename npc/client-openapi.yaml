@@ -245,10 +245,24 @@ paths:
                       blocked: { type: integer, description: The game does not let them play (global switch, moderation) }
                   model:
                     type: object
-                    required: [on, model, stats]
+                    required: [on, model, stats, costly]
                     properties:
                       on: { type: boolean }
                       model: { type: string }
+                      costly:
+                        type: array
+                        description: The NPCs that spent the most tokens since the model was set, the costliest first
+                        items:
+                          type: object
+                          required: [id, name, turns, fallbacks, tokensIn, tokensOut]
+                          properties:
+                            id: { type: string }
+                            name: { type: string }
+                            turns: { type: integer }
+                            fallbacks: { type: integer }
+                            tokensIn: { type: integer }
+                            tokensOut: { type: integer }
+                            latencyMs: { type: [integer, 'null'], description: Mean time of its successful turns }
                       stats:
                         description: 'Counters since the model was set (null, no model on)'
                         oneOf:
