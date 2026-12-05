@@ -85,3 +85,15 @@ STEPS=12 ./essai_supertonic.sh   # qualité plus fine (5 = plus vite)
 
 `tour4/temps.txt` donne le calcul **et** la durée de voix de chaque phrase : un rapport nettement sous 1 veut dire
 qu'on peut parler en direct sans carte graphique.
+
+## Ménage
+
+```bash
+./menage.sh            # montre ce qui prend de la place, demande avant de supprimer chaque catégorie
+./menage.sh --oui      # supprime tout sauf vos écoutes (phrases, notes, clés, temps)
+./menage.sh --tout     # supprime tout, écoutes comprises
+```
+
+Il ne touche qu'à ce que le kit a créé : le dossier `kit-voix` (Python et PyTorch, voix, programme sherpa-onnx, vos
+écoutes), le cache Hugging Face des modèles **Qwen3-TTS** seulement (vos autres modèles restent) et le cache MIOpen.
+Il ne touche ni à votre Python, ni à `uv`, et refuse de travailler dans un dossier qui n'est pas celui du kit.
