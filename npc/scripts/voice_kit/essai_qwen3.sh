@@ -16,7 +16,10 @@ mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 VENV="$OUT/venv-qwen3"
 
-if [[ ! -x "$VENV/bin/python" ]]; then
+# Un environnement n'est bon que s'il est allé jusqu'au bout de l'installation (marqueur .pret) :
+# un dossier laissé à moitié par une installation interrompue est refait.
+if [[ ! -f "$VENV/.pret" ]]; then
+  rm -rf "$VENV"
   if command -v uv >/dev/null; then
     uv venv --python 3.12 "$VENV"
     PIP=(uv pip install --python "$VENV/bin/python")
@@ -29,6 +32,8 @@ if [[ ! -x "$VENV/bin/python" ]]; then
     "${PIP[@]}" torch --index-url https://download.pytorch.org/whl/cpu
   fi
   "${PIP[@]}" -U qwen-tts soundfile
+  "$VENV/bin/python" -c "import soundfile, torch, qwen_tts" # échoue ici, clairement, si quelque chose manque
+  touch "$VENV/.pret"
 fi
 
 "$VENV/bin/python" "$HERE/essai_qwen3.py" "$OUT"
