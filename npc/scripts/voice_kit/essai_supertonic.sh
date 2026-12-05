@@ -7,6 +7,7 @@
 #   <dossier>/tour4/phrase-NN/A.wav …    la correspondance est dans tour4/cle.txt (à ouvrir APRÈS), avec le temps de calcul.
 #
 #   STEPS=8   qualité (5 = plus vite, 12 = plus fin) ;   THREADS=4
+#   VOIX=0,3,7   n'essayer que ces numéros de voix (par défaut toutes, jusqu'à 16 : beaucoup à écouter)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -42,9 +43,13 @@ mkdir -p tour4
 first="$(grep -m1 . "$HERE/phrases2.txt")"
 # Les voix existantes : on essaie les numéros jusqu'au premier refus.
 VALID=()
-for sid in $(seq 0 15); do
-  synth "$sid" "$first" tour4/_sonde.wav >/dev/null 2>&1 && VALID+=("$sid") || break
-done
+if [[ -n "${VOIX:-}" ]]; then
+  IFS=, read -r -a VALID <<< "$VOIX"
+else
+  for sid in $(seq 0 15); do
+    synth "$sid" "$first" tour4/_sonde.wav >/dev/null 2>&1 && VALID+=("$sid") || break
+  done
+fi
 rm -f tour4/_sonde.wav
 ((${#VALID[@]})) || { echo "Aucune voix n'a pu être générée : relancez avec les messages d'erreur visibles." >&2; exit 1; }
 echo "${#VALID[@]} voix trouvées."
@@ -66,6 +71,7 @@ while IFS= read -r phrase || [[ -n "$phrase" ]]; do
   n=$((n + 1))
   dir="$(printf 'tour4/phrase-%02d' "$n")"
   mkdir -p "$dir"
+  echo "Phrase $n : ${phrase:0:50}…  (${#ORDER[@]} voix)"
   printf '%s : %s\n' "$dir" "$phrase" >> tour4/notes.txt
   for i in "${!ORDER[@]}"; do
     letter="${LETTERS[$i]}"
