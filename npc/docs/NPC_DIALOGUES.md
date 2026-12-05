@@ -58,7 +58,7 @@ nodes:
    si des arbres ont une `intent`, le modèle dit laquelle la phrase veut dire (ou aucune).
 2. Dans un dialogue, la réponse du joueur choisit la branche par ses mots (sans casse ni
    accents, mots entiers ; le pluriel en « s » ou « x » vaut le singulier pour un mot de 4
-   lettres ou plus : « épées » ouvre « epee ») ; à défaut, le modèle classe la phrase parmi les `intent` des
+   lettres ou plus : « épées » ouvre « epee » ; les fautes de frappe sont tolérées sans modèle : une lettre en trop, en moins, changée ou deux voisines inversées pour un mot de 5 à 8 lettres, deux pour 9 et plus, aucune pour les mots courts — « mision » ouvre « mission », « oui » ne se confond pas avec « ou ») ; à défaut, le modèle classe la phrase parmi les `intent` des
    choix (sortie JSON contrainte, délai court).
 3. Rien ne convient : `otherwise` (redemander, ou aller ailleurs), sinon la conversation
    habituelle reprend la main.

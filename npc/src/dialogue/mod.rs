@@ -408,9 +408,47 @@ fn singular(w: &str) -> &str {
     }
 }
 
-/// The same word, whether one is the plural of the other.
+/// Edits (insertion, deletion, substitution, swap of two neighbours) from one word to another.
+fn edits(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut rows = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in rows.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for j in 0..=b.len() {
+        rows[0][j] = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut d = (rows[i - 1][j] + 1).min(rows[i][j - 1] + 1).min(rows[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                d = d.min(rows[i - 2][j - 2] + 1);
+            }
+            rows[i][j] = d;
+        }
+    }
+    rows[a.len()][b.len()]
+}
+
+/// How many slips a typo may make of a word: none for short words (`oui`, `non`, `pas`
+/// would meet each other), one from five letters, two from nine.
+fn slips(word: &str) -> usize {
+    match word.chars().count() {
+        0..=4 => 0,
+        5..=8 => 1,
+        _ => 2,
+    }
+}
+
+/// The same word: the plural of the other, or the other with a typo (`mision`, `eppee`,
+/// `traivail`). `b` is the word the author wrote; `a` what the player typed.
 fn same_word(a: &str, b: &str) -> bool {
-    a == b || singular(a) == singular(b)
+    if a == b || singular(a) == singular(b) {
+        return true;
+    }
+    let (sa, sb) = (singular(a), singular(b));
+    sa.chars().count().abs_diff(sb.chars().count()) <= slips(sb) && edits(sa, sb) <= slips(sb)
 }
 
 /// Does the sentence hold one of the phrases, word for word (plurals aside)?
@@ -820,5 +858,23 @@ mod shipped {
         assert!(has("une missions"));
         assert!(!has("tu as un tas de pierres"), "short words keep their s");
         assert!(singular("bateaux") == "bateau" && singular("prix") == "prix" && singular("vis") == "vis");
+    }
+
+    #[test]
+    fn a_typo_opens_what_the_right_spelling_opens() {
+        let p = words(&["mission".to_string(), "a manger".to_string(), "oui".to_string(), "travail".to_string()]);
+        let has = |t: &str| {
+            let n = normalize(t);
+            let said: Vec<&str> = n.split(' ').collect();
+            matches(&said, &p)
+        };
+        assert!(has("t'as une mision ?"), "a letter missing");
+        assert!(has("une misssion"), "a letter doubled");
+        assert!(has("du travial"), "two letters swapped");
+        assert!(has("du travaill"), "a letter too many");
+        assert!(has("a mangr"), "a short word on a longer one");
+        assert!(!has("ou"), "short words are exact: oui is not ou");
+        assert!(!has("du tracas"), "an other word stays another word");
+        assert!(!has("une demission"), "two letters more is another word");
     }
 }
