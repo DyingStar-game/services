@@ -18,6 +18,7 @@ type Body<O extends keyof operations> = operations[O] extends { requestBody?: { 
 export type Npc = Schemas['Npc'];
 export type Status = Schemas['Status'];
 export type LlmSettings = Schemas['LlmSettings'];
+export type Dashboard = Reply<'dashboard'>;
 export type LlmSettingsChange = Schemas['LlmSettingsChange'];
 export type Definition = Schemas['DefinitionSummary'];
 export type ContentItem = Schemas['BehaviourItem'];
@@ -103,6 +104,7 @@ const content = (kind: string, name: string) => `/api/content/${kind}/${enc(name
 
 export const api = {
   status: () => call<Reply<'status'>>('GET', '/api/status'),
+  dashboard: () => call<Reply<'dashboard'>>('GET', '/api/dashboard'),
   auth: () => call<Reply<'authInfo'>>('GET', '/api/auth'),
   renameCharacter: (key: string, name: string) => call<Reply<'renameCharacter'>>('POST', `/api/characters/${enc(key)}/rename`, { name }),
   talk: (form: unknown, text: string, history: [string, string][]) =>

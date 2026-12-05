@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, download, live, type Npc, type Status } from '../api';
+import { Dashboard } from './Dashboard';
 import { NewCharacter, createCharacter, templateOf, useTemplates } from '../character/NewCharacter';
 import { explain, goal, label, role, status as statusLabel } from '../labels';
 import { t } from '../i18n';
@@ -212,6 +213,7 @@ export default function Hub({ status }: { status: Status | null }) {
         </button>
       </header>
       <Notice message={message ?? (templates.error ? { text: templates.error, bad: true } : null)} onClose={() => setMessage(null)} />
+      <Dashboard />
       <p className="muted">{t('hub.intro')}</p>
       {creating && templates.items && <NewCharacter templates={templates.items} onCancel={() => setCreating(false)} />}
       {chars.length === 0 && npcs.length === 0 && <p className="muted">{t('hub.noNpcYetCreate')}</p>}

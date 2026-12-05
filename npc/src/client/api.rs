@@ -321,6 +321,7 @@ fn router(state: Api) -> Router {
     let api =
         Router::new()
             .route("/api/status", get(status))
+            .route("/api/dashboard", get(dashboard))
             .route("/api/auth", get(auth_info))
             .route("/api/names/check", get(check_name))
             .route("/api/names/suggest", get(suggest_name))
@@ -789,6 +790,52 @@ async fn status(State(api): State<Api>) -> Result<Json<Value>> {
     })))
 }
 
+/// How it is going, at a glance: its NPCs (in game, off, blocked by the game), the game,
+/// the model's counters, and the NPCs worth a look (warnings and errors of the last minutes).
+async fn dashboard(State(api): State<Api>) -> Result<Json<Value>> {
+    /// How far back the lines worth a look are taken.
+    const WINDOW: time::Duration = time::Duration::minutes(10);
+    let (npcs, max) = roster(&api);
+    let paused = api.shared.store.paused().await?;
+    let playing = api.shared.board.playing.lock().unwrap().clone();
+    let blocked = npcs.iter().filter(|n| !n.may_play).count();
+    let off = npcs.iter().filter(|n| paused.contains(&n.id)).count();
+    let settings = api.shared.board.llm.read().unwrap().clone();
+    let model = match api.shared.board.llm_runtime.read().unwrap().as_ref() {
+        Some(rt) => json!({ "on": true, "model": settings.default_model, "stats": rt.stats.snapshot() }),
+        None => json!({ "on": false, "model": settings.default_model, "stats": null }),
+    };
+    // The NPCs with something to say in the last minutes, the most vocal first.
+    let since = time::OffsetDateTime::now_utc() - WINDOW;
+    let mut attention: Vec<Value> = Vec::new();
+    if let Some(hub) = crate::logs::hub() {
+        for n in &npcs {
+            let lines: Vec<_> = hub
+                .lines(&n.id.to_string(), 0, Some(tracing::Level::WARN))
+                .into_iter()
+                .filter(|l| l.ts >= since)
+                .collect();
+            let Some(last) = lines.last() else { continue };
+            attention.push(json!({
+                "id": n.id,
+                "name": n.name,
+                "errors": lines.iter().filter(|l| l.level == "ERROR").count(),
+                "warnings": lines.iter().filter(|l| l.level == "WARN").count(),
+                "last": { "level": last.level, "message": last.message.chars().take(200).collect::<String>() },
+            }));
+        }
+    }
+    attention.sort_by_key(|a| std::cmp::Reverse(a["errors"].as_u64().unwrap_or(0) * 1000 + a["warnings"].as_u64().unwrap_or(0)));
+    attention.truncate(8);
+    Ok(Json(json!({
+        "gateway": { "reachable": !api.shared.board.unreachable.load(std::sync::atomic::Ordering::Relaxed) },
+        "npcs": { "held": npcs.len(), "max": max, "playing": playing.len(), "off": off, "blocked": blocked },
+        "model": model,
+        "attention": attention,
+        "windowMinutes": WINDOW.whole_minutes(),
+    })))
+}
+
 async fn definitions(State(api): State<Api>) -> Json<Value> {
     let items: Vec<Value> = api
         .defs()
@@ -944,6 +991,53 @@ async fn forget_all(State(api): State<Api>, Path(id): Path<Uuid>) -> Result<Json
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The dashboard counts its NPCs (in game, off, blocked by the game) and says whether
+    /// the model is on, with its counters.
+    #[tokio::test]
+    async fn the_dashboard_counts_its_npcs_and_the_model() {
+        use crate::gateway::control::{GameClock, RosterNpc};
+        let shared = Arc::new(Shared {
+            store: Arc::new(super::super::store::Store::in_memory().await.unwrap()),
+            roles: None,
+            schedule: std::sync::RwLock::new(Arc::new(crate::schedule::Schedule::empty())),
+            workforce: Default::default(),
+            minds: Default::default(),
+            dialogues: Default::default(),
+            social: Default::default(),
+            models: Default::default(),
+            board: Default::default(),
+            overrides: Default::default(),
+        });
+        let clock = GameClock { day: 0, hour: 0.0, rotation_h: 25.0, rota_days: 5, rate: 1.0 };
+        let npc = |name: &str, may_play: bool| RosterNpc { id: Uuid::new_v4(), name: name.into(), clock, may_play };
+        let (a, b, c) = (npc("A", true), npc("B", true), npc("C", false));
+        shared.board.roster.lock().unwrap().0.extend([a.clone(), b.clone(), c]);
+        shared.board.roster.lock().unwrap().1 = 5;
+        shared.board.playing.lock().unwrap().insert(a.id);
+        shared.store.set_paused(b.id, true).await.unwrap();
+        let api = Api {
+            cfg: Arc::new(ClientConfig::reaching(vec![], "k".into(), false)),
+            shared: Arc::clone(&shared),
+            token: None,
+            loopback: true,
+            tickets: Default::default(),
+            oidc: None,
+            admin_url: None,
+        };
+        let Json(v) = dashboard(State(api.clone())).await.unwrap();
+        assert_eq!(v["npcs"], json!({ "held": 3, "max": 5, "playing": 1, "off": 1, "blocked": 1 }));
+        assert_eq!(v["model"]["on"], false);
+        assert!(v["attention"].as_array().unwrap().is_empty());
+        // A model on: its counters.
+        let settings = crate::llm::LlmSettings { enabled: true, default_model: "qwen".into(), ..Default::default() };
+        *shared.board.llm.write().unwrap() = settings.clone();
+        *shared.board.llm_runtime.write().unwrap() =
+            crate::llm::LlmRuntime::from_settings(&settings, None, crate::events::EventSink::log());
+        let Json(v) = dashboard(State(api)).await.unwrap();
+        assert_eq!((v["model"]["on"].clone(), v["model"]["model"].clone()), (json!(true), json!("qwen")));
+        assert_eq!(v["model"]["stats"]["turns"], 0);
+    }
 
     /// A persona proposed from a few words: asked of the model with the words, in the
     /// studio's language; a text for the owner to read, never saved by itself.

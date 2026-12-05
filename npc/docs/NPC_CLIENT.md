@@ -548,6 +548,12 @@ erreurs en langage courant, réglages avancés repliés).
 | **⑦ En direct** | piloter le vrai PNJ | vue de ce que le PNJ perçoit, journal de décisions (`llm_turn`, `llm_plan`, `llm_step`), bouton d'arrêt |
 | **⑧ Publier** | exporter, soumettre (mode A), lancer (mode B) | validation finale, rapport des problèmes |
 
+**Tableau de bord.** Au-dessus de « Mes PNJ », un bandeau lu toutes les 5 secondes
+(`GET /api/dashboard`) : PNJ en jeu / tenus, désactivés, bloqués par le jeu (interrupteur
+global, modération) ; connexion à la gateway ; modèle (réponses, replis, vitesse médiane) ;
+puis les PNJ à surveiller — ceux qui ont un avertissement ou une erreur dans les 10 dernières
+minutes — avec un lien vers leur page.
+
 ### 6.3 Principes d'ergonomie
 
 - **Gabarits** de départ (villageois bavard, guide, chauffeur, gardien…) :

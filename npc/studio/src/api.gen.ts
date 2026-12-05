@@ -152,6 +152,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/dashboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How it is going, at a glance (its NPCs, the game, the model, what needs a look) */
+        get: operations["dashboard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings/llm": {
         parameters: {
             query?: never;
@@ -1601,6 +1618,76 @@ export interface operations {
                         /** @enum {string} */
                         reason?: "taken" | "invalid" | "unchecked";
                         message?: string;
+                    };
+                };
+            };
+        };
+    };
+    dashboard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        gateway: {
+                            reachable: boolean;
+                        };
+                        npcs: {
+                            held: number;
+                            max: number;
+                            playing: number;
+                            /** @description Turned off by its owner */
+                            off: number;
+                            /** @description The game does not let them play (global switch */
+                            blocked: number;
+                        };
+                        model: {
+                            on: boolean;
+                            model: string;
+                            /** @description Counters since the model was set (null, no model on) */
+                            stats: null | {
+                                turns: number;
+                                ok: number;
+                                retried: number;
+                                fallbacks: {
+                                    timeout: number;
+                                    backend: number;
+                                    rejected: number;
+                                    other: number;
+                                    total: number;
+                                };
+                                fallbackRate: number;
+                                tokensIn: number;
+                                tokensOut: number;
+                                latencyMs: {
+                                    samples: number;
+                                    p50?: number | null;
+                                    p95?: number | null;
+                                };
+                            };
+                        };
+                        /** @description NPCs with a warning or an error in the last `windowMinutes`, the most vocal first */
+                        attention: {
+                            id: string;
+                            name: string;
+                            errors: number;
+                            warnings: number;
+                            last: {
+                                level: string;
+                                message: string;
+                            };
+                        }[];
+                        windowMinutes: number;
                     };
                 };
             };

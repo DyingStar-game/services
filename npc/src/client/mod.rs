@@ -318,6 +318,7 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
         LlmRuntime::from_settings(s, Some(Arc::clone(&store) as Arc<dyn crate::llm::MemoryStore>), EventSink::log())
     };
     let mut llm = runtime(&cfg.llm);
+    *shared.board.llm_runtime.write().unwrap() = llm.clone();
     *shared.board.tasks.lock().unwrap() = store.with_open_tasks().await?;
     let cfg = Arc::new(cfg);
     let base = defs;
@@ -333,6 +334,7 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
         if shared.board.llm_changed.swap(false, std::sync::atomic::Ordering::Relaxed) {
             let s = shared.board.llm.read().unwrap().clone();
             llm = runtime(&s);
+            *shared.board.llm_runtime.write().unwrap() = llm.clone();
             info!(enabled = llm.is_some(), model = %s.default_model, "language model changed: its NPCs start again with it");
             playing.clear();
         }
@@ -495,6 +497,8 @@ pub struct Board {
     pub llm: std::sync::RwLock<LlmSettings>,
     /// Set by the studio: the model runtime is built again, its NPCs taken back.
     pub llm_changed: std::sync::atomic::AtomicBool,
+    /// The model runtime the NPCs speak with now (its counters, for the dashboard).
+    pub llm_runtime: std::sync::RwLock<Option<Arc<LlmRuntime>>>,
     /// The token's NPCs at the last roster, and how many it may hold.
     pub roster: std::sync::Mutex<(Vec<RosterNpc>, u32)>,
     /// The NPCs it plays now.

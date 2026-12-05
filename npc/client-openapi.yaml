@@ -217,6 +217,83 @@ paths:
                   free: { type: boolean }
                   reason: { type: string, enum: [taken, invalid, unchecked] }
                   message: { type: string }
+  /api/dashboard:
+    get:
+      operationId: dashboard
+      summary: How it is going, at a glance (its NPCs, the game, the model, what needs a look)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [gateway, npcs, model, attention, windowMinutes]
+                properties:
+                  gateway:
+                    type: object
+                    required: [reachable]
+                    properties: { reachable: { type: boolean } }
+                  npcs:
+                    type: object
+                    required: [held, max, playing, off, blocked]
+                    properties:
+                      held: { type: integer }
+                      max: { type: integer }
+                      playing: { type: integer }
+                      off: { type: integer, description: Turned off by its owner }
+                      blocked: { type: integer, description: The game does not let them play (global switch, moderation) }
+                  model:
+                    type: object
+                    required: [on, model, stats]
+                    properties:
+                      on: { type: boolean }
+                      model: { type: string }
+                      stats:
+                        description: 'Counters since the model was set (null, no model on)'
+                        oneOf:
+                          - type: 'null'
+                          - type: object
+                            required: [turns, ok, retried, fallbacks, fallbackRate, tokensIn, tokensOut, latencyMs]
+                            properties:
+                              turns: { type: integer }
+                              ok: { type: integer }
+                              retried: { type: integer }
+                              fallbacks:
+                                type: object
+                                required: [timeout, backend, rejected, other, total]
+                                properties:
+                                  timeout: { type: integer }
+                                  backend: { type: integer }
+                                  rejected: { type: integer }
+                                  other: { type: integer }
+                                  total: { type: integer }
+                              fallbackRate: { type: number }
+                              tokensIn: { type: integer }
+                              tokensOut: { type: integer }
+                              latencyMs:
+                                type: object
+                                required: [samples]
+                                properties:
+                                  samples: { type: integer }
+                                  p50: { type: [integer, 'null'] }
+                                  p95: { type: [integer, 'null'] }
+                  attention:
+                    type: array
+                    description: NPCs with a warning or an error in the last `windowMinutes`, the most vocal first
+                    items:
+                      type: object
+                      required: [id, name, errors, warnings, last]
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        errors: { type: integer }
+                        warnings: { type: integer }
+                        last:
+                          type: object
+                          required: [level, message]
+                          properties: { level: { type: string }, message: { type: string } }
+                  windowMinutes: { type: integer }
   /api/settings/llm:
     get:
       operationId: getLlmSettings
