@@ -229,7 +229,8 @@ Règles d'accès :
 
 ## 4. Vocal (LiveKit) — révisé le 2026-12 : tout se passe côté client
 
-> **Statut (2026-12-05) : MIS DE CÔTÉ.** Le STT/TTS des PNJ n'est pas poursuivi pour le moment : aucune solution
+> **Statut (2026-12-05) : MIS DE CÔTÉ.** Le STT/TTS des PNJ n'est pas poursuivi pour le moment : **une bonne qualité
+> de voix n'existe aujourd'hui qu'avec des modèles lourds**, trop gourmands pour tourner avec le jeu. Aucune solution
 > n'est à la fois assez naturelle **et** assez rapide pour du direct (critère n° 1 : la voix ne doit sonner ni
 > robot ni IA, sinon elle nuit à l'immersion plus qu'elle n'y aide). Ce qui a été mesuré, à l'oreille (notes du
 > propriétaire) et au chronomètre, sur sa machine (Ryzen + Radeon RX 7900, jeu non lancé) :
