@@ -50,6 +50,12 @@ export const en: Record<Key, string> = {
   "app.whichGameGives": "), which the game gives you.",
 
   // character
+  "backup.done": "Backup saved.",
+  "backup.intro": "One file with your characters, minds, dialogues and templates (their latest version) and what each NPC remembers. Nothing leaves this client or changes hands. Restoring adds new versions: nothing is overwritten.",
+  "backup.restore": "Restore a file…",
+  "backup.restored": "{n} item(s) restored, {skipped} skipped, memory given back to {npcs} NPC(s).",
+  "backup.take": "Back up everything",
+  "backup.title": "Backup",
   "character.active": "Active in game",
   "character.asTemplate": "Save as a template",
   "character.asTemplateBody": "The template keeps a copy of its definition, its behaviour and its dialogues.",

@@ -554,6 +554,19 @@ global, modération) ; connexion à la gateway ; modèle (réponses, replis, vit
 puis les PNJ à surveiller — ceux qui ont un avertissement ou une erreur dans les 10 dernières
 minutes — avec un lien vers leur page.
 
+**Sauvegarde du client.** `GET /api/backup` donne un fichier avec la dernière version de chaque
+personnage, esprit, dialogue et modèle, et ce que chaque PNJ retient (souvenirs, besoins, promesses).
+Rien ne quitte le client et personne n'est transféré — à l'inverse de l'export d'un PNJ, qui
+le fait changer de main. `POST /api/backup/restore` remet le tout comme de **nouvelles versions** (rien
+n'est écrasé) et ne rend la mémoire qu'aux PNJ qui n'en ont pas encore. Dans le studio : Réglages → Sauvegarde.
+
+**Mode simple et avancé.** Le studio commence en mode simple : un personnage se décrit par sa
+personnalité, sa journée, ses buts et son caractère. Le mode avancé (menu de la barre latérale) ajoute
+les besoins, tâches, règles, le détail des courbes, le serveur de modèle et les actions techniques.
+
+**Pourquoi il agit.** Le journal d'un PNJ dit, quand il change de but, ce qui a pesé (chaque
+motivation avec sa valeur) et le but arrivé juste derrière ; un repli du modèle y est aussi expliqué.
+
 ### 6.3 Principes d'ergonomie
 
 - **Gabarits** de départ (villageois bavard, guide, magasinier… — seulement ce que le jeu permet vraiment : le chauffeur, le mineur ou le transporteur de cargaison viendront avec leurs actions de jeu) :

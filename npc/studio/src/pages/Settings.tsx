@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, type LlmSettings, type LlmSettingsChange, type Status } from '../api';
+import { api, download, type LlmSettings, type LlmSettingsChange, type Status } from '../api';
 import { explain } from '../labels';
 import { t } from '../i18n';
 import { Notice, type Message } from '../ui/Notice';
@@ -257,6 +257,45 @@ function LanguageModel() {
           </button>
         </details>
       </section>
+      <BackupPanel />
+    </section>
+  );
+}
+
+/** Put everything this client keeps in one file, and back. */
+function BackupPanel() {
+  const [message, setMessage] = useState<Message | null>(null);
+  const take = async () => {
+    try {
+      download('npc-client-backup.json', JSON.stringify(await api.backup(), null, 2));
+      setMessage({ text: t('backup.done'), bad: false });
+    } catch (e) {
+      setMessage({ text: explain(e), bad: true });
+    }
+  };
+  const put = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const r = await api.restoreBackup(JSON.parse(await file.text()));
+      setMessage({ text: t('backup.restored', { n: r.restored, skipped: r.skipped.length, npcs: r.npcsRemembered }), bad: r.skipped.length > 0 });
+    } catch (e) {
+      setMessage({ text: explain(e), bad: true });
+    }
+  };
+  return (
+    <section className="panel wide" aria-labelledby="backup-title">
+      <h2 id="backup-title">{t('backup.title')}</h2>
+      <p className="muted small">{t('backup.intro')}</p>
+      <Notice message={message} onClose={() => setMessage(null)} />
+      <div className="row">
+        <button type="button" onClick={() => void take()}>
+          {t('backup.take')}
+        </button>
+        <label className="file">
+          {t('backup.restore')}
+          <input type="file" accept="application/json,.json" onChange={(e) => void put(e.target.files?.[0])} />
+        </label>
+      </div>
     </section>
   );
 }

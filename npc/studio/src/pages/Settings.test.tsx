@@ -148,4 +148,19 @@ describe('signing in and the connection', () => {
     await screen.findByText(/le client se reconnectera seul/);
     expect(api.writes().map((w) => w.call)).toContain('POST /api/settings/connection');
   });
+
+  it('puts a backup back and says what came back', async () => {
+    const api = mockApi({
+      ...answers,
+      'GET /api/settings/llm': view(),
+      'POST /api/backup/restore': { restored: 3, skipped: [{ kind: 'definition', name: 'x', why: 'taken' }], npcsRemembered: 2 },
+    });
+    render(<App />);
+    await screen.findByText(/vos PNJ parlent sans modèle/);
+    const file = new File([JSON.stringify({ formatVersion: 1, content: {}, npcs: [] })], 'b.json', { type: 'application/json' });
+    Object.defineProperty(file, 'text', { value: async () => JSON.stringify({ formatVersion: 1, content: {}, npcs: [] }) });
+    fireEvent.change(screen.getByLabelText('Restaurer un fichier…'), { target: { files: [file] } });
+    await screen.findByText('3 élément(s) restauré(s), 1 ignoré(s), mémoire rendue à 2 PNJ.');
+    expect(api.writes()).toEqual([{ call: 'POST /api/backup/restore', body: { formatVersion: 1, content: {}, npcs: [] } }]);
+  });
 });

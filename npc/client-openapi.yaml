@@ -532,6 +532,40 @@ paths:
         '201': { description: Taken, content: { application/json: { schema: { $ref: '#/components/schemas/Npc' } } } }
         '404': { description: Unknown or expired code, $ref: '#/components/responses/Error' }
         '409': { description: Over the limit, or changed hands, $ref: '#/components/responses/Error' }
+  /api/backup:
+    get:
+      operationId: backup
+      summary: Everything this client keeps, as one file (behaviours' latest versions, each NPC's memory); nobody is moved
+      responses:
+        '200':
+          description: The backup
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [formatVersion, content, npcs]
+                properties:
+                  formatVersion: { type: integer }
+                  at: { type: string }
+                  content: { type: object, additionalProperties: { type: array, items: { type: object, required: [name, yaml], properties: { name: { type: string }, yaml: { type: string } } } } }
+                  npcs: { type: array, items: { type: object, additionalProperties: true } }
+  /api/backup/restore:
+    post:
+      operationId: restoreBackup
+      summary: Put a backup back as new versions; fills the memory of NPCs that have none
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [formatVersion], additionalProperties: true, properties: { formatVersion: { type: integer } } } } } }
+      responses:
+        '200':
+          description: What came back
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [restored, skipped, npcsRemembered]
+                properties:
+                  restored: { type: integer }
+                  npcsRemembered: { type: integer }
+                  skipped: { type: array, items: { type: object, required: [kind, name, why], properties: { kind: { type: string }, name: { type: string }, why: { type: string } } } }
   /api/npcs/{id}/memories:
     parameters: [{ $ref: '#/components/parameters/id' }]
     get:

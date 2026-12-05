@@ -135,6 +135,8 @@ export const api = {
   history: (kind: string, name: string) => call<Reply<'behaviourHistory'>>('GET', `${content(kind, name)}/history`),
   restore: (kind: string, name: string, version: number) =>
     call<Reply<'restoreBehaviour'>>('POST', `${content(kind, name)}/restore`, { version }),
+  backup: () => call<Reply<'backup'>>('GET', '/api/backup'),
+  restoreBackup: (file: unknown) => call<Reply<'restoreBackup'>>('POST', '/api/backup/restore', file),
   exportYaml: (kind: string, name: string) => call<string>('GET', `${content(kind, name)}/export`),
   importYaml: (kind: string, yaml: string, name?: string) =>
     call<Reply<'importBehaviour'>>('POST', `/api/content/${kind}/import`, { yaml, name }),

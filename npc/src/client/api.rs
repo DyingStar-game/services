@@ -340,6 +340,8 @@ fn router(state: Api) -> Router {
             .route("/api/npcs/{id}/memories", get(memories).delete(forget_all))
             .route("/api/npcs/{id}/memories/{memory_id}", axum::routing::delete(forget))
             .route("/api/import", post(import))
+            .route("/api/backup", get(backup))
+            .route("/api/backup/restore", post(restore))
             .merge(studio(state.clone()))
             .merge(mcp::routes())
             .merge(super::operator::routes().with_state(super::operator::Operator {
@@ -983,6 +985,105 @@ async fn import(State(api): State<Api>, Json(b): Json<ImportBody>) -> Result<(St
     Ok((StatusCode::CREATED, Json(view(&api, &npc).await?)))
 }
 
+/// Everything this client keeps, as one file to put away: its own characters, minds, dialogues
+/// and templates (their latest version) and what each NPC remembers. Unlike an NPC's export,
+/// nothing leaves the client: no transfer code, nobody is moved.
+async fn backup(State(api): State<Api>) -> Result<Response> {
+    let mut content = serde_json::Map::new();
+    for kind in [Kind::Dialogue, Kind::Mind, Kind::Template, Kind::Definition] {
+        let items: Vec<Value> = api
+            .shared
+            .store
+            .latest(kind.key())
+            .await?
+            .into_iter()
+            .filter_map(|v| v.yaml.map(|y| json!({ "name": v.name, "yaml": y })))
+            .collect();
+        content.insert(kind.key().into(), Value::Array(items));
+    }
+    let mut npcs = Vec::new();
+    for n in roster(&api).0 {
+        let p = api.shared.store.package(n.id, &n.name, "").await?;
+        npcs.push(json!({ "npc": p.npc, "name": p.name, "memories": p.memories, "needs": p.needs, "promises": p.promises }));
+    }
+    let at = time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).unwrap_or_default();
+    let body = serde_json::to_vec_pretty(&json!({ "formatVersion": 1, "at": at, "content": content, "npcs": npcs }))
+        .map_err(|e| NpcError::Config(e.to_string()))?;
+    Response::builder()
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CONTENT_DISPOSITION, "attachment; filename=\"npc-client-backup.json\"")
+        .body(axum::body::Body::from(body))
+        .map_err(|e| NpcError::Config(e.to_string()))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Restore {
+    format_version: u32,
+    #[serde(default)]
+    content: std::collections::BTreeMap<String, Vec<RestoredContent>>,
+    #[serde(default)]
+    npcs: Vec<RestoredNpc>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RestoredContent {
+    name: String,
+    yaml: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct RestoredNpc {
+    npc: Uuid,
+    name: String,
+    #[serde(default)]
+    memories: Vec<super::store::Note>,
+    #[serde(default)]
+    needs: Option<std::collections::HashMap<String, f64>>,
+    #[serde(default)]
+    promises: Vec<crate::mind::promise::Promise>,
+}
+
+/// Put a backup back: each behaviour as a new version of the owner's (nothing is overwritten,
+/// the versions are kept), and the memory and needs of an NPC that has none yet. What does not fit this
+/// client (a name taken, a missing mind) is counted apart and the rest still comes in.
+async fn restore(State(api): State<Api>, Json(b): Json<Restore>) -> Result<Json<Value>> {
+    if b.format_version != 1 {
+        return Err(NpcError::BadRequest(format!("backup format {} unknown", b.format_version)));
+    }
+    let mut restored = 0usize;
+    let mut skipped: Vec<Value> = Vec::new();
+    // What the others name comes first: dialogues, minds, templates, then the characters.
+    for kind in [Kind::Dialogue, Kind::Mind, Kind::Template, Kind::Definition] {
+        for c in b.content.get(kind.key()).into_iter().flatten() {
+            match save(&api, kind, &c.name, &c.yaml, Some("restored from a backup")).await {
+                Ok(_) => restored += 1,
+                Err(e) => skipped.push(json!({ "kind": kind.key(), "name": c.name, "why": e.to_string() })),
+            }
+        }
+    }
+    let mut remembered = 0usize;
+    let mine: std::collections::HashSet<Uuid> = roster(&api).0.iter().map(|n| n.id).collect();
+    for n in b.npcs.into_iter().filter(|n| mine.contains(&n.npc)) {
+        let (kept, _) = api.shared.store.list(n.npc, None, None).await?;
+        if !kept.is_empty() || api.shared.store.needs(n.npc).await?.is_some() {
+            continue;
+        }
+        let p = super::store::Package {
+            format_version: 1,
+            npc: n.npc,
+            name: n.name,
+            code: String::new(),
+            memories: n.memories,
+            needs: n.needs,
+            promises: n.promises,
+        };
+        api.shared.store.unpack(&p).await?;
+        remembered += 1;
+    }
+    Ok(Json(json!({ "restored": restored, "skipped": skipped, "npcsRemembered": remembered })))
+}
+
 #[derive(Debug, Default, Deserialize)]
 struct MemoryQuery {
     filter: Option<String>,
@@ -1057,6 +1158,73 @@ mod tests {
         let Json(v) = dashboard(State(api)).await.unwrap();
         assert_eq!((v["model"]["on"].clone(), v["model"]["model"].clone()), (json!(true), json!("qwen")));
         assert_eq!(v["model"]["stats"]["turns"], 0);
+    }
+
+    /// A backup holds the behaviours and what each NPC remembers; putting it back adds them as new
+    /// versions and fills only the NPCs that remember nothing yet.
+    #[tokio::test]
+    async fn a_backup_is_put_back_without_overwriting() {
+        use crate::gateway::control::{GameClock, RosterNpc};
+        let make = || async {
+            let shared = Arc::new(Shared {
+                store: Arc::new(super::super::store::Store::in_memory().await.unwrap()),
+                roles: None,
+                schedule: std::sync::RwLock::new(Arc::new(crate::schedule::Schedule::empty())),
+                workforce: Default::default(),
+                minds: Default::default(),
+                dialogues: Default::default(),
+                social: Default::default(),
+                models: Default::default(),
+                board: Default::default(),
+                overrides: Default::default(),
+            });
+            let api = Api {
+                cfg: Arc::new(ClientConfig::reaching(vec![], "k".into(), false)),
+                shared,
+                token: None,
+                loopback: true,
+                tickets: Default::default(),
+                oidc: None,
+                admin_url: None,
+            };
+            (api.clone(), api)
+        };
+        let (from, _) = make().await;
+        let clock = GameClock { day: 0, hour: 0.0, rotation_h: 25.0, rota_days: 5, rate: 1.0 };
+        let npc = RosterNpc { id: Uuid::new_v4(), name: "Zoé Vernier".into(), clock, may_play: true };
+        from.shared.board.roster.lock().unwrap().0.push(npc.clone());
+        let yaml = std::fs::read_to_string("config/dialogues/village_guide.yaml").unwrap();
+        from.shared.store.save_version("dialogue", "village_guide", Some(&yaml), None).await.unwrap();
+        from.shared.store.save_version("dialogue", "gone", None, None).await.unwrap();
+        let note = super::super::store::Package {
+            format_version: 1,
+            npc: npc.id,
+            name: npc.name.clone(),
+            code: String::new(),
+            memories: vec![],
+            needs: Some([("hunger".to_string(), 42.0)].into()),
+            promises: vec![],
+        };
+        from.shared.store.unpack(&note).await.unwrap();
+
+        let resp = backup(State(from)).await.unwrap();
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        let file: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(file["content"]["dialogue"].as_array().unwrap().len(), 1, "a deleted one is not kept");
+        assert_eq!(file["npcs"][0]["needs"]["hunger"], 42.0);
+
+        // Into another client: the same NPC is its own, and remembers nothing yet.
+        let (to, _) = make().await;
+        to.shared.board.roster.lock().unwrap().0.push(npc.clone());
+        let Json(r) = restore(State(to.clone()), Json(serde_json::from_value(file.clone()).unwrap())).await.unwrap();
+        assert_eq!((r["restored"].clone(), r["skipped"].clone(), r["npcsRemembered"].clone()), (json!(1), json!([]), json!(1)));
+        let back = to.shared.store.latest("dialogue").await.unwrap();
+        assert_eq!(back.len(), 1);
+        assert_eq!(to.shared.store.needs(npc.id).await.unwrap().unwrap()["hunger"], 42.0);
+        // Again: a new version, and the memory it has is left alone.
+        let Json(r) = restore(State(to.clone()), Json(serde_json::from_value(file).unwrap())).await.unwrap();
+        assert_eq!((r["restored"].clone(), r["npcsRemembered"].clone()), (json!(1), json!(0)));
+        assert_eq!(to.shared.store.latest("dialogue").await.unwrap()[0].version, 2);
     }
 
     /// A persona proposed from a few words: asked of the model with the words, in the

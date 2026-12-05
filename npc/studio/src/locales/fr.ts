@@ -49,6 +49,12 @@ export const fr = {
   "app.whichGameGives": "), que vous donne le jeu.",
 
   // character
+  "backup.done": "Sauvegarde enregistrée.",
+  "backup.intro": "Un seul fichier avec vos personnages, esprits, dialogues et modèles (leur dernière version) et ce que chaque PNJ retient. Rien ne quitte ce client ni ne change de main. Restaurer ajoute de nouvelles versions : rien n’est écrasé.",
+  "backup.restore": "Restaurer un fichier…",
+  "backup.restored": "{n} élément(s) restauré(s), {skipped} ignoré(s), mémoire rendue à {npcs} PNJ.",
+  "backup.take": "Sauvegarder tout",
+  "backup.title": "Sauvegarde",
   "character.active": "Actif en jeu",
   "character.asTemplate": "Enregistrer comme modèle",
   "character.asTemplateBody": "Le modèle garde une copie de sa définition, de son comportement et de ses dialogues.",
