@@ -14,8 +14,8 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "kit-voix").resolve() / "tour3"
-TOUR1 = OUT.parent
+TOUR1 = Path(sys.argv[1] if len(sys.argv) > 1 else "kit-voix").resolve()
+OUT = TOUR1 / os.environ.get("TOUR", "tour3")
 DEVICE = os.environ.get("DEVICE", "cpu")  # cpu, ou cuda:0 (carte NVIDIA, ou AMD avec PyTorch ROCm)
 QUICK = os.environ.get("QUICK") == "1"  # seulement les modèles 0.6B (moins de mémoire, plus rapide)
 
@@ -59,7 +59,11 @@ def main():
     import torch
     from qwen_tts import Qwen3TTSModel
 
-    dtype = torch.float32 if DEVICE == "cpu" else torch.bfloat16
+    dtype = getattr(torch, os.environ.get("DTYPE") or ("float32" if DEVICE == "cpu" else "bfloat16"))
+    if DEVICE != "cpu" and not torch.cuda.is_available():
+        sys.exit("DEVICE=%s mais PyTorch ne voit aucune carte (torch.cuda.is_available() est faux)." % DEVICE)
+    where = torch.cuda.get_device_name(0) if DEVICE != "cpu" else "processeur"
+    print(f"Calcul sur : {where} ({dtype})", flush=True)
     tmp = OUT / "_tmp"
     shutil.rmtree(OUT, ignore_errors=True)
     tmp.mkdir(parents=True)
@@ -79,12 +83,13 @@ def main():
                     wavs, sr = model.generate_custom_voice(text=text, language=FR, speaker=params["speaker"])
                 else:
                     wavs, sr = model.generate_voice_design(text=text, language=FR, instruct=params["instruct"])
-                spent += time.time() - t0
+                took = time.time() - t0
+                spent += took
                 audio += len(wavs[0]) / sr
                 f = tmp / f"{len(made)}-{n:02d}.wav"
                 sf.write(str(f), wavs[0], sr)
                 files[n] = f
-                print(f"  {label} · phrase {n}/{len(PHRASES)}", flush=True)
+                print(f"  {label} · phrase {n}/{len(PHRASES)} : {took:.1f} s pour {len(wavs[0]) / sr:.1f} s de voix", flush=True)
             made.append((label, files, spent, audio))
         del model
 
