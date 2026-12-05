@@ -24,6 +24,23 @@ tronquée à 120 caractères, outil, latence, essais, tokens, raison), `llm_fall
 extrait de ce que disent les joueurs : même rétention que les autres
 (`NPC_EVENTS_RETENTION_DAYS`).
 
+### Taille du modèle (`llm::tier`)
+
+Le propriétaire **déclare** la taille de chaque modèle dans le studio (Réglages → Taille des modèles ;
+pour `LLM_MODEL` seulement : `LLM_MODEL_TIER=small|medium|large`). Le harnais ne la devine pas d'après
+le nom. Un modèle sans déclaration est traité comme avant.
+
+| | petit (≈ 4 B) | moyen | grand |
+|---|---|---|---|
+| consigne | courte, avec un exemple de réponse | complète | complète + consigne d'appui sur le contexte |
+| échange relu | 4 dernières lignes | 8 | 16 |
+| souvenirs relus | 3 | 6 | 12 |
+| jetons générés (au moins) | ceux du PNJ | 160 | 320 |
+| outils d'action | seulement si la phrase les demande (toujours) | selon `gate_actions` du PNJ | tous, d'emblée |
+
+La limite `max_tokens` d'un PNJ reste si elle est plus haute que le minimum de sa taille. Le niveau
+de `gate_actions` d'un PNJ ne compte que pour un modèle moyen ou sans déclaration.
+
 ### Outils (liste fermée, `llm.tools` par PNJ)
 
 | Outil | Effet | Proposé au modèle quand… |

@@ -1240,9 +1240,11 @@ impl LlmTurn {
             known_places(&self.spec, &ctx.state, &ctx.world, map.as_deref())
         };
         tracing::trace!(npc = %ctx.npc_name, places = ?places.iter().map(|p| &p.desc).collect::<Vec<_>>(), "lieux connus");
+        // Held back until the phrase asks, or not: the model's declared size decides.
+        let gate = cfg.gates_actions(&rt.settings);
         let drive_vehicle = aboard.clone().or_else(|| perception.vehicles.first().map(|v| v.uuid.clone()));
         let drive_places = match (map.as_deref(), drive_vehicle.as_deref()) {
-            (Some(wd), Some(v)) if !cfg.gate_actions || asked.drive => {
+            (Some(wd), Some(v)) if !gate || asked.drive => {
                 crate::llm::geography::drive_destinations(&ctx.world, wd, v)
             }
             _ => Vec::new(),
@@ -1261,7 +1263,7 @@ impl LlmTurn {
                 may_move: matches!(&trigger, Trigger::Heard(_)) && !asked.stop,
                 facts,
                 asks: asked,
-                gate: cfg.gate_actions,
+                gate,
                 // Par la gateway, si le jeton de son client y donne droit (sinon la panne est dite).
                 social: ctx.send.desk().is_some(),
                 economie: ctx.send.desk().is_some(),

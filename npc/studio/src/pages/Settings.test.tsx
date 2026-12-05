@@ -7,8 +7,8 @@ import { browserStubs, json, mockApi } from '../test/api';
 import { answers } from '../test/fixtures';
 
 const view = (over: Record<string, unknown> = {}) => ({
-  set: { enabled: null, baseUrl: null, apiKeySet: false, model: null, timeoutMs: null, maxConcurrency: null, providers: {}, ...over },
-  environment: { enabled: false, baseUrl: 'http://localhost:11434/v1', apiKeySet: false, model: 'qwen', timeoutMs: 6000, maxConcurrency: 1, providers: {} },
+  set: { enabled: null, baseUrl: null, apiKeySet: false, model: null, timeoutMs: null, maxConcurrency: null, providers: {}, modelTiers: {}, ...over },
+  environment: { enabled: false, baseUrl: 'http://localhost:11434/v1', apiKeySet: false, model: 'qwen', timeoutMs: 6000, maxConcurrency: 1, providers: {}, modelTiers: {} },
   inForce: { enabled: false, model: 'qwen' },
 });
 
@@ -162,5 +162,17 @@ describe('signing in and the connection', () => {
     fireEvent.change(screen.getByLabelText('Restaurer un fichier…'), { target: { files: [file] } });
     await screen.findByText('3 élément(s) restauré(s), 1 ignoré(s), mémoire rendue à 2 PNJ.');
     expect(api.writes()).toEqual([{ call: 'POST /api/backup/restore', body: { formatVersion: 1, content: {}, npcs: [] } }]);
+  });
+
+  it('declares the size of a model and sends it with the rest', async () => {
+    const api = mockApi({ ...answers, 'GET /api/settings/llm': view({ modelTiers: { 'qwen/qwen3-4b': 'small' } }), 'PUT /api/settings/llm': view({ modelTiers: { 'qwen/qwen3-4b': 'large' } }) });
+    render(<App />);
+    await screen.findByText(/vos PNJ parlent sans modèle/);
+    const size = screen.getByLabelText('Taille') as HTMLSelectElement;
+    expect(size.value).toBe('small');
+    fireEvent.change(size, { target: { value: 'large' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Enregistrer' })[0]);
+    await waitFor(() => expect(api.writes().length).toBe(1));
+    expect((api.writes()[0].body as { modelTiers: unknown }).modelTiers).toEqual({ 'qwen/qwen3-4b': 'large' });
   });
 });

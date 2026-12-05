@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use crate::{
     error::{NpcError, Result},
-    llm::{LlmSettings, ProviderSettings, DEFAULT_PROVIDER},
+    llm::{LlmSettings, ModelTier, ProviderSettings, DEFAULT_PROVIDER},
 };
 
 /// What the studio set (every field optional: the environment's otherwise).
@@ -34,6 +34,9 @@ pub struct Overrides {
     /// Other servers, by name (over those of `LLM_PROVIDERS` by the same name).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub providers: BTreeMap<String, Provider>,
+    /// The size declared for each model, by name (what the harness adapts to).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_tiers: BTreeMap<String, ModelTier>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -68,6 +71,9 @@ pub struct Change {
     pub max_concurrency: Option<usize>,
     #[serde(default)]
     pub providers: BTreeMap<String, ProviderChange>,
+    /// Given whole: a model left out has no declared size.
+    #[serde(default)]
+    pub model_tiers: BTreeMap<String, ModelTier>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -147,6 +153,14 @@ impl Overrides {
                 },
             );
         }
+        let mut model_tiers = BTreeMap::new();
+        for (model, tier) in change.model_tiers {
+            let model = model.trim().to_string();
+            if model.is_empty() || model.len() > 200 {
+                return bad("modelTiers: a model name of 1 to 200 characters".into());
+            }
+            model_tiers.insert(model, tier);
+        }
         Ok(Self {
             enabled: change.enabled,
             base_url,
@@ -155,6 +169,7 @@ impl Overrides {
             timeout_ms: change.timeout_ms,
             max_concurrency: change.max_concurrency,
             providers,
+            model_tiers,
         })
     }
 
@@ -179,6 +194,7 @@ impl Overrides {
         if let Some(n) = self.max_concurrency {
             s.max_concurrency = n;
         }
+        s.tiers.extend(self.model_tiers.iter().map(|(m, t)| (m.clone(), *t)));
         for (name, p) in &self.providers {
             s.providers.insert(
                 name.clone(),
@@ -221,6 +237,7 @@ impl Overrides {
                 "timeoutMs": self.timeout_ms,
                 "maxConcurrency": self.max_concurrency,
                 "providers": providers,
+                "modelTiers": self.model_tiers,
             },
             "environment": {
                 "enabled": env.enabled,
@@ -230,6 +247,7 @@ impl Overrides {
                 "timeoutMs": env.timeout.as_millis() as u64,
                 "maxConcurrency": env.max_concurrency,
                 "providers": env_providers,
+                "modelTiers": env.tiers,
             },
         })
     }
@@ -266,6 +284,24 @@ mod tests {
 
     fn change(v: Value) -> Change {
         serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn the_size_declared_for_a_model_is_kept_and_over_the_environments() {
+        let env = LlmSettings { tiers: [("qwen".to_string(), ModelTier::Small)].into(), ..Default::default() };
+        let o = Overrides::default()
+            .changed(change(json!({ "modelTiers": { " qwen ": "large", "mini": "small" } })))
+            .unwrap();
+        let s = o.over(&env);
+        assert_eq!(s.tier_of("qwen"), Some(ModelTier::Large), "the studio wins");
+        assert_eq!(s.tier_of("mini"), Some(ModelTier::Small));
+        assert_eq!(s.tier_of("other"), None);
+        assert!(Overrides::default().changed(change(json!({ "modelTiers": { "": "small" } }))).is_err());
+        assert!(serde_json::from_value::<Change>(json!({ "modelTiers": { "x": "huge" } })).is_err());
+        // Given whole: leaving it out forgets the declaration.
+        let cleared = o.changed(change(json!({}))).unwrap();
+        assert_eq!(cleared.over(&LlmSettings::default()).tier_of("mini"), None);
+        assert_eq!(o.view(&env)["set"]["modelTiers"]["qwen"], "large");
     }
 
     #[test]

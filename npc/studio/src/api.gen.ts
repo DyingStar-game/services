@@ -954,6 +954,7 @@ export interface components {
         LlmSettings: {
             /** @description What the studio set (null, the environment's) */
             set: {
+                modelTiers: components["schemas"]["ModelTiers"];
                 enabled: boolean | null;
                 baseUrl: string | null;
                 apiKeySet: boolean;
@@ -966,6 +967,7 @@ export interface components {
             };
             /** @description What the environment gives under it (its keys neither) */
             environment: {
+                modelTiers: components["schemas"]["ModelTiers"];
                 enabled: boolean;
                 baseUrl: string;
                 apiKeySet: boolean;
@@ -981,6 +983,10 @@ export interface components {
                 model: string;
             };
         };
+        /** @description The size declared for each model, by name: the harness adapts its prompt, what the model reads, its tokens and its tools to it */
+        ModelTiers: {
+            [key: string]: "small" | "medium" | "large";
+        };
         LlmSettingsChange: {
             enabled?: boolean | null;
             baseUrl?: string | null;
@@ -989,6 +995,8 @@ export interface components {
             model?: string | null;
             timeoutMs?: number | null;
             maxConcurrency?: number | null;
+            /** @description Given whole: a model left out has no declared size */
+            modelTiers?: components["schemas"]["ModelTiers"];
             providers?: {
                 [key: string]: {
                     baseUrl: string;

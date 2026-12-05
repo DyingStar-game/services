@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, download, type LlmSettings, type LlmSettingsChange, type Status } from '../api';
 import { explain } from '../labels';
-import { t } from '../i18n';
+import { t, tx, type Key } from '../i18n';
 import { Notice, type Message } from '../ui/Notice';
 
 /** Local servers most players run, one click away. */
@@ -22,7 +22,16 @@ type Form = {
   timeoutS: string;
   concurrency: string;
   providers: ProviderRow[];
+  /** The size declared for each model. */
+  tiers: { model: string; tier: Tier }[];
 };
+
+type Tier = 'small' | 'medium' | 'large';
+const TIERS: [Tier, Key][] = [
+  ['small', tx('settings.tier.small')],
+  ['medium', tx('settings.tier.medium')],
+  ['large', tx('settings.tier.large')],
+];
 
 function formOf(s: LlmSettings): Form {
   return {
@@ -33,6 +42,7 @@ function formOf(s: LlmSettings): Form {
     model: s.set.model ?? '',
     timeoutS: s.set.timeoutMs ? String(s.set.timeoutMs / 1000) : '',
     concurrency: s.set.maxConcurrency ? String(s.set.maxConcurrency) : '',
+    tiers: Object.entries(s.set.modelTiers).map(([model, tier]) => ({ model, tier: tier as Tier })),
     providers: Object.entries(s.set.providers).map(([name, p]) => ({
       name,
       baseUrl: p.baseUrl,
@@ -57,6 +67,7 @@ function changeOf(f: Form): LlmSettingsChange {
     timeoutMs: num(f.timeoutS, 1000),
     maxConcurrency: num(f.concurrency),
     providers,
+    modelTiers: Object.fromEntries(f.tiers.filter((r) => r.model.trim()).map((r) => [r.model.trim(), r.tier])),
     ...(f.dropKey ? { apiKey: '' } : f.apiKey ? { apiKey: f.apiKey } : {}),
   };
 }
@@ -212,6 +223,29 @@ function LanguageModel() {
             ))}
           </datalist>
         </label>
+        <h3>{t('settings.tiers')}</h3>
+        <p className="muted small">{t('settings.tiersHint')}</p>
+        {f.tiers.map((r, i) => {
+          const put = (patch: Partial<(typeof f.tiers)[number]>) => set({ tiers: f.tiers.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
+          return (
+            <div key={i} className="row">
+              <input aria-label={t('settings.tierModel')} list="llm-models" placeholder={t('settings.tierModel')} value={r.model} onChange={(e) => put({ model: e.target.value })} />
+              <select aria-label={t('settings.tierSize')} value={r.tier} onChange={(e) => put({ tier: e.target.value as Tier })}>
+                {TIERS.map(([k, name]) => (
+                  <option key={k} value={k}>
+                    {t(name)}
+                  </option>
+                ))}
+              </select>
+              <button type="button" className="small danger" onClick={() => set({ tiers: f.tiers.filter((_, j) => j !== i) })}>
+                {t('common.remove')}
+              </button>
+            </div>
+          );
+        })}
+        <button type="button" className="small" onClick={() => set({ tiers: [...f.tiers, { model: (f.model || env.model) ?? '', tier: 'small' }] })}>
+          {t('settings.addTier')}
+        </button>
         <div className="row-buttons">
           <button type="button" disabled={busy} onClick={() => void test()}>
             {t('settings.test')}

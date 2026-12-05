@@ -19,6 +19,7 @@ pub mod intent;
 pub mod memory;
 pub mod perception;
 pub mod stats;
+pub mod tier;
 pub mod tools;
 pub mod validate;
 
@@ -29,6 +30,7 @@ use serde::{Deserialize, Serialize};
 pub use backend::{ModelBackend, ModelOutput, ModelRequest, OpenAiBackend};
 pub use harness::{decide, Decision, Turn};
 pub use memory::{HistoryLine, MemoryNote, MemoryStore};
+pub use tier::ModelTier;
 pub use tools::{Intent, ToolKind};
 pub use validate::{Rejection, ValidationContext};
 
@@ -138,6 +140,9 @@ pub struct LlmSettings {
     /// Autres serveurs, par nom (`LLM_PROVIDERS`, fichier YAML) : un PNJ en choisit un
     /// avec `llm.provider`.
     pub providers: std::collections::BTreeMap<String, ProviderSettings>,
+    /// La taille que le propriétaire déclare pour un modèle (par son nom) : le harnais
+    /// s'y adapte (`tier`). Un modèle absent est traité comme avant.
+    pub tiers: std::collections::BTreeMap<String, ModelTier>,
 }
 
 /// Le nom du serveur `LLM_BASE_URL`, quand on veut le nommer.
@@ -216,11 +221,17 @@ impl Default for LlmSettings {
             timeout: Duration::from_millis(6_000),
             max_concurrency: 1,
             providers: Default::default(),
+            tiers: Default::default(),
         }
     }
 }
 
 impl LlmSettings {
+    /// The declared size of this model, if any.
+    pub fn tier_of(&self, model: &str) -> Option<ModelTier> {
+        self.tiers.get(model).copied()
+    }
+
     pub fn from_env() -> Self {
         let d = Self::default();
         let non_empty = |name: &str| env::var(name).ok().filter(|v| !v.trim().is_empty());
@@ -240,6 +251,15 @@ impl LlmSettings {
             // Une erreur ici est une erreur de configuration : on refuse de démarrer.
             providers: non_empty("LLM_PROVIDERS")
                 .map(|p| load_providers(&p).unwrap_or_else(|e| panic!("LLM_PROVIDERS : {e}")))
+                .unwrap_or_default(),
+            // La taille de `LLM_MODEL` : `small`, `medium` ou `large` (`LLM_MODEL_TIER`).
+            tiers: non_empty("LLM_MODEL")
+                .zip(non_empty("LLM_MODEL_TIER"))
+                .map(|(m, t)| {
+                    let tier = serde_json::from_value(serde_json::Value::String(t.trim().to_lowercase()))
+                        .unwrap_or_else(|_| panic!("LLM_MODEL_TIER : small, medium ou large (reçu '{t}')"));
+                    [(m, tier)].into()
+                })
                 .unwrap_or_default(),
         }
     }
@@ -409,6 +429,22 @@ impl LlmConfig {
     }
 
     /// Modèle effectif : celui du PNJ, sinon celui du service.
+    /// The size of the model this character speaks with, as declared.
+    pub fn tier(&self, settings: &LlmSettings) -> Option<ModelTier> {
+        settings.tier_of(self.effective_model(settings))
+    }
+
+    /// Whether the action tools wait for the phrase to ask them: the size of the model decides
+    /// when it is declared, the character's `gate_actions` otherwise.
+    pub fn gates_actions(&self, settings: &LlmSettings) -> bool {
+        self.tier(settings).map_or(self.gate_actions, |t| t.gates_actions(self.gate_actions))
+    }
+
+    /// Tokens it may generate: its own limit, raised to what its model's size needs.
+    pub fn tokens_for(&self, settings: &LlmSettings) -> u32 {
+        self.tier(settings).map_or(self.max_tokens, |t| self.max_tokens.max(t.min_tokens()))
+    }
+
     pub fn effective_model<'a>(&'a self, settings: &'a LlmSettings) -> &'a str {
         self.model.as_deref().filter(|m| !m.trim().is_empty()).unwrap_or(&settings.default_model)
     }

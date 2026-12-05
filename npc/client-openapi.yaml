@@ -1158,8 +1158,9 @@ components:
         set:
           type: object
           description: What the studio set (null, the environment's)
-          required: [enabled, baseUrl, apiKeySet, model, timeoutMs, maxConcurrency, providers]
+          required: [enabled, baseUrl, apiKeySet, model, timeoutMs, maxConcurrency, providers, modelTiers]
           properties:
+            modelTiers: { $ref: '#/components/schemas/ModelTiers' }
             enabled: { type: [boolean, 'null'] }
             baseUrl: { type: [string, 'null'] }
             apiKeySet: { type: boolean }
@@ -1170,8 +1171,9 @@ components:
         environment:
           type: object
           description: What the environment gives under it (its keys neither)
-          required: [enabled, baseUrl, apiKeySet, model, timeoutMs, maxConcurrency, providers]
+          required: [enabled, baseUrl, apiKeySet, model, timeoutMs, maxConcurrency, providers, modelTiers]
           properties:
+            modelTiers: { $ref: '#/components/schemas/ModelTiers' }
             enabled: { type: boolean }
             baseUrl: { type: string }
             apiKeySet: { type: boolean }
@@ -1185,6 +1187,10 @@ components:
           properties:
             enabled: { type: boolean }
             model: { type: string }
+    ModelTiers:
+      type: object
+      description: 'The size declared for each model, by name: the harness adapts its prompt, what the model reads, its tokens and its tools to it'
+      additionalProperties: { type: string, enum: [small, medium, large] }
     LlmSettingsChange:
       type: object
       additionalProperties: false
@@ -1195,6 +1201,7 @@ components:
         model: { type: [string, 'null'] }
         timeoutMs: { type: [integer, 'null'] }
         maxConcurrency: { type: [integer, 'null'] }
+        modelTiers: { $ref: '#/components/schemas/ModelTiers', description: 'Given whole: a model left out has no declared size' }
         providers:
           type: object
           additionalProperties:
