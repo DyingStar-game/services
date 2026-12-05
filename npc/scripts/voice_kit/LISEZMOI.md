@@ -45,3 +45,25 @@ différents, toujours à l'aveugle :
 Il compare le rythme (`--vits-noise-scale-w`, qui, trop haut, écourte ou « coupe » des mots), la variété
 d'intonation (`--vits-noise-scale`), le débit (`--vits-length-scale`) et un nettoyage du texte (« … » remplacé
 par « ... », point final ajouté). Même méthode : écoutez, notez dans `tour2/notes.txt`, puis ouvrez `tour2/cle.txt`.
+
+## Tour 3 : Qwen3-TTS (à tester contre les meilleures voix Piper)
+
+Si les voix Piper restent à 2 ou 3 sur 5, on essaie un modèle plus gros : **Qwen3-TTS** (Apache-2.0, français,
+voix prédéfinies et voix « dessinées » par une description).
+
+```bash
+./essai_qwen3.sh              # dans ./kit-voix → ./kit-voix/tour3 ; 0.6B + 1.7B, plusieurs Go à télécharger
+QUICK=1 ./essai_qwen3.sh      # seulement les 0.6B (≈ 1,2 Go, bien plus rapide)
+DEVICE=cuda:0 ./essai_qwen3.sh   # avec la carte graphique (PyTorch ROCm sur AMD) ; sinon le processeur
+```
+
+- Installe tout dans `kit-voix/venv-qwen3` (supprimable). Il faut Python 3.12 (ou `uv`, qui le fournit).
+- Mêmes règles d'écoute : lettres mélangées, `tour3/notes.txt`, puis `tour3/cle.txt` (qui donne aussi le temps de
+  calcul : le rapport « x2,0 » veut dire 2 s de calcul pour 1 s de voix, donc trop lent pour du direct).
+- Les deux voix Piper *upmc* du tour 1 sont mélangées aux lettres comme **références**, mais seulement pour les
+  6 premières phrases (elles n'ont pas été générées pour les 2 dernières).
+- Sur processeur c'est lent : le test juge la **qualité**, pas la vitesse. La vitesse réelle se mesure ensuite sur la
+  carte graphique, une fois une voix retenue.
+- **Non testé** : écrit sans pouvoir lancer PyTorch ici. Les noms de voix (`Aiden`, `Serena`, `Ryan`) viennent du
+  dépôt officiel et sont des voix de langue maternelle anglaise ou chinoise qui parlent français : à l'oreille de
+  dire si l'accent est acceptable. Une voix dessinée (instruction anglaise, texte français) évite ce problème.
