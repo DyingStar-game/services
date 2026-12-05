@@ -7,6 +7,7 @@ import Characters from './pages/Characters';
 import Templates from './pages/Templates';
 import Settings from './pages/Settings';
 import { LANGS, setLang, t, useLang, type Key } from './i18n';
+import { setMode, useMode, type Mode } from './mode';
 import { href, useRoute, type Route } from './router';
 import { DialogProvider, useDialogs } from './ui/dialogs';
 import { mayTrySilently, resume, signIn, signOut, type Oidc } from './oidc';
@@ -160,6 +161,7 @@ function Studio() {
             {t('app.signOut')}
           </button>
         )}
+        <ModeSwitch />
         <LangSwitch />
       </nav>
       <main id="main" ref={main} tabIndex={-1}>
@@ -337,6 +339,19 @@ function ChangeKey({ remembered }: { remembered: boolean }) {
 const LANG_NAMES = { fr: 'Français', en: 'English' } as const;
 
 /** The interface language, kept in this browser. */
+function ModeSwitch() {
+  const mode = useMode();
+  return (
+    <label className="lang">
+      <span className="muted small">{t('app.mode')}</span>
+      <select value={mode} onChange={(e) => setMode(e.target.value as Mode)}>
+        <option value="simple">{t('app.modeSimple')}</option>
+        <option value="advanced">{t('app.modeAdvanced')}</option>
+      </select>
+    </label>
+  );
+}
+
 function LangSwitch() {
   const lang = useLang();
   return (

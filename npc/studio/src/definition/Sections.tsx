@@ -9,6 +9,7 @@ import {
   type Llm,
   type Spot,
 } from './model';
+import { useMode } from '../mode';
 import { t, tx, type Key } from '../i18n';
 import { SuggestPersona } from '../character/SuggestPersona';
 import { label } from '../labels';
@@ -47,6 +48,7 @@ export function Who({ d, name, onRename }: { d: DefinitionForm; name: 'fixed' | 
 
 /** Whether it speaks with a language model: who it is, which model, what it may do. */
 export function Personality({ d, set, catalog }: { d: DefinitionForm; set: (patch: Partial<DefinitionForm>) => void; catalog: DefinitionCatalog | null }) {
+  const advanced = useMode() === 'advanced';
   const setLlm = (patch: Partial<Llm>) => set({ llm: { ...(d.llm ?? {}), ...patch } });
   return (
     <section className="card-edit">
@@ -76,6 +78,7 @@ export function Personality({ d, set, catalog }: { d: DefinitionForm; set: (patc
             <small>{t('definition.threeFiveTraitsTone')}</small>
           </label>
           <SuggestPersona name={d.name} current={d.llm.persona ?? ''} onPick={(persona) => setLlm({ persona: persona || undefined })} />
+          {advanced && (
           <div className="row">
             <label>
               {t('definition.modelServer')}
@@ -92,6 +95,7 @@ export function Personality({ d, set, catalog }: { d: DefinitionForm; set: (patc
               <input value={d.llm.model ?? ''} placeholder={catalog?.model.default || t('definition.client')} onChange={(e) => setLlm({ model: e.target.value || undefined })} />
             </label>
           </div>
+          )}
           {catalog && !catalog.model.enabled && <small className="warn">{t('definition.clientHasNoModel')}</small>}
           {catalog && catalog.tools.some((tool) => !(d.llm?.tools ?? []).includes(tool)) && (
             <p className="muted small">

@@ -2,6 +2,7 @@
 import { label } from '../labels';
 import { type MindCatalog } from '../api';
 import { t, tx, type Key } from '../i18n';
+import { useMode } from '../mode';
 import { NameField, Slider, rename } from './fields';
 import {
   curveKind,
@@ -75,6 +76,7 @@ export function CurveGraph({ curve, input, mark }: { curve: Curve | undefined; i
 }
 
 export function CurveEditor({ c, onChange }: { c: Consider; onChange: (c: Consider) => void }) {
+  const advanced = useMode() === 'advanced';
   const kind = curveKind(c.curve);
   const curve = c.curve;
   const num = (v: string) => (v === '' ? 0 : Number(v));
@@ -93,10 +95,12 @@ export function CurveEditor({ c, onChange }: { c: Consider; onChange: (c: Consid
             {t('mind.around')}
             <input type="number" value={curve.logistic.mid} onChange={(e) => onChange({ ...c, curve: { logistic: { ...curve.logistic, mid: num(e.target.value) } } })} />
           </label>
+          {advanced && (
           <label>
             {t('mind.sharpness')}
             <input type="number" step={0.01} value={curve.logistic.steep} onChange={(e) => onChange({ ...c, curve: { logistic: { ...curve.logistic, steep: num(e.target.value) } } })} />
           </label>
+          )}
         </div>
       )}
       {typeof curve === 'object' && 'threshold' in curve && (
@@ -105,7 +109,7 @@ export function CurveEditor({ c, onChange }: { c: Consider; onChange: (c: Consid
           <input type="number" value={curve.threshold} onChange={(e) => onChange({ ...c, curve: { threshold: num(e.target.value) } })} />
         </label>
       )}
-      {(kind === 'linear' || kind === 'inverse') && (
+      {advanced && (kind === 'linear' || kind === 'inverse') && (
         <details>
           <summary>{t('mind.bounds')}</summary>
           <div className="row">

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { setMode } from '../mode';
 import App from '../App';
 import { blank } from '../dialogue/model';
 import { blankMind } from '../mind/model';
@@ -46,7 +47,10 @@ beforeAll(() => {
   browserStubs();
 });
 beforeEach(() => resetRouter('#/characters'));
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  setMode('advanced');
+});
 
 describe('characters', () => {
   it('makes a character from a template, with its own copies of its mind and dialogues', async () => {
@@ -74,6 +78,24 @@ describe('characters', () => {
       dialogues: ['maija_walter_canteen_menu'],
     });
     expect((writes[2].body as { form: Record<string, unknown> }).form.npc).toBeUndefined();
+  });
+
+  it('keeps what it wants and who it is in the simple studio, the mechanics in the advanced one', async () => {
+    resetRouter('#/characters/lea_morel');
+    mockApi(world);
+    setMode('simple');
+    render(<App />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Comportement' }));
+    await screen.findByText(/partagé avec role villager/);
+    expect(screen.getByRole('tab', { name: 'Buts' })).toBeTruthy();
+    expect(screen.queryByRole('tab', { name: 'Tâches' })).toBeNull();
+    expect(screen.queryByRole('tab', { name: 'Règles' })).toBeNull();
+    expect(screen.queryByRole('tab', { name: 'Besoins' })).toBeNull();
+    cleanup();
+    setMode('advanced');
+    render(<App />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Comportement' }));
+    expect(await screen.findByRole('tab', { name: 'Tâches' })).toBeTruthy();
   });
 
   it("edits a shared behaviour in place: saving gives the character its own copy", async () => {

@@ -20,11 +20,14 @@ import { useDialogs } from '../ui/dialogs';
 import { History } from '../ui/History';
 import { Notice, type Message } from '../ui/Notice';
 import { Tabs } from '../ui/Tabs';
+import { useMode } from '../mode';
 import { useUnsavedGuard } from '../ui/useUnsaved';
 import { free, toTemplate, validName } from './model';
 
 type Tab = 'who' | 'day' | 'behaviour' | 'dialogues' | 'talk' | 'live';
 type MindTab = 'needs' | 'traits' | 'goals' | 'tasks' | 'rules' | 'advanced';
+/** What the simple studio keeps of a mind: what it wants and who it is. */
+const SIMPLE_MIND_TABS: MindTab[] = ['goals', 'traits'];
 const MIND_TABS: [MindTab, Key][] = [
   ['goals', tx('mind.goals')],
   ['needs', tx('mind.needs')],
@@ -63,6 +66,9 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
   const [openDialogue, setOpenDialogue] = useState<string | null>(dialogue ?? null);
   const [dialogueDirty, setDialogueDirty] = useState(false);
   const [mindTab, setMindTab] = useState<MindTab>('goals');
+  const advanced = useMode() === 'advanced';
+  /** The mind's tab shown: the simple studio has two. */
+  const mt: MindTab = advanced || SIMPLE_MIND_TABS.includes(mindTab) ? mindTab : 'goals';
   const [note, setNote] = useState('');
   const [history, setHistory] = useState(false);
   const [message, setMessage] = useState<Message>(null);
@@ -361,7 +367,7 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
           <div className="sheet definition">
             <Places d={d} set={set} catalog={catalog} />
             <Schedule d={d} set={set} catalog={catalog} />
-            <Actions d={d} set={set} catalog={catalog} />
+            {advanced && <Actions d={d} set={set} catalog={catalog} />}
           </div>
         )}
         {tab === 'behaviour' &&
@@ -375,9 +381,9 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
                       : t('character.copiedMind', { mind: mind.from })}
                   </p>
                 )}
-                <Tabs<MindTab> label={t('mind.sections')} tabs={MIND_TABS.map(([k, l]) => [k, t(l)])} value={mindTab} onChange={setMindTab}>
-                  {mindTab === 'needs' && <Needs m={mind.form} onChange={changeMind} />}
-                  {mindTab === 'traits' && (
+                <Tabs<MindTab> label={t('mind.sections')} tabs={MIND_TABS.filter(([k]) => advanced || SIMPLE_MIND_TABS.includes(k)).map(([k, l]) => [k, t(l)])} value={mt} onChange={setMindTab}>
+                  {mt === 'needs' && <Needs m={mind.form} onChange={changeMind} />}
+                  {mt === 'traits' && (
                     <>
                       <Traits m={mind.form} onChange={changeMind} />
                       <section className="card-edit">
@@ -387,10 +393,10 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
                       </section>
                     </>
                   )}
-                  {mindTab === 'goals' && <Goals m={mind.form} onChange={changeMind} catalog={mindCatalog} tasks={Object.keys(mind.form.tasks ?? {})} />}
-                  {mindTab === 'tasks' && <Tasks m={mind.form} onChange={changeMind} catalog={mindCatalog} />}
-                  {mindTab === 'rules' && <Rules m={mind.form} onChange={changeMind} />}
-                  {mindTab === 'advanced' && (
+                  {mt === 'goals' && <Goals m={mind.form} onChange={changeMind} catalog={mindCatalog} tasks={Object.keys(mind.form.tasks ?? {})} />}
+                  {mt === 'tasks' && <Tasks m={mind.form} onChange={changeMind} catalog={mindCatalog} />}
+                  {mt === 'rules' && <Rules m={mind.form} onChange={changeMind} />}
+                  {mt === 'advanced' && (
                     <>
                       <Advanced m={mind.form} onChange={changeMind} />
                       <button type="button" className="danger" onClick={() => void dropMind()}>
