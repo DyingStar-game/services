@@ -955,7 +955,9 @@ impl Brain {
             l.state.set(crate::mind::promise::INPUTS_KEY, v);
         }
         if m.agent.goal() != before.as_deref() {
-            info!(goal = ?m.agent.goal(), "goal");
+            // `why`: what weighed on the choice, for the studio to say in words.
+            let why = m.agent.why(&senses).and_then(|w| serde_json::to_string(&w).ok());
+            info!(goal = ?m.agent.goal(), why = why.as_deref().unwrap_or(""), "goal");
         }
         match next {
             Next::Wait => {}

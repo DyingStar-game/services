@@ -292,3 +292,4 @@ fieldset.row { border: 1px solid var(--line); border-radius: 8px; padding: 8px 1
 .canvas-actions { display: flex; gap: 6px; }
 .link-tag { text-decoration: none; color: var(--accent); } .link-tag:hover { text-decoration: underline; } .its-npcs { margin: 0; padding-left: 18px; }
 .curve-box{display:flex;flex-direction:column;gap:.15rem}
+.log-lines .why{margin:.2rem 0 .2rem 1.2rem;padding:0;list-style:disc;color:var(--muted,#667)}

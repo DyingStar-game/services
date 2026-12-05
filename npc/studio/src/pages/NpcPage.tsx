@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type LogLevel, type LogLine, type NewTask, type Task, type TaskKinds } from '../api';
 import { explain, goal, role, status as statusLabel, label } from '../labels';
+import { parseWhy, whySentences } from '../why';
 import { t, tx, type Key } from '../i18n';
 import { href, navigate } from '../router';
 import { useDialogs } from '../ui/dialogs';
@@ -171,8 +172,15 @@ export function Logs({ id }: { id: string }) {
         <ol className="log-lines" aria-label={t('npc.logs')}>
           {lines.map((l) => (
             <li key={l.seq} className={`lvl-${l.level.toLowerCase()}`}>
-              <time dateTime={l.ts}>{new Date(l.ts).toLocaleTimeString()}</time> <span className="lvl">{l.level}</span> {l.message}
-              {Object.keys(l.fields).length > 0 && <code className="muted"> {JSON.stringify(l.fields)}</code>}
+              <time dateTime={l.ts}>{new Date(l.ts).toLocaleTimeString()}</time> <span className="lvl">{l.level}</span> {parseWhy(l.fields.why) ? t('why.title') : l.message}
+              {parseWhy(l.fields.why) && (
+                <ul className="why">
+                  {whySentences(parseWhy(l.fields.why)!).map((x) => (
+                    <li key={x}>{x}</li>
+                  ))}
+                </ul>
+              )}
+              {Object.keys(l.fields).filter((k) => k !== 'why').length > 0 && <code className="muted"> {JSON.stringify(Object.fromEntries(Object.entries(l.fields).filter(([k]) => k !== 'why')))}</code>}
             </li>
           ))}
         </ol>

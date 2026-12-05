@@ -85,6 +85,11 @@ impl Agent {
         self.goal.map(|g| self.mind.goals[g].name.as_str())
     }
 
+    /// Why it has the goal it has: what weighed on it, what came close.
+    pub fn why(&self, senses: &Inputs) -> Option<super::utility::Why> {
+        Some(super::utility::why(&self.mind, &self.inputs(senses), self.goal?))
+    }
+
     /// Everything the mind decides on: the senses, its needs, its traits and
     /// what its own steps did.
     pub fn inputs(&self, senses: &Inputs) -> Inputs {

@@ -64,6 +64,48 @@ fn considered(goal: &Goal, inputs: &Inputs) -> f64 {
     s * goal.weight
 }
 
+/// One thing that weighed on a goal: an input, its value, and how much it counted (0..1).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Reason {
+    pub input: String,
+    pub value: f64,
+    pub counts: f64,
+}
+
+/// Why a goal is the one chosen: what weighed on it, and the closest rival.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Why {
+    pub goal: String,
+    pub score: f64,
+    pub reasons: Vec<Reason>,
+    /// An urge (`want.<goal>`: a promise, a rule) that held it up.
+    pub urge: f64,
+    pub rival: Option<(String, f64)>,
+}
+
+/// Why `goal` (an index of `mind.goals`) is chosen with these inputs.
+pub fn why(mind: &Mind, inputs: &Inputs, goal: usize) -> Why {
+    let g = &mind.goals[goal];
+    let reasons = g
+        .consider
+        .iter()
+        .map(|k| {
+            let value = inputs.get(&k.input).copied().unwrap_or(0.0);
+            Reason { input: k.input.clone(), value, counts: curve(k.curve, value, &k.input) }
+        })
+        .collect();
+    let rival = mind
+        .goals
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != goal)
+        .map(|(_, o)| (o.name.clone(), score(o, inputs)))
+        .filter(|(_, sc)| *sc > 0.0)
+        .max_by(|a, b| a.1.total_cmp(&b.1));
+    let urge = inputs.get(&format!("want.{}", g.name)).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+    Why { goal: g.name.clone(), score: score(g, inputs), reasons, urge, rival }
+}
+
 /// The goal kept from one choice to the next.
 #[derive(Debug, Default, Clone)]
 pub struct Selector {
@@ -106,6 +148,45 @@ impl Selector {
     /// The current goal is over (done or failed): choose again freely.
     pub fn release(&mut self) {
         self.current = None;
+    }
+}
+
+#[cfg(test)]
+mod why_tests {
+    use super::*;
+    use crate::mind::model::Mind;
+
+    #[test]
+    fn says_what_weighed_on_the_goal_and_what_came_close() {
+        let mind = Mind::parse(
+            r#"
+format_version: 1
+needs:
+  social: { start: 50, per_hour: -4 }
+traits: { sociable: 0.6 }
+goals:
+  chat:
+    consider:
+      - { input: need.social, curve: { inverse: { from: 0, to: 100 } } }
+      - { input: nearby.npc }
+      - { input: trait.sociable, curve: linear }
+    task: chat
+  wander: { weight: 0.15, task: wander }
+tasks:
+  chat:
+    - do: [{ meet: someone }, { chat: 60 }]
+  wander:
+    - do: [{ stroll: 15 }, { wait: 20 }]
+"#,
+        )
+        .unwrap();
+        let inputs: Inputs = [("need.social".to_string(), 0.0), ("nearby.npc".to_string(), 1.0), ("trait.sociable".to_string(), 0.6)].into();
+        let chat = mind.goals.iter().position(|g| g.name == "chat").unwrap();
+        let w = why(&mind, &inputs, chat);
+        assert_eq!(w.goal, "chat");
+        assert_eq!(w.reasons.len(), 3);
+        assert_eq!((w.reasons[0].value, w.reasons[0].counts), (0.0, 1.0));
+        assert_eq!(w.rival.map(|r| r.0), Some("wander".to_string()));
     }
 }
 
