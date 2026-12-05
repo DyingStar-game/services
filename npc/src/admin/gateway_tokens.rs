@@ -66,9 +66,16 @@ pub async fn list(State(st): State<AppState>) -> Result<Json<Value>> {
     for t in tokens::all(st.mgr.pool()).await? {
         let npcs = tokens::npcs(st.mgr.pool(), t.id).await?;
         let connected = npcs.iter().filter(|n| st.remotes.get(**n).is_some()).count();
+        let hour_ago = crate::gateway::now_s().saturating_sub(3600);
+        // The client's health: when it was last heard, and how often its channels dropped.
+        let last_seen = npcs.iter().filter_map(|n| st.remotes.get(*n)).map(|r| r.view().last_seen).max();
+        let drops = npcs.iter().map(|n| st.remotes.drops_since(*n, hour_ago)).sum::<usize>();
         let mut v = serde_json::to_value(&t)?;
         v["npcs"] = json!(npcs);
         v["connected"] = json!(connected);
+        v["declared"] = json!(npcs.len());
+        v["lastSeen"] = json!(last_seen);
+        v["dropsLastHour"] = json!(drops);
         items.push(v);
     }
     Ok(Json(json!({ "items": items })))

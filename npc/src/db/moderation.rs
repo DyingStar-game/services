@@ -127,6 +127,43 @@ pub async fn audit_of(pool: &PgPool, npc: Uuid, limit: i64) -> Result<Vec<AuditR
     .await?)
 }
 
+/// An intervention, with the NPC it was on.
+#[derive(Debug, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditEntry {
+    pub id: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    pub ts: OffsetDateTime,
+    pub npc_id: Uuid,
+    pub kind: String,
+    pub moderator_id: Uuid,
+    pub data: Json<Value>,
+}
+
+/// The audit of every NPC, newest first; `before` is the `id` to continue after, `kind` and `npc`
+/// narrow it.
+pub async fn audit_all(
+    pool: &PgPool,
+    kind: Option<&str>,
+    npc: Option<Uuid>,
+    before: Option<i64>,
+    limit: i64,
+) -> Result<Vec<AuditEntry>> {
+    Ok(sqlx::query_as(
+        "SELECT id, ts, npc_id, kind, moderator_id, data FROM moderation_audit
+         WHERE ($1::text IS NULL OR kind = $1)
+           AND ($2::uuid IS NULL OR npc_id = $2)
+           AND ($3::bigint IS NULL OR id < $3)
+         ORDER BY id DESC LIMIT $4",
+    )
+    .bind(kind)
+    .bind(npc)
+    .bind(before)
+    .bind(limit.clamp(1, 200))
+    .fetch_all(pool)
+    .await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,5 +184,9 @@ mod tests {
         assert!(quarantined(&pool).await.unwrap().contains(&id));
         audit(&pool, id, Uuid::new_v4(), "mod_quiet", &serde_json::json!({"outcome": "done"})).await.unwrap();
         assert_eq!(audit_of(&pool, id, 10).await.unwrap().len(), 1);
+        let all = audit_all(&pool, Some("mod_quiet"), Some(id), None, 10).await.unwrap();
+        assert_eq!(all.len(), 1);
+        assert!(audit_all(&pool, Some("mod_kick"), Some(id), None, 10).await.unwrap().is_empty());
+        assert!(audit_all(&pool, None, None, Some(all[0].id), 10).await.unwrap().is_empty(), "before the first");
     }
 }

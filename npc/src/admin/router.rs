@@ -33,6 +33,7 @@ pub fn build_router(st: AppState) -> Router {
         .route("/remote-npcs/dialogue", post(moderation::dialogue_to_many))
         .route("/npcs/{id}/remote/memories", get(moderation::remote_memories))
         .route("/remote-npcs", get(moderation::remotes))
+        .route("/moderation/audit", get(moderation::audit_log))
         .route("/events", get(npcs::all_events))
         .route("/debug/routes/{from}/{to}", get(misc::debug_route))
         .route("/health/keycloak", get(misc::keycloak_health))

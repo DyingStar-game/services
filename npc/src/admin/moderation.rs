@@ -209,6 +209,22 @@ pub async fn status(State(st): State<AppState>, Path(id): Path<Uuid>) -> Result<
     })))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditQuery {
+    kind: Option<String>,
+    npc: Option<Uuid>,
+    before: Option<i64>,
+    limit: Option<i64>,
+}
+
+/// Every intervention on every NPC, newest first (`before`: the `id` to continue after).
+pub async fn audit_log(State(st): State<AppState>, Query(q): Query<AuditQuery>) -> Result<Json<Value>> {
+    let items = db::moderation::audit_all(st.mgr.pool(), q.kind.as_deref(), q.npc, q.before, q.limit.unwrap_or(50)).await?;
+    let next = items.last().map(|e| e.id);
+    Ok(Json(json!({ "items": items, "next": next })))
+}
+
 pub async fn remotes(State(st): State<AppState>) -> Json<Value> {
     let items: Vec<Value> = st.remotes.list().into_iter().map(|(id, v)| json!({ "id": id, "client": v })).collect();
     Json(json!({ "items": items }))

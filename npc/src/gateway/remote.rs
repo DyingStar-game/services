@@ -56,6 +56,7 @@ const MAX_CONNECTIONS: usize = 500;
 const RATE_WINDOW: Duration = Duration::from_secs(10);
 const RATE_MAX: u32 = 200;
 const KEPT_REPORTS: usize = 50;
+const KEPT_DROPS: usize = 50;
 
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,6 +67,8 @@ pub struct RemoteView {
     pub last_seen: u64,
     pub state: Option<Value>,
     pub reports: VecDeque<Value>,
+    /// What the gateway refused of this client's acts, by reason, since it connected.
+    pub refused: std::collections::BTreeMap<String, u64>,
 }
 
 pub struct Remote {
@@ -79,6 +82,8 @@ pub struct Remote {
 }
 
 pub struct RemoteRegistry {
+    /// When each NPC's channel last dropped (the last few), for a client's health.
+    drops: DashMap<Uuid, VecDeque<u64>>,
     next: AtomicU64,
     permits: Arc<Semaphore>,
     conns: DashMap<Uuid, Arc<Remote>>,
@@ -86,7 +91,7 @@ pub struct RemoteRegistry {
 
 impl Default for RemoteRegistry {
     fn default() -> Self {
-        Self { next: AtomicU64::new(0), permits: Arc::new(Semaphore::new(MAX_CONNECTIONS)), conns: DashMap::new() }
+        Self { drops: DashMap::new(), next: AtomicU64::new(0), permits: Arc::new(Semaphore::new(MAX_CONNECTIONS)), conns: DashMap::new() }
     }
 }
 
@@ -131,7 +136,18 @@ impl RemoteRegistry {
     }
 
     fn unregister(&self, id: Uuid, conn: u64) {
-        self.conns.remove_if(&id, |_, r| r.conn == conn);
+        if self.conns.remove_if(&id, |_, r| r.conn == conn).is_some() {
+            let mut d = self.drops.entry(id).or_default();
+            d.push_back(now_s());
+            while d.len() > KEPT_DROPS {
+                d.pop_front();
+            }
+        }
+    }
+
+    /// How many times this NPC's channel dropped since `since` (seconds).
+    pub fn drops_since(&self, id: Uuid, since: u64) -> usize {
+        self.drops.get(&id).map_or(0, |d| d.iter().filter(|t| **t >= since).count())
     }
 }
 
@@ -171,7 +187,9 @@ impl Remote {
     }
 
     pub fn view(&self) -> RemoteView {
-        self.view.lock().unwrap().clone()
+        let mut v = self.view.lock().unwrap().clone();
+        v.refused = self.live.refused.lock().unwrap().clone();
+        v
     }
 
     pub async fn order(&self, order: Order) -> Answer {
@@ -748,5 +766,34 @@ mod tests {
         old.close.notified().await;
         reg.unregister(id, old.conn);
         assert_eq!(reg.get(id).unwrap().conn, new.conn);
+    }
+}
+
+#[cfg(test)]
+mod health_tests {
+    use super::*;
+
+    #[test]
+    fn a_dropped_channel_is_counted_for_the_hour_and_refusals_by_reason() {
+        let reg = RemoteRegistry::default();
+        let (tx, _rx) = mpsc::channel(1);
+        let id = Uuid::new_v4();
+        let r = reg.register(id, tx, RemoteView::default());
+        r.live.note_refusal("too many acts");
+        r.live.note_refusal("too many acts");
+        r.live.note_refusal("busy");
+        let v = reg.get(id).unwrap().view();
+        assert_eq!(v.refused.get("too many acts"), Some(&2));
+        assert_eq!(v.refused.get("busy"), Some(&1));
+        assert_eq!(reg.drops_since(id, 0), 0, "still connected");
+        reg.unregister(id, r.conn);
+        assert_eq!(reg.drops_since(id, 0), 1);
+        assert_eq!(reg.drops_since(id, now_s() + 10), 0, "none since later");
+        // A replaced connection's late unregister is no drop of the new one.
+        let (tx2, _rx2) = mpsc::channel(1);
+        let new = reg.register(id, tx2, RemoteView::default());
+        reg.unregister(id, r.conn);
+        assert_eq!(reg.drops_since(id, 0), 1);
+        assert!(reg.get(id).is_some_and(|c| c.conn == new.conn));
     }
 }

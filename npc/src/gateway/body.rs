@@ -51,6 +51,15 @@ pub struct Live {
     pub moderation: Arc<Moderation>,
     pub in_game: AtomicBool,
     pub action: RwLock<Option<String>>,
+    /// What the gateway refused of its client, by reason: a model that loops hits
+    /// `too many acts` over and over.
+    pub refused: std::sync::Mutex<std::collections::BTreeMap<String, u64>>,
+}
+
+impl Live {
+    pub fn note_refusal(&self, why: &str) {
+        *self.refused.lock().unwrap().entry(why.to_string()).or_default() += 1;
+    }
 }
 
 pub struct Body {
@@ -138,6 +147,7 @@ impl Body {
     }
 
     fn refuse(&self, act_id: u64, why: &str) {
+        self.live.note_refusal(why);
         let m = ServerMessage::ActResult { act_id, refused: Some(why.into()), outcome: None };
         let _ = self.out.try_send(m);
     }

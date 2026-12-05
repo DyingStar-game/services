@@ -351,6 +351,18 @@ des extraits de conversation (RGPD).
 Rétention : `NPC_EVENTS_RETENTION_DAYS` pour les extraits de conversation ;
 plus longue pour les sanctions (à décider).
 
+**Lire l'audit et la santé** (admin panel) :
+
+- `GET /api/admin/moderation/audit` : toutes les interventions, de la plus récente à la plus
+  ancienne (`kind`, `npc`, `limit`, `before` = le `next` de la page précédente). L'audit d'un seul
+  PNJ reste dans `GET /npcs/{id}/moderation`.
+- **Refus de la gateway** : `GET /remote-npcs` donne, pour chaque PNJ distant, `client.refused`,
+  le nombre de refus **par motif** depuis sa connexion (`too many acts`, `busy`, `silenced`…).
+  Un `too many acts` qui monte, c'est un modèle qui boucle.
+- **Santé d'un client** : `GET /gateway-tokens` ajoute à chaque jeton `declared` (ses PNJ, à
+  comparer à `maxNpcs`), `connected`, `lastSeen` (dernier mot d'un de ses PNJ) et
+  `dropsLastHour` (coupures de canal dans l'heure ; en mémoire, remis à zéro au redémarrage).
+
 ---
 
 ## 11. Menaces propres à la gateway
