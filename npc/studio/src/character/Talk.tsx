@@ -8,7 +8,7 @@ type Line = { who: 'player' | 'npc'; text: string };
 
 /**
  * Talk to the character without it being in game: its model answers as it would to a
- * player, with its persona and voice as they are on the screen (saved or not). Nothing is
+ * player, with its persona as it is are on the screen (saved or not). Nothing is
  * kept. Its written dialogues have their own trial, on their canvas.
  */
 export function Talk({ d }: { d: DefinitionForm }) {
@@ -19,7 +19,7 @@ export function Talk({ d }: { d: DefinitionForm }) {
   const [meta, setMeta] = useState<{ model: string; ms: number } | null>(null);
   const end = useRef<HTMLDivElement>(null);
 
-  if (!d.llm) return <p className="muted">{t('talk.noVoice')}</p>;
+  if (!d.llm) return <p className="muted">{t('talk.noPersonality')}</p>;
 
   const send = async () => {
     const said = text.trim();

@@ -56,7 +56,7 @@ describe('the studio', () => {
     await screen.findByText(/Le dialogue ouvert n’est pas valide/);
     expect(inCanvas.getAllByText(/Cette réplique est vide/).length).toBeGreaterThan(0);
     // Leaving the tab with that line unsaved asks first.
-    fireEvent.click(screen.getByRole('tab', { name: 'Qui et sa voix' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Qui et sa personnalité' }));
     await screen.findByText('Quitter sans enregistrer ?');
   });
 
@@ -90,7 +90,7 @@ describe('the studio', () => {
     expect((screen.getByDisplayValue('Bonjour !') as HTMLInputElement).value).toBe('Bonjour !');
   });
 
-  it('describes a character: its voice, then its places and days', async () => {
+  it('describes a character: its personality, then its places and days', async () => {
     resetRouter('#/characters/canteen_keeper');
     render(<App />);
     expect(await screen.findByDisplayValue('Cantinière du village')).toBeTruthy();

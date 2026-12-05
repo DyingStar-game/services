@@ -359,7 +359,7 @@ d'essai** toujours visible : on règle besoins, caractère, présence d'un PNJ o
 heure, et l'on voit la note de chaque but et pourquoi, le but choisi et son plan (mêmes
 fonctions que les PNJ en jeu : `mind::bench`, `POST /api/minds/try`, outil MCP `try_mind`).
 Quatrième lot (fait) : **Définitions** : un PNJ (ou plusieurs semblables) décrit par
-questions : qui (créé par le client, combien ; ou un PNJ déjà au jeton), sa voix (parle
+questions : qui (créé par le client, combien ; ou un PNJ déjà au jeton), sa personnalité (parle
 avec un modèle, qui il est, serveur et modèle, ce qu'il peut faire en parlant), son esprit
 (et ses traits fixés), ses dialogues, ses lieux (genres de lieux), son emploi du temps
 (grille cliquable, une case par heure planétaire), ce qu'il sait faire. Les définitions
@@ -395,7 +395,7 @@ qu'on travaille ; « Sa page » mène à ses tâches et à la modération. Hors 
 Seizième lot (fait, 2026-12-01) : **persona assistée**. À partir de quelques mots (« bourru,
 mineur, cœur tendre »), le modèle de langage propose la fiche de caractère d'un personnage
 (`POST /api/characters/persona`, dans la langue du studio, 3 à 5 phrases, schéma `{persona}`) :
-dans l'assistant de création et dans la section « Voix » du personnage. Le texte est posé dans
+dans l'assistant de création et dans la section « Personnalité » du personnage. Le texte est posé dans
 le champ, à relire et à corriger ; « Revenir à l'ancienne » le reprend ; rien n'est enregistré
 tant que le personnage ne l'est pas. S'il y a déjà une persona, « Améliorer » la retravaille.
 
@@ -415,7 +415,7 @@ esprit et ses dialogues copiés, son propre PNJ ; la création et la copie parta
 `createCharacter`). Un seul « Enregistrer » dans le personnage : le dialogue ouvert s'enregistre
 avec lui, l'onglet porte un ● tant qu'il ne l'est pas. Contrôle de cohérence avant
 d'enregistrer : ce que le client refuserait (aller travailler sans lieu de travail ni emploi du
-temps, parler sans voix) bloque ; ce qui le laisserait muet ou perdu (voix sans modèle activé,
+temps, parler sans personnalité) bloque ; ce qui le laisserait muet ou perdu (personnalité sans modèle activé,
 dialogue nommé inexistant) avertit.
 
 Treizième lot (fait, 2026-12-01) : **le client du cluster en WebTransport d'abord**.

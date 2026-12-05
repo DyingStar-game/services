@@ -9,7 +9,7 @@ describe('a definition in the studio', () => {
     expect(texts).toContain('Le nom : 1 à 64 caractères.');
     expect(texts).toContain(`Le jour 1 n’a pas ${HOURS} heures.`);
     expect(texts).toContain('Avec un autre serveur, nommez le modèle.');
-    expect(texts).toContain('Il a une voix mais ne sait pas parler : cochez « parler avec un modèle de langage ».');
+    expect(texts).toContain('Il a une personnalité mais ne sait pas parler : cochez « parler avec un modèle de langage ».');
   });
 
   it('cycles the letters of a day', () => {
@@ -31,7 +31,7 @@ describe('what is said before saving', () => {
     expect(found.some((x) => /lieu de travail/.test(x))).toBe(true);
     expect(found.some((x) => /emploi du temps/.test(x))).toBe(true);
     const mute = { ...base(), llm: undefined };
-    expect(texts(mute).some((i) => i.blocking && /pas de voix/.test(i.text))).toBe(true);
+    expect(texts(mute).some((i) => i.blocking && /pas de personnalité/.test(i.text))).toBe(true);
   });
 
   it('warns of a silent or lost character without refusing it', () => {

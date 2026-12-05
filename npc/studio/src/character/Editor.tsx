@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type ContentItem, type DefinitionCatalog, type MindCatalog, type Npc } from '../api';
 import { checkDefinition, type DefinitionForm } from '../definition/model';
-import { Actions, FixedTraits, Places, Schedule, Voice, Who } from '../definition/Sections';
+import { Actions, FixedTraits, Places, Schedule, Personality, Who } from '../definition/Sections';
 import DialogueEditor from '../dialogue/Editor';
 import { blank, type DialogueFile } from '../dialogue/model';
 import { explain, status as statusLabel } from '../labels';
@@ -47,7 +47,7 @@ type MindState = {
 
 /**
  * A character (`#/characters/<name>`): one definition and its own mind, edited as one, with
- * its dialogues. Who it is and its voice; its day (places, timetable, actions); its
+ * its dialogues. Who it is and its personality; its day (places, timetable, actions); its
  * behaviour (the mind: needs, character, goals, tasks, rules, with a test bench); its
  * dialogues. One Save keeps both; a shared mind becomes its own copy then.
  */
@@ -354,7 +354,7 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
           <div className="sheet definition">
             <Who d={d} name="fixed" onRename={() => void renameIt()} />
             <ItsNpcs name={name} />
-            <Voice d={d} set={set} catalog={catalog} />
+            <Personality d={d} set={set} catalog={catalog} />
           </div>
         )}
         {tab === 'day' && (

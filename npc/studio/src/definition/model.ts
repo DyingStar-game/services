@@ -67,7 +67,7 @@ export function checkDefinition(d: DefinitionForm, around: Around = {}): Issue[]
   if (!d.npc && d.count !== undefined && (d.count < 1 || d.count > 500)) out.push({ text: t('definition.countHint'), blocking: true });
   if (!d.action_profile.length && !d.mind) out.push({ text: t('definition.withoutMindSkillsNpc'), blocking: false });
   if (d.llm && !d.action_profile.includes('llm_turn'))
-    out.push({ text: t('definition.hasVoiceButCannot'), blocking: false });
+    out.push({ text: t('definition.hasPersonalityButCannot'), blocking: false });
   if (d.llm?.provider && d.llm.provider !== 'default' && !d.llm.model) out.push({ text: t('definition.anotherServerNameModel'), blocking: true });
   for (const [i, day] of (d.schedule?.days ?? []).entries()) {
     if (day.length !== HOURS) out.push({ text: t('definition.dayDoesNotHave', { v1: i + 1, HOURS: HOURS }), blocking: true });
@@ -79,7 +79,7 @@ export function checkDefinition(d: DefinitionForm, around: Around = {}): Issue[]
     out.push({ text: t('definition.workNeedsPlace'), blocking: true });
   if (d.action_profile.some((a) => a === 'going_to_work' || a === 'go_home') && !d.schedule)
     out.push({ text: t('definition.hoursNeedTimetable'), blocking: true });
-  if (d.action_profile.includes('llm_turn') && !d.llm) out.push({ text: t('definition.speechNeedsVoice'), blocking: true });
+  if (d.action_profile.includes('llm_turn') && !d.llm) out.push({ text: t('definition.speechNeedsPersonality'), blocking: true });
   // What would leave it silent or lost.
   if (d.llm && around.modelOn === false) out.push({ text: t('definition.noModelOn'), blocking: false });
   if (around.dialogues) {

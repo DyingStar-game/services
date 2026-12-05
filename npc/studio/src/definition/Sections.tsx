@@ -46,11 +46,11 @@ export function Who({ d, name, onRename }: { d: DefinitionForm; name: 'fixed' | 
 }
 
 /** Whether it speaks with a language model: who it is, which model, what it may do. */
-export function Voice({ d, set, catalog }: { d: DefinitionForm; set: (patch: Partial<DefinitionForm>) => void; catalog: DefinitionCatalog | null }) {
+export function Personality({ d, set, catalog }: { d: DefinitionForm; set: (patch: Partial<DefinitionForm>) => void; catalog: DefinitionCatalog | null }) {
   const setLlm = (patch: Partial<Llm>) => set({ llm: { ...(d.llm ?? {}), ...patch } });
   return (
     <section className="card-edit">
-      <h2>{t('definition.voice')}</h2>
+      <h2>{t('definition.personality')}</h2>
       <label className="check">
         <input
           type="checkbox"

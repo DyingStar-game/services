@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, type DefinitionCatalog, type MindCatalog } from '../api';
 import { checkDefinition, type DefinitionForm } from '../definition/model';
-import { Actions, FixedTraits, Places, Schedule, Voice } from '../definition/Sections';
+import { Actions, FixedTraits, Places, Schedule, Personality } from '../definition/Sections';
 import DialogueEditor from '../dialogue/Editor';
 import { blank, type DialogueFile } from '../dialogue/model';
 import { explain } from '../labels';
@@ -225,7 +225,7 @@ export default function TemplateEditor({ name, onClose }: { name: string; onClos
                 <textarea rows={2} value={form.description ?? ''} onChange={(e) => edit({ description: e.target.value || undefined })} />
               </label>
             </section>
-            <Voice d={d} set={set} catalog={catalog} />
+            <Personality d={d} set={set} catalog={catalog} />
           </div>
         )}
         {tab === 'day' && (
