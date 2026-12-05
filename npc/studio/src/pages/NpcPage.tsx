@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type LogLevel, type LogLine, type NewTask, type Task, type TaskKinds } from '../api';
 import { explain, goal, role, status as statusLabel, label } from '../labels';
-import { parseWhy, whySentences } from '../why';
+import { fallbackReason, parseWhy, whySentences } from '../why';
 import { t, tx, type Key } from '../i18n';
 import { href, navigate } from '../router';
 import { useDialogs } from '../ui/dialogs';
@@ -173,6 +173,7 @@ export function Logs({ id }: { id: string }) {
           {lines.map((l) => (
             <li key={l.seq} className={`lvl-${l.level.toLowerCase()}`}>
               <time dateTime={l.ts}>{new Date(l.ts).toLocaleTimeString()}</time> <span className="lvl">{l.level}</span> {parseWhy(l.fields.why) ? t('why.title') : l.message}
+              {fallbackReason(l.fields.kind) && <span className="why-fallback"> — {fallbackReason(l.fields.kind)}</span>}
               {parseWhy(l.fields.why) && (
                 <ul className="why">
                   {whySentences(parseWhy(l.fields.why)!).map((x) => (

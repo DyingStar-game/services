@@ -654,7 +654,7 @@ impl LlmTurn {
             }
             Err(e) => {
                 rt.stats.record_err(&e);
-                warn!(npc = %ctx.npc_name, error = %e, "réplique non formulée : le PNJ se tait");
+                warn!(npc = %ctx.npc_name, kind = error_kind(&e), error = %e, "réplique non formulée : le PNJ se tait");
                 self.trace("warn", &format!("{kind}_failed"), e.to_string(), data);
                 Ok(false)
             }
@@ -1406,7 +1406,7 @@ impl LlmTurn {
                     data["elapsed_ms"] = json!(started.elapsed().as_millis() as u64);
                     rt.events.warn(id, "llm_fallback", e.to_string(), Some(data));
                 }
-                warn!(npc = %ctx.npc_name, error = %e, "tour LLM abandonné, repli scripté");
+                warn!(npc = %ctx.npc_name, kind = error_kind(&e), error = %e, "tour LLM abandonné, repli scripté");
                 return Ok(TurnResult::default());
             }
         };

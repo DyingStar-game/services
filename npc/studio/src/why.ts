@@ -35,3 +35,19 @@ export function whySentences(w: Why): string[] {
   if (w.rival) out.push(t('why.rival', { goal: goal(w.rival[0]) ?? w.rival[0], score: Math.round(w.rival[1] * 100) }));
   return out;
 }
+
+/** Why the model's turn was dropped, from the client's `kind`, in words. */
+export function fallbackReason(kind: unknown): string | null {
+  switch (kind) {
+    case 'timeout':
+      return t('why.fallbackTimeout');
+    case 'backend':
+      return t('why.fallbackBackend');
+    case 'rejected':
+      return t('why.fallbackRejected');
+    case 'disabled':
+      return t('why.fallbackDisabled');
+    default:
+      return typeof kind === 'string' ? t('why.fallbackOther') : null;
+  }
+}

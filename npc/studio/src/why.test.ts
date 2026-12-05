@@ -27,3 +27,12 @@ describe('why', () => {
     expect(parseWhy(undefined)).toBeNull();
   });
 });
+
+import { fallbackReason } from './why';
+describe('fallbackReason', () => {
+  it('says why the model was dropped', () => {
+    expect(fallbackReason('timeout')).toContain('trop lentement');
+    expect(fallbackReason('rejected')).toContain('format');
+    expect(fallbackReason(undefined)).toBeNull();
+  });
+});
