@@ -556,7 +556,7 @@ minutes — avec un lien vers leur page.
 
 ### 6.3 Principes d'ergonomie
 
-- **Gabarits** de départ (villageois bavard, guide, chauffeur, gardien…) :
+- **Gabarits** de départ (villageois bavard, guide, magasinier… — seulement ce que le jeu permet vraiment : le chauffeur, le mineur ou le transporteur de cargaison viendront avec leurs actions de jeu) :
   l'utilisateur modifie un exemple qui marche plutôt que de partir de zéro.
 - **Validation continue** avec messages en langage humain (« ce lieu n'existe
   pas sur la carte », « cet outil demande le palier P2 »).
