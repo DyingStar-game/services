@@ -16,23 +16,34 @@ mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 VENV="$OUT/venv-qwen3"
 
+# SoX (outil système) : qwen-tts s'en sert pour l'audio ; sans lui, un avertissement puis des échecs.
+if ! command -v sox >/dev/null; then
+  echo "Il manque SoX. Installez-le (Ubuntu/Kubuntu) :  sudo apt install sox libsox-fmt-all" >&2
+  echo "puis relancez ce script." >&2
+  exit 1
+fi
+
 # Un environnement n'est bon que s'il est allé jusqu'au bout de l'installation (marqueur .pret) :
 # un dossier laissé à moitié par une installation interrompue est refait.
 if [[ ! -f "$VENV/.pret" ]]; then
   rm -rf "$VENV"
-  if command -v uv >/dev/null; then
-    uv venv --python 3.12 "$VENV"
-    PIP=(uv pip install --python "$VENV/bin/python")
-  else
-    python3 -m venv "$VENV"
-    PIP=("$VENV/bin/pip" install)
+  # Qwen3-TTS veut Python 3.12 (le Python 3.14 du système n'a pas tous les paquets). `uv` le fournit :
+  # on l'utilise s'il existe, sinon on l'installe dans un dossier temporaire à part.
+  UV="$(command -v uv || true)"
+  if [[ -z "$UV" ]]; then
+    python3 -m venv "$OUT/.uv-boot"
+    "$OUT/.uv-boot/bin/pip" install -q uv
+    UV="$OUT/.uv-boot/bin/uv"
   fi
-  # PyTorch pour processeur : bien plus léger que celui qui embarque CUDA.
+  "$UV" venv --python 3.12 "$VENV"
+  PIP=("$UV" pip install --python "$VENV/bin/python")
+  # Sur processeur : torch ET torchaudio ensemble, depuis l'index CPU. Sinon qwen-tts tire un torchaudio
+  # CUDA, qui ne va pas avec ce torch (erreur libcudart).
   if [[ "${DEVICE:-cpu}" == cpu ]]; then
-    "${PIP[@]}" torch --index-url https://download.pytorch.org/whl/cpu
+    "${PIP[@]}" torch torchaudio --index-url https://download.pytorch.org/whl/cpu
   fi
   "${PIP[@]}" -U qwen-tts soundfile
-  "$VENV/bin/python" -c "import soundfile, torch, qwen_tts" # échoue ici, clairement, si quelque chose manque
+  "$VENV/bin/python" -c "import soundfile, torch, torchaudio, qwen_tts" # échoue ici, clairement, si quelque chose manque
   touch "$VENV/.pret"
 fi
 

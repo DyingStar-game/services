@@ -57,7 +57,7 @@ QUICK=1 ./essai_qwen3.sh      # seulement les 0.6B (≈ 1,2 Go, bien plus rapide
 DEVICE=cuda:0 ./essai_qwen3.sh   # avec la carte graphique (PyTorch ROCm sur AMD) ; sinon le processeur
 ```
 
-- Installe tout dans `kit-voix/venv-qwen3` (supprimable). Il faut Python 3.12 (ou `uv`, qui le fournit).
+- Installe tout dans `kit-voix/venv-qwen3` (supprimable). Il faut SoX (`sudo apt install sox libsox-fmt-all`) ; Python 3.12 est installé par le script (via `uv`), sans toucher au Python du système.
 - Mêmes règles d'écoute : lettres mélangées, `tour3/notes.txt`, puis `tour3/cle.txt` (qui donne aussi le temps de
   calcul : le rapport « x2,0 » veut dire 2 s de calcul pour 1 s de voix, donc trop lent pour du direct).
 - Les deux voix Piper *upmc* du tour 1 sont mélangées aux lettres comme **références**, mais seulement pour les
