@@ -15,7 +15,7 @@ describe('kept situations', () => {
     mockApi({
       'GET /api/content/minds/villager/history': { items: [{ version: 2, at: '2026-12-01T08:00:00Z', note: null, deleted: false }] },
       'GET /api/content/minds/villager?version=2': { kind: 'mind', name: 'villager', from: 'own', version: 2, template: false, yaml: '', form: { ...blankMind(), old: true } },
-      'POST /api/minds/try': (body) => ({ rules: [], goals: [], winner: (body as { form: { old?: boolean } }).form.old ? 'wander' : 'chat', plan: null, inputs: {} }),
+      'POST /api/minds/try': (body: unknown) => ({ rules: [], goals: [], winner: (body as { form: { old?: boolean } }).form.old ? 'wander' : 'chat', plan: null, inputs: {} }),
     });
     const loaded: unknown[] = [];
     render(<Scenarios mind="villager" m={blankMind()} current={{ set: { 'need.social': 10 } }} onLoad={(s) => loaded.push(s)} />);
