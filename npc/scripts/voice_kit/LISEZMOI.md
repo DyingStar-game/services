@@ -71,3 +71,17 @@ BACKEND=rocm ./essai_qwen3.sh    # carte AMD (PyTorch ROCm, ~3 Go) ; sinon le pr
 
 **Carte AMD :** il faut être dans les groupes `render` et `video` (`sudo usermod -aG render,video $USER`, puis se
 reconnecter). Les RX 7000 n'ont besoin d'aucun réglage ; une RX 6000 demande `HSA_OVERRIDE_GFX_VERSION=10.3.0`.
+
+## Tour 4 : Supertonic 3 (rapide, sur processeur)
+
+Le tour 3 a montré que Qwen3-TTS en Python n'est pas utilisable en direct : environ 4,6 s de calcul pour 1 s de voix,
+**sur carte graphique comme sur processeur**, avec la carte à plein régime. Supertonic 3 est un modèle de 66 M de
+paramètres, annoncé bien plus rapide que le temps réel sur processeur, avec le français.
+
+```bash
+./essai_supertonic.sh        # dans ./kit-voix (sherpa-onnx y est déjà) → ./kit-voix/tour4 ; ~130 Mo
+STEPS=12 ./essai_supertonic.sh   # qualité plus fine (5 = plus vite)
+```
+
+`tour4/temps.txt` donne le calcul **et** la durée de voix de chaque phrase : un rapport nettement sous 1 veut dire
+qu'on peut parler en direct sans carte graphique.
