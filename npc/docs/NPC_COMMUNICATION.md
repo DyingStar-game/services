@@ -286,6 +286,30 @@ Règles :
 - **Plafond** : le client limite le nombre de PNJ vocaux simultanés (comme `max_concurrency`
   pour le modèle) ; au-delà, les PNJ répondent par le texte.
 
+### 4.3 bis Critère n° 1 : la voix ne doit sonner ni robot ni IA
+
+Décision du propriétaire (2026-12) : une voix qui s'entend synthétique casse l'immersion et rend
+tout le vocal inutile. **Le critère de choix du TTS est donc l'oreille, pas la vitesse ni la taille.**
+
+- Les moteurs légers sur CPU (Piper…) sont rapides mais restent reconnaissables ; les plus naturels
+  (modèles expressifs, clonage de voix) demandent du GPU, ce qui entre en concurrence avec le jeu.
+  Ce compromis se tranche **par écoute à l'aveugle** de phrases françaises identiques, pas sur
+  le papier.
+- **Deux voies, selon le texte** : les répliques **écrites** (dialogues en arbre, `say`) sont connues
+  d'avance : elles peuvent être **pré-rendues une fois avec le meilleur moteur** (voire enregistrées
+  par un comédien) et simplement jouées, sans coût à l'exécution. Seules les répliques **générées par
+  le modèle** passent par le TTS en direct.
+- **Écrire pour l'oreille** : consigne au modèle de parler comme on parle (phrases courtes,
+  contractions, pas de listes ni de chiffres alignés), puis normalisation du texte avant synthèse
+  (nombres, sigles, noms propres du jeu à prononcer).
+- **Une voix par personnage**, stable (même voix, mêmes réglages à chaque fois) : l'oreille pardonne
+  une voix imparfaite, pas une voix qui change.
+- **Mise en scène sonore** : spatialisation et atténuation par la distance (le jeu le fait déjà pour
+  les joueurs), un léger effet de lieu ; des respirations et de brefs « euh » plutôt que des silences
+  nets avant la réponse (masque aussi la latence).
+- **Pas d'API en ligne par défaut** : latence, coût, et la voix d'un PNJ ne doit pas dépendre d'un
+  service tiers ni lui envoyer le texte des joueurs.
+
 ### 4.4 Voix d'un personnage
 
 Le mot « voix » est réservé à la synthèse. Un personnage aura un bloc `voice` (voix de
