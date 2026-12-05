@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tour 4 : Supertonic 3 (modèle léger et très rapide, ONNX, sur processeur, sans Python ni carte graphique).
 #
-#   ./essai_supertonic.sh [dossier]      (défaut : ./kit-voix, celui des tours précédents : sherpa-onnx y est déjà)
+#   ./essai_supertonic.sh [dossier]      (défaut : ./kit-voix ; télécharge sherpa-onnx s'il n'y est pas : ~30 Mo)
 #
 # Dit les mêmes phrases (phrases2.txt) avec les voix du modèle, lettres mélangées, à l'aveugle :
 #   <dossier>/tour4/phrase-NN/A.wav …    la correspondance est dans tour4/cle.txt (à ouvrir APRÈS), avec le temps de calcul.
@@ -15,8 +15,18 @@ OUT="${1:-./kit-voix}"
 THREADS="${THREADS:-4}"
 STEPS="${STEPS:-8}"
 MODEL="sherpa-onnx-supertonic-3-tts-int8-2026-05-11"
+mkdir -p "$OUT"
 cd "$OUT"
-[[ -d sherpa ]] || { echo "Lancez d'abord essai_voix.sh dans ce dossier (il installe sherpa-onnx)." >&2; exit 1; }
+# La dernière version 1.x de sherpa-onnx (la 2.x a retiré espeak-ng ; Supertonic, lui, marche aussi en 1.13).
+VERSION="v1.13.8"
+if [[ -z "${SHERPA_TTS:-}" && ! -x sherpa/bin/sherpa-onnx-offline-tts ]]; then
+  echo "Téléchargement : sherpa-onnx $VERSION (environ 30 Mo)"
+  curl -fL --progress-bar -o sherpa.tar.bz2 \
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/$VERSION/sherpa-onnx-$VERSION-linux-x64-shared.tar.bz2"
+  rm -rf sherpa; mkdir -p sherpa
+  tar xjf sherpa.tar.bz2 -C sherpa --strip-components=1
+  rm -f sherpa.tar.bz2
+fi
 TTS="${SHERPA_TTS:-$PWD/sherpa/bin/sherpa-onnx-offline-tts}"
 [[ -n "${SHERPA_TTS:-}" ]] || export LD_LIBRARY_PATH="$PWD/sherpa/lib:${LD_LIBRARY_PATH:-}"
 
