@@ -113,6 +113,34 @@ export default function Hub({ status }: { status: Status | null }) {
     }
   };
 
+  /** Several copies at once, each with a name the game suggests: to populate a village. */
+  const duplicateMany = async (key: string, from: string) => {
+    const room = status ? Math.max(0, status.npcs.max - status.npcs.held) : 1;
+    const asked = await dialogs.prompt({
+      title: t('hub.duplicateManyTitle', { name: from }),
+      label: t('hub.howManyCopies', { max: room }),
+      value: '',
+      confirm: t('hub.duplicateMany'),
+      validate: (v) => (/^\d+$/.test(v.trim()) && Number(v) >= 1 && Number(v) <= room ? null : t('hub.copiesBetween', { max: room })),
+    });
+    if (!asked) return;
+    try {
+      const template = await templateOf(key);
+      const used = new Set(chars.map((c) => c.name.toLowerCase()));
+      for (let i = 0; i < Number(asked); i++) {
+        let name = '';
+        for (let tries = 0; tries < 5 && (!name || used.has(name.toLowerCase())); tries++) name = (await api.suggestName()).name;
+        if (!name || used.has(name.toLowerCase())) throw new Error(t('hub.noFreeName'));
+        used.add(name.toLowerCase());
+        await createCharacter(template, name, t('hub.copyOf', { name: from }));
+      }
+      say(t('hub.copiesMade', { n: Number(asked), name: from }));
+    } catch (e) {
+      say(explain(e), true);
+    }
+    await loadChars();
+  };
+
   const full = status ? status.npcs.held >= status.npcs.max : false;
   const keys = new Set(chars.map((c) => c.key));
   const others = npcs.filter((n) => !n.definition || !keys.has(n.definition));
@@ -167,6 +195,11 @@ export default function Hub({ status }: { status: Status | null }) {
         {character && (
           <button type="button" disabled={full} aria-label={t('hub.duplicateOf', { name })} onClick={() => void duplicate(character, name)}>
             {t('hub.duplicate')}
+          </button>
+        )}
+        {character && !full && (
+          <button type="button" aria-label={t('hub.duplicateManyOf', { name })} onClick={() => void duplicateMany(character, name)}>
+            {t('hub.duplicateMany')}
           </button>
         )}
         {n &&

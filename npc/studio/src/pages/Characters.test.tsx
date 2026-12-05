@@ -297,6 +297,29 @@ describe('characters', () => {
     expect((put.body as { form: { name: string } }).form.name).toBe('Hugo Marest');
   });
 
+  it('duplicates a character in bulk, each copy under a name the game suggests', async () => {
+    let n = 0;
+    const api = mockApi({
+      ...answers,
+      'GET /api/names/suggest': () => ({ name: ['Hugo Marest', 'Iris Vaudan'][n++] }),
+      'GET /api/content/definitions': { items: [{ name: 'garde', template: false, own: { version: 1, at: '2026-11-29T08:00:00Z' }, usedBy: [] }] },
+      'GET /api/content/definitions/garde': { kind: 'definition', name: 'garde', from: 'own', version: 1, template: false, yaml: '', form: { format_version: 1, name: 'Paul Roc', action_profile: ['llm_turn'], dialogues: [] } },
+      'PUT /api/content/definitions/hugo_marest': { name: 'hugo_marest', version: 1 },
+      'PUT /api/content/definitions/iris_vaudan': { name: 'iris_vaudan', version: 1 },
+    });
+    resetRouter('#/npcs');
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Dupliquer Paul Roc en série' }));
+    const ask = screen.getByRole('dialog');
+    fireEvent.change(within(ask).getByRole('textbox'), { target: { value: '0' } });
+    expect((within(ask).getByRole('button', { name: 'En série…' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(within(ask).getByRole('textbox'), { target: { value: '2' } });
+    fireEvent.click(within(ask).getByRole('button', { name: 'En série…' }));
+    await screen.findByText('2 copie(s) de Paul Roc créée(s).');
+    const puts = api.writes().filter((w) => w.call.startsWith('PUT /api/content/definitions/')).map((w) => w.call);
+    expect(puts).toEqual(['PUT /api/content/definitions/hugo_marest', 'PUT /api/content/definitions/iris_vaudan']);
+  });
+
   it('talks to a character that is not in game, with the form as on screen', async () => {
     resetRouter('#/characters/lea_morel');
     const api = mockApi({ ...world, 'POST /api/characters/talk': { say: 'Bienvenue au village !', model: 'qwen', latencyMs: 420 } });
