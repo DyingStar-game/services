@@ -1,0 +1,34 @@
+# Kit d'écoute : quelle voix de synthèse pour les PNJ ?
+
+Le but : choisir **à l'oreille** une voix qui ne sonne ni robot ni IA (voir `docs/NPC_COMMUNICATION.md`
+§4.3 bis). Rien n'est installé : tout est téléchargé dans un dossier, supprimable.
+
+## Lancer
+
+```bash
+cd services/npc/scripts/voice_kit
+./essai_voix.sh            # crée ./kit-voix (environ 400 Mo de téléchargement)
+```
+
+Linux x86_64 seulement (programme de synthèse `sherpa-onnx`, version 1.13.8). Sans carte graphique,
+sans Python.
+
+## Écouter
+
+1. Ouvrez `kit-voix/phrase-01/` : la **même phrase** dite par plusieurs voix (`A.wav`, `B.wav`…).
+   Les lettres sont mélangées : vous ne savez pas quelle voix est derrière chacune.
+2. Notez dans `notes.txt` chaque lettre de 1 (robot) à 5 (humain), et si vous la prendriez pour un PNJ.
+3. Seulement après : `cle.txt` dit quelle voix est quelle lettre, `temps.txt` le temps de calcul.
+
+## À savoir
+
+- **Non testé de bout en bout** : écrit sans pouvoir lancer le programme de synthèse (le conteneur de
+  développement n'est pas compatible). Si une voix échoue, le script continue et laisse un `.log`
+  (`phrase-NN/X.log`) : envoyez-le.
+- Les voix **Piper** sont légères (CPU, très rapides). **Kokoro** est plus récent et souvent plus
+  naturel, mais n'a qu'**une** voix française (féminine).
+- Ce test dit lesquelles *sonnent* le mieux, pas encore lesquelles tiennent dans votre budget de
+  ressources : une fois une voix choisie, on mesure sa charge pendant que le jeu tourne.
+- Les voix les plus expressives (clonage de voix, XTTS, Chatterbox…) ne sont **pas** dans ce kit : elles
+  demandent un autre programme et la carte graphique. Si aucune voix ici ne vous convainc, c'est la
+  suite logique.
