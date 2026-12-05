@@ -13,16 +13,22 @@ use uuid::Uuid;
 
 use crate::{auth::Caller, db::gateway_tokens as tokens, error::Result, state::AppState};
 
+fn yes() -> bool {
+    true
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Create {
     pub label: String,
     #[serde(default)]
     pub max_npcs: i32,
-    #[serde(default)]
+    /// Open by default: a token is blocked, not granted.
+    #[serde(default = "yes")]
     pub vehicles: bool,
-    /// The game's services its NPCs may use: `{"social": "read" | "write", …}`.
-    #[serde(default)]
+    /// The game's services its NPCs may use: `{"social": "read" | "write", …}`;
+    /// every service, to act in, unless said otherwise. `{}` blocks them all.
+    #[serde(default = "crate::gateway::services::all")]
     pub services: crate::gateway::services::Grants,
 }
 
