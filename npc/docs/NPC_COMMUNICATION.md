@@ -239,7 +239,10 @@ elle ne porte pas la logique ni les données). Le vocal suit ce partage.
   (`scenes/audio/livekit.gd`). Il se connecte avec `auto_subscribe: false` : d'après ses
   commentaires, c'est le **serveur** qui règle les abonnements par zone
   (`RoomService.UpdateSubscriptions`, « zone-based audio »). **[à vérifier]** : lire cette
-  partie côté serveur avant de s'y brancher.
+  partie côté serveur avant de s'y brancher. **Point dur** : ce sont les abonnements d'**Horizon** qui
+  décident qui entend qui. Si Horizon n'abonne que les joueurs, un PNJ n'entendrait personne ; or
+  on ne veut pas modifier Horizon. Alternative sans Horizon : la gateway (ou son jeton) abonne
+  elle-même le PNJ via l'API LiveKit (`RoomService`), d'après les positions qu'elle connaît déjà.
 - Un serveur **LiveKit** est déployé dans Kubernetes (chart `kubernetes/livekit`, valeurs dev :
   `vocal.dyingstar.local`). **Les secrets de ces valeurs ne doivent pas être recopiés** ici.
 - Le service npc et le client npc n'ont **aucune** dépendance audio ni LiveKit.
