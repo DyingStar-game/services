@@ -564,6 +564,11 @@ n'est écrasé) et ne rend la mémoire qu'aux PNJ qui n'en ont pas encore. Dans 
 personnalité, sa journée, ses buts et son caractère. Le mode avancé (menu de la barre latérale) ajoute
 les besoins, tâches, règles, le détail des courbes, le serveur de modèle et les actions techniques.
 
+**Situations gardées.** Sous le banc d'essai d'un esprit à soi, « Situations gardées » enregistre la
+situation réglée (besoins, caractère, heure, événement) sous un nom ; « Comparer à une version… » la
+rejoue sur l'esprit tel qu'il est et sur une version précédente, et marque d'un ≠ celles où le PNJ
+ne choisit plus le même but. Les situations sont gardées dans le navigateur, par esprit.
+
 **Pourquoi il agit.** Le journal d'un PNJ dit, quand il change de but, ce qui a pesé (chaque
 motivation avec sa valeur) et le but arrivé juste derrière ; un repli du modèle y est aussi expliqué.
 

@@ -670,6 +670,22 @@ export const fr = {
 
 
   // settings
+  "scenarios.against": "Comparer à",
+  "scenarios.before": "Avant",
+  "scenarios.compare": "Comparer à une version…",
+  "scenarios.forget": "Oublier « {name} »",
+  "scenarios.intro": "Gardez les situations du banc d’essai sous un nom, puis rejouez-les : vous voyez ce qu’un changement fait choisir au PNJ, par rapport à une version précédente.",
+  "scenarios.keep": "Garder celle-ci",
+  "scenarios.name": "Nom de la situation",
+  "scenarios.noEarlier": "Aucune version enregistrée avant celle-ci.",
+  "scenarios.noForm": "Cette version ne se lit pas.",
+  "scenarios.nothing": "rien",
+  "scenarios.now": "Maintenant",
+  "scenarios.replay": "Rejouer",
+  "scenarios.result": "Résultat de la comparaison",
+  "scenarios.situation": "Situation",
+  "scenarios.title": "Situations gardées ({n})",
+  "scenarios.version": "version {n} ({at})",
   "settings.addProvider": "+ Serveur",
   "settings.apiKey": "Clé d’API",
   "settings.apiKeyPlaceholder": "inutile pour un serveur local",

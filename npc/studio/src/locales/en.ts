@@ -671,6 +671,22 @@ export const en: Record<Key, string> = {
 
 
   // settings
+  "scenarios.against": "Compare to",
+  "scenarios.before": "Before",
+  "scenarios.compare": "Compare to a version…",
+  "scenarios.forget": "Forget “{name}”",
+  "scenarios.intro": "Keep the bench’s situations under a name, then replay them: you see what a change makes the NPC choose, against an earlier version.",
+  "scenarios.keep": "Keep this one",
+  "scenarios.name": "Situation name",
+  "scenarios.noEarlier": "No version saved before this one.",
+  "scenarios.noForm": "This version cannot be read.",
+  "scenarios.nothing": "nothing",
+  "scenarios.now": "Now",
+  "scenarios.replay": "Replay",
+  "scenarios.result": "Comparison result",
+  "scenarios.situation": "Situation",
+  "scenarios.title": "Kept situations ({n})",
+  "scenarios.version": "version {n} ({at})",
   "settings.addProvider": "+ Server",
   "settings.apiKey": "API key",
   "settings.apiKeyPlaceholder": "not needed for a local server",

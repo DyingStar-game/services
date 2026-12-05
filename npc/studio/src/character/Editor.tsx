@@ -407,7 +407,7 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
                 </Tabs>
               </div>
               <aside className="inspector bench">
-                <BenchPanel m={mind.form} broken={checkMind(mind.form).some((i) => i.blocking)} />
+                <BenchPanel m={mind.form} name={mind.own ? mind.from : undefined} broken={checkMind(mind.form).some((i) => i.blocking)} />
               </aside>
             </div>
           ) : (

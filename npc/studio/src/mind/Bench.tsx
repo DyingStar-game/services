@@ -5,10 +5,12 @@ import { t } from '../i18n';
 import { explain, goal as goalLabel, label } from '../labels';
 import { Slider } from './fields';
 import { type MindForm } from './model';
+import { Scenarios } from './Scenarios';
 
 // ─── The bench ───────────────────────────────────────────────────────────────
 
-export function BenchPanel({ m, broken }: { m: MindForm; broken: boolean }) {
+/** `name`: the mind's, when it is kept under one: its situations can then be kept and replayed. */
+export function BenchPanel({ m, broken, name }: { m: MindForm; broken: boolean; name?: string }) {
   const [set, setSet] = useState<Record<string, number>>({});
   const [bench, setBench] = useState<Bench | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +74,17 @@ export function BenchPanel({ m, broken }: { m: MindForm; broken: boolean }) {
         <button className="small" onClick={() => setSet({})}>
           {t('mind.resetSituation')}
         </button>
+      )}
+      {name && (
+        <Scenarios
+          mind={name}
+          m={m}
+          current={{ set, event: event.kind === 'hears' ? { hears: event.text } : event.kind === 'player' || event.kind === 'npc' ? { meets: event.kind } : undefined }}
+          onLoad={(s) => {
+            setSet(s.set);
+            setEvent(s.event?.hears !== undefined ? { kind: 'hears', text: s.event.hears } : s.event?.meets ? { kind: s.event.meets, text: 'bonjour' } : { kind: '', text: 'bonjour' });
+          }}
+        />
       )}
       {broken && <div className="issue">{t('mind.fixMindErrorsTry')}</div>}
       {error && <div className="issue">{error}</div>}
