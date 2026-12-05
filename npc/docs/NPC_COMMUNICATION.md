@@ -15,7 +15,7 @@ Légende des statuts : **[existant]** = présent dans le code ou la config,
 |---|---|---|---|---|
 | **Dialogue in-world** (bulle au-dessus du personnage) | joueurs et PNJ proches | Horizon GORC, propriété `conversation` sur le channel joueur | ~200 m (commentaire `view.rs`) | émission **[existant]**, réception **[existant]** (lecture seule via `WorldView`) |
 | **Chat texte global / DM / groupe / corporation** | abonnés MQTT autorisés | MQTT (Mosquitto) + service `chatauth` + `social` | global, ou ciblé | **[à faire]** : le PNJ n'est pas client MQTT |
-| **Vocal** | participants de la salle LiveKit | WebRTC via LiveKit (`vocal.dyingstar.local`) | salle / proximité à définir | **[à faire]** : aucun audio côté PNJ |
+| **Vocal** | participants de la salle LiveKit | WebRTC via LiveKit (`vocal.dyingstar.local`) | abonnements par zone (jeu) | **[à faire]** : aucun audio côté PNJ ; STT/TTS côté client, voir §4 |
 | **Notifications** | un joueur donné | MQTT `notify/{playerId}` (services de confiance seulement) | ciblé | **[à vérifier]** : utile pour des messages système, pas pour parler |
 
 Principe directeur : **un seul cerveau (harnais LLM), plusieurs adaptateurs
@@ -227,81 +227,85 @@ Règles d'accès :
 
 ---
 
-## 4. Vocal (LiveKit)
+## 4. Vocal (LiveKit) — révisé le 2026-12 : tout se passe côté client
+
+Révision : cette section supposait un PNJ qui tourne dans le service. Depuis, le cerveau est
+au **client** (`NPC_CLIENT.md`) et la gateway est un **portail** (`NPC_GATEWAY.md` : elle contrôle,
+elle ne porte pas la logique ni les données). Le vocal suit ce partage.
 
 ### 4.1 Ce qui existe [existant]
 
-- **Côté client Godot (vérifié)** : l'addon `DyingStar/addons/godot-livekit/`
-  (binaire `libgodot-livekit.linux.x86_64.so`, `plugin.gd`) est présent. Le
-  vocal joueur passe donc par LiveKit depuis le client, et le serveur de jeu
-  n'est pas concerné. Le flux détaillé (création du token, salles, nommage,
-  proximité éventuelle) n'a pas été lu : **à vérifier** dans
-  `addons/dyingstar` et les scripts qui appellent `godot-livekit`.
-- Un serveur **LiveKit** est déployé dans Kubernetes (chart
-  `kubernetes/livekit`, valeurs dev : `vocal.dyingstar.local`, Redis intégré,
-  `hostNetwork: true`, TURN désactivé en dev). **Les secrets de ces valeurs ne
-  doivent pas être recopiés** dans la documentation ni le code.
-- Le service npc n'a **aucune** dépendance audio ni LiveKit (vérifié dans
-  `Cargo.toml` et `src/`).
+- **Client Godot** : l'addon `DyingStar/addons/godot-livekit/` porte le vocal des joueurs
+  (`scenes/audio/livekit.gd`). Il se connecte avec `auto_subscribe: false` : d'après ses
+  commentaires, c'est le **serveur** qui règle les abonnements par zone
+  (`RoomService.UpdateSubscriptions`, « zone-based audio »). **[à vérifier]** : lire cette
+  partie côté serveur avant de s'y brancher.
+- Un serveur **LiveKit** est déployé dans Kubernetes (chart `kubernetes/livekit`, valeurs dev :
+  `vocal.dyingstar.local`). **Les secrets de ces valeurs ne doivent pas être recopiés** ici.
+- Le service npc et le client npc n'ont **aucune** dépendance audio ni LiveKit.
 
-### 4.2 Architecture cible [à faire]
+### 4.2 Qui fait quoi [à faire]
 
-Un PNJ « parlant » se comporte comme un **participant LiveKit** qui :
+| Rôle | Où | Pourquoi |
+|---|---|---|
+| **Jeton LiveKit** du PNJ, et **qui il peut entendre** | **gateway** | Le portail contrôle (abus, modération, mute). Un client modifié ne doit pas pouvoir écouter plus loin ni plus longtemps que le jeu ne le permet. |
+| **Proximité** (quels joueurs lui sont audibles) | le mécanisme **existant** des abonnements par zone | Le PNJ est abonné comme un joueur : il ne reçoit que l'audio des joueurs proches. Aucune règle nouvelle côté client. |
+| **VAD, STT** (voix → texte) | **client npc** (sidecar voix) | Ressources de celui qui fait tourner le PNJ ; l'audio des joueurs n'est jamais envoyé ailleurs que vers ce client. |
+| **LLM** (décision, réplique) | client npc (harnais) | Inchangé. |
+| **TTS** (texte → voix) | client npc (sidecar voix) | Idem. |
+| **Publication** de la voix du PNJ | le sidecar, comme participant LiveKit, avec son jeton | Une seule voix cohérente pour tous les joueurs. |
 
-1. rejoint une salle (ex. une salle par zone ou par lieu, à définir) avec un
-   **access token** signé par le couple `apiKey/apiSecret` de LiveKit (token
-   JWT généré côté serveur, durée courte) ;
-2. **écoute** les pistes audio des joueurs : décodage Opus → PCM → transcription
-   (STT) ;
-3. envoie la transcription au harnais (même chemin que §2.3, avec
-   `channel: voice`) ;
-4. **parle** : synthèse vocale (TTS) → PCM → encodage Opus → publication
-   d'une piste audio dans la salle.
+Le **sidecar voix** est un processus à côté du client npc (Python `livekit-agents` ou Rust
+`livekit`), qui parle au harnais par une API locale : « transcription de Y » en entrée,
+« dis ce texte » en sortie. Raisons : écosystème audio plus mûr en Python, charge isolée,
+harnais inchangé. Le harnais reçoit la transcription comme n'importe quelle phrase entendue
+(`channel: voice`), donc **les dialogues, la tolérance aux fautes, les garde-fous et la
+modération s'appliquent tels quels**.
 
-Dépendances à évaluer (pas de choix arrêté) :
+### 4.3 Budget de ressources (estimations à mesurer, [à vérifier])
 
-| Brique | Options à comparer |
-|---|---|
-| SDK participant | `livekit` (Rust, en développement) vs agent Python officiel (`livekit-agents`) en sidecar |
-| STT | modèle local (Whisper ou équivalent, CPU/GPU) vs API |
-| TTS | modèle local (Piper, Coqui-like) vs API |
-| Décodage/encodage | libopus (via crate) |
+Le PC qui fait tourner un client fait aussi tourner le jeu (et parfois le serveur) : la carte
+graphique (ex. 12 Go de VRAM) est déjà partagée. On garde donc le vocal **sur CPU** et le LLM petit.
 
-**Recommandation de conception** : un **sidecar** « voix » séparé du service
-npc (process Python `livekit-agents` ou Rust), qui échange avec le service npc
-par une API locale (HTTP/socket). Raisons : écosystème audio plus mûr en
-Python, isolation des charges CPU/GPU, et le service npc reste léger et
-déterministe. **[à vérifier]** avant décision : performances STT/TTS sur le
-matériel disponible.
+| Brique | Choix de départ | Ordre de grandeur |
+|---|---|---|
+| VAD | Silero VAD | quelques Mo, négligeable ; **coupe tout le reste** tant que personne ne parle |
+| STT | `whisper.cpp` base ou small, quantifié, CPU (ou `sherpa-onnx` en flux) | 150 à 500 Mo ; 300 à 800 ms par phrase |
+| TTS | Piper (CPU) | ~60 Mo par voix ; plus rapide que le temps réel |
+| LLM | petit modèle, niveau « petit » du harnais | ~300 ms par tour mesuré avec `qwen3-4b` |
 
-### 4.3 Contraintes spécifiques
+Règles :
 
-- **Latence** : une conversation vocale tolère mal plus de 1 à 2 s entre la
-  fin de la phrase et la réponse. Le budget se répartit entre détection de fin
-  de phrase (VAD), STT, LLM, TTS, réseau. Le modèle LLM doit donc être petit
-  ou un modèle de réponse rapide, et la réponse doit être courte.
-- **Coût** : chaque PNJ vocal consomme CPU/GPU en continu quand un joueur parle
-  à côté. Appliquer la **règle d'inactivité** : pas de STT/TTS sans joueur à
-  portée (la même règle que pour le reste du service, cf. `README.md`).
-- **Proximité** : LiveKit ne fournit pas de proximité native dans son modèle de
-  salle. Options : une salle par zone (le PNJ et les joueurs rejoignent la salle
-  correspondant à leur position), ou un filtrage côté sidecar selon la distance
-  reçue de Horizon (`WorldView`). La seconde option est plus simple au début.
-- **Identité** : le participant PNJ doit avoir un nom affiché cohérent avec son
-  `display_name` (`npcs` en base).
-- **Enregistrement** : ne rien enregistrer sans cadre légal ; la transcription
-  éventuelle est à traiter comme un log de chat (rétention à définir).
+- **Un STT par joueur qui parle**, pas un par PNJ : la transcription est partagée entre les PNJ à portée.
+- **Règle d'inactivité** : ni STT ni TTS sans joueur à portée d'un PNJ vocal.
+- **Latence cible** : moins de 1 à 2 s entre la fin de la phrase et le début de la réponse
+  (VAD + STT + LLM + TTS). C'est ce qui oblige à des réponses courtes et à un LLM petit.
+- **Plafond** : le client limite le nombre de PNJ vocaux simultanés (comme `max_concurrency`
+  pour le modèle) ; au-delà, les PNJ répondent par le texte.
 
-### 4.4 Plan d'intégration proposé [à faire]
+### 4.4 Voix d'un personnage
 
-1. Spike hors jeu : un script Python rejoint une salle LiveKit dev, s'abonne à
-   un micro de test, transcrit, répond par un TTS fixe. Mesurer latence et CPU.
-2. Sidecar `npc-voice` : API locale pour « dis ce texte dans la salle X » et
-   « événement : transcription de Y dans la salle X ».
-3. Intégration harnais : `channel: voice` dans l'événement entrant, même
-   contrat de sortie que §2.
-4. Déploiement Kubernetes (GPU si nécessaire), derrière la même politique
-   d'activation par PNJ que le reste.
+Le mot « voix » est réservé à la synthèse. Un personnage aura un bloc `voice` (voix de
+synthèse, vitesse, hauteur), **distinct de sa personnalité** (persona, ton, savoirs). Le studio
+l'affiche en son propre onglet, avec un bouton d'écoute. Sans `voice` : le PNJ parle par le texte.
+
+### 4.5 Vie privée et consentement [à décider]
+
+- La voix d'un joueur est transcrite **localement chez celui qui joue le PNJ**. Il faut dire au
+  joueur qu'un PNJ vocal l'écoute : indicateur en jeu près d'un PNJ vocal, et possibilité de s'y
+  opposer (le PNJ ne l'entend alors pas : abonnement refusé côté serveur).
+- On ne transcrit **que** les joueurs à portée d'un PNJ vocal ; on **n'enregistre rien**. La
+  transcription suit les règles du chat texte (extrait dans le journal, rétention courte).
+- Le garde-fou est côté **gateway** (jeton, abonnements, mute), jamais laissé au seul client.
+
+### 4.6 Plan d'intégration
+
+1. **Spike hors jeu**, sans LiveKit : `whisper.cpp` sur un enregistrement français, Piper sur une
+   phrase ; mesurer temps et charge CPU sur la machine du joueur (pas dans un conteneur).
+2. **Sidecar `npc-voice`** : API locale « transcription → harnais » et « dis ce texte ».
+3. **Gateway** : délivrer le jeton du PNJ et l'abonner par zone ; refuser pour un joueur qui s'oppose.
+4. **Harnais** : `channel: voice` dans l'événement entrant ; plafond de PNJ vocaux.
+5. **Studio** : onglet « Voix » (choix de la voix, essai d'écoute).
 
 ---
 
@@ -371,7 +375,7 @@ Indépendante du canal : elle vit dans le harnais.
 3. Les PNJ doivent-ils avoir des amis dans `social` pour accepter des DM ?
 4. Faut-il un PNJ-« bot » dédié au chat global, ou chaque PNJ parle-t-il en son
    nom ?
-5. Quel matériel pour STT/TTS (CPU seul, GPU partagé avec le LLM) ?
-6. Quelle règle de consentement / enregistrement pour le vocal des joueurs ?
+5. Quel matériel pour STT/TTS ? Piste (§4.3) : CPU seul, le GPU restant au jeu et au LLM ; à mesurer sur la machine d'un joueur.
+6. Quelle règle de consentement / enregistrement pour le vocal des joueurs ? Proposition en §4.5 (indicateur en jeu, opposition possible, rien d'enregistré) : à valider.
 7. Doit-on afficher le caractère IA d'un PNJ au joueur (exigence produit ou
    légale selon les marchés) ?
