@@ -27,7 +27,11 @@ case "$BACKEND" in
   cpu) export DEVICE="${DEVICE:-cpu}"; INDEX="https://download.pytorch.org/whl/cpu" ;;
   # DEVICE=cuda : le script choisit la carte qui a le plus de mémoire (pas le processeur graphique intégré).
   # Cartes RX 6000 (RDNA2), non listées par ROCm : lancer avec HSA_OVERRIDE_GFX_VERSION=10.3.0. Les RX 7000 n'en ont pas besoin.
-  rocm) export DEVICE="${DEVICE:-cuda}"; INDEX="https://download.pytorch.org/whl/rocm${ROCM:-6.4}" ;;
+  rocm) export DEVICE="${DEVICE:-cuda}"; INDEX="https://download.pytorch.org/whl/rocm${ROCM:-6.4}"
+        # Vitesse : noyaux d'attention rapides (encore « expérimentaux » côté PyTorch) et recherche de noyaux MIOpen
+        # limitée au premier passage. Des réglages à retirer (VAR= ./essai_qwen3.sh) si quelque chose se comporte mal.
+        export TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL="${TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL:-1}"
+        export MIOPEN_FIND_MODE="${MIOPEN_FIND_MODE:-FAST}" ;;
   cuda) export DEVICE="${DEVICE:-cuda}"; INDEX="" ;;
   *) echo "BACKEND : cpu, rocm ou cuda" >&2; exit 1 ;;
 esac

@@ -65,11 +65,15 @@ def main():
         if not torch.cuda.is_available():
             sys.exit(f"DEVICE={device} mais PyTorch ne voit aucune carte : lancez ./diag_gpu.sh "
                      f"(torch {torch.__version__}, hip {torch.version.hip}).")
+        for i in range(torch.cuda.device_count()):
+            pr = torch.cuda.get_device_properties(i)
+            print(f"  cuda:{i} {pr.name} · {getattr(pr, 'gcnArchName', '?')} · {pr.total_memory // 2**20} Mo", flush=True)
         if device == "cuda":  # la carte la mieux dotée en mémoire, pas le processeur graphique intégré
             best = max(range(torch.cuda.device_count()), key=lambda i: torch.cuda.get_device_properties(i).total_memory)
             device = f"cuda:{best}"
     where = torch.cuda.get_device_name(int(device.split(":")[1])) if device != "cpu" else "processeur"
-    print(f"Calcul sur : {where} ({device}, {dtype})", flush=True)
+    arch = getattr(torch.cuda.get_device_properties(int(device.split(":")[1])), "gcnArchName", "?") if device != "cpu" else ""
+    print(f"Calcul sur : {where} {arch} ({device}, {dtype})  [gfx1100 = RX 7900 ; gfx1036 = processeur graphique intégré]", flush=True)
     tmp = OUT / "_tmp"
     shutil.rmtree(OUT, ignore_errors=True)
     tmp.mkdir(parents=True)
