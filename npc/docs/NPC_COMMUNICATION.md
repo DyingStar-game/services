@@ -247,7 +247,9 @@ Règles d'accès :
 > (`qwen3-tts.cpp`, gain annoncé de 3 à 4 fois, donc probablement encore ~×1,3), Kyutai TTS et Chatterbox
 > (plus lourds), des voix Piper affinées sur un comédien. Entre-temps, une piste sans temps réel : **pré-rendre**
 > les répliques écrites (dialogues en arbre) avec le meilleur moteur, hors ligne.
-> Les kits d'écoute et de mesure sont dans `scripts/voice_kit/` (voir son `LISEZMOI.md`). Le reste de cette section
+> Les kits d'écoute et de mesure (`scripts/voice_kit/`) ont été **retirés du dépôt** le 2026-12-05 ; ils restent dans
+> l'historique git (dernier état : commit `13e4186`, `git show 13e4186:services/npc/scripts/voice_kit/LISEZMOI.md`).
+> Le reste de cette section
 > décrit l'architecture visée si on reprend : elle reste valable.
 
 
