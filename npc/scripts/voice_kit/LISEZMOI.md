@@ -55,6 +55,7 @@ voix prédéfinies et voix « dessinées » par une description).
 ./essai_qwen3.sh              # dans ./kit-voix → ./kit-voix/tour3 ; 0.6B + 1.7B, plusieurs Go à télécharger
 QUICK=1 ./essai_qwen3.sh      # seulement les 0.6B (≈ 1,2 Go, bien plus rapide)
 BACKEND=rocm ./essai_qwen3.sh    # carte AMD (PyTorch ROCm, ~3 Go) ; sinon le processeur (lent)
+./diag_gpu.sh                    # si PyTorch ne voit pas la carte : dit pourquoi
 ```
 
 - Installe tout dans `kit-voix/venv-qwen3` (ou `venv-qwen3-rocm`), résultats dans `tour3` (ou `tour3-rocm`) (supprimable). Il faut SoX (`sudo apt install sox libsox-fmt-all`) ; Python 3.12 est installé par le script (via `uv`), sans toucher au Python du système.
@@ -67,3 +68,6 @@ BACKEND=rocm ./essai_qwen3.sh    # carte AMD (PyTorch ROCm, ~3 Go) ; sinon le pr
 - **Non testé** : écrit sans pouvoir lancer PyTorch ici. Les noms de voix (`Aiden`, `Serena`, `Ryan`) viennent du
   dépôt officiel et sont des voix de langue maternelle anglaise ou chinoise qui parlent français : à l'oreille de
   dire si l'accent est acceptable. Une voix dessinée (instruction anglaise, texte français) évite ce problème.
+
+**Carte AMD :** il faut être dans les groupes `render` et `video` (`sudo usermod -aG render,video $USER`, puis se
+reconnecter). Les RX 7000 n'ont besoin d'aucun réglage ; une RX 6000 demande `HSA_OVERRIDE_GFX_VERSION=10.3.0`.

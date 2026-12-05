@@ -10,17 +10,22 @@ echo; echo "== L'accès au calcul (le point le plus fréquent)"
 ls -l /dev/kfd /dev/dri/renderD* 2>&1
 echo "Vos groupes : $(id -nG)"
 getent group render video | sed 's/^/groupe : /'
-echo "(il faut être dans les groupes « render » et « video »)"
+echo "(il faut être dans « render » et « video » : sudo usermod -aG render,video \$USER, puis se reconnecter)"
 echo; echo "== Le pilote"
 lsmod 2>/dev/null | grep -E "^amdgpu|^amdkfd" | head -3 || true
 command -v rocminfo >/dev/null && rocminfo 2>&1 | grep -E "Name:|gfx" | head -6 || echo "(rocminfo absent : ce n'est pas obligatoire pour PyTorch)"
 echo; echo "== PyTorch"
 if [[ -x "$PY" ]]; then
-  HSA_OVERRIDE_GFX_VERSION="${HSA_OVERRIDE_GFX_VERSION:-10.3.0}" "$PY" - <<'P'
+  "$PY" - <<'P'
 import os, torch
 print("torch", torch.__version__, "| hip", torch.version.hip, "| cuda", torch.version.cuda)
 print("HSA_OVERRIDE_GFX_VERSION =", os.environ.get("HSA_OVERRIDE_GFX_VERSION"))
 print("cartes visibles :", torch.cuda.device_count(), "| disponible :", torch.cuda.is_available())
+for i in range(torch.cuda.device_count()):
+    p = torch.cuda.get_device_properties(i)
+    print(f"  cuda:{i} {p.name} {p.total_memory // 2**20} Mo")
+if torch.version.hip is None:
+    print("=> Ce PyTorch n'est PAS une version ROCm : relancez BACKEND=rocm ./essai_qwen3.sh (l'environnement sera refait).")
 try:
     torch.zeros(1).cuda()
     print("test d'allocation : ok")

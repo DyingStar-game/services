@@ -60,10 +60,16 @@ def main():
     from qwen_tts import Qwen3TTSModel
 
     dtype = getattr(torch, os.environ.get("DTYPE") or ("float32" if DEVICE == "cpu" else "bfloat16"))
-    if DEVICE != "cpu" and not torch.cuda.is_available():
-        sys.exit("DEVICE=%s mais PyTorch ne voit aucune carte (torch.cuda.is_available() est faux)." % DEVICE)
-    where = torch.cuda.get_device_name(0) if DEVICE != "cpu" else "processeur"
-    print(f"Calcul sur : {where} ({dtype})", flush=True)
+    device = DEVICE
+    if device != "cpu":
+        if not torch.cuda.is_available():
+            sys.exit(f"DEVICE={device} mais PyTorch ne voit aucune carte : lancez ./diag_gpu.sh "
+                     f"(torch {torch.__version__}, hip {torch.version.hip}).")
+        if device == "cuda":  # la carte la mieux dotée en mémoire, pas le processeur graphique intégré
+            best = max(range(torch.cuda.device_count()), key=lambda i: torch.cuda.get_device_properties(i).total_memory)
+            device = f"cuda:{best}"
+    where = torch.cuda.get_device_name(int(device.split(":")[1])) if device != "cpu" else "processeur"
+    print(f"Calcul sur : {where} ({device}, {dtype})", flush=True)
     tmp = OUT / "_tmp"
     shutil.rmtree(OUT, ignore_errors=True)
     tmp.mkdir(parents=True)
@@ -74,7 +80,7 @@ def main():
         by_model.setdefault(v[1], []).append(v)
     for model_id, variants in by_model.items():
         print(f"\n== {model_id} ({DEVICE}) : chargement…", flush=True)
-        model = Qwen3TTSModel.from_pretrained(model_id, device_map=DEVICE, dtype=dtype)
+        model = Qwen3TTSModel.from_pretrained(model_id, device_map=device, dtype=dtype)
         for label, _, kind, params in variants:
             files, spent, audio = {}, 0.0, 0.0
             for n, text in enumerate(PHRASES, 1):
