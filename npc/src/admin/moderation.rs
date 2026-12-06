@@ -220,7 +220,8 @@ pub struct AuditQuery {
 
 /// Every intervention on every NPC, newest first (`before`: the `id` to continue after).
 pub async fn audit_log(State(st): State<AppState>, Query(q): Query<AuditQuery>) -> Result<Json<Value>> {
-    let items = db::moderation::audit_all(st.mgr.pool(), q.kind.as_deref(), q.npc, q.before, q.limit.unwrap_or(50)).await?;
+    let items =
+        db::moderation::audit_all(st.mgr.pool(), q.kind.as_deref(), q.npc, q.before, q.limit.unwrap_or(50)).await?;
     let next = items.last().map(|e| e.id);
     Ok(Json(json!({ "items": items, "next": next })))
 }

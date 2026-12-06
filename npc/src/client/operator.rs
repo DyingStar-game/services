@@ -324,7 +324,11 @@ struct ImportReport {
     errors: Vec<String>,
 }
 
-pub(crate) async fn import(State(op): State<Operator>, headers: HeaderMap, Json(b): Json<ImportBody>) -> Result<Json<Value>> {
+pub(crate) async fn import(
+    State(op): State<Operator>,
+    headers: HeaderMap,
+    Json(b): Json<ImportBody>,
+) -> Result<Json<Value>> {
     let yaml = match b.yaml {
         Some(y) => y,
         None => std::fs::read_to_string(&op.cfg.schedules)?,
@@ -738,7 +742,11 @@ pub(crate) async fn patch_config(
 }
 
 /// Forget its role (not what is set by hand): it is given one again, at once if in game.
-pub(crate) async fn reassign(State(op): State<Operator>, headers: HeaderMap, Path(id): Path<Uuid>) -> Result<Json<Value>> {
+pub(crate) async fn reassign(
+    State(op): State<Operator>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
     if let Some(d) = definition_of(&op, id).await? {
         return Err(NpcError::Conflict(format!("played on the definition '{d}', not on a role")));
     }
@@ -758,7 +766,11 @@ pub(crate) struct LogsQuery {
     level: Option<String>,
 }
 
-pub(crate) async fn logs(State(op): State<Operator>, Path(id): Path<Uuid>, Query(q): Query<LogsQuery>) -> Result<Json<Value>> {
+pub(crate) async fn logs(
+    State(op): State<Operator>,
+    Path(id): Path<Uuid>,
+    Query(q): Query<LogsQuery>,
+) -> Result<Json<Value>> {
     mine(&op, id)?;
     let level = match q.level.as_deref() {
         Some(l) => Some(l.parse::<Level>().map_err(|_| NpcError::BadRequest(format!("unknown level '{l}'")))?),

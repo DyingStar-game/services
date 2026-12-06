@@ -1250,9 +1250,7 @@ impl LlmTurn {
         let gate = cfg.gates_actions(&rt.settings);
         let drive_vehicle = aboard.clone().or_else(|| perception.vehicles.first().map(|v| v.uuid.clone()));
         let drive_places = match (map.as_deref(), drive_vehicle.as_deref()) {
-            (Some(wd), Some(v)) if !gate || asked.drive => {
-                crate::llm::geography::drive_destinations(&ctx.world, wd, v)
-            }
+            (Some(wd), Some(v)) if !gate || asked.drive => crate::llm::geography::drive_destinations(&ctx.world, wd, v),
             _ => Vec::new(),
         };
         let npc_id = uuid::Uuid::parse_str(&self.spec.uuid).ok();

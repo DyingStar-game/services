@@ -91,7 +91,12 @@ pub struct RemoteRegistry {
 
 impl Default for RemoteRegistry {
     fn default() -> Self {
-        Self { drops: DashMap::new(), next: AtomicU64::new(0), permits: Arc::new(Semaphore::new(MAX_CONNECTIONS)), conns: DashMap::new() }
+        Self {
+            drops: DashMap::new(),
+            next: AtomicU64::new(0),
+            permits: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
+            conns: DashMap::new(),
+        }
     }
 }
 

@@ -865,7 +865,9 @@ async fn dashboard(State(api): State<Api>) -> Result<Json<Value>> {
             }));
         }
     }
-    attention.sort_by_key(|a| std::cmp::Reverse(a["errors"].as_u64().unwrap_or(0) * 1000 + a["warnings"].as_u64().unwrap_or(0)));
+    attention.sort_by_key(|a| {
+        std::cmp::Reverse(a["errors"].as_u64().unwrap_or(0) * 1000 + a["warnings"].as_u64().unwrap_or(0))
+    });
     attention.truncate(8);
     Ok(Json(json!({
         "gateway": { "reachable": !api.shared.board.unreachable.load(std::sync::atomic::Ordering::Relaxed) },
@@ -1022,7 +1024,9 @@ async fn backup(State(api): State<Api>) -> Result<Response> {
     let mut npcs = Vec::new();
     for n in roster(&api).0 {
         let p = api.shared.store.package(n.id, &n.name, "").await?;
-        npcs.push(json!({ "npc": p.npc, "name": p.name, "memories": p.memories, "needs": p.needs, "promises": p.promises }));
+        npcs.push(
+            json!({ "npc": p.npc, "name": p.name, "memories": p.memories, "needs": p.needs, "promises": p.promises }),
+        );
     }
     let at = time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).unwrap_or_default();
     let body = serde_json::to_vec_pretty(&json!({ "formatVersion": 1, "at": at, "content": content, "npcs": npcs }))
@@ -1254,7 +1258,10 @@ mod tests {
         let (to, _) = make().await;
         to.shared.board.roster.lock().unwrap().0.push(npc.clone());
         let Json(r) = restore(State(to.clone()), Json(serde_json::from_value(file.clone()).unwrap())).await.unwrap();
-        assert_eq!((r["restored"].clone(), r["skipped"].clone(), r["npcsRemembered"].clone()), (json!(1), json!([]), json!(1)));
+        assert_eq!(
+            (r["restored"].clone(), r["skipped"].clone(), r["npcsRemembered"].clone()),
+            (json!(1), json!([]), json!(1))
+        );
         let back = to.shared.store.latest("dialogue").await.unwrap();
         assert_eq!(back.len(), 1);
         assert_eq!(to.shared.store.needs(npc.id).await.unwrap().unwrap()["hunger"], 42.0);

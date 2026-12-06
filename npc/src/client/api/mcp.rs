@@ -107,7 +107,9 @@ async fn rpc(
             )
         }
         "ping" => ok(&id, json!({})),
-        "tools/list" => ok(&id, json!({ "tools": tools().into_iter().filter(|t| allowed(access, t)).collect::<Vec<_>>() })),
+        "tools/list" => {
+            ok(&id, json!({ "tools": tools().into_iter().filter(|t| allowed(access, t)).collect::<Vec<_>>() }))
+        }
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
@@ -411,7 +413,8 @@ async fn call(api: &Api, name: &str, args: Value, who: &str) -> Result<Value, St
             if args.get("all").and_then(Value::as_bool) == Some(true) {
                 super::forget_all(st(), Path(id)).await.map_err(e)?.0
             } else {
-                let memory = need(&args, "memory_id").map_err(|_| "`memory_id` or `all: true` is required".to_string())?;
+                let memory =
+                    need(&args, "memory_id").map_err(|_| "`memory_id` or `all: true` is required".to_string())?;
                 super::forget(st(), Path((id, memory.clone()))).await.map_err(e)?;
                 json!({ "forgotten": memory })
             }
@@ -659,7 +662,10 @@ mod tests {
         // Staff without the admin role keep the reading tools only.
         let readable = tools().iter().filter(|t| allowed(Access::ReadOnly, t)).count();
         assert!(readable > 10 && readable < tools().len());
-        assert!(tools().iter().filter(|t| t["annotations"]["destructiveHint"] == true).all(|t| !allowed(Access::ReadOnly, t)));
+        assert!(tools()
+            .iter()
+            .filter(|t| t["annotations"]["destructiveHint"] == true)
+            .all(|t| !allowed(Access::ReadOnly, t)));
         assert!(tools().iter().all(|t| allowed(Access::Full, t)));
         assert!(RESOURCES.iter().all(|r| r.3.len() > 500));
     }

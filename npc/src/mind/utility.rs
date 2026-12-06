@@ -180,7 +180,9 @@ tasks:
 "#,
         )
         .unwrap();
-        let inputs: Inputs = [("need.social".to_string(), 0.0), ("nearby.npc".to_string(), 1.0), ("trait.sociable".to_string(), 0.6)].into();
+        let inputs: Inputs =
+            [("need.social".to_string(), 0.0), ("nearby.npc".to_string(), 1.0), ("trait.sociable".to_string(), 0.6)]
+                .into();
         let chat = mind.goals.iter().position(|g| g.name == "chat").unwrap();
         let w = why(&mind, &inputs, chat);
         assert_eq!(w.goal, "chat");
