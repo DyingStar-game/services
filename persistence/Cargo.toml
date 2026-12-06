@@ -28,6 +28,9 @@ dashmap = "6"
 
 # Logging / tracing
 tracing = "0.1"
+
+# Prometheus metrics (src/metrics.rs); "process" adds CPU, memory and fds of the process
+prometheus = { version = "0.13", features = ["process"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
 # Error handling
@@ -44,3 +47,6 @@ futures = "0.3"
 
 # Convenient error boxing for main()
 anyhow = "1"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

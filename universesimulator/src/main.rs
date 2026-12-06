@@ -5,6 +5,7 @@ mod db;
 mod error;
 mod graph;
 mod import;
+mod metrics;
 mod pricing;
 mod routes;
 mod simulation;
@@ -82,12 +83,15 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(simulation::run_loop(st.clone()));
     }
 
-    let app = routes::build(st).layer(TraceLayer::new_for_http());
+    let app = routes::build(st)
+        .layer(TraceLayer::new_for_http())
+        .layer(axum::middleware::from_fn(metrics::track));
 
     let listener = tokio::net::TcpListener::bind(&cfg.bind)
         .await
         .with_context(|| format!("binding to {}", cfg.bind))?;
 
+    metrics::serve();
     info!(addr = %cfg.bind, mode = ?cfg.external_mode, "universesimulator listening");
     axum::serve(listener, app).await.context("server error")?;
     Ok(())
