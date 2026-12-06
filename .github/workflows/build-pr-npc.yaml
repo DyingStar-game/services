@@ -46,6 +46,8 @@ jobs:
           workspaces: npc
       - name: cargo fmt
         run: cargo fmt -- --check
+      - name: cargo clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
       - name: cargo test
         env:
           # The database tests create one database per test on this server.
