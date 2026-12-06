@@ -27,6 +27,16 @@ describe('i18n', () => {
     expect(Object.keys(fr).filter((k) => !used.has(k) && !byId.test(k))).toEqual([]);
   });
 
+  it('gives no example of a need or a place the game does not have', () => {
+    // Hunger, meals and the canteen were taken out; the help must not teach them.
+    const gone = /faim|hunger|\bmeal\b|\bcanteen\b|\beat\b|manger|cantine/i;
+    const help = /^(mind|dialogue)\./;
+    const found: string[] = [];
+    for (const [lang, dict] of [['fr', fr], ['en', en]] as const)
+      for (const [k, v] of Object.entries(dict as Record<string, string>)) if (help.test(k) && gone.test(v)) found.push(`${lang}:${k}`);
+    expect(found).toEqual([]);
+  });
+
   it('keeps the slots of each text in both languages', () => {
     const slots = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join();
     const broken = (Object.keys(fr) as Key[]).filter((k) => slots(fr[k]) !== slots(en[k]));

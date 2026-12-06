@@ -1,5 +1,6 @@
 // The rules of a mind: when something happens, what it does at once.
 import { t } from '../i18n';
+import { Conditions } from '../ui/Conditions';
 import { NameField, Slider, rename } from './fields';
 import {
   EFFECTS,
@@ -64,8 +65,12 @@ export function Rules({ m, onChange }: { m: MindForm; onChange: (m: MindForm) =>
               <div className="arrow">→</div>
               <div className="node if-node">
                 <div className="node-title">{t('mind.if')}</div>
-                <input value={(r.when ?? []).join(', ')} placeholder={t('mind.alwaysShiftWorkNeed')} onChange={(e) => set(n, { when: list(e.target.value) })} />
-                <small className="muted">{t('mind.conditionsSituationSeparatedCommas')}</small>
+                <Conditions
+                  value={r.when ?? []}
+                  needs={Object.keys(m.needs ?? {})}
+                  example={t('mind.alwaysShiftWorkNeed')}
+                  onChange={(when) => set(n, { when })}
+                />
               </div>
               <div className="arrow">→</div>
               <div className="node then-node">

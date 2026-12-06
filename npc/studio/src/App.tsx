@@ -9,6 +9,7 @@ import Settings from './pages/Settings';
 import { LANGS, setLang, t, useLang, type Key } from './i18n';
 import { setMode, useMode, type Mode } from './mode';
 import { href, useRoute, type Route } from './router';
+import { newer } from './lib/version';
 import { DialogProvider, useDialogs } from './ui/dialogs';
 import { mayTrySilently, resume, signIn, signOut, type Oidc } from './oidc';
 import { adminLink, setAdminUrl } from './admin';
@@ -146,6 +147,9 @@ function Studio() {
               <div className="muted">
                 {status.model ? t('app.model', { model: status.model }) : t('app.noLanguageModel')}
               </div>
+              {status.latestClient && status.version && newer(status.latestClient, status.version) && (
+                <div className="warn">{t('app.updateAvailable', { latest: status.latestClient, version: status.version })}</div>
+              )}
             </>
           )}
           {down && <div className="ko">{t('app.clientDoesNotAnswer')}</div>}

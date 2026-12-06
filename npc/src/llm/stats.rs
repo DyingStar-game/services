@@ -15,6 +15,8 @@ use std::{
 use serde::Serialize;
 use uuid::Uuid;
 
+use std::time::{Duration, Instant};
+
 use super::{Decision, LlmError};
 
 /// Latences gardées pour les percentiles (les plus récentes).
@@ -44,7 +46,25 @@ pub struct NpcUsage {
     pub tokens_out: u64,
     #[serde(skip)]
     latency_ms_total: u64,
+    /// The 24 h slice the budget counts in: when it began, and what it spent.
+    #[serde(skip)]
+    slice: Option<(Instant, u64)>,
+    /// The budget said no in this slice (told once).
+    #[serde(skip)]
+    told: bool,
 }
+
+/// Where an NPC stands against its daily token budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Budget {
+    /// It may take a turn.
+    Open,
+    /// Spent: it stays scripted. `first`: this is the first refusal of the slice.
+    Spent { first: bool },
+}
+
+/// How long a budget slice lasts.
+const SLICE: Duration = Duration::from_secs(24 * 3600);
 
 impl NpcUsage {
     /// Mean time a successful turn took.
@@ -125,6 +145,28 @@ impl LlmStats {
         u.tokens_in += u64::from(d.prompt_tokens.unwrap_or(0));
         u.tokens_out += u64::from(d.completion_tokens.unwrap_or(0));
         u.latency_ms_total += d.latency.as_millis().min(u128::from(u32::MAX)) as u64;
+        let spent = u64::from(d.prompt_tokens.unwrap_or(0)) + u64::from(d.completion_tokens.unwrap_or(0));
+        let slice = u.slice.get_or_insert((Instant::now(), 0));
+        slice.1 += spent;
+    }
+
+    /// May this NPC take a model turn now? `limit` 0: always.
+    pub fn budget(&self, npc: Uuid, limit: u64, now: Instant) -> Budget {
+        if limit == 0 {
+            return Budget::Open;
+        }
+        let mut m = self.by_npc.lock().unwrap();
+        let u = m.entry(npc).or_default();
+        if u.slice.is_some_and(|(at, _)| now.duration_since(at) >= SLICE) {
+            u.slice = None;
+            u.told = false;
+        }
+        if u.slice.is_none_or(|(_, spent)| spent < limit) {
+            return Budget::Open;
+        }
+        let first = !u.told;
+        u.told = true;
+        Budget::Spent { first }
     }
 
     pub fn charge_fallback(&self, npc: Uuid) {
@@ -241,5 +283,21 @@ mod tests {
         }
         let l = st.snapshot().latency_ms;
         assert_eq!((l.samples, l.p50, l.p95), (WINDOW, Some(7), Some(7)));
+    }
+
+    #[test]
+    fn an_npc_that_spent_its_days_tokens_waits_for_the_next_slice() {
+        let (stats, npc) = (LlmStats::default(), Uuid::new_v4());
+        let t0 = Instant::now();
+        let d = ok(10, 1); // 320 tokens
+        assert_eq!(stats.budget(npc, 0, t0), Budget::Open, "no limit");
+        assert_eq!(stats.budget(npc, 500, t0), Budget::Open);
+        stats.charge_ok(npc, &d);
+        assert_eq!(stats.budget(npc, 500, t0), Budget::Open, "320 of 500");
+        stats.charge_ok(npc, &d);
+        assert_eq!(stats.budget(npc, 500, t0), Budget::Spent { first: true });
+        assert_eq!(stats.budget(npc, 500, t0), Budget::Spent { first: false }, "told once");
+        assert_eq!(stats.budget(Uuid::new_v4(), 500, t0), Budget::Open, "another NPC");
+        assert_eq!(stats.budget(npc, 500, t0 + Duration::from_secs(24 * 3600 + 1)), Budget::Open, "a new slice");
     }
 }

@@ -599,6 +599,36 @@ paths:
       responses:
         '204': { description: Forgotten }
         '404': { $ref: '#/components/responses/Error' }
+  /api/npcs/{id}/unheard:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      operationId: unheard
+      summary: What players said that none of its dialogues took, the most said first (a week, a hundred sentences)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Unheard' } }
+    delete:
+      operationId: forgetUnheard
+      summary: Forget them all
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { forgotten: { type: integer } } } } } }
+  /api/npcs/{id}/unheard/{key}:
+    parameters:
+    - { $ref: '#/components/parameters/id' }
+    - { name: key, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: forgetOneUnheard
+      summary: Forget one sentence (its key)
+      responses:
+        '204': { description: Forgotten }
+        '404': { $ref: '#/components/responses/Error' }
   /api/content/{kind}:
     parameters: [{ $ref: '#/components/parameters/kind' }]
     get:
@@ -1237,6 +1267,8 @@ components:
         population: { type: integer, description: NPCs it keeps for the roles }
         model: { type: [string, 'null'], description: Its default model, when a model is enabled }
         remembered: { type: boolean, description: Its gateway and key are kept in npc-client.env }
+        version: { type: string, description: This client's version }
+        latestClient: { type: [string, 'null'], description: The newest client version the gateway announced (NPC_CLIENT_LATEST), when it did }
     DefinitionSummary:
       type: object
       required: [key, name, npc, count, mind, dialogues, actionProfile]
@@ -1592,6 +1624,14 @@ components:
         subject_name: { type: [string, 'null'] }
         note: { type: string }
         importance: { type: integer }
+    Unheard:
+      type: object
+      required: [text, key, times, lastAt]
+      properties:
+        text: { type: string, description: The sentence as first said }
+        key: { type: string, description: 'It without case, accents or punctuation: what counts as the same sentence' }
+        times: { type: integer }
+        lastAt: { type: string, format: date-time }
     Package:
       type: object
       required: [format_version, npc, name, code, memories, promises]

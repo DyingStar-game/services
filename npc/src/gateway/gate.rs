@@ -48,6 +48,13 @@ pub struct Gate {
     other: Bucket,
 }
 
+/// What an admin sets for a token's clients; `None`: the gateway's own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Limits {
+    pub writes_per_hour: Option<i32>,
+    pub say_per_minute: Option<i32>,
+}
+
 impl Default for Gate {
     fn default() -> Self {
         Self { say: Bucket::new(1.0, 3.0), other: Bucket::new(5.0, 10.0) }
@@ -55,6 +62,15 @@ impl Default for Gate {
 }
 
 impl Gate {
+    /// The default, with the sentences per minute a token sets (the burst: a tenth, at least 3).
+    pub fn with_limits(l: &Limits) -> Self {
+        let mut g = Self::default();
+        if let Some(n) = l.say_per_minute {
+            g.say = Bucket::new(f64::from(n) / 60.0, (f64::from(n) / 10.0).max(3.0));
+        }
+        g
+    }
+
     pub fn act(
         &mut self,
         act: &Act,
@@ -68,6 +84,11 @@ impl Gate {
         }
         if act.is_speech() && now.silenced {
             return Err("silenced");
+        }
+        if let super::act::Act::Say { text, .. } = act {
+            if super::speech_filter::SpeechFilter::global().blocks(text) {
+                return Err("blocked words");
+            }
         }
         if !act.is_speech() && now.held {
             return Err("held by moderation");
@@ -123,6 +144,24 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn a_token_sets_how_often_its_npcs_speak() {
+        let (t, mut slow) =
+            (Instant::now(), Gate::with_limits(&Limits { say_per_minute: Some(6), ..Default::default() }));
+        // 6 a minute: a burst of 3, then one every ten seconds.
+        let mut said = 0;
+        for _ in 0..5 {
+            if slow.say.take(t) {
+                said += 1;
+            }
+        }
+        assert_eq!(said, 3);
+        assert!(!slow.say.take(t + Duration::from_secs(5)));
+        assert!(slow.say.take(t + Duration::from_secs(11)));
+        let mut normal = Gate::default();
+        assert!((0..3).all(|_| normal.say.take(t)) && !normal.say.take(t), "the default: a burst of 3");
+    }
     use crate::{horizon::messages::Vec3, world::state::PlayerState};
 
     struct Nowhere;

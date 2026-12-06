@@ -66,6 +66,8 @@ Environment (see `.env.example`):
 | `RECONNECT_BACKOFF_MAX_MS` | `30000` | Reconnect backoff cap |
 | `WORLD_DATA_DIR` | `config/world` | Villages + roads per planet |
 | `ROUTING_CONFIG` | `config/routing.yaml` | Planet and Mining → Factory choices |
+| `NPC_CLIENT_LATEST` | _(unset)_ | The newest `npc-client` version, announced to the clients (their studio says an update exists) |
+| `SERVICE_WRITES_PER_HOUR` | `600` | Writes a client's channel may make to the game's services per hour (`0`: no limit); over it, `too many writes this hour` and a `service_write_capped` event |
 | `SCENE_LAYOUTS_DIR` | `config/scene_layouts` | Kiosk / door / seat points per scene |
 | `DRIVE_TICK_MS` | `100` | Control period while an NPC drives |
 | `GATEWAY_WT_BIND` / `GATEWAY_WT_CERT` / `GATEWAY_WT_KEY` | _(unset)_ | The gateway's WebTransport listener (UDP) and its certificate |
@@ -111,6 +113,7 @@ supervisor), as forwarded by the adminpanel BFF. Public: `GET /healthz` and
 | Method | Path | Purpose |
 |---|---|---|
 | GET / PUT | `/settings` | Global switch + counts |
+| GET / POST / DELETE | `/speech-blocklist[/{id}]` · `POST /speech-blocklist/test` | Words and phrases no NPC may say (an act that says one is refused: `blocked words`); writes admin; in force at once, other replicas within a minute |
 | GET | `/npcs` | The declared NPCs with live status (filters `token`, `online`, `q`) |
 | GET / PATCH / DELETE | `/npcs/{id}` | Detail / edit (names, `planet`, `notes`) / delete |
 | POST | `/npcs/{id}/reset-credentials` | New password |

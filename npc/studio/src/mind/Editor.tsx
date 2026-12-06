@@ -6,6 +6,8 @@ import { History } from '../ui/History';
 import { Notice, type Message } from '../ui/Notice';
 import { Tabs } from '../ui/Tabs';
 import { useUnsavedGuard } from '../ui/useUnsaved';
+import { useDialogs } from '../ui/dialogs';
+import { movedBody, movedSituations } from '../lib/preview';
 import { BenchPanel } from './Bench';
 import { Goals } from './Goals';
 import { checkMind, type MindForm } from './model';
@@ -37,6 +39,7 @@ export default function MindEditor({ name, fresh, onClose }: { name: string; fre
   const [catalog, setCatalog] = useState<MindCatalog | null>(null);
   const [history, setHistory] = useState(false);
   useUnsavedGuard(dirty);
+  const dialogs = useDialogs();
 
   const load = async (v?: number) => {
     try {
@@ -65,6 +68,8 @@ export default function MindEditor({ name, fresh, onClose }: { name: string; fre
   const save = async () => {
     if (!m) return;
     try {
+      const moved = await movedSituations(name, m);
+      if (moved.length && !(await dialogs.confirm({ title: t('preview.title'), body: movedBody(moved), confirm: t('preview.save') }))) return;
       const r = await api.save('minds', name, { form: m, note: note.trim() || undefined });
       setVersion(r.version);
       setFrom('own');

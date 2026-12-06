@@ -30,6 +30,7 @@ import {
   type NodeDef,
 } from './model';
 import { t } from '../i18n';
+import { Conditions } from '../ui/Conditions';
 import { empty as emptyHistory, record, redo, undo, type History as Steps } from './history';
 import { useDialogs } from '../ui/dialogs';
 import { History } from '../ui/History';
@@ -466,11 +467,11 @@ function StartPanel({ d, onChange, issues }: { d: DialogueFile; onChange: (d: Di
       <Examples examples={style.examples ?? []} onChange={(examples) => setStyle({ examples })} />
       <details>
         <summary>{t('common.advanced')}</summary>
-        <label>
-          {t('dialogue.openingConditions')}
-          <input value={(s.when ?? []).join(', ')} placeholder={t('dialogue.needHunger60Done')} onChange={(e) => set({ when: words(e.target.value) })} />
+        <div className="field">
+          <span className="label">{t('dialogue.openingConditions')}</span>
+          <Conditions value={s.when ?? []} needs={['social']} example={t('dialogue.needSocial40Done')} onChange={(when) => set({ when })} />
           <small>{t('dialogue.allMustHoldE')}</small>
-        </label>
+        </div>
       </details>
     </div>
   );

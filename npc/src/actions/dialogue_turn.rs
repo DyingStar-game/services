@@ -69,6 +69,9 @@ impl DialogueTurn {
         if matches!(outcome, Outcome::Ask { .. }) {
             // Words alone decide here: no model to read a free sentence.
             outcome = self.talks.lock().unwrap().resolve(&h.uuid, None, now);
+            if !matches!(outcome, Outcome::Reply { .. }) {
+                crate::dialogue::note_unheard(ctx.npc_id, &h.text);
+            }
         }
         let Outcome::Reply { dialogue, node, line, effects, ended } = outcome else { return Ok(()) };
         for (fact, v) in effects {

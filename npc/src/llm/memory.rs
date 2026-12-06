@@ -58,6 +58,24 @@ pub trait MemoryStore: Send + Sync {
         subject: Option<(&str, Option<&str>)>,
         note: &MemoryNote,
     ) -> Result<(), LlmError>;
+
+    /// The older notes about `subject` to sum up, as `(id, note)`, oldest first: those past
+    /// the `keep` newest, when there are more than `above` of them. Nothing by default.
+    async fn old_notes(
+        &self,
+        _npc: Uuid,
+        _subject: &str,
+        _above: usize,
+        _keep: usize,
+    ) -> Result<Vec<(i64, String)>, LlmError> {
+        Ok(Vec::new())
+    }
+
+    /// One note in place of `ids`, as important as the most important of them, dated as the
+    /// newest of them. Nothing by default.
+    async fn replace_notes(&self, _npc: Uuid, _ids: &[i64], _note: &str) -> Result<(), LlmError> {
+        Ok(())
+    }
 }
 
 /// « il y a 3 min », « il y a 2 h », « il y a 4 j ».

@@ -78,6 +78,11 @@ async fn main() -> anyhow::Result<()> {
     }
     let kc =
         Arc::new(KcAdmin::new(http.clone(), &config.keycloak_url, &config.keycloak_realm, Arc::clone(&service_token)));
+    match npc::gateway::speech_filter::SpeechFilter::reload(&pool).await {
+        Ok(n) => info!(entries = n, "speech blocklist loaded"),
+        Err(e) => warn!(error = %e, "cannot load the speech blocklist"),
+    }
+    npc::gateway::speech_filter::SpeechFilter::spawn_refresh(pool.clone());
     let events = EventSink::spawn(pool.clone());
     events::spawn_retention(pool.clone(), config.events_retention_days);
 

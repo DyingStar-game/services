@@ -28,12 +28,17 @@ pub struct Token {
     pub provisioned: bool,
     /// The game's services its NPCs may use, and how (`gateway::services`).
     pub services: sqlx::types::Json<crate::gateway::services::Grants>,
+    /// Writes to the game's services per hour (0: no limit); `None`: `SERVICE_WRITES_PER_HOUR`.
+    pub writes_per_hour: Option<i32>,
+    /// Sentences per minute, each NPC; `None`: the gateway's own (60).
+    pub say_per_minute: Option<i32>,
     pub created_by: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
 }
 
-const COLS: &str = "id, label, max_npcs, vehicles, provisioned, services, created_by, created_at";
+const COLS: &str =
+    "id, label, max_npcs, vehicles, provisioned, services, writes_per_hour, say_per_minute, created_by, created_at";
 
 fn hash(key: &str) -> Vec<u8> {
     Sha256::digest(key.as_bytes()).to_vec()
@@ -97,7 +102,14 @@ pub async fn all(pool: &PgPool) -> Result<Vec<Token>> {
     Ok(sqlx::query_as(&format!("SELECT {COLS} FROM gateway_tokens ORDER BY created_at")).fetch_all(pool).await?)
 }
 
-/// Change the limit, the vehicle grant or the services. The limit never goes
+/// The rates a patch sets: `None` leaves it, `Some(None)` goes back to the default.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Rates {
+    pub writes_per_hour: Option<Option<i32>>,
+    pub say_per_minute: Option<Option<i32>>,
+}
+
+/// Change the limit, the vehicle grant, the services or the rates. The limit never goes
 /// below what its client declared: its client releases some first.
 pub async fn update(
     pool: &PgPool,
@@ -105,6 +117,7 @@ pub async fn update(
     max_npcs: Option<i32>,
     vehicles: Option<bool>,
     services: Option<&crate::gateway::services::Grants>,
+    rates: Rates,
 ) -> Result<Token> {
     let mut tx = pool.begin().await?;
     let t = lock(&mut tx, id).await?;
@@ -116,12 +129,15 @@ pub async fn update(
         )));
     }
     let t = sqlx::query_as(&format!(
-        "UPDATE gateway_tokens SET max_npcs = $2, vehicles = $3, services = $4 WHERE id = $1 RETURNING {COLS}"
+        "UPDATE gateway_tokens SET max_npcs = $2, vehicles = $3, services = $4,
+                writes_per_hour = $5, say_per_minute = $6 WHERE id = $1 RETURNING {COLS}"
     ))
     .bind(id)
     .bind(max)
     .bind(vehicles.unwrap_or(t.vehicles))
     .bind(sqlx::types::Json(services.cloned().unwrap_or(t.services.0)))
+    .bind(rates.writes_per_hour.unwrap_or(t.writes_per_hour))
+    .bind(rates.say_per_minute.unwrap_or(t.say_per_minute))
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -306,7 +322,7 @@ mod tests {
         give(&pool, t.id, a).await.unwrap();
         give(&pool, t.id, b).await.unwrap();
         assert!(give(&pool, t.id, c).await.is_err(), "over the limit");
-        assert!(update(&pool, t.id, Some(1), None, None).await.is_err(), "below what it holds");
+        assert!(update(&pool, t.id, Some(1), None, None, Rates::default()).await.is_err(), "below what it holds");
         assert!(plays(&pool, &key, a).await.unwrap() && !plays(&pool, &key, c).await.unwrap());
         assert_eq!(owner(&pool, a).await.unwrap(), Some(t.id));
 
@@ -327,7 +343,25 @@ mod tests {
         let new = rotate(&pool, t.id).await.unwrap();
         assert!(by_key(&pool, &key).await.unwrap().is_none() && !plays(&pool, &key, b).await.unwrap());
         assert!(by_key(&pool, &new).await.unwrap().is_some_and(|x| x.vehicles && x.max_npcs == 2));
-        update(&pool, t.id, Some(1), Some(false), None).await.unwrap();
+        update(&pool, t.id, Some(1), Some(false), None, Rates::default()).await.unwrap();
+        // Rates: set, left alone by a patch that does not name them, and back to the default.
+        let r = update(
+            &pool,
+            t.id,
+            None,
+            None,
+            None,
+            Rates { writes_per_hour: Some(Some(50)), say_per_minute: Some(Some(20)) },
+        )
+        .await
+        .unwrap();
+        assert_eq!((r.writes_per_hour, r.say_per_minute), (Some(50), Some(20)));
+        let r = update(&pool, t.id, None, Some(true), None, Rates::default()).await.unwrap();
+        assert_eq!((r.writes_per_hour, r.say_per_minute), (Some(50), Some(20)), "not named: kept");
+        let r = update(&pool, t.id, None, None, None, Rates { writes_per_hour: Some(None), say_per_minute: None })
+            .await
+            .unwrap();
+        assert_eq!((r.writes_per_hour, r.say_per_minute), (None, Some(20)), "null: the default again");
         delete(&pool, t.id).await.unwrap();
     }
 

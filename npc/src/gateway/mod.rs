@@ -30,6 +30,7 @@ pub mod remote;
 pub mod services;
 pub mod skill;
 pub mod slot;
+pub mod speech_filter;
 pub mod transfer;
 pub mod view;
 

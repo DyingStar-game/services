@@ -459,12 +459,15 @@ PNJ du service et sont utiles dès maintenant.
 
 1. **Contrôles joueurs réels** (§3) : le mute chat d'un joueur existe-t-il, et
    est-il appliquable à un compte de PNJ ? La phase 0 y répond.
-2. **Silence et redémarrage** : un PNJ muet reste-t-il muet après une
-   reconnexion ou un redémarrage du service ?
-3. **Déplacer un PNJ en véhicule ou assis** : le faire descendre d'abord, ou
-   refuser l'ordre ?
-4. **Durée maximale** d'un silence ordonné par un modérateur (illimité pour un
-   admin ?).
+2. **Silence et redémarrage** : **tranché (2026-12-06)** — oui. Le silence est
+   gardé dans `npc_moderation` (`muted`, `muted_until`) et remis au PNJ à
+   l'ouverture de son canal (`set_mute`, `gateway/remote.rs`).
+3. **Déplacer un PNJ en véhicule ou assis** : **tranché** — l'ordre est refusé
+   (« the NPC is in a vehicle; stop it first », `gateway/exec.rs`) ; `stop` le
+   fait freiner d'abord.
+4. **Durée maximale** d'un silence ordonné par un modérateur : **tranché** —
+   une heure (`MODERATOR_MAX_MUTE_S`, `gateway/mute.rs`), avec une durée
+   obligatoire ; un admin peut le lever ou le laisser sans limite.
 5. **Portail** : extension du panneau admin existant ou interface dédiée ?
 6. **Gateway dans le service `npc` ou service séparé** : séparé isole la
    surface exposée mais ajoute un composant à déployer. Module interne tant

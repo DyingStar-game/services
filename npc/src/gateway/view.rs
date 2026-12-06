@@ -610,6 +610,33 @@ mod tests {
     }
 
     #[test]
+    fn a_shelf_s_occupancy_reaches_the_client_and_follows_its_changes() {
+        // What tells a depot's NPCs that a shelf is full (`shelf_slots_occupied`).
+        let w = world();
+        let shelf = |id: &str, x: f64, occupied: Value| {
+            let mut o = ObjectState::new(id.into(), "shelf".into());
+            o.parent_id = Some("house".into());
+            o.position = at(x);
+            o.scenename = Some("scenes/_universe/structures/depot/shelf.tscn".into());
+            o.props.insert("scenename".into(), json!("scenes/_universe/structures/depot/shelf.tscn"));
+            o.props.insert("shelf_slots_occupied".into(), occupied);
+            w.objects.insert(id.into(), o);
+        };
+        shelf("near_shelf", 30.0, json!([true, false]));
+        shelf("far_shelf", 400.0, json!([false, false]));
+        let (c, mut m, mut t) = (WorldView::new("me".into()), Mirror::default(), Tracker::default());
+        let now = Instant::now();
+        m.delta(&c, t.step(&w, now).0.unwrap());
+        let seen = |id: &str| c.objects.get(id).and_then(|o| o.props.get("shelf_slots_occupied").cloned());
+        assert_eq!(seen("near_shelf"), Some(json!([true, false])), "a shelf within reach tells its slots");
+        assert_eq!(seen("far_shelf"), None, "too far to see inside");
+        // The last slot is filled: the client is told, so it knows the shelf is full.
+        w.objects.get_mut("near_shelf").unwrap().props.insert("shelf_slots_occupied".into(), json!([true, true]));
+        m.delta(&c, t.step(&w, now).0.expect("the change is sent"));
+        assert_eq!(seen("near_shelf"), Some(json!([true, true])));
+    }
+
+    #[test]
     fn a_lost_motion_is_repaired_and_a_late_one_ignored() {
         let (w, c) = (world(), WorldView::new("me".into()));
         let (mut t, mut m) = (Tracker::default(), Mirror::default());

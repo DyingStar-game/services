@@ -366,6 +366,27 @@ impl Dialogue {
     }
 }
 
+// ─── What was not understood ────────────────────────────────────────────────
+
+/// Where the sentences no dialogue understood are kept, for the owner to read (the client's
+/// store). Set once at start; without one, nothing is kept.
+pub trait Unheard: Send + Sync {
+    fn note(&self, npc: uuid::Uuid, text: &str);
+}
+
+static UNHEARD: std::sync::OnceLock<std::sync::Arc<dyn Unheard>> = std::sync::OnceLock::new();
+
+pub fn set_unheard(sink: std::sync::Arc<dyn Unheard>) {
+    let _ = UNHEARD.set(sink);
+}
+
+/// A player's sentence that no dialogue of this NPC took.
+pub fn note_unheard(npc: Option<uuid::Uuid>, text: &str) {
+    if let (Some(npc), Some(sink)) = (npc, UNHEARD.get()) {
+        sink.note(npc, text);
+    }
+}
+
 // ─── Matching words ─────────────────────────────────────────────────────────
 
 /// Lower case, no accents, words only: `Évidemment !` → `evidemment`.
@@ -415,8 +436,8 @@ fn edits(a: &str, b: &str) -> usize {
     for (i, row) in rows.iter_mut().enumerate() {
         row[0] = i;
     }
-    for j in 0..=b.len() {
-        rows[0][j] = j;
+    for (j, cell) in rows[0].iter_mut().enumerate() {
+        *cell = j;
     }
     for i in 1..=a.len() {
         for j in 1..=b.len() {
@@ -441,9 +462,38 @@ fn slips(word: &str) -> usize {
     }
 }
 
-/// The same word: the plural of the other, or the other with a typo (`mision`, `eppee`,
-/// `traivail`). `b` is the word the author wrote; `a` what the player typed.
+/// Words that say the same thing, as players type them (text-message spellings, slang):
+/// each line is one meaning, its first word the one the others stand for. Both the author's
+/// words and the player's go through it, so writing either one is enough. Only words that
+/// mean the same everywhere in the game: `sa` is `ca` (the author's `ça`), never `sa` the
+/// possessive, because the author's own `sa` stands for `ca` too and still meets itself.
+const SAME_MEANING: &[&[&str]] = &[
+    &["bonjour", "salut", "slt", "bjr", "coucou", "cc", "hello", "hey", "yo", "bonsoir"],
+    &["adieu", "bye", "ciao", "aplus"],
+    &["merci", "mrc", "mci", "thx", "thanks"],
+    &["oui", "ouais", "ouai", "wi", "yep", "yes", "ok", "okay", "oki", "dac", "dacc", "daccord"],
+    &["non", "nan", "nope", "no"],
+    &["qui", "ki"],
+    &["quoi", "koi", "kwa"],
+    &["quel", "kel", "quelle"],
+    &["quand", "kan", "kand"],
+    &["pourquoi", "pk", "pq", "pkoi", "pourkoi"],
+    &["ca", "sa"],
+    &["travail", "boulot", "job", "taf", "taff"],
+    &["argent", "thune", "fric", "pognon"],
+    &["village", "bled"],
+];
+
+/// The word standing for all that mean the same.
+fn same_meaning(w: &str) -> &str {
+    SAME_MEANING.iter().find(|g| g.contains(&w)).map_or(w, |g| g[0])
+}
+
+/// The same word: the plural of the other, the other with a typo (`mision`, `eppee`,
+/// `traivail`), or another way to write it (`slt`, `koi`). `b` is the word the author wrote;
+/// `a` what the player typed.
 fn same_word(a: &str, b: &str) -> bool {
+    let (a, b) = (same_meaning(singular(a)), same_meaning(singular(b)));
     if a == b || singular(a) == singular(b) {
         return true;
     }
@@ -717,6 +767,20 @@ nodes:
         let p = words(&["une mission".into(), "oui".into()]);
         assert!(matches(&["tu", "as", "une", "mission"], &p));
         assert!(!matches(&["ouistiti"], &p), "whole words only");
+    }
+
+    #[test]
+    fn another_way_to_write_a_word_is_the_same_word() {
+        let p = words(&["bonjour".into(), "qui es-tu".into(), "ça va".into()]);
+        assert!(matches(&["slt"], &p), "a greeting");
+        assert!(matches(&["ki", "es", "tu"], &p), "a text-message spelling");
+        assert!(matches(&["sa", "va"], &p), "sa is ça");
+        // The author may write it either way.
+        let q = words(&["slt".into()]);
+        assert!(matches(&["bonjour"], &q));
+        // A short word that means something else is not one of them.
+        assert!(!matches(&["non"], &words(&["oui".into()])));
+        assert!(!matches(&["quand"], &words(&["qui".into()])));
     }
 
     #[test]

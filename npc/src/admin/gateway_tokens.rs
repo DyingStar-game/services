@@ -38,6 +38,17 @@ pub struct Patch {
     pub max_npcs: Option<i32>,
     pub vehicles: Option<bool>,
     pub services: Option<crate::gateway::services::Grants>,
+    /// Writes to the game's services per hour (0: no limit); `null` goes back to the default.
+    #[serde(default, deserialize_with = "some")]
+    pub writes_per_hour: Option<Option<i32>>,
+    /// Sentences per minute for each NPC (1..=600); `null` goes back to the default.
+    #[serde(default, deserialize_with = "some")]
+    pub say_per_minute: Option<Option<i32>>,
+}
+
+/// Tells an absent field (leave it) from a `null` one (back to the default).
+fn some<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Option<i32>>, D::Error> {
+    Option::<i32>::deserialize(d).map(Some)
 }
 
 fn trace(st: &AppState, caller: &Caller, what: &str, data: Value) {
@@ -110,9 +121,11 @@ pub async fn patch(
     if let Some(s) = &b.services {
         check_services(s)?;
     }
-    let t = tokens::update(st.mgr.pool(), id, b.max_npcs, b.vehicles, b.services.as_ref()).await?;
-    if b.vehicles.is_some() || b.services.is_some() {
-        // The grant is read when a channel opens.
+    let rates = tokens::Rates { writes_per_hour: b.writes_per_hour, say_per_minute: b.say_per_minute };
+    let t = tokens::update(st.mgr.pool(), id, b.max_npcs, b.vehicles, b.services.as_ref(), rates).await?;
+    if b.vehicles.is_some() || b.services.is_some() || rates.writes_per_hour.is_some() || rates.say_per_minute.is_some()
+    {
+        // The grant and the rates are read when a channel opens.
         close_all(&st, id).await?;
     }
     trace(&st, &caller, "changed", json!({ "token": id, "maxNpcs": t.max_npcs, "vehicles": t.vehicles }));

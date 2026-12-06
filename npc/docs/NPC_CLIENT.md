@@ -264,10 +264,20 @@ statut, but, besoins, promesses, ce qu'il sait des services du jeu).
 
 **Serveur MCP** (2026-11-29, `src/client/api/mcp.rs`) : l'assistant IA du joueur (Claude,
 Cursor…) gère ses PNJ et écrit leurs comportements avec les outils du studio, sous les
-mêmes vérifications. Outils : `client_status`, `list_npcs`, `get_npc`, `declare_npc`,
-`pause_npc`, `resume_npc`, `release_npc` (marqué destructif), `read_memories`,
-`list_behaviours`, `get_behaviour`, `save_behaviour`, `behaviour_history`,
-`restore_behaviour`, `try_dialogue`, `try_mind`. Ressources : la documentation des formats
+mêmes vérifications. **Tout ce que fait le studio** est aussi un outil (mêmes routes de l'API,
+mêmes contrôles ; 53 outils, mis à jour le 2026-12-06). PNJ : `client_status`, `client_dashboard`,
+`list_npcs`, `get_npc`, `declare_npc`, `pause_npc`, `resume_npc`, `release_npc` (destructif),
+`export_npc`, `import_npc`, `get_npc_config`, `set_npc_config`, `reassign_npc`, `npc_logs`.
+Mémoire : `read_memories`, `forget_memory`, `list_unheard`, `forget_unheard`. Tâches : `list_tasks`,
+`give_task`, `cancel_task`. Comportements : `list_behaviours`, `get_behaviour`, `save_behaviour`,
+`behaviour_history`, `restore_behaviour`, `delete_behaviour`, `import_behaviour`, `catalog`,
+`list_definitions`, `try_dialogue`, `try_mind`. Personnages : `suggest_name`, `check_name`,
+`rename_character`, `suggest_persona`, `talk_to_character`. Modèle de langage : `llm_settings`,
+`set_llm_settings`, `test_llm`. Planning et villages : `list_schedule_patterns`,
+`get_schedule_pattern`, `save_schedule_pattern`, `delete_schedule_pattern`, `import_schedule`,
+`schedule_legend`, `get_activity_actions`, `set_activity_actions`, `list_villages`,
+`set_workplace`, `delete_workplace`. Sauvegarde : `backup`, `restore`. Règle : une route ajoutée à
+l'API pour le studio reçoit son outil MCP. Ressources : la documentation des formats
 (`npc://docs/dialogues`, `npc://docs/minds`, `npc://docs/client`). Un comportement invalide
 est refusé avec la raison, pour que l'assistant corrige.
 
@@ -276,6 +286,10 @@ est refusé avec la raison, pour que l'assistant corrige.
 - stdio, pour un assistant qui lance une commande : `npc-client mcp [<url>]` relaie vers le
   client lancé, par exemple
   `{"mcpServers": {"dyingstar-pnj": {"command": "npc-client", "args": ["mcp"]}}}`.
+- Droits par outil : le client d'un joueur (sans jeton), le jeton des machines et un compte
+  `admin`/`supervisor` (connexion Keycloak) ont tous les outils. Un compte du personnel sans ces
+  rôles ne voit et n'appelle que les outils en lecture (`readOnlyHint`) ; les autres sont refusés
+  avec la raison. L'acteur journalisé est `mcp:<nom connecté>` (ou `mcp` avec le jeton).
 - Même protection que l'API : jeton au-delà de la machine (`NPC_CLIENT_API_TOKEN`, aussi lu
   par `npc-client mcp`) ; sur la machine, seules les requêtes adressées à `localhost`
   (`Host`) et venant de sa propre page (`Origin`) passent, contre le *DNS rebinding*.

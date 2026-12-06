@@ -540,6 +540,9 @@ impl LlmTurn {
                 None => None,
             };
             outcome = self.dialogues.lock().unwrap().resolve(&h.uuid, choice, Instant::now());
+            if !matches!(outcome, Outcome::Reply { .. }) {
+                crate::dialogue::note_unheard(ctx.npc_id, &h.text);
+            }
         }
         let Outcome::Reply { dialogue, node, line, effects, ended } = outcome else { return Ok(false) };
         info!(npc = %ctx.npc_name, %dialogue, %node, ended, "dialogue");
@@ -640,6 +643,9 @@ impl LlmTurn {
             max_text_chars: cfg.max_text_chars,
             ..Default::default()
         };
+        if over_budget(rt, ctx.npc_id, &ctx.npc_name) {
+            return Ok(false);
+        }
         match decide(rt.backend.as_ref(), &rt.settings, cfg, &turn, &vctx).await {
             Ok(d) => {
                 rt.stats.record_ok(&d);
@@ -1402,6 +1408,9 @@ impl LlmTurn {
             "player": interlocutor,
             "heard": heard_text,
         });
+        if over_budget(rt, npc_id, &ctx.npc_name) {
+            return Ok(TurnResult::default());
+        }
         let started = Instant::now();
         let decision = match decide(rt.backend.as_ref(), &rt.settings, cfg, &turn, &vctx).await {
             Ok(d) => d,
@@ -1466,6 +1475,9 @@ impl LlmTurn {
                         format!("souvenir (importance {})", note.importance),
                         Some(json!({ "player": interlocutor, "note": note.text, "importance": note.importance })),
                     );
+                    if let (Some(cfg), Some(store)) = (self.cfg.clone(), rt.memory.clone()) {
+                        compact_later(Arc::clone(rt), cfg, store, id, interlocutor.clone(), name.clone());
+                    }
                 }
                 Err(e) => warn!(npc = %ctx.npc_name, error = %e, "souvenir non enregistré"),
             }
@@ -1677,6 +1689,69 @@ impl LlmTurn {
 }
 
 /// Famille d'erreur, stable, pour filtrer le journal.
+/// Sum up the old notes about a player once there are many, in the background (one at a
+/// time per NPC and player): the model writes one note for them, which replaces them. A
+/// failure leaves the notes as they are.
+fn compact_later(
+    rt: Arc<LlmRuntime>,
+    cfg: LlmConfig,
+    store: Arc<dyn crate::llm::memory::MemoryStore>,
+    npc: uuid::Uuid,
+    subject: String,
+    name: Option<String>,
+) {
+    use crate::llm::summary::{summarize, COMPACT_ABOVE, KEEP_NEWEST};
+    static RUNNING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<(uuid::Uuid, String)>>> =
+        std::sync::LazyLock::new(Default::default);
+    let key = (npc, subject.clone());
+    if !RUNNING.lock().unwrap().insert(key.clone()) {
+        return;
+    }
+    tokio::spawn(async move {
+        let done = async {
+            let old = store.old_notes(npc, &subject, COMPACT_ABOVE, KEEP_NEWEST).await.ok()?;
+            if old.is_empty() {
+                return None;
+            }
+            // The model's own budget is taken: an NPC over it keeps its notes as they are.
+            if over_budget(&rt, Some(npc), "mémoire") {
+                return None;
+            }
+            let (ids, texts): (Vec<i64>, Vec<String>) = old.into_iter().unzip();
+            let who = name.as_deref().unwrap_or("un joueur");
+            let summary = summarize(rt.backend.as_ref(), &rt.settings, &cfg, who, &texts).await.ok()?;
+            store.replace_notes(npc, &ids, &summary).await.ok()?;
+            Some(ids.len())
+        }
+        .await;
+        if let Some(n) = done {
+            rt.events.info(npc, "llm_memory_summary", format!("{n} souvenirs résumés en un"), None);
+        }
+        RUNNING.lock().unwrap().remove(&key);
+    });
+}
+
+/// Has this NPC spent its day's tokens (`LLM_DAILY_TOKENS_PER_NPC`)? Then it stays scripted,
+/// as when the model does not answer; the first refusal of the day is told in its journal.
+fn over_budget(rt: &LlmRuntime, npc_id: Option<uuid::Uuid>, name: &str) -> bool {
+    let Some(id) = npc_id else { return false };
+    match rt.stats.budget(id, rt.settings.daily_tokens_per_npc, Instant::now()) {
+        crate::llm::stats::Budget::Open => false,
+        crate::llm::stats::Budget::Spent { first } => {
+            if first {
+                warn!(npc = %name, "budget de jetons du jour dépensé : le PNJ reste scripté");
+                rt.events.warn(
+                    id,
+                    "llm_budget",
+                    "daily token budget spent: the NPC stays scripted until the day's slice ends",
+                    Some(json!({ "limit": rt.settings.daily_tokens_per_npc })),
+                );
+            }
+            true
+        }
+    }
+}
+
 fn error_kind(e: &LlmError) -> &'static str {
     match e {
         LlmError::Timeout => "timeout",

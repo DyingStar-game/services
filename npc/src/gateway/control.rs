@@ -13,8 +13,12 @@ use super::{
     view::{Delta, Motion},
 };
 
-/// Bumped on any incompatible change; the gateway refuses other majors.
+/// Bumped on any incompatible change.
 pub const PROTOCOL_VERSION: u32 = 7;
+/// The oldest protocol the gateway still speaks: a change that only adds (a message, an
+/// optional field) leaves it where it is, so the players' clients are not cut off at once;
+/// raise it only when an old client could no longer be served.
+pub const MIN_PROTOCOL_VERSION: u32 = 7;
 
 /// Largest frame either side accepts. A view is cut into deltas well under it
 /// (`view::DELTA_BUDGET`).
@@ -153,6 +157,10 @@ pub enum ServerMessage {
     Welcome {
         player_id: String,
         vehicles: bool,
+        /// The newest client the gateway's owner announces (`NPC_CLIENT_LATEST`), so the
+        /// client can tell its player an update exists. Absent: nothing announced.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        latest_client: Option<String>,
     },
     /// The game session is gone; the gateway is bringing it back.
     OutOfGame,
@@ -265,7 +273,7 @@ pub enum HelloError {
 /// Gate on the first message of a connection.
 pub fn check_hello(msg: &ClientMessage) -> Result<(), HelloError> {
     match msg {
-        ClientMessage::Hello { protocol, .. } if *protocol == PROTOCOL_VERSION => Ok(()),
+        ClientMessage::Hello { protocol, .. } if (MIN_PROTOCOL_VERSION..=PROTOCOL_VERSION).contains(protocol) => Ok(()),
         ClientMessage::Hello { protocol, .. } => {
             Err(HelloError::IncompatibleProtocol { client: *protocol, server: PROTOCOL_VERSION })
         }
@@ -283,6 +291,23 @@ pub fn bound_text(s: &str) -> String {
 mod tests {
     use super::*;
     use crate::gateway::order::OrderKind;
+
+    #[test]
+    fn welcome_may_announce_a_newer_client_and_an_old_gateway_says_nothing() {
+        let old = serde_json::json!({ "type": "welcome", "player_id": "p", "vehicles": true });
+        assert!(matches!(
+            serde_json::from_value::<ServerMessage>(old).unwrap(),
+            ServerMessage::Welcome { latest_client: None, .. }
+        ));
+        let plain = ServerMessage::Welcome { player_id: "p".into(), vehicles: true, latest_client: None };
+        assert!(
+            serde_json::to_value(&plain).unwrap().get("latest_client").is_none(),
+            "nothing sent when nothing announced"
+        );
+        let news =
+            ServerMessage::Welcome { player_id: "p".into(), vehicles: true, latest_client: Some("1.2.0".into()) };
+        assert_eq!(serde_json::to_value(&news).unwrap()["latest_client"], "1.2.0");
+    }
 
     #[test]
     fn hello_round_trips_and_is_gated_on_protocol() {
@@ -305,6 +330,14 @@ mod tests {
             npc: None,
         };
         assert!(check_hello(&old).is_err());
+        let ahead = ClientMessage::Hello {
+            version: "9".into(),
+            protocol: PROTOCOL_VERSION + 1,
+            capabilities: vec![],
+            key: String::new(),
+            npc: None,
+        };
+        assert!(check_hello(&ahead).is_err(), "a client from the future is not served");
         assert!(check_hello(&ClientMessage::Report { event: "x".into(), detail: None }).is_err());
     }
 

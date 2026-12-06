@@ -5,7 +5,7 @@ use axum::{
 };
 use tower_http::trace::TraceLayer;
 
-use super::{gateway_tokens, misc, moderation, npcs};
+use super::{gateway_tokens, misc, moderation, npcs, reports, speech};
 
 use crate::{auth, state::AppState};
 
@@ -33,6 +33,11 @@ pub fn build_router(st: AppState) -> Router {
         .route("/remote-npcs/dialogue", post(moderation::dialogue_to_many))
         .route("/npcs/{id}/remote/memories", get(moderation::remote_memories))
         .route("/remote-npcs", get(moderation::remotes))
+        .route("/reports", get(reports::list))
+        .route("/reports/{id}/handle", post(reports::handle))
+        .route("/speech-blocklist", get(speech::list).post(speech::add))
+        .route("/speech-blocklist/test", post(speech::test))
+        .route("/speech-blocklist/{id}", axum::routing::delete(speech::remove))
         .route("/moderation/audit", get(moderation::audit_log))
         .route("/events", get(npcs::all_events))
         .route("/debug/routes/{from}/{to}", get(misc::debug_route))
@@ -41,6 +46,8 @@ pub fn build_router(st: AppState) -> Router {
 
     Router::new()
         .route("/healthz", get(misc::healthz))
+        // A player reports an NPC: any signed-in player, rate-limited.
+        .route("/api/npcs/{id}/report", post(reports::report))
         // Clients of remote NPCs: their gateway key, no staff role.
         .route("/gateway/control", get(crate::gateway::remote::control))
         // The cluster client takes over what the service knew of its NPCs, once.

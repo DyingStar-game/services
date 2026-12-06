@@ -458,6 +458,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/npcs/{id}/unheard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        /** What players said that none of its dialogues took, the most said first (a week, a hundred sentences) */
+        get: operations["unheard"];
+        put?: never;
+        post?: never;
+        /** Forget them all */
+        delete: operations["forgetUnheard"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/npcs/{id}/unheard/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+                key: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Forget one sentence (its key) */
+        delete: operations["forgetOneUnheard"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/content/{kind}": {
         parameters: {
             query?: never;
@@ -1028,6 +1068,10 @@ export interface components {
             model: string | null;
             /** @description Its gateway and key are kept in npc-client.env */
             remembered: boolean;
+            /** @description This client's version */
+            version?: string;
+            /** @description The newest client version the gateway announced (NPC_CLIENT_LATEST) */
+            latestClient?: string | null;
         };
         DefinitionSummary: {
             /** @description Its key (its file's or its name in the studio): what its NPCs are kept under, and what `definition` names */
@@ -1361,6 +1405,15 @@ export interface components {
             subject_name?: string | null;
             note?: string;
             importance?: number;
+        };
+        Unheard: {
+            /** @description The sentence as first said */
+            text: string;
+            /** @description It without case, accents or punctuation: what counts as the same sentence */
+            key: string;
+            times: number;
+            /** Format: date-time */
+            lastAt: string;
         };
         Package: {
             /** @constant */
@@ -2255,6 +2308,76 @@ export interface operations {
             path: {
                 id: components["parameters"]["id"];
                 memoryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Forgotten */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    unheard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Unheard"][];
+                    };
+                };
+            };
+        };
+    };
+    forgetUnheard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        forgotten?: number;
+                    };
+                };
+            };
+        };
+    };
+    forgetOneUnheard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+                key: string;
             };
             cookie?: never;
         };

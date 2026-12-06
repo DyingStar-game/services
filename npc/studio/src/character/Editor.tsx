@@ -10,6 +10,8 @@ import { Goals } from '../mind/Goals';
 import { blankMind, checkMind, type MindForm } from '../mind/model';
 import { Advanced } from '../mind/More';
 import { Live } from './Live';
+import { Unheard } from './Unheard';
+import { movedBody, movedSituations } from '../lib/preview';
 import { Talk } from './Talk';
 import { Needs, Traits } from '../mind/Needs';
 import { Rules } from '../mind/Rules';
@@ -65,6 +67,8 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
   /** The dialogue open on the canvas of its Dialogues tab, and whether it has unsaved changes. */
   const [openDialogue, setOpenDialogue] = useState<string | null>(dialogue ?? null);
   const [dialogueDirty, setDialogueDirty] = useState(false);
+  /** Bumped when a dialogue was changed behind the editor's back: it reads it again. */
+  const [editorKey, setEditorKey] = useState(0);
   const [mindTab, setMindTab] = useState<MindTab>('goals');
   const advanced = useMode() === 'advanced';
   /** The mind's tab shown: the simple studio has two. */
@@ -158,6 +162,9 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
       }
       let mindName = d.mind;
       if (mind && dirtyMind) {
+        // The situations kept on the bench, replayed: a change that moves a choice is said first.
+        const moved = await movedSituations(d.mind, mind.form);
+        if (moved.length && !(await dialogs.confirm({ title: t('preview.title'), body: movedBody(moved), confirm: t('preview.save') }))) return;
         // A shared mind is left as it is: this character gets its own copy.
         mindName = mind.own ? mind.from : free(name, minds.map((m) => m.name));
         await api.save('minds', mindName, { form: mind.form, note: note.trim() || undefined });
@@ -448,10 +455,11 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
             </div>
             {dirtyDef && <p className="muted small">{t('character.saveToKeep')}</p>}
             {shownDialogue ? (
-              <DialogueEditor key={shownDialogue} name={shownDialogue} fresh={null} onDirty={setDialogueDirty} onSaveReady={(f) => (dialogueSave.current = f)} />
+              <DialogueEditor key={`${shownDialogue}:${editorKey}`} name={shownDialogue} fresh={null} onDirty={setDialogueDirty} onSaveReady={(f) => (dialogueSave.current = f)} />
             ) : (
               <p className="muted">{t('character.noDialogue')}</p>
             )}
+            {allDialogues.length > 0 && <Unheard name={name} dialogues={allDialogues} dirty={dialogueDirty} onChanged={() => setEditorKey((k) => k + 1)} />}
           </div>
         )}
       </Tabs>

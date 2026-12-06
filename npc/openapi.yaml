@@ -460,6 +460,130 @@ paths:
                       properties:
                         id: { $ref: '#/components/schemas/Uuid' }
                         client: { $ref: '#/components/schemas/RemoteView' }
+  /api/npcs/{id}/report:
+    post:
+      tags: [Moderation]
+      operationId: reportNpc
+      summary: A player reports an NPC (any signed-in player; once per NPC a day, ten an hour)
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/Uuid' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, enum: [speech, behaviour, other] }
+                note: { type: string, maxLength: 300 }
+      responses:
+        '201':
+          description: Filed
+          content: { application/json: { schema: { type: object, required: [id], properties: { id: { type: integer, format: int64 } } } } }
+        '409': { description: Already reported, or too many reports this hour }
+  /api/admin/reports:
+    get:
+      tags: [Moderation]
+      operationId: listReports
+      summary: What players reported, newest first
+      parameters:
+        - { name: open, in: query, schema: { type: boolean }, description: Only those nobody handled }
+        - { name: npc, in: query, schema: { $ref: '#/components/schemas/Uuid' } }
+        - { name: limit, in: query, schema: { type: integer, maximum: 200 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/NpcReport' } }
+  /api/admin/reports/{id}/handle:
+    post:
+      tags: [Moderation]
+      operationId: handleReport
+      summary: Mark a report handled (any moderation role)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '204': { description: Handled }
+        '404': { description: No such open report }
+  /api/admin/speech-blocklist:
+    get:
+      tags: [Moderation]
+      operationId: listSpeechBlocklist
+      summary: The words and phrases no NPC may say
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/SpeechEntry' } }
+    post:
+      tags: [Moderation]
+      operationId: addSpeechBlocklistEntry
+      summary: Forbid a word or phrase (admin); kept without case or accents, at most 8 words
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phrase]
+              properties:
+                phrase: { type: string }
+      responses:
+        '201':
+          description: Created, in force at once
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entry]
+                properties:
+                  entry: { $ref: '#/components/schemas/SpeechEntry' }
+        '409': { description: Already listed }
+  /api/admin/speech-blocklist/test:
+    post:
+      tags: [Moderation]
+      operationId: testSpeechBlocklist
+      summary: Would an NPC be refused this text?
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [blocked]
+                properties:
+                  blocked: { type: boolean }
+  /api/admin/speech-blocklist/{id}:
+    delete:
+      tags: [Moderation]
+      operationId: removeSpeechBlocklistEntry
+      summary: Allow it again (admin)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '204': { description: Removed }
+        '404': { description: No such entry }
   /api/admin/moderation/audit:
     get:
       tags: [Moderation]
@@ -785,6 +909,26 @@ components:
       type: object
       description: 'The game services its NPCs may use: social, economie, inventory, market, mission'
       additionalProperties: { type: string, enum: [read, write] }
+    NpcReport:
+      type: object
+      required: [id, npcId, reporter, reason, note, createdAt]
+      properties:
+        id: { type: integer, format: int64 }
+        npcId: { $ref: '#/components/schemas/Uuid' }
+        reporter: { $ref: '#/components/schemas/Uuid' }
+        reason: { type: string, enum: [speech, behaviour, other] }
+        note: { type: string }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        handledBy: { type: [string, 'null'] }
+        handledAt: { type: [string, 'null'], format: date-time }
+    SpeechEntry:
+      type: object
+      required: [id, phrase, addedAt]
+      properties:
+        id: { type: integer, format: int64 }
+        phrase: { type: string }
+        addedBy: { type: [string, 'null'] }
+        addedAt: { type: string, format: date-time }
     GatewayToken:
       type: object
       required: [id, label, maxNpcs, vehicles, provisioned, services, createdBy, createdAt]
@@ -795,6 +939,8 @@ components:
         vehicles: { type: boolean, description: Vehicle skills granted }
         provisioned: { type: boolean, description: 'The cluster client''s token: its key is set at start' }
         services: { $ref: '#/components/schemas/ServiceGrants' }
+        writesPerHour: { type: [integer, 'null'], description: 'Writes to the game''s services per hour (0: no limit); null: the service''s default' }
+        sayPerMinute: { type: [integer, 'null'], description: 'Sentences per minute for each NPC (1 to 600); null: the gateway''s default (60)' }
         createdBy: { type: [string, 'null'] }
         createdAt: { $ref: '#/components/schemas/Timestamp' }
     GatewayTokenListed:
@@ -824,6 +970,8 @@ components:
         maxNpcs: { type: integer, minimum: 1, maximum: 500 }
         vehicles: { type: boolean }
         services: { $ref: '#/components/schemas/ServiceGrants' }
+        writesPerHour: { type: [integer, 'null'], minimum: 0, maximum: 100000, description: 'null: back to the default' }
+        sayPerMinute: { type: [integer, 'null'], minimum: 1, maximum: 600, description: 'null: back to the default' }
     Error:
       type: object
       required: [error, message]

@@ -72,6 +72,8 @@ pub struct Body {
     pub spec: NpcSpec,
     /// Vehicle skills are granted.
     pub vehicles: bool,
+    /// The rates its token sets.
+    pub limits: super::gate::Limits,
     /// The other remote NPCs' channels, for an invitation to talk.
     pub others: Arc<super::remote::RemoteRegistry>,
     pub live: Arc<Live>,
@@ -181,7 +183,7 @@ impl Body {
             depot_role: DepotRole::Uncoordinated,
             npc_id: Some(self.id),
         };
-        let mut gate = Gate::default();
+        let mut gate = Gate::with_limits(&self.limits);
         let mut over: Option<Override> = None;
         let mut status = None;
         let mut beat = Instant::now();
@@ -192,7 +194,14 @@ impl Body {
             return Err("client too slow");
         }
         let mut clock_sent = Instant::now();
-        if !self.tell(ServerMessage::Welcome { player_id: me.into(), vehicles: self.vehicles }).await {
+        if !self
+            .tell(ServerMessage::Welcome {
+                player_id: me.into(),
+                vehicles: self.vehicles,
+                latest_client: std::env::var("NPC_CLIENT_LATEST").ok().filter(|v| !v.trim().is_empty()),
+            })
+            .await
+        {
             return Err("client too slow");
         }
         loop {

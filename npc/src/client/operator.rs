@@ -221,13 +221,13 @@ fn touched(d: &mut Doc, name: &str, source: &str, by: Option<String>) {
     );
 }
 
-async fn patterns(State(op): State<Operator>) -> Result<Json<Value>> {
+pub(crate) async fn patterns(State(op): State<Operator>) -> Result<Json<Value>> {
     let d = doc(&op).await?;
     let items: Vec<Value> = d.file.schedules.keys().filter_map(|n| pattern_json(&d, n)).collect();
     Ok(Json(json!({ "items": items })))
 }
 
-async fn pattern(State(op): State<Operator>, Path(name): Path<String>) -> Result<Json<Value>> {
+pub(crate) async fn pattern(State(op): State<Operator>, Path(name): Path<String>) -> Result<Json<Value>> {
     let d = doc(&op).await?;
     let p = pattern_json(&d, &name).ok_or_else(|| NpcError::NotFound(format!("pattern '{name}'")))?;
     Ok(Json(json!({ "pattern": p })))
@@ -235,7 +235,7 @@ async fn pattern(State(op): State<Operator>, Path(name): Path<String>) -> Result
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct PatternBody {
+pub(crate) struct PatternBody {
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
@@ -243,7 +243,7 @@ struct PatternBody {
     days: Vec<String>,
 }
 
-async fn create_pattern(
+pub(crate) async fn create_pattern(
     State(op): State<Operator>,
     headers: HeaderMap,
     Json(b): Json<PatternBody>,
@@ -262,7 +262,7 @@ async fn create_pattern(
     Ok((StatusCode::CREATED, Json(json!({ "pattern": pattern_json(&d, &name) }))))
 }
 
-async fn update_pattern(
+pub(crate) async fn update_pattern(
     State(op): State<Operator>,
     headers: HeaderMap,
     Path(name): Path<String>,
@@ -281,7 +281,7 @@ async fn update_pattern(
     Ok(Json(json!({ "pattern": pattern_json(&d, &name) })))
 }
 
-async fn delete_pattern(
+pub(crate) async fn delete_pattern(
     State(op): State<Operator>,
     headers: HeaderMap,
     Path(name): Path<String>,
@@ -298,7 +298,7 @@ async fn delete_pattern(
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum ImportMode {
+pub(crate) enum ImportMode {
     /// Only add what is missing: edits are kept.
     #[default]
     Missing,
@@ -308,7 +308,7 @@ enum ImportMode {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ImportBody {
+pub(crate) struct ImportBody {
     #[serde(default)]
     mode: ImportMode,
     /// YAML in the format of `config/schedules.yaml`; absent = that file.
@@ -324,7 +324,7 @@ struct ImportReport {
     errors: Vec<String>,
 }
 
-async fn import(State(op): State<Operator>, headers: HeaderMap, Json(b): Json<ImportBody>) -> Result<Json<Value>> {
+pub(crate) async fn import(State(op): State<Operator>, headers: HeaderMap, Json(b): Json<ImportBody>) -> Result<Json<Value>> {
     let yaml = match b.yaml {
         Some(y) => y,
         None => std::fs::read_to_string(&op.cfg.schedules)?,
@@ -402,12 +402,12 @@ fn set_row(file: &mut ScheduleFile, activity: &str, actions: Vec<String>) {
     }
 }
 
-async fn activity_actions(State(op): State<Operator>) -> Json<Value> {
+pub(crate) async fn activity_actions(State(op): State<Operator>) -> Json<Value> {
     Json(json!({ "items": op.shared.schedule().activity_actions() }))
 }
 
 /// Replace the actions of the activities given (the others unchanged).
-async fn set_activity_actions(
+pub(crate) async fn set_activity_actions(
     State(op): State<Operator>,
     headers: HeaderMap,
     Json(b): Json<BTreeMap<String, Vec<String>>>,
@@ -432,7 +432,7 @@ async fn set_activity_actions(
 
 /// What each grid letter means, for the pattern editor: activity ids, which
 /// the interface words in its own language.
-async fn legend() -> Json<Value> {
+pub(crate) async fn legend() -> Json<Value> {
     Json(json!({
         "hoursPerDay": 25,
         "letters": [
@@ -444,7 +444,7 @@ async fn legend() -> Json<Value> {
 
 // ─── Villages ────────────────────────────────────────────────────────────────
 
-async fn villages(State(op): State<Operator>) -> Result<Json<Value>> {
+pub(crate) async fn villages(State(op): State<Operator>) -> Result<Json<Value>> {
     let wd = WorldData::shared().ok_or_else(|| NpcError::Config("no world data loaded (see WORLD_DATA_DIR)".into()))?;
     let store = &op.shared.store;
     let counts = store.villages().await?;
@@ -478,7 +478,7 @@ async fn villages(State(op): State<Operator>) -> Result<Json<Value>> {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct WorkplaceBody {
+pub(crate) struct WorkplaceBody {
     warehouse_id: Uuid,
     #[serde(default)]
     warehouse_code: Option<String>,
@@ -486,7 +486,7 @@ struct WorkplaceBody {
     scenename: Option<String>,
 }
 
-async fn set_workplace(
+pub(crate) async fn set_workplace(
     State(op): State<Operator>,
     headers: HeaderMap,
     Path(code): Path<String>,
@@ -506,7 +506,7 @@ async fn set_workplace(
     Ok(Json(json!({ "workplace": w })))
 }
 
-async fn delete_workplace(
+pub(crate) async fn delete_workplace(
     State(op): State<Operator>,
     headers: HeaderMap,
     Path(code): Path<String>,
@@ -520,14 +520,14 @@ async fn delete_workplace(
 
 // ─── Tasks ───────────────────────────────────────────────────────────────────
 
-async fn list_tasks(State(op): State<Operator>, Path(id): Path<Uuid>) -> Result<Json<Value>> {
+pub(crate) async fn list_tasks(State(op): State<Operator>, Path(id): Path<Uuid>) -> Result<Json<Value>> {
     mine(&op, id)?;
     Ok(Json(json!({ "items": op.shared.store.tasks(id).await? })))
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct NewTask {
+pub(crate) struct NewTask {
     kind: String,
     #[serde(default)]
     params: Option<Value>,
@@ -535,7 +535,7 @@ struct NewTask {
     force_online: bool,
 }
 
-async fn create_task(
+pub(crate) async fn create_task(
     State(op): State<Operator>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
@@ -553,7 +553,7 @@ async fn create_task(
     Ok((StatusCode::CREATED, Json(json!({ "task": task }))))
 }
 
-async fn cancel_task(
+pub(crate) async fn cancel_task(
     State(op): State<Operator>,
     headers: HeaderMap,
     Path((id, task_id)): Path<(Uuid, i64)>,
@@ -607,7 +607,7 @@ async fn config_json(op: &Operator, id: Uuid) -> Result<Value> {
     }))
 }
 
-async fn config(State(op): State<Operator>, Path(id): Path<Uuid>) -> Result<Json<Value>> {
+pub(crate) async fn config(State(op): State<Operator>, Path(id): Path<Uuid>) -> Result<Json<Value>> {
     Ok(Json(config_json(&op, id).await?))
 }
 
@@ -673,7 +673,7 @@ async fn assignment_from(
 
 /// Change its role, and what is set by hand over it (`null`: back to its role).
 /// Played at once if it is in game.
-async fn patch_config(
+pub(crate) async fn patch_config(
     State(op): State<Operator>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
@@ -738,7 +738,7 @@ async fn patch_config(
 }
 
 /// Forget its role (not what is set by hand): it is given one again, at once if in game.
-async fn reassign(State(op): State<Operator>, headers: HeaderMap, Path(id): Path<Uuid>) -> Result<Json<Value>> {
+pub(crate) async fn reassign(State(op): State<Operator>, headers: HeaderMap, Path(id): Path<Uuid>) -> Result<Json<Value>> {
     if let Some(d) = definition_of(&op, id).await? {
         return Err(NpcError::Conflict(format!("played on the definition '{d}', not on a role")));
     }
@@ -751,14 +751,14 @@ async fn reassign(State(op): State<Operator>, headers: HeaderMap, Path(id): Path
 // ─── Logs ────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Deserialize)]
-struct LogsQuery {
+pub(crate) struct LogsQuery {
     #[serde(default)]
     since: u64,
     #[serde(default)]
     level: Option<String>,
 }
 
-async fn logs(State(op): State<Operator>, Path(id): Path<Uuid>, Query(q): Query<LogsQuery>) -> Result<Json<Value>> {
+pub(crate) async fn logs(State(op): State<Operator>, Path(id): Path<Uuid>, Query(q): Query<LogsQuery>) -> Result<Json<Value>> {
     mine(&op, id)?;
     let level = match q.level.as_deref() {
         Some(l) => Some(l.parse::<Level>().map_err(|_| NpcError::BadRequest(format!("unknown level '{l}'")))?),

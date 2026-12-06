@@ -168,3 +168,36 @@ async fn a_renamed_npc_is_found_by_its_former_name() {
     assert_eq!(found.iter().map(|r| r.id).collect::<Vec<_>>(), [id], "found by its former name");
     assert!(super::moderation::get(&pool, id).await.unwrap().banned, "its sanction follows it");
 }
+
+#[tokio::test]
+async fn the_speech_blocklist_is_kept_and_put_in_force() {
+    use crate::{db::speech, gateway::speech_filter::SpeechFilter};
+    let Some(pool) = testdb::fresh().await else { return };
+    let e = speech::add(&pool, "merdique", Some("admin")).await.unwrap().expect("added");
+    assert!(speech::add(&pool, "merdique", None).await.unwrap().is_none(), "no twice");
+    assert_eq!(SpeechFilter::reload(&pool).await.unwrap(), 1);
+    assert!(SpeechFilter::global().blocks("Tu es MERDIQUE"));
+    assert!(speech::remove(&pool, e.id).await.unwrap());
+    assert!(!speech::remove(&pool, e.id).await.unwrap());
+    SpeechFilter::reload(&pool).await.unwrap();
+    assert!(!SpeechFilter::global().blocks("Tu es MERDIQUE"));
+}
+
+#[tokio::test]
+async fn a_player_reports_an_npc_a_little_and_the_staff_handles_it() {
+    use crate::db::reports;
+    let Some(pool) = testdb::fresh().await else { return };
+    let (npc, other, me) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    assert!(reports::add(&pool, npc, me, "speech", "rude").await.unwrap().is_some());
+    assert!(reports::add(&pool, npc, me, "speech", "again").await.unwrap().is_none(), "the same NPC once a day");
+    for _ in 0..(reports::PER_HOUR - 1) {
+        assert!(reports::add(&pool, Uuid::new_v4(), me, "other", "").await.unwrap().is_some());
+    }
+    assert!(reports::add(&pool, other, me, "other", "").await.unwrap().is_none(), "too many in the hour");
+    let open = reports::list(&pool, true, Some(npc), 10).await.unwrap();
+    assert_eq!(open.len(), 1);
+    assert!(reports::handle(&pool, open[0].id, "mod").await.unwrap());
+    assert!(!reports::handle(&pool, open[0].id, "mod").await.unwrap(), "once");
+    assert!(reports::list(&pool, true, Some(npc), 10).await.unwrap().is_empty());
+    assert_eq!(reports::list(&pool, false, Some(npc), 10).await.unwrap().len(), 1);
+}

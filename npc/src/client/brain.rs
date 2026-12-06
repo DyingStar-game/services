@@ -414,8 +414,11 @@ impl Brain {
                         Some(ServerMessage::Refused { reason }) => return End::Refused(reason),
                         Some(ServerMessage::Clock(c)) => clock = Some(Clock::new(c)),
                         Some(ServerMessage::Roster { .. } | ServerMessage::Answer { .. }) => return End::Lost,
-                        Some(ServerMessage::Welcome { player_id, vehicles }) => {
+                        Some(ServerMessage::Welcome { player_id, vehicles, latest_client }) => {
                             info!(%player_id, vehicles, "in game");
+                            if latest_client.is_some() {
+                                *self.shared.board.latest_client.lock().unwrap() = latest_client;
+                            }
                             sent.clear();
                             skills.clear();
                             // Needs as kept: the last session's, else those saved before.

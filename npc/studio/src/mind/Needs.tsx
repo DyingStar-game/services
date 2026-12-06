@@ -29,7 +29,7 @@ export function Needs({ m, onChange }: { m: MindForm; onChange: (m: MindForm) =>
             max={20}
             step={0.5}
             onChange={(v) => set(n, { per_hour: v })}
-            hint={(d.per_hour ?? 0) >= 0 ? t('mind.risesOverTimeHunger') : t('mind.fallsOverTimeWish')}
+            hint={(d.per_hour ?? 0) >= 0 ? t('mind.risesOverTime') : t('mind.fallsOverTimeWish')}
           />
           <div className="row">
             <label>

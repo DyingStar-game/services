@@ -331,6 +331,7 @@ enum Welcome {
         spec: NpcSpec,
         vehicles: bool,
         services: super::services::Grants,
+        limits: super::gate::Limits,
     },
 }
 
@@ -366,6 +367,7 @@ async fn welcome(st: &AppState, hello: ClientMessage) -> std::result::Result<Wel
         spec,
         vehicles: token.vehicles,
         services: token.services.0,
+        limits: super::gate::Limits { writes_per_hour: token.writes_per_hour, say_per_minute: token.say_per_minute },
     })
 }
 
@@ -541,13 +543,13 @@ async fn serve(st: AppState, mut l: Link<ClientMessage, ServerMessage>) {
         ClientMessage::Hello { key, .. } => key.clone(),
         _ => String::new(),
     };
-    let (id, view, login, planet, spec, vehicles, services) = match welcome(&st, hello).await {
+    let (id, view, login, planet, spec, vehicles, services, limits) = match welcome(&st, hello).await {
         Ok(Welcome::Manage(token)) => {
             manage(&st, &token, &mut l).await;
             return;
         }
-        Ok(Welcome::Play { id, view, login, planet, spec, vehicles, services }) => {
-            (id, view, login, planet, spec, vehicles, services)
+        Ok(Welcome::Play { id, view, login, planet, spec, vehicles, services, limits }) => {
+            (id, view, login, planet, spec, vehicles, services, limits)
         }
         Err(reason) => {
             warn!(%reason, "gateway client refused");
@@ -579,6 +581,7 @@ async fn serve(st: AppState, mut l: Link<ClientMessage, ServerMessage>) {
                 grants: services,
                 tx: l.tx.clone(),
                 busy: Arc::new(tokio::sync::Semaphore::new(MAX_CALLS)),
+                writes: Arc::new(std::sync::Mutex::new(write_bucket(limits.writes_per_hour))),
                 events: st.mgr.events().clone(),
             };
             let body = Body {
@@ -588,6 +591,7 @@ async fn serve(st: AppState, mut l: Link<ClientMessage, ServerMessage>) {
                 planet,
                 spec,
                 vehicles,
+                limits,
                 others: Arc::clone(&st.remotes),
                 live: Arc::clone(&remote.live),
                 out: l.tx.clone(),
@@ -626,7 +630,21 @@ struct Calls {
     grants: super::services::Grants,
     tx: mpsc::Sender<ServerMessage>,
     busy: Arc<tokio::sync::Semaphore>,
+    /// The channel's writes to the game's services, per hour (`SERVICE_WRITES_PER_HOUR`).
+    writes: Arc<std::sync::Mutex<super::gate::Bucket>>,
     events: crate::events::EventSink,
+}
+
+/// Writes a channel may make in an hour: its token's, else `SERVICE_WRITES_PER_HOUR`, else 600
+/// (0 = no limit); a burst of a tenth of it may go at once.
+fn write_bucket(token: Option<i32>) -> super::gate::Bucket {
+    let per_hour: f64 = token
+        .map(f64::from)
+        .unwrap_or_else(|| std::env::var("SERVICE_WRITES_PER_HOUR").ok().and_then(|v| v.parse().ok()).unwrap_or(600.0));
+    if per_hour <= 0.0 {
+        return super::gate::Bucket::new(1e9, 1e9);
+    }
+    super::gate::Bucket::new(per_hour / 3600.0, (per_hour / 10.0).max(1.0))
 }
 
 impl Calls {
@@ -636,6 +654,19 @@ impl Calls {
             let _ = self.tx.try_send(answer(0, None, Some("too many calls under way".into())));
             return;
         };
+        // A write over the hour's allowance is refused; a read is never counted.
+        if super::services::route(&call, &self.grants).unwrap_or(false)
+            && !self.writes.lock().unwrap().take(std::time::Instant::now())
+        {
+            self.events.warn(
+                self.id,
+                "service_write_capped",
+                format!("{} {} {}", call.service, call.method.to_ascii_uppercase(), call.path),
+                None,
+            );
+            let _ = self.tx.try_send(answer(0, None, Some("too many writes this hour".into())));
+            return;
+        }
         let (relay, id, login, grants, tx, events) = (
             Arc::clone(&self.relay),
             self.id,

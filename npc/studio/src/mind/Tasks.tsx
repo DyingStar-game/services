@@ -2,6 +2,7 @@
 import { label } from '../labels';
 import { type MindCatalog } from '../api';
 import { t } from '../i18n';
+import { Conditions } from '../ui/Conditions';
 import { NameField, rename } from './fields';
 import { STEP_LABELS, makeStep, stepKind, type Method, type MindForm, type Step, type StepKind } from './model';
 
@@ -61,7 +62,7 @@ export function StepEditor({ s, onChange, tasks, catalog }: { s: Step; onChange:
       {kind === 'achieve' && (
         <input
           value={(value as string[]).join(', ')}
-          placeholder={t('mind.canteenHasMeal')}
+          placeholder={t('mind.atDepotNearby')}
           onChange={(e) => onChange({ achieve: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })}
         />
       )}
@@ -97,14 +98,16 @@ export function Tasks({ m, onChange, catalog }: { m: MindForm; onChange: (m: Min
                 )}
               </div>
               {(methods.length > 1 || (meth.when ?? []).length > 0) && (
-                <label>
-                  {t('mind.if')}
-                  <input
-                    value={(meth.when ?? []).join(', ')}
-                    placeholder={t('mind.conditionExample')}
-                    onChange={(e) => setMethods(n, methods.map((x, j) => (j === i ? { ...x, when: e.target.value.split(',').map((w) => w.trim()).filter(Boolean) } : x)))}
+                <div className="field">
+                  <span className="label">{t('mind.if')}</span>
+                  <Conditions
+                    value={meth.when ?? []}
+                    needs={Object.keys(m.needs ?? {})}
+                    places={catalog?.inputs.find((i) => i.prefix === 'at')?.names ?? []}
+                    example={t('mind.conditionExample')}
+                    onChange={(when) => setMethods(n, methods.map((x, j) => (j === i ? { ...x, when } : x)))}
                   />
-                </label>
+                </div>
               )}
               {meth.do.map((s, k) => (
                 <div key={k} className="step-row">

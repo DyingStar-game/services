@@ -294,3 +294,7 @@ fieldset.row { border: 1px solid var(--line); border-radius: 8px; padding: 8px 1
 .curve-box{display:flex;flex-direction:column;gap:.15rem}
 .log-lines .why{margin:.2rem 0 .2rem 1.2rem;padding:0;list-style:disc;color:var(--muted,#667)}
 .scenarios{margin:.5rem 0}.scenarios .link{background:none;border:0;padding:0;text-decoration:underline;cursor:pointer;color:inherit}.compare{width:100%;border-collapse:collapse;margin-top:.4rem}.compare th,.compare td{text-align:left;padding:.15rem .3rem;border-bottom:1px solid #8883}.compare .differs{background:#e8b84a22}
+
+.conditions { display: flex; flex-direction: column; gap: 0.35rem; }
+.condition-row { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
+.condition-row input[type='number'] { width: 5rem; }

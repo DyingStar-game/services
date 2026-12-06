@@ -18,6 +18,7 @@ pub mod overrides;
 pub mod routine;
 pub mod store;
 pub mod tasks;
+pub mod unheard;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -242,6 +243,7 @@ async fn keep_declared(
 /// What the client knows of its NPCs stays in its own store.
 pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
     let store = Arc::new(store_of(&cfg).await?);
+    crate::dialogue::set_unheard(Arc::new(unheard::Keep(Arc::clone(&store))));
     store.import_json(&cfg.memory_dir).await?;
     // The NPCs the service of `develop` played: their roles, shifts and places, once.
     legacy::take_over(&cfg, &store).await;
@@ -509,6 +511,8 @@ pub struct Board {
     pub talks: std::sync::Mutex<HashMap<Uuid, Arc<std::sync::Mutex<crate::dialogue::Dialogues>>>>,
     /// Woken when something asks for a new round right away (a declaration…).
     pub wake: tokio::sync::Notify,
+    /// The newest client the gateway announced (`NPC_CLIENT_LATEST`).
+    pub latest_client: std::sync::Mutex<Option<String>>,
     /// The gateway did not answer at the last round.
     pub unreachable: std::sync::atomic::AtomicBool,
     /// The definitions it plays with now: those it was started with, and the

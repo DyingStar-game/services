@@ -19,6 +19,7 @@ pub mod intent;
 pub mod memory;
 pub mod perception;
 pub mod stats;
+pub mod summary;
 pub mod tier;
 pub mod tools;
 pub mod validate;
@@ -143,6 +144,10 @@ pub struct LlmSettings {
     /// La taille que le propriétaire déclare pour un modèle (par son nom) : le harnais
     /// s'y adapte (`tier`). Un modèle absent est traité comme avant.
     pub tiers: std::collections::BTreeMap<String, ModelTier>,
+    /// Jetons (entrée + sortie) qu'un PNJ peut dépenser par tranche de 24 h
+    /// (`LLM_DAILY_TOKENS_PER_NPC`) ; au-delà, il reste scripté jusqu'à la fin de la tranche.
+    /// 0 (défaut) : pas de plafond.
+    pub daily_tokens_per_npc: u64,
 }
 
 /// Le nom du serveur `LLM_BASE_URL`, quand on veut le nommer.
@@ -222,6 +227,7 @@ impl Default for LlmSettings {
             max_concurrency: 1,
             providers: Default::default(),
             tiers: Default::default(),
+            daily_tokens_per_npc: 0,
         }
     }
 }
@@ -248,6 +254,7 @@ impl LlmSettings {
                 .and_then(|v| v.parse().ok())
                 .filter(|n| *n >= 1)
                 .unwrap_or(d.max_concurrency),
+            daily_tokens_per_npc: non_empty("LLM_DAILY_TOKENS_PER_NPC").and_then(|v| v.parse().ok()).unwrap_or(0),
             // Une erreur ici est une erreur de configuration : on refuse de démarrer.
             providers: non_empty("LLM_PROVIDERS")
                 .map(|p| load_providers(&p).unwrap_or_else(|e| panic!("LLM_PROVIDERS : {e}")))
