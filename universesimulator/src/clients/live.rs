@@ -86,6 +86,11 @@ impl SocialClient for HttpSocial {
         let _: Value = self.0.post(&format!("/players/{player}/notifications"), notification).await?;
         Ok(())
     }
+
+    async fn add_standing(&self, player: Uuid, domain: &str, amount: i64) -> Result<()> {
+        let _: Value = self.0.patch(&format!("/players/{player}/standing"), &json!({ "domain": domain, "amount": amount })).await?;
+        Ok(())
+    }
 }
 
 // ── Inventory ────────────────────────────────────────────────────────────────
@@ -280,6 +285,21 @@ impl EconomieClient for HttpEconomie {
     async fn credit_player(&self, player: Uuid, amount: i64, currency: &str, key: &str, reference: &str) -> Result<()> {
         let body = json!({ "amount": amount, "currency": currency, "reference": reference, "externalId": format!("{key}:credit"), "type": "deposit" });
         once(self.0.post(&format!("/players/{player}/wallet/credit"), &body).await)
+    }
+
+    async fn credit_treasury(&self, entity_id: Uuid, amount: i64, currency: &str, key: &str, reference: &str) -> Result<()> {
+        let body = json!({ "amount": amount, "currency": currency, "reference": reference, "externalId": format!("{key}:credit") });
+        once(self.0.post(&format!("/politics/{entity_id}/wallet/credit"), &body).await)
+    }
+
+    async fn player_balance(&self, player: Uuid, currency: &str) -> Result<i64> {
+        let acc: Accounts = self.0.get(&format!("/players/{player}/wallet")).await?;
+        Ok(acc.accounts.into_iter().find(|a| a.currency == currency).map(|a| a.balance).unwrap_or(0))
+    }
+
+    async fn debit_player(&self, player: Uuid, amount: i64, currency: &str, key: &str, reference: &str) -> Result<()> {
+        let body = json!({ "amount": amount, "currency": currency, "reference": reference, "externalId": format!("{key}:debit"), "type": "fee" });
+        once(self.0.post(&format!("/players/{player}/wallet/debit"), &body).await)
     }
 }
 

@@ -4,6 +4,7 @@
 
 pub mod flows;
 pub mod breakdowns;
+pub mod damages;
 pub mod inspections;
 pub mod planner;
 pub mod prices;
@@ -43,6 +44,8 @@ pub struct TickReport {
     pub legs_published: usize,
     pub inspections_published: usize,
     pub repairs_published: usize,
+    pub infra_repairs_published: usize,
+    pub fines_settled: usize,
     /// Untaken missions cancelled to be offered again at the current price (legs and inspections).
     pub missions_repriced: usize,
     pub minted: i64,
@@ -191,6 +194,13 @@ async fn run_locked(st: &AppState, force: bool) -> Result<TickReport> {
             Ok(short) => funds_short || short,
             Err(e) => {
                 report.error("breakdowns", e);
+                funds_short
+            }
+        };
+        let funds_short = match damages::run(st, fed, &offered, &mut report).await {
+            Ok(short) => funds_short || short,
+            Err(e) => {
+                report.error("infra repairs", e);
                 funds_short
             }
         };

@@ -48,6 +48,11 @@ fn config() -> Config {
         sim_history_days: 14,
         sim_breakdowns_open: 1,
         sim_breakdowns_share: 0.0,
+        sim_damages_open: 20,
+        sim_damages_vehicle_idle_minutes: 10,
+        sim_damages_unseen_days: 7,
+        sim_damages_fines: true,
+        sim_damages_compensation_share: 0.5,
         oidc_issuer: "http://keycloak.test/realms/dyingstar".into(),
         oidc_jwks_url: "http://keycloak.test/certs".into(),
         oidc_audience: None,
@@ -569,6 +574,196 @@ async fn more_villages_with_machines_keep_more_machines_broken(pool: PgPool) {
     assert_eq!(broken.len(), 3);
     let in_v1 = [Uuid::from_u128(0xC1).to_string(), Uuid::from_u128(0xC4).to_string()];
     assert_eq!(broken.iter().filter(|m| in_v1.contains(&m.to_string())).count(), 1, "still one a village");
+}
+
+// ── Infra repairs (ADR 0022) ─────────────────────────────────────────────────
+
+const CRATE: u128 = 0xCA7E;
+const CULPRIT: u128 = 0xBAD;
+const HOLDER: u128 = 0x401D;
+const REPAIRER: u128 = 0xF1C5;
+
+/// The game server's news of one damaged object at [x] on the planet.
+fn damaged(object: Uuid, x: f64, culprit: Option<Uuid>, extra: Value) -> Value {
+    let mut d = json!({ "id": object, "kind": "crate", "position": pos(x), "health": 0.4, "culprit": culprit });
+    if let (Some(d), Some(extra)) = (d.as_object_mut(), extra.as_object()) {
+        d.extend(extra.clone());
+    }
+    json!({ "scene": "tarsis_3", "damages": [d] })
+}
+
+async fn put_damages(st: &AppState, body: Value) -> Value {
+    let (status, res) = call(st, "PUT", "/api/internal/damages", &[SERVICE], Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    res
+}
+
+/// The mission open on [object]'s report, as the game server reads it.
+async fn infra_mission(st: &AppState, object: Uuid) -> Option<Uuid> {
+    let res = put_damages(st, json!({ "scene": "tarsis_3" })).await;
+    res["open"].as_array().unwrap().iter().find(|o| o["objectId"] == json!(object))?["missionId"].as_str()?.parse().ok()
+}
+
+fn mission_credits(fake: &FakeWorld, mission: Uuid) -> i64 {
+    fake.with(|s| s.missions[&mission].mission.rewards[0]["amount"].as_i64().unwrap())
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_damaged_object_is_repaired_on_mission_and_its_culprit_pays_the_reward(pool: PgPool) {
+    let (st, fake) = setup(pool, 1_000_000).await;
+    let fed = catalog::list_federations(&st.pool).await.unwrap().remove(0);
+    let (crate_id, culprit, holder) = (id(CRATE), id(CULPRIT), id(HOLDER));
+    fake.with(|s| s.player_wallets.insert(culprit, 10_000));
+
+    // 8 km from M0001's centre, 6 km out of it: the work and 6 km of drive.
+    let res = put_damages(&st, damaged(crate_id, -8_000.0, Some(culprit), json!({}))).await;
+    assert_eq!(res["known"], 1);
+    let r = simulation::tick(&st, true).await.unwrap();
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert_eq!(r.infra_repairs_published, 1);
+    let mission_id = infra_mission(&st, crate_id).await.expect("a mission on the crate");
+    let mission = fake.with(|s| s.missions[&mission_id].mission.clone());
+    assert_eq!(mission.giver.as_ref().unwrap()["division"], "infra");
+    assert_eq!(mission.category, "divers");
+    assert_eq!(mission.objectives[0]["type"], "manual", "confirmed by the game server");
+    assert_eq!(mission.objectives[0]["payload"]["machineId"], json!(crate_id), "the game finds the object by it");
+    assert_eq!(mission.objectives[0]["locationTo"]["position"]["x"], -8_000.0);
+    assert_eq!(mission_credits(&fake, mission_id), 1_500 + 2_100);
+
+    // Seen again: no second report, no second mission, the culprit kept.
+    put_damages(&st, damaged(crate_id, -8_000.0, Some(holder), json!({}))).await;
+    let r = simulation::tick(&st, true).await.unwrap();
+    assert_eq!(r.infra_repairs_published, 0);
+
+    // The holder repaired it: the game server confirmed the objective (paid), then says it.
+    fake.complete_mission(mission_id);
+    let treasury = fake.with(|s| s.wallets[&fed.political_entity_id]);
+    put_damages(&st, json!({ "scene": "tarsis_3", "repaired": [{ "id": crate_id, "playerId": holder }] })).await;
+    assert_eq!(infra_mission(&st, crate_id).await, None, "no report open on it any more");
+    let r = simulation::tick(&st, true).await.unwrap();
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert_eq!(r.fines_settled, 1);
+    assert_eq!(fake.with(|s| s.fees.clone()), vec![(culprit, 3_600)], "the culprit pays what the repair cost");
+    assert_eq!(fake.with(|s| s.wallets[&fed.political_entity_id]), treasury + 3_600, "back to the treasury");
+    let note = fake.with(|s| s.notifications.iter().find(|(p, _)| *p == culprit).map(|(_, n)| n.clone())).unwrap();
+    assert_eq!(note["type"], "infra.fine");
+    assert_eq!(note["data"]["amount"], 3_600);
+
+    // Once.
+    let r = simulation::tick(&st, true).await.unwrap();
+    assert_eq!(r.fines_settled, 0);
+    assert_eq!(fake.with(|s| s.fees.len()), 1);
+
+    // Damaged again later: a new report, a new mission.
+    put_damages(&st, damaged(crate_id, -8_000.0, None, json!({}))).await;
+    let r = simulation::tick(&st, true).await.unwrap();
+    assert_eq!(r.infra_repairs_published, 1);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_culprit_who_cannot_pay_gives_what_they_hold_and_standing_for_the_rest(pool: PgPool) {
+    let (st, fake) = setup(pool, 1_000_000).await;
+    let (crate_id, culprit) = (id(CRATE), id(CULPRIT));
+    fake.with(|s| s.player_wallets.insert(culprit, 500));
+    put_damages(&st, damaged(crate_id, -8_000.0, Some(culprit), json!({}))).await;
+    simulation::tick(&st, true).await.unwrap();
+    let mission_id = infra_mission(&st, crate_id).await.unwrap();
+    fake.complete_mission(mission_id);
+
+    let r = simulation::tick(&st, true).await.unwrap();
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert_eq!(r.fines_settled, 1, "a completed mission is read without the game's word");
+    assert_eq!(fake.with(|s| s.fees.clone()), vec![(culprit, 500)]);
+    assert_eq!(fake.with(|s| s.standing.clone()), vec![(culprit, "divers".to_string(), -31)], "3 100 credits unpaid");
+    simulation::tick(&st, true).await.unwrap();
+    assert_eq!(fake.with(|s| s.standing.len()), 1, "once");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn repaired_before_anybody_took_the_mission_costs_nobody_anything(pool: PgPool) {
+    let (st, fake) = setup(pool, 1_000_000).await;
+    let (crate_id, culprit) = (id(CRATE), id(CULPRIT));
+    fake.with(|s| s.player_wallets.insert(culprit, 10_000));
+    put_damages(&st, damaged(crate_id, -8_000.0, Some(culprit), json!({}))).await;
+    simulation::tick(&st, true).await.unwrap();
+    let mission_id = infra_mission(&st, crate_id).await.unwrap();
+
+    put_damages(&st, json!({ "scene": "tarsis_3", "repaired": [{ "id": crate_id, "playerId": culprit }] })).await;
+    let r = simulation::tick(&st, true).await.unwrap();
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert_eq!(fake.with(|s| s.missions[&mission_id].status.clone()), "cancelled");
+    assert_eq!(r.fines_settled, 0);
+    assert!(fake.with(|s| s.fees.is_empty() && s.payments.is_empty()));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn the_holder_beaten_to_the_repair_is_compensated_and_the_culprit_pays_that(pool: PgPool) {
+    let (st, fake) = setup(pool, 1_000_000).await;
+    let (crate_id, culprit, holder, repairer) = (id(CRATE), id(CULPRIT), id(HOLDER), id(REPAIRER));
+    fake.with(|s| s.player_wallets.insert(culprit, 10_000));
+    put_damages(&st, damaged(crate_id, -8_000.0, Some(culprit), json!({}))).await;
+    simulation::tick(&st, true).await.unwrap();
+    let mission_id = infra_mission(&st, crate_id).await.unwrap();
+    fake.set_mission_status(mission_id, "active");
+
+    put_damages(&st, json!({ "scene": "tarsis_3", "repaired": [{ "id": crate_id, "playerId": repairer, "holderId": holder }] })).await;
+    let r = simulation::tick(&st, true).await.unwrap();
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert_eq!(fake.with(|s| s.missions[&mission_id].status.clone()), "cancelled");
+    assert_eq!(fake.with(|s| s.payments.clone()), vec![(holder, 1_800)], "half the reward for the trip");
+    assert_eq!(fake.with(|s| s.fees.clone()), vec![(culprit, 1_800)], "the culprit pays what was paid");
+    let note = fake.with(|s| s.notifications.iter().find(|(p, _)| *p == holder).map(|(_, n)| n.clone())).unwrap();
+    assert_eq!(note["type"], "infra.compensation");
+
+    simulation::tick(&st, true).await.unwrap();
+    assert_eq!(fake.with(|s| (s.payments.len(), s.fees.len())), (1, 1), "once");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_damaged_vehicle_is_offered_once_it_stood_idle(pool: PgPool) {
+    let (st, fake) = setup(pool, 1_000_000).await;
+    let truck = Uuid::from_u128(0x7C);
+    let parked = damaged(truck, -8_000.0, None, json!({ "kind": "truck", "vehicle": true }));
+    put_damages(&st, parked.clone()).await;
+    let r = simulation::tick(&st, true).await.unwrap();
+    assert_eq!(r.infra_repairs_published, 0, "its driver may come back");
+
+    sqlx::query("UPDATE damage_reports SET publish_after = now() - INTERVAL '1 minute'").execute(&st.pool).await.unwrap();
+    put_damages(&st, parked).await;
+    let r = simulation::tick(&st, true).await.unwrap();
+    assert_eq!(r.infra_repairs_published, 1, "abandoned");
+    let mission_id = infra_mission(&st, truck).await.unwrap();
+
+    // Driven again before anybody took the repair: called off, and offered again only once idle.
+    put_damages(&st, damaged(truck, -8_000.0, None, json!({ "kind": "truck", "vehicle": true, "inUse": true }))).await;
+    let r = simulation::tick(&st, true).await.unwrap();
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert_eq!(fake.with(|s| s.missions[&mission_id].status.clone()), "cancelled");
+    assert_eq!(r.infra_repairs_published, 0);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn objects_far_in_the_desert_and_gone_ones(pool: PgPool) {
+    let (st, fake) = setup(pool, 1_000_000).await;
+    let st = AppState { cfg: Arc::new(Config { sim_damages_open: 2, ..config() }), ..st };
+    let (far, gone, third) = (Uuid::from_u128(0xF0), Uuid::from_u128(0xF1), Uuid::from_u128(0xF2));
+    for (object, x) in [(far, -60_000.0), (gone, 100.0), (third, 200.0)] {
+        put_damages(&st, damaged(object, x, Some(id(CULPRIT)), json!({}))).await;
+    }
+    let r = simulation::tick(&st, true).await.unwrap();
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert_eq!(r.infra_repairs_published, 2, "sim_damages_open holds the third back");
+    let far_mission = infra_mission(&st, far).await.unwrap();
+    assert_eq!(mission_credits(&fake, far_mission), 1_500 + 14_000, "the drive is paid up to 40 km");
+
+    // Deleted from the world: its repair is called off, nobody is fined; the third gets its turn.
+    let gone_mission = infra_mission(&st, gone).await.unwrap();
+    put_damages(&st, json!({ "scene": "tarsis_3", "gone": [gone] })).await;
+    let r = simulation::tick(&st, true).await.unwrap();
+    assert_eq!(fake.with(|s| s.missions[&gone_mission].status.clone()), "cancelled");
+    assert_eq!(r.infra_repairs_published, 1);
+    assert!(infra_mission(&st, third).await.is_some());
+    assert!(fake.with(|s| s.fees.is_empty()));
 }
 
 #[sqlx::test(migrations = "./migrations")]

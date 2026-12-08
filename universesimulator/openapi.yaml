@@ -469,6 +469,69 @@ paths:
                   repaired: { type: boolean }
         '403':
           $ref: '#/components/responses/Error'
+  /api/internal/damages:
+    put:
+      tags:
+      - Internal
+      operationId: reportDamages
+      summary: Objects damaged, repaired or gone on a planet (game server, role usim:deliver)
+      description: "ADR 0022. Repaired and gone objects close their open report first; each damaged one
+        is then recorded (made, or seen again) and given to the nearest active village, however far. The
+        culprit is read when the report is made only. A vehicle's repair waits until it stood idle a while,
+        and again while reported `inUse`. Answers the reports open on the planet."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scene]
+              properties:
+                scene: { type: string, description: The planet's internal name }
+                damages:
+                  type: array
+                  items:
+                    type: object
+                    required: [id, kind, position, health]
+                    properties:
+                      id: { type: string, description: The game object's network uuid }
+                      kind: { type: string, description: "A slug: crate, pallet, container, lamppost, truck" }
+                      position: { $ref: '#/components/schemas/Point' }
+                      health: { type: number, description: "Its worst zone, 0..1" }
+                      culprit: { type: string, nullable: true, description: The player whose blow took it under the threshold }
+                      vehicle: { type: boolean }
+                      inUse: { type: boolean, description: A vehicle somebody drives now }
+                repaired:
+                  type: array
+                  items:
+                    type: object
+                    required: [id]
+                    properties:
+                      id: { type: string }
+                      playerId: { type: string, nullable: true, description: "Who repaired it; null: not a player" }
+                      holderId: { type: string, nullable: true, description: "Who held its mission, when not the repairer: owed a compensation" }
+                gone:
+                  type: array
+                  items: { type: string }
+      responses:
+        '200':
+          description: Answer
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  known: { type: integer, description: Damaged objects recorded }
+                  open:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        objectId: { type: string }
+                        damageId: { type: string }
+                        missionId: { type: string, nullable: true, description: "The repair mission, null until published" }
+        '403':
+          $ref: '#/components/responses/Error'
   /api/internal/warehouse-sales:
     post:
       tags:

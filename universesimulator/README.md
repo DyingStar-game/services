@@ -60,7 +60,7 @@ Contract: [`openapi.yaml`](openapi.yaml) (also served at `GET /openapi.yaml`).
 |---|---|---|
 | `/healthz` | none | health |
 | `/api/*` | player token | federations, entities, resources, prices, villages (aggregated stocks, warehouses), warehouses (live stocks), entity stock, paths, orders |
-| `/api/internal/*` | service account, `aud=universesimulator-api` | same reads (`usim:read`), `GET /warehouses/by-poi/{uuid}`, `POST /warehouse-deliveries` and `POST /warehouse-sales` (`usim:deliver`), `POST /orders` (`usim:write`) |
+| `/api/internal/*` | service account, `aud=universesimulator-api` | same reads (`usim:read`), `GET /warehouses/by-poi/{uuid}`, `POST /warehouse-deliveries`, `POST /warehouse-sales`, `PUT /machines`, `PUT /breakdowns/{id}/repaired` and `PUT /damages` (`usim:deliver`), `POST /orders` (`usim:write`) |
 | `/api/admin/*` | moderation role (writes: `admin`/`supervisor`) | dashboard, network, histories, local prices, configuration (villages, village policies, flows, warehouse capacities, routes, mineral sources), orders, simulation control, `POST /import` |
 
 ### Off-mission deliveries (game server)
@@ -87,6 +87,22 @@ What a player shelved that no mission of theirs counted is bought at the market 
 The sale is recorded before it is paid: a replay with the same key returns `200` and pays what was left to
 pay; the same key for another sale returns `409 IDEMPOTENCY_CONFLICT`.
 
+### Damaged objects (game server, ADR 0022)
+
+```http
+PUT /api/internal/damages
+{ "scene": "tarsis_3",
+  "damages": [{ "id": "…", "kind": "crate", "position": { "x": 0, "y": 0, "z": 0 }, "health": 0.42,
+                "culprit": "…", "vehicle": false, "inUse": false }],
+  "repaired": [{ "id": "…", "playerId": "…", "holderId": null }],
+  "gone": ["…"] }
+→ 200 { "known": 1, "open": [{ "objectId": "…", "damageId": "…", "missionId": "…" }] }
+```
+
+What Charpy damaged under 60 % is offered for repair by the federation's infrastructure division, from the
+nearest village. The culprit pays back what the repair cost (a reward, or the compensation of a holder
+beaten to the repair); what they cannot pay is taken from their `divers` standing.
+
 ## Service roles
 
 Inbound: `usim:read`, `usim:write`, `usim:deliver` (realm roles, audience `universesimulator-api`).
@@ -98,8 +114,8 @@ Outbound, client `svc-universesimulator` (client credentials) needs:
 |---|---|
 | mission (`mission-api`) | `mission:read`, `mission:write`, `mission:escrow:politics` |
 | inventory (`inventory-api`) | `inventory:read`, `inventory:hold`, `inventory:transfer`, `inventory:credit` |
-| social (`social-api`) | `social:politics:read`, `social:politics:write`, `social:notify:write` |
-| economie (`economie-api`) | `economie:wallet:ensure`, `economie:wallet:credit`, `economie:politics:read`, `economie:politics:manage`, `economie:money:issue` |
+| social (`social-api`) | `social:politics:read`, `social:politics:write`, `social:notify:write`, `social:standing:write` |
+| economie (`economie-api`) | `economie:wallet:ensure`, `economie:wallet:read`, `economie:wallet:credit`, `economie:wallet:debit`, `economie:politics:read`, `economie:politics:manage`, `economie:money:issue` |
 
 and must be listed in `INTERNAL_SERVICE_CLIENTS` of these four services.
 
