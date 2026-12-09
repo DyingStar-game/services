@@ -39,6 +39,8 @@ pub trait SocialClient: Send + Sync {
     async fn ancestors(&self, id: Uuid) -> Result<Vec<PoliticalEntity>>;
     /// Tells a player something (`{type, data}`), while they are online; not delivered is no error.
     async fn notify_player(&self, player: Uuid, notification: &serde_json::Value) -> Result<()>;
+    /// Moves [player]'s character standing on [domain] by [amount] (signed, bounded by the service).
+    async fn add_standing(&self, player: Uuid, domain: &str, amount: i64) -> Result<()>;
 }
 
 // ── Inventory ────────────────────────────────────────────────────────────────
@@ -248,6 +250,13 @@ pub trait EconomieClient: Send + Sync {
     async fn debit_treasury(&self, entity_id: Uuid, amount: i64, currency: &str, key: &str, reference: &str) -> Result<()>;
     /// Credits [player] with [amount], once per [key]: done already is Ok.
     async fn credit_player(&self, player: Uuid, amount: i64, currency: &str, key: &str, reference: &str) -> Result<()>;
+    /// Puts [amount] into [entity_id]'s treasury, once per [key]: done already is Ok.
+    async fn credit_treasury(&self, entity_id: Uuid, amount: i64, currency: &str, key: &str, reference: &str) -> Result<()>;
+    /// What [player] holds in [currency] (0 without an account).
+    async fn player_balance(&self, player: Uuid, currency: &str) -> Result<i64>;
+    /// Takes [amount] from [player] as a fee, once per [key]: done already is Ok, a player who cannot pay
+    /// is the upstream error `INSUFFICIENT_FUNDS` (a balance never goes below zero).
+    async fn debit_player(&self, player: Uuid, amount: i64, currency: &str, key: &str, reference: &str) -> Result<()>;
 }
 
 // ── Persistence ──────────────────────────────────────────────────────────────

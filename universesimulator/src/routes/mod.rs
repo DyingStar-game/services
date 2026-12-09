@@ -1,6 +1,7 @@
 //! REST API: public, player (`/api`), internal (`/api/internal`) and admin (`/api/admin`).
 
 pub mod admin;
+pub mod damages;
 pub mod deliveries;
 pub mod sales;
 pub mod health;
@@ -49,6 +50,7 @@ pub fn build(st: AppState) -> Router {
         .route("/inspection-sites/{id}/ground", put(inspections::set_ground))
         .route("/machines", put(machines::list))
         .route("/breakdowns/{id}/repaired", put(machines::repaired))
+        .route("/damages", put(damages::report))
         .route("/orders", post(admin::create_order_internal))
         .layer(middleware::from_fn_with_state(st.clone(), auth::service_layer));
 

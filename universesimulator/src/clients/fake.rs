@@ -41,6 +41,12 @@ pub struct FakeState {
     pub failing_credits: u32,
     /// (player, notification) sent.
     pub notifications: Vec<(Uuid, serde_json::Value)>,
+    /// Players' wallets, in `credits`: credited by `credit_player`, debited by `debit_player`.
+    pub player_wallets: HashMap<Uuid, i64>,
+    /// (player, amount) debited as a fee.
+    pub fees: Vec<(Uuid, i64)>,
+    /// (player, domain, amount) of standing moved.
+    pub standing: Vec<(Uuid, String, i64)>,
     pub items: HashMap<Uuid, PoiItem>,
     pub pois: HashMap<Uuid, NewPoi>,
 }
@@ -175,6 +181,11 @@ impl SocialClient for FakeWorld {
 
     async fn notify_player(&self, player: Uuid, notification: &serde_json::Value) -> Result<()> {
         self.with(|s| s.notifications.push((player, notification.clone())));
+        Ok(())
+    }
+
+    async fn add_standing(&self, player: Uuid, domain: &str, amount: i64) -> Result<()> {
+        self.with(|s| s.standing.push((player, domain.to_string(), amount)));
         Ok(())
     }
 }
@@ -379,6 +390,36 @@ impl EconomieClient for FakeWorld {
             }
             s.movements.insert(format!("{key}:credit"));
             s.payments.push((player, amount));
+            *s.player_wallets.entry(player).or_default() += amount;
+            Ok(())
+        })
+    }
+
+    async fn credit_treasury(&self, entity_id: Uuid, amount: i64, _currency: &str, key: &str, _reference: &str) -> Result<()> {
+        self.with(|s| {
+            if s.movements.insert(format!("{key}:credit")) {
+                *s.wallets.entry(entity_id).or_default() += amount;
+            }
+        });
+        Ok(())
+    }
+
+    async fn player_balance(&self, player: Uuid, _currency: &str) -> Result<i64> {
+        Ok(self.with(|s| s.player_wallets.get(&player).copied().unwrap_or(0)))
+    }
+
+    async fn debit_player(&self, player: Uuid, amount: i64, _currency: &str, key: &str, _reference: &str) -> Result<()> {
+        self.with(|s| {
+            if s.movements.contains(&format!("{key}:debit")) {
+                return Ok(());
+            }
+            let balance = s.player_wallets.entry(player).or_default();
+            if *balance < amount {
+                return Err(upstream(409, "INSUFFICIENT_FUNDS"));
+            }
+            *balance -= amount;
+            s.movements.insert(format!("{key}:debit"));
+            s.fees.push((player, amount));
             Ok(())
         })
     }

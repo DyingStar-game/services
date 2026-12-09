@@ -35,6 +35,16 @@ pub struct Config {
     /// Share of the villages whose machines the game server listed in the last day that have one broken
     /// at once, when it makes more than `sim_breakdowns_open`.
     pub sim_breakdowns_share: f64,
+    /// Infra repair missions published at once, a federation, at most (ADR 0022); 0: none is offered.
+    pub sim_damages_open: usize,
+    /// Minutes a damaged vehicle stands without a driver before its repair is offered.
+    pub sim_damages_vehicle_idle_minutes: i64,
+    /// Days a damaged object the game servers no longer report keeps an untaken repair mission.
+    pub sim_damages_unseen_days: i64,
+    /// Whether the player who damaged an object pays back what its repair cost the federation.
+    pub sim_damages_fines: bool,
+    /// Share of the reward paid to the holder of a repair mission when another player repaired first.
+    pub sim_damages_compensation_share: f64,
 
     // ── Inbound auth (ADR 0011) ──
     pub oidc_issuer: String,
@@ -90,6 +100,11 @@ impl Config {
             sim_history_days: parsed("SIM_HISTORY_DAYS", 14),
             sim_breakdowns_open: parsed("SIM_BREAKDOWNS_OPEN", 2),
             sim_breakdowns_share: parsed("SIM_BREAKDOWNS_SHARE", 0.5),
+            sim_damages_open: parsed("SIM_DAMAGES_OPEN", 20),
+            sim_damages_vehicle_idle_minutes: parsed("SIM_DAMAGES_VEHICLE_IDLE_MINUTES", 10),
+            sim_damages_unseen_days: parsed("SIM_DAMAGES_UNSEEN_DAYS", 7),
+            sim_damages_fines: flag("SIM_DAMAGES_FINES", true),
+            sim_damages_compensation_share: parsed("SIM_DAMAGES_COMPENSATION_SHARE", 0.5),
             oidc_jwks_url: env::var("OIDC_JWKS_URL")
                 .unwrap_or_else(|_| format!("{oidc_issuer}/protocol/openid-connect/certs")),
             oidc_token_url: env::var("OIDC_TOKEN_URL")
