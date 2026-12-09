@@ -596,6 +596,18 @@ mod tests {
     }
 
     #[test]
+    fn a_seed_truckload_stays_under_a_truck_payload() {
+        // Playtest 2026-12-09: sixteen crates of gold, 2.4 t, left a solo player's truck unable to move.
+        use crate::simulation::tiers::{truckload, TRUCK_PAYLOAD_KG};
+        let file: WorldFile = serde_json::from_str(include_str!("../../seeds/tarsis_3-ares.json")).unwrap();
+        for r in &file.resources {
+            let load = r.crate_load_kg.unwrap_or_else(|| panic!("{}: the seed says what a full crate weighs", r.code));
+            let crates = (truckload(r.crate_kg, load, r.mass_per_unit_kg) as f64 / r.crate_kg).round();
+            assert!(crates >= 1.0 && crates * load <= TRUCK_PAYLOAD_KG, "{}: {crates} crates of {load} kg", r.code);
+        }
+    }
+
+    #[test]
     fn profile_by_type_then_name_prefix() {
         let file: VillagesFile = serde_json::from_value(serde_json::json!({
             "byType": { "mining": {}, "factory": {} },

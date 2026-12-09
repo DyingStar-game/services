@@ -183,10 +183,16 @@ the seed's scale (`capacity × economyScale`), then import and tick:
 DELETE FROM village_policies     WHERE resource_id IN (SELECT id FROM resources WHERE code IN ('ore.gold', 'ingot.gold'));
 DELETE FROM village_flows        WHERE resource_id IN (SELECT id FROM resources WHERE code IN ('ore.gold', 'ingot.gold'));
 DELETE FROM mineral_sources      WHERE resource_id IN (SELECT id FROM resources WHERE code IN ('ore.gold', 'ingot.gold'));
--- The capacities are kept but rescaled (800 × 25 here).
-UPDATE warehouse_capacities SET capacity = 20000, updated_at = now()
+-- The capacities are kept but rescaled (800 × 125 here, the seed's economyScale since 2026-12-09).
+UPDATE warehouse_capacities SET capacity = 100000, updated_at = now()
   WHERE resource_id IN (SELECT id FROM resources WHERE code IN ('ore.gold', 'ingot.gold'));
 ```
+
+Done again on 2026-12-09 (`economyScale` 25 → 125, `crateKg` 15 → 76, prices and freight divided by
+five): the game's ores weigh a fifth of their real weight since 2026-12-01 instead of a 25th, so a crate
+holds five times the metal it did, and the seed follows it to keep the same number of crates in the
+economy and the same pay per crate (ADR 0015, amendment of 2026-12-09). The warehouses' stocks stay: the
+game server packs the old, light crates of a shelf into crates of today's weight by itself.
 
 Do not delete the `warehouse_capacities` rows: a capacity inserted again applies its initial stock
 again (`initialBelowThreshold`: just under the village's threshold), on top of what the warehouse

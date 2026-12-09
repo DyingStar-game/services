@@ -3,8 +3,8 @@
 //! follows from its quantity alone (in the resource's own unit: kg, l, m3), which both the planner,
 //! cutting the shortage, and the publisher, setting the mission's seats and deadline, read.
 //!
-//! The limits are reckoned in truckloads of the resource (truckload): a truck carries TRUCK_CRATES
-//! crates, whatever they hold, so a truckload of ore weighs what that many crates of ore weigh.
+//! The limits are reckoned in truckloads of the resource (truckload): what a truck carries of it, as
+//! many crates as its bed holds (TRUCK_CRATES) and its rated payload bears (TRUCK_PAYLOAD_KG).
 
 /// The size of a mission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,8 +18,14 @@ pub enum Tier {
 }
 
 /// Crates a truck's bed holds (the game's mini truck: one layer of 4 x 4 ore crates, playtest 2026-11-10).
-/// Not its rated payload (1 300 kg): the bed is full by volume long before.
 pub const TRUCK_CRATES: f64 = 16.0;
+/// A truck's rated payload (kg, ADR 0015; the game's Vehicle.max_payload). Since the game's ores weigh a
+/// fifth of their real weight instead of a 25th (2026-12-01), a full crate of crushed gold weighs 151 kg
+/// with its own 50: sixteen of them, 2.4 t, left a solo player's truck unable to move (playtest 2026-12-09).
+pub const TRUCK_PAYLOAD_KG: f64 = 1300.0;
+/// What an empty hauling crate weighs in the game (kg): a resource that says nothing of a full crate's
+/// weight (`crateLoadKg`) weighs its goods and this.
+pub const EMPTY_CRATE_KG: f64 = 50.0;
 /// A solo mission: up to one truckload...
 pub const SOLO_TRUCKS: i64 = 1;
 /// ...a team one: from two truckloads to four...
@@ -33,11 +39,13 @@ pub const OPERATION_MAX_TRUCKS: i64 = 20;
 /// whose truckload is a unit or two would give hundreds).
 pub const MAX_PIECES: usize = 24;
 
-/// A truckload of a resource, in its own unit: TRUCK_CRATES crates of [crate_kg] each, at
+/// A truckload of a resource, in its own unit: as many crates of [crate_kg] of goods as the bed holds
+/// (TRUCK_CRATES) and as the payload bears, each crate weighing [crate_load_kg] on the truck, at
 /// [mass_per_unit_kg] a unit. At least 1.
-pub fn truckload(crate_kg: f64, mass_per_unit_kg: f64) -> i64 {
+pub fn truckload(crate_kg: f64, crate_load_kg: f64, mass_per_unit_kg: f64) -> i64 {
     let unit = if mass_per_unit_kg > 0.0 { mass_per_unit_kg } else { 1.0 };
-    ((TRUCK_CRATES * crate_kg / unit).round() as i64).max(1)
+    let borne = if crate_load_kg > 0.0 { (TRUCK_PAYLOAD_KG / crate_load_kg).floor().max(1.0) } else { TRUCK_CRATES };
+    ((TRUCK_CRATES.min(borne) * crate_kg / unit).round() as i64).max(1)
 }
 
 /// Hours to do one piece of solo or team work, by kind (a team shares the work, so it gets the same
@@ -183,8 +191,8 @@ mod tests {
 
     #[test]
     fn a_shortage_is_cut_into_a_solo_a_team_then_the_biggest_first() {
-        // A resource whose crate holds 22 kg: 16 crates, a truckload of 352 kg.
-        let truck = truckload(22.0, 1.0);
+        // A resource whose crate holds 22 kg (72 kg on the truck): 16 crates, a truckload of 352 kg.
+        let truck = truckload(22.0, 72.0, 1.0);
         assert_eq!(truck, 352);
         assert_eq!(chunks(12_000, truck), vec![352, 1_408, 7_040, 1_408, 1_408, 352, 32], "a solo, a team, an operation, then teams and solos");
         assert_eq!(chunks(4_183, truck), vec![352, 1_408, 1_408, 1_015], "a solo and teams");
@@ -215,8 +223,16 @@ mod tests {
         assert_eq!(Tier::of(1_000, 352).max_assignees(), 3);
         assert_eq!(Tier::of(4_000, 352).deadline_hours(Pace::Relaxed, 2), OPERATION_HOURS);
         assert_eq!(Tier::of(4_000, 352).deadline_hours(Pace::Express, 2), 2, "an express operation too");
-        assert_eq!(truckload(15.0, 1.0), 240, "ingots: lighter crates, a lighter truckload");
-        assert_eq!(truckload(0.01, 1.0), 1, "never nothing");
+        assert_eq!(truckload(15.0, 65.0, 1.0), 240, "light crates: as many as the bed holds");
+        assert_eq!(truckload(0.01, 50.0, 1.0), 1, "never nothing");
+    }
+
+    #[test]
+    fn heavy_crates_fill_the_payload_before_the_bed() {
+        // The seed's gold (playtest 2026-12-09): 76 kg of metal a crate, 151 kg crushed and 126 kg as ingots.
+        assert_eq!(truckload(76.0, 151.0, 1.0), 8 * 76, "crushed: 8 crates, 1 208 kg on the truck");
+        assert_eq!(truckload(76.0, 126.0, 1.0), 10 * 76, "ingots: 10 crates, 1 260 kg");
+        assert_eq!(truckload(76.0, 2_000.0, 1.0), 76, "a crate heavier than the payload: one a truck");
     }
 
     #[test]

@@ -1,5 +1,5 @@
 {
-  "economyScale": 25,
+  "economyScale": 125,
   "federation": {
     "code": "ARES",
     "kind": "corporation",
@@ -17,7 +17,7 @@
     "priceMinFactor": 0.25,
     "priceMaxFactor": 2.0,
     "spread": 0.1,
-    "freightRatePerTkm": 250.0,
+    "freightRatePerTkm": 50.0,
     "urgencyMax": 1.0,
     "minerShare": 0.6,
     "legBaseReward": 2000
@@ -31,8 +31,9 @@
       "unit": "kg",
       "inventoryGoodType": "ore.gold",
       "massPerUnitKg": 1.0,
-      "basePrice": 30.0,
-      "crateKg": 15.0,
+      "basePrice": 6.0,
+      "crateKg": 76.0,
+      "crateLoadKg": 151.0,
       "mined": "gold",
       "minedFr": "de l'or"
     },
@@ -44,8 +45,9 @@
       "unit": "kg",
       "inventoryGoodType": "ingot.gold",
       "massPerUnitKg": 1.0,
-      "basePrice": 60.0,
-      "crateKg": 15.0,
+      "basePrice": 12.0,
+      "crateKg": 76.0,
+      "crateLoadKg": 126.0,
       "refinedFrom": "ore.gold"
     }
   ],
