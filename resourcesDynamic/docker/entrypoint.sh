@@ -2,7 +2,7 @@
 set -e
 
 echo "🔄 Running database migrations..."
-npm run db:migrate
+node dist/scripts/db/migrate.mjs
 
 echo "📥 Importing system data..."
 node dist/scripts/import/import-system.mjs

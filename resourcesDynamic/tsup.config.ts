@@ -5,6 +5,7 @@ export default defineConfig({
     "src/index.ts",
     "src/scripts/import/import-system.ts",
     "src/scripts/db/reset-db.ts",
+    "src/scripts/db/migrate.ts",
   ],
   format: ["esm"],
   dts: false,
