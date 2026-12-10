@@ -17,6 +17,13 @@ COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile --prod
 
 FROM node:22-alpine
+# Pick up Alpine security fixes released after the base image, and drop the
+# package managers (npm, corepack, yarn): the app runs with plain `node` and
+# they carry most of the image's CVEs (bundled tar, cross-spawn, sigstore...).
+RUN apk upgrade --no-cache \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+    /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 WORKDIR /app
 RUN addgroup -g 1001 nodejs && adduser -u 1001 -G nodejs -D nodejs
 COPY --from=prod-deps --chown=nodejs:nodejs /app/node_modules ./node_modules
