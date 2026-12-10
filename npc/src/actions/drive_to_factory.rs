@@ -27,26 +27,27 @@ use std::{
 
 use async_trait::async_trait;
 use dashmap::DashMap;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tokio::time;
 use tracing::{debug, info, warn};
 
 use super::{
-    Action, ActionContext, ActionTiming,
     driving::{
-        self, VehicleState,
+        self,
         controller::{Command, Controller, Observation, RoutePt, Step, Tuning, VehicleParams},
         obstacles::{self, Obstacle, Tracker},
         offroad,
         traffic::{self, BypassRequest, Me, Mode, Seen, Traffic},
+        VehicleState,
     },
+    Action, ActionContext, ActionTiming,
 };
 use crate::{
     error::Result,
     horizon::messages::Vec3,
     npc::{spec::DriveToFactoryConfig, state::NpcStatus},
-    scene_layouts::{self, DoorLayout, GARAGE_SCENE, KioskLayout, SceneLayout, SceneLayouts},
-    world_data::{WorldData, geo, poi::Village},
+    scene_layouts::{self, DoorLayout, KioskLayout, SceneLayout, SceneLayouts, GARAGE_SCENE},
+    world_data::{geo, poi::Village, WorldData},
 };
 
 /// Scene of the truck the garage kiosk hands out.
@@ -89,9 +90,9 @@ const SPAWN_WAIT: Duration = Duration::from_secs(10);
 /// Kiosk presses before giving up.
 const KIOSK_ATTEMPTS: u32 = 3;
 /// Retries of each door / seat request.
-const REQUEST_ATTEMPTS: u32 = 3;
+pub(crate) const REQUEST_ATTEMPTS: u32 = 3;
 /// How long to wait for a door, seat or engine change to replicate back.
-const CONFIRM_WAIT: Duration = Duration::from_secs(5);
+pub(crate) const CONFIRM_WAIT: Duration = Duration::from_secs(5);
 /// The NPC has driven this far from the garage: free the kiosk for others.
 const RELEASE_GARAGE_AFTER_M: f64 = 30.0;
 /// Vehicle resets tolerated on one trip before parking where it stands.
@@ -118,11 +119,7 @@ fn drive_tick() -> Duration {
     static TICK: OnceLock<Duration> = OnceLock::new();
     *TICK.get_or_init(|| {
         Duration::from_millis(
-            std::env::var("DRIVE_TICK_MS")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .filter(|v: &u64| *v >= 20)
-                .unwrap_or(100),
+            std::env::var("DRIVE_TICK_MS").ok().and_then(|v| v.parse().ok()).filter(|v: &u64| *v >= 20).unwrap_or(100),
         )
     })
 }
@@ -170,13 +167,19 @@ struct Plan {
     /// Road point nearest the Factory village: where the trip ends unless a
     /// parking spot is found there.
     dest_access: Vec3,
+    /// Garage dont on sort (« » pour un camion déjà en place : conduite à la demande).
     garage: String,
-    kiosk: KioskLayout,
+    kiosk: Option<KioskLayout>,
     truck_layout: SceneLayout,
     door: DoorLayout,
     seat_key: String,
     params: VehicleParams,
     max_speed_kmh: f64,
+    /// Contourner les bâtiments du village (emprises du plan de scène) en sortant, en
+    /// se garant et en doublant. Vrai pour le trajet scripté ; faux pour la conduite à
+    /// la demande, où l'on ne s'y fie pas (la détection en route, elle, ne compte déjà
+    /// que véhicules, personnes et accessoires).
+    avoid_buildings: bool,
 }
 
 pub struct DriveToFactory {
@@ -256,7 +259,7 @@ impl DriveToFactory {
             dest,
             dest_access,
             garage,
-            kiosk,
+            kiosk: Some(kiosk),
             door,
             seat_key: seat.key.clone(),
             params: VehicleParams {
@@ -268,6 +271,7 @@ impl DriveToFactory {
                 return_speed_rad_s: veh.steer_return_speed.unwrap_or(RETURN_SPEED_RAD_S),
             },
             max_speed_kmh: self.cfg.max_speed_kmh.unwrap_or(wd.config.max_speed_kmh),
+            avoid_buildings: true,
             truck_layout: truck_l.clone(),
             wd,
         })
@@ -297,9 +301,7 @@ impl Action for DriveToFactory {
     }
 
     fn can_run(&self, ctx: &ActionContext) -> bool {
-        ctx.state.get(DONE_KEY).is_none()
-            && ctx.world.my_position().is_some()
-            && WorldData::shared().is_some()
+        ctx.state.get(DONE_KEY).is_none() && ctx.world.my_position().is_some() && WorldData::shared().is_some()
     }
 
     async fn run(&self, ctx: &mut ActionContext) -> Result<()> {
@@ -318,10 +320,8 @@ impl Action for DriveToFactory {
             garage = %plan.garage,
             "driving to the Factory village"
         );
-        ctx.state.set(
-            STATE_KEY,
-            json!({"origin": plan.origin.name, "destination": plan.dest.name, "garage": plan.garage}),
-        );
+        ctx.state
+            .set(STATE_KEY, json!({"origin": plan.origin.name, "destination": plan.dest.name, "garage": plan.garage}));
         ctx.state.set_status(NpcStatus::Driving);
 
         let outcome = trip(ctx, &plan, lock).await;
@@ -349,6 +349,9 @@ impl Action for DriveToFactory {
 /// gave up (logged).
 async fn trip(ctx: &mut ActionContext, plan: &Plan, lock: GarageLock) -> Result<bool> {
     let npc = ctx.npc_name.clone();
+    if ctx.send.desk().is_some() {
+        return trip_by_skills(ctx, plan, lock).await;
+    }
 
     // ── 1. A truck at the garage ──
     DriveToFactory::set_phase(ctx, "get_truck", json!({}));
@@ -376,7 +379,7 @@ async fn trip(ctx: &mut ActionContext, plan: &Plan, lock: GarageLock) -> Result<
     }
 
     // ── 3. Aboard: from here on, any failure parks and gets out ──
-    let arrived = drive(ctx, plan, &truck, lock).await;
+    let arrived = drive(ctx, plan, &truck, Some(lock)).await;
     let out = park_and_exit(ctx, plan, &truck).await;
     let arrived = arrived?;
     if !out? {
@@ -385,29 +388,70 @@ async fn trip(ctx: &mut ActionContext, plan: &Plan, lock: GarageLock) -> Result<
     Ok(arrived)
 }
 
+/// The same trip for an NPC played through the gateway: the kiosk and the walk
+/// are its own acts, boarding and driving are skills the gateway carries out
+/// (the drive ends parked, the NPC out).
+async fn trip_by_skills(ctx: &mut ActionContext, plan: &Plan, lock: GarageLock) -> Result<bool> {
+    use super::vehicle_access::{self, SeatPref};
+    let npc = ctx.npc_name.clone();
+    DriveToFactory::set_phase(ctx, "get_truck", json!({}));
+    let Some(truck) = get_truck(ctx, plan).await? else {
+        warn!(npc = %npc, garage = %plan.garage, "no truck from the kiosk; giving up for now");
+        return Ok(false);
+    };
+    DriveToFactory::set_phase(ctx, "walk_to_door", json!({"truck": truck}));
+    if !walk_to(ctx, &truck, plan.door.approach(), plan.radius).await? {
+        warn!(npc = %npc, %truck, "could not reach the truck's door");
+        return Ok(false);
+    }
+    DriveToFactory::set_phase(ctx, "board", json!({}));
+    if vehicle_access::enter(ctx, &truck, SeatPref::Driver).await?.is_none_or(|s| !s.driver) {
+        warn!(npc = %npc, %truck, "could not take the driver's seat");
+        return Ok(false);
+    }
+    // Out of the kiosk's way: another may take a truck.
+    drop(lock);
+    if !vehicle_access::set_engine(ctx, true).await? {
+        warn!(npc = %npc, %truck, "the engine would not start");
+    }
+    DriveToFactory::set_phase(ctx, "drive", json!({"destination": plan.dest.name}));
+    match drive_truck_to(ctx, &truck, &plan.dest.name).await? {
+        DriveEnd::Arrived => Ok(true),
+        DriveEnd::Failed(why) => {
+            warn!(npc = %npc, %truck, %why, "the drive did not get there");
+            Ok(false)
+        }
+    }
+}
+
 /// The truck the kiosk handed out (or one already waiting free on its spawn
 /// spot), pressing the kiosk when needed.
 async fn get_truck(ctx: &mut ActionContext, plan: &Plan) -> Result<Option<String>> {
-    let spawn = plan.kiosk.spawn.as_ref().map(|s| s.position()).unwrap_or_default();
-    let Some(spawn_pos) = driving::object_point_to_planet(&ctx.world, &plan.garage, spawn, plan.radius)
-    else {
+    let Some(kiosk) = plan.kiosk.as_ref() else {
+        return Ok(None);
+    };
+    let spawn = kiosk.spawn.as_ref().map(|s| s.position()).unwrap_or_default();
+    let Some(spawn_pos) = driving::object_point_to_planet(&ctx.world, &plan.garage, spawn, plan.radius) else {
         return Ok(None);
     };
     for attempt in 0..KIOSK_ATTEMPTS {
         if let Some(t) = free_truck_near(ctx, spawn_pos, plan.radius) {
             return Ok(Some(t));
         }
-        if !walk_to(ctx, &plan.garage, plan.kiosk.approach(), plan.radius).await? {
+        if !walk_to(ctx, &plan.garage, kiosk.approach(), plan.radius).await? {
             return Ok(None);
         }
-        face(ctx, &plan.garage, plan.kiosk.position()).await?;
+        face(ctx, &plan.garage, kiosk.position()).await?;
         time::sleep(Duration::from_millis(600)).await;
         info!(npc = %ctx.npc_name, attempt, "pressing the truck kiosk");
-        send(ctx, json!({
-            "action": "kiosk_spawn",
-            "target_uuid": plan.garage,
-            "kiosk": plan.kiosk.path,
-        }))
+        send(
+            ctx,
+            json!({
+                "action": "kiosk_spawn",
+                "target_uuid": plan.garage,
+                "kiosk": kiosk.path,
+            }),
+        )
         .await?;
         let deadline = Instant::now() + SPAWN_WAIT;
         while Instant::now() < deadline {
@@ -417,7 +461,7 @@ async fn get_truck(ctx: &mut ActionContext, plan: &Plan) -> Result<Option<String
             time::sleep(Duration::from_millis(250)).await;
         }
         // Refused (cooldown, something in the spawn box): wait it out.
-        let wait = Duration::from_secs_f64(plan.kiosk.cooldown_s.max(5.0) + 2.0);
+        let wait = Duration::from_secs_f64(kiosk.cooldown_s.max(5.0) + 2.0);
         info!(npc = %ctx.npc_name, wait_s = wait.as_secs(), "no truck appeared; waiting out the kiosk cooldown");
         time::sleep(wait).await;
     }
@@ -468,7 +512,7 @@ fn nearest_object(ctx: &ActionContext, scene: &str, from: Vec3, radius: f64, max
         .map(|(u, _)| u)
 }
 
-async fn send(ctx: &ActionContext, data: Value) -> Result<()> {
+pub(crate) async fn send(ctx: &ActionContext, data: Value) -> Result<()> {
     ctx.send.send("player", "client_action", data).await
 }
 
@@ -509,23 +553,25 @@ async fn walk_to(ctx: &ActionContext, frame: &str, target: Vec3, radius: f64) ->
 
 /// Open (`open = true`) or close a door, from `side` ("outdoor" on foot,
 /// "indoor" seated), and wait until the replicated state agrees.
-async fn set_door(ctx: &ActionContext, truck: &str, door_id: &str, open: bool, side: &str) -> Result<bool> {
-    let is = |ctx: &ActionContext| {
-        ctx.world.objects.get(truck).is_some_and(|o| driving::door_open(&o, door_id) == open)
-    };
+pub(crate) async fn set_door(ctx: &ActionContext, truck: &str, door_id: &str, open: bool, side: &str) -> Result<bool> {
+    let is =
+        |ctx: &ActionContext| ctx.world.objects.get(truck).is_some_and(|o| driving::door_open(&o, door_id) == open);
     for _ in 0..REQUEST_ATTEMPTS {
         if is(ctx) {
             return Ok(true);
         }
-        send(ctx, json!({
-            "action": "vehicle_door",
-            "target_uuid": truck,
-            "door_id": door_id,
-            "side": side,
-        }))
+        send(
+            ctx,
+            json!({
+                "action": "vehicle_door",
+                "target_uuid": truck,
+                "door_id": door_id,
+                "side": side,
+            }),
+        )
         .await?;
-        let deadline = Instant::now() + CONFIRM_WAIT;
-        while Instant::now() < deadline {
+        let deadline = time::Instant::now() + CONFIRM_WAIT;
+        while time::Instant::now() < deadline {
             if is(ctx) {
                 return Ok(true);
             }
@@ -536,7 +582,7 @@ async fn set_door(ctx: &ActionContext, truck: &str, door_id: &str, open: bool, s
 }
 
 /// Sit in `seat` and wait until the server has put the NPC there.
-async fn board(ctx: &ActionContext, truck: &str, seat: &str) -> Result<bool> {
+pub(crate) async fn board(ctx: &ActionContext, truck: &str, seat: &str) -> Result<bool> {
     let seated = |ctx: &ActionContext| {
         ctx.world.my_parent().as_deref() == Some(truck)
             || ctx
@@ -548,8 +594,8 @@ async fn board(ctx: &ActionContext, truck: &str, seat: &str) -> Result<bool> {
     };
     for _ in 0..REQUEST_ATTEMPTS {
         send(ctx, json!({"action": "enter_vehicle", "target_uuid": truck, "seat": seat})).await?;
-        let deadline = Instant::now() + CONFIRM_WAIT;
-        while Instant::now() < deadline {
+        let deadline = time::Instant::now() + CONFIRM_WAIT;
+        while time::Instant::now() < deadline {
             if seated(ctx) {
                 return Ok(true);
             }
@@ -565,7 +611,7 @@ fn truck_state(ctx: &ActionContext, truck: &str) -> Option<VehicleState> {
 
 /// Toggle a boolean vehicle control (`vehicle_ignition`, `vehicle_handbrake`)
 /// until the replicated `read` reports `want`.
-async fn set_control(
+pub(crate) async fn set_control(
     ctx: &ActionContext,
     truck: &str,
     action: &str,
@@ -576,8 +622,8 @@ async fn set_control(
         return Ok(true);
     }
     send(ctx, json!({"action": action, "target_uuid": truck})).await?;
-    let deadline = Instant::now() + CONFIRM_WAIT;
-    while Instant::now() < deadline {
+    let deadline = time::Instant::now() + CONFIRM_WAIT;
+    while time::Instant::now() < deadline {
         if truck_state(ctx, truck).is_some_and(|s| read(&s) == want) {
             return Ok(true);
         }
@@ -587,13 +633,16 @@ async fn set_control(
 }
 
 async fn send_input(ctx: &ActionContext, truck: &str, c: &Command) -> Result<()> {
-    send(ctx, json!({
-        "action": "vehicle_input",
-        "target_uuid": truck,
-        "throttle": c.throttle,
-        "steer": c.steer,
-        "brake": c.brake,
-    }))
+    send(
+        ctx,
+        json!({
+            "action": "vehicle_input",
+            "target_uuid": truck,
+            "throttle": c.throttle,
+            "steer": c.steer,
+            "brake": c.brake,
+        }),
+    )
     .await
 }
 
@@ -615,13 +664,8 @@ fn observe(ctx: &ActionContext, truck: &str, forward_local: Vec3, radius: f64) -
 
 /// The replicated village (`poi_village`) nearest `pos`, within `max_m`.
 fn village_object_near(ctx: &ActionContext, pos: Vec3, radius: f64, max_m: f64) -> Option<String> {
-    let ids: Vec<String> = ctx
-        .world
-        .objects
-        .iter()
-        .filter(|o| o.object_type == "poi_village")
-        .map(|o| o.uuid.clone())
-        .collect();
+    let ids: Vec<String> =
+        ctx.world.objects.iter().filter(|o| o.object_type == "poi_village").map(|o| o.uuid.clone()).collect();
     ids.into_iter()
         .filter_map(|u| {
             let p = driving::object_planet_position(&ctx.world, &u, radius)?;
@@ -634,13 +678,7 @@ fn village_object_near(ctx: &ActionContext, pos: Vec3, radius: f64, max_m: f64) 
 
 /// The layout a replicated village was built from (its `spawn_scene`).
 fn village_layout<'a>(ctx: &ActionContext, village: &str, layouts: &'a SceneLayouts) -> Option<&'a SceneLayout> {
-    let scene = ctx
-        .world
-        .objects
-        .get(village)?
-        .property("spawn_scene")
-        .and_then(Value::as_str)
-        .map(str::to_string)?;
+    let scene = ctx.world.objects.get(village)?.property("spawn_scene").and_then(Value::as_str).map(str::to_string)?;
     layouts.get(&scene)
 }
 
@@ -676,18 +714,28 @@ fn offroad_path(npc: &str, from: Vec3, to: Vec3, obstacles: &[offroad::Obstacle]
 fn origin_leg(ctx: &ActionContext, plan: &Plan, truck_pos: Vec3) -> Option<Vec<Vec3>> {
     let npc = &ctx.npc_name;
     let r = plan.radius;
-    let spawn = plan.kiosk.spawn.as_ref()?;
-    let out_dir = driving::object_dir_to_planet(&ctx.world, &plan.garage, spawn.forward(), r)?;
-    let spawn_pos = driving::object_point_to_planet(&ctx.world, &plan.garage, spawn.position(), r)?;
-    let outside = geo::add(spawn_pos, geo::scale(out_dir, GARAGE_EXIT_M));
+    // Sortie d'un garage : devant le point d'apparition du kiosque. Un camion déjà
+    // en place (conduite à la demande) part de là où il se trouve.
+    let outside = match plan.kiosk.as_ref().and_then(|k| k.spawn.as_ref()) {
+        Some(spawn) => {
+            let out_dir = driving::object_dir_to_planet(&ctx.world, &plan.garage, spawn.forward(), r)?;
+            let spawn_pos = driving::object_point_to_planet(&ctx.world, &plan.garage, spawn.position(), r)?;
+            geo::add(spawn_pos, geo::scale(out_dir, GARAGE_EXIT_M))
+        }
+        None => truck_pos,
+    };
     let entry = plan.wd.road_point_near(outside)?;
     let layouts = SceneLayouts::shared();
-    let obstacles = village_object_near(ctx, truck_pos, r, VILLAGE_SEARCH_M)
-        .and_then(|v| village_layout(ctx, &v, &layouts).map(|l| village_obstacles(ctx, &v, l, r)))
-        .unwrap_or_else(|| {
-            warn!(npc = %npc, "home village layout unknown; no buildings to drive around");
-            Vec::new()
-        });
+    let obstacles = if !plan.avoid_buildings {
+        Vec::new()
+    } else {
+        village_object_near(ctx, truck_pos, r, VILLAGE_SEARCH_M)
+            .and_then(|v| village_layout(ctx, &v, &layouts).map(|l| village_obstacles(ctx, &v, l, r)))
+            .unwrap_or_else(|| {
+                warn!(npc = %npc, "home village layout unknown; no buildings to drive around");
+                Vec::new()
+            })
+    };
     let mut leg = vec![truck_pos];
     leg.extend(offroad_path(npc, outside, entry, &obstacles, "garage to road"));
     info!(
@@ -706,6 +754,10 @@ fn origin_leg(ctx: &ActionContext, plan: &Plan, truck_pos: Vec3) -> Option<Vec<V
 /// not the village centre — and winds round the buildings to park in front of
 /// it. The first point is on the road. `None` while the village is not in view.
 fn destination_leg(ctx: &ActionContext, plan: &Plan) -> Option<Vec<Vec3>> {
+    if !plan.avoid_buildings {
+        // Conduite à la demande : on s'arrête au point de la route le plus proche du village.
+        return None;
+    }
     let r = plan.radius;
     let layouts = SceneLayouts::shared();
     let centre = plan.wd.village_position(&plan.dest);
@@ -758,9 +810,13 @@ fn plan_detour(
     start: Vec3,
 ) -> Option<(Controller, f64)> {
     let layouts = SceneLayouts::shared();
-    let buildings = village_object_near(ctx, start, plan.radius, VILLAGE_SEARCH_M)
-        .and_then(|v| village_layout(ctx, &v, &layouts).map(|l| village_obstacles(ctx, &v, l, plan.radius)))
-        .unwrap_or_default();
+    let buildings = if plan.avoid_buildings {
+        village_object_near(ctx, start, plan.radius, VILLAGE_SEARCH_M)
+            .and_then(|v| village_layout(ctx, &v, &layouts).map(|l| village_obstacles(ctx, &v, l, plan.radius)))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let (pts, detour_m) = traffic::detour(on, req, obstacles, &buildings, start, traffic::DETOUR_KMH)?;
     Some((Controller::new(pts, plan.params, traffic::detour_tuning(tuning_for(plan))), detour_m))
 }
@@ -781,7 +837,7 @@ fn controller_for(plan: &Plan, route: &crate::world_data::road_graph::Route) -> 
 
 /// Start the truck and drive it to the destination. `Ok(true)` = stopped at
 /// the end of the route.
-async fn drive(ctx: &mut ActionContext, plan: &Plan, truck: &str, lock: GarageLock) -> Result<bool> {
+async fn drive(ctx: &mut ActionContext, plan: &Plan, truck: &str, lock: Option<GarageLock>) -> Result<bool> {
     let npc = ctx.npc_name.clone();
     // Shut the door before moving (the wind would, noisily), start the engine.
     // The hand brake lets go by itself on the first throttle.
@@ -791,11 +847,8 @@ async fn drive(ctx: &mut ActionContext, plan: &Plan, truck: &str, lock: GarageLo
         return Ok(false);
     }
 
-    let forward_local = plan.truck_layout.vehicle.as_ref().map(|v| v.forward()).unwrap_or(Vec3 {
-        x: 0.0,
-        y: 0.0,
-        z: -1.0,
-    });
+    let forward_local =
+        plan.truck_layout.vehicle.as_ref().map(|v| v.forward()).unwrap_or(Vec3 { x: 0.0, y: 0.0, z: -1.0 });
     let Some(start) = driving::object_planet_position(&ctx.world, truck, plan.radius) else {
         return Ok(false);
     };
@@ -813,10 +866,7 @@ async fn drive(ctx: &mut ActionContext, plan: &Plan, truck: &str, lock: GarageLo
     };
     // Metres of the route still off-road at the start: the destination is not
     // re-planned before the truck is on the road.
-    let start_offroad_m = start_leg
-        .windows(2)
-        .map(|w| geo::arc_m(w[0], w[1], plan.radius))
-        .sum::<f64>();
+    let start_offroad_m = start_leg.windows(2).map(|w| geo::arc_m(w[0], w[1], plan.radius)).sum::<f64>();
     info!(npc = %npc, length_m = route.length_m as u64, points = route.points.len(), "route planned");
     DriveToFactory::set_phase(ctx, "drive", json!({"length_m": route.length_m.round()}));
     let mut ctrl = controller_for(plan, &route);
@@ -833,7 +883,7 @@ async fn drive(ctx: &mut ActionContext, plan: &Plan, truck: &str, lock: GarageLo
     let tick = drive_tick();
     let mut ticker = time::interval(tick);
     ticker.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
-    let mut lock = Some(lock);
+    let mut lock = lock;
     let mut resets = 0;
     let mut last_cmd: Option<(Command, Instant)> = None;
     let mut last_tick = Instant::now();
@@ -858,10 +908,7 @@ async fn drive(ctx: &mut ActionContext, plan: &Plan, truck: &str, lock: GarageLo
         if lock.is_some() && ctrl.progress_m() > RELEASE_GARAGE_AFTER_M {
             lock = None; // spawn box cleared: the kiosk is free again
         }
-        if dest_leg.is_none()
-            && ctrl.progress_m() > start_offroad_m + 20.0
-            && last_dest_try.elapsed() >= DEST_RETRY
-        {
+        if dest_leg.is_none() && ctrl.progress_m() > start_offroad_m + 20.0 && last_dest_try.elapsed() >= DEST_RETRY {
             last_dest_try = Instant::now();
             if let Some(leg) = destination_leg(ctx, plan) {
                 // On the road now: re-plan from here, along the road to the
@@ -878,9 +925,15 @@ async fn drive(ctx: &mut ActionContext, plan: &Plan, truck: &str, lock: GarageLo
 
         // ── Traffic: look, decide, tell the controller ──
         let now = clock.elapsed().as_secs_f64();
-        let around = obstacles::snapshot(&ctx.world, truck, obs.pos, LOOK_AHEAD_M + 50.0, plan.radius, &mut tracker, now);
+        let around =
+            obstacles::snapshot(&ctx.world, truck, obs.pos, LOOK_AHEAD_M + 50.0, plan.radius, &mut tracker, now);
         let seen: Vec<Seen> = around.iter().filter_map(|o| traffic::seen(&ctrl, obs.pos, o, LOOK_AHEAD_M)).collect();
-        let me = Me { s: ctrl.s_now(), d: ctrl.lateral_m(), v: obs.speed_mps, cruise_mps: ctrl.speed_limit_at(ctrl.s_now()) };
+        let me = Me {
+            s: ctrl.s_now(),
+            d: ctrl.lateral_m(),
+            v: obs.speed_mps,
+            cruise_mps: ctrl.speed_limit_at(ctrl.s_now()),
+        };
         let decision = traffic.decide(now, me, &seen, &ctrl);
         ctrl.set_manoeuvre(decision.manoeuvre);
         ctrl.set_speed_cap(decision.speed_cap);
@@ -965,9 +1018,7 @@ async fn drive(ctx: &mut ActionContext, plan: &Plan, truck: &str, lock: GarageLo
                 last_cmd = None;
             }
             Step::Drive(cmd) => {
-                let due = last_cmd
-                    .as_ref()
-                    .is_none_or(|(c, at)| c.differs(&cmd) || at.elapsed() >= INPUT_REFRESH);
+                let due = last_cmd.as_ref().is_none_or(|(c, at)| c.differs(&cmd) || at.elapsed() >= INPUT_REFRESH);
                 if due {
                     send_input(ctx, truck, &cmd).await?;
                     last_cmd = Some((cmd, Instant::now()));
@@ -1013,9 +1064,7 @@ async fn park_and_exit(ctx: &ActionContext, plan: &Plan, truck: &str) -> Result<
     DriveToFactory::set_phase(ctx, "exit", json!({}));
     send_input(ctx, truck, &Command::STOP).await?;
     let deadline = Instant::now() + Duration::from_secs(8);
-    while Instant::now() < deadline
-        && truck_state(ctx, truck).is_some_and(|s| s.forward_mps.abs() > 0.3)
-    {
+    while Instant::now() < deadline && truck_state(ctx, truck).is_some_and(|s| s.forward_mps.abs() > 0.3) {
         time::sleep(Duration::from_millis(200)).await;
     }
     let _ = set_control(ctx, truck, "vehicle_handbrake", true, |s| s.handbrake).await?;
@@ -1034,6 +1083,142 @@ async fn park_and_exit(ctx: &ActionContext, plan: &Plan, truck: &str) -> Result<
         }
     }
     Ok(out(ctx))
+}
+
+/// Issue d'une conduite à la demande.
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum DriveEnd {
+    /// Arrivé, camion garé, PNJ descendu.
+    Arrived,
+    /// Pas partie, ou interrompue (raison courte, dite au joueur).
+    Failed(std::borrow::Cow<'static, str>),
+}
+
+/// Villages d'usines où l'on peut conduire un camion depuis `from` (repère planète),
+/// route comprise, les plus proches d'abord : `(village, distance à vol d'oiseau)`.
+pub(crate) fn factory_destinations(wd: &WorldData, from: Vec3) -> Vec<(Village, f64)> {
+    let mut out: Vec<(Village, f64)> = wd
+        .villages
+        .of_kind(crate::world_data::poi::VillageKind::Factory)
+        .filter_map(|v| {
+            let access = wd.graph.locate(v.unit)?;
+            let end = geo::scale(geo::lonlat_to_unit(access.lonlat.0, access.lonlat.1), wd.radius_m());
+            wd.route(from, end)?;
+            Some((v.clone(), geo::arc_m(v.unit, from, wd.radius_m())))
+        })
+        .collect();
+    out.sort_by(|a, b| a.1.total_cmp(&b.1));
+    out
+}
+
+/// Conduit `truck` (que le PNJ pilote déjà) par la route jusqu'au village d'usines
+/// `dest_village`, le gare et en descend. Réutilise tout le pilotage du trajet
+/// scripté (route, circulation, obstacles, stationnement) ; seul le départ du
+/// garage est remplacé par un départ d'où le camion se trouve.
+pub(crate) async fn drive_truck_to(ctx: &mut ActionContext, truck: &str, dest_village: &str) -> Result<DriveEnd> {
+    if let Some(desk) = ctx.send.desk() {
+        ctx.state.set_status(NpcStatus::Driving);
+        let end = desk.drive(dest_village).await;
+        ctx.state.set_status(NpcStatus::Idle);
+        return end;
+    }
+    let npc = ctx.npc_name.clone();
+    let Some(wd) = WorldData::shared() else {
+        return Ok(DriveEnd::Failed("je n'ai pas la carte des routes".into()));
+    };
+    let layouts = SceneLayouts::shared();
+    let Some(truck_l) = layouts.get(TRUCK_SCENE) else {
+        return Ok(DriveEnd::Failed("je ne connais pas ce camion".into()));
+    };
+    let is_truck = ctx
+        .world
+        .objects
+        .get(truck)
+        .and_then(|o| {
+            o.property("scenename").and_then(Value::as_str).map(|s| scene_layouts::normalize(s) == TRUCK_SCENE)
+        })
+        .unwrap_or(false);
+    if !is_truck {
+        return Ok(DriveEnd::Failed("je ne sais conduire que le camion".into()));
+    }
+    let (Some(seat), Some(veh)) = (truck_l.driver_seat(), truck_l.vehicle.clone()) else {
+        return Ok(DriveEnd::Failed("je ne connais pas ce camion".into()));
+    };
+    let Some(door) = truck_l.door(&seat.door_id).cloned() else {
+        return Ok(DriveEnd::Failed("je ne connais pas ce camion".into()));
+    };
+    let radius = wd.radius_m();
+    let Some(here) = driving::object_planet_position(&ctx.world, truck, radius) else {
+        return Ok(DriveEnd::Failed("je ne sais pas où est le camion".into()));
+    };
+    let Some(dest) =
+        wd.villages.by_name(dest_village).filter(|v| v.kind == crate::world_data::poi::VillageKind::Factory).cloned()
+    else {
+        return Ok(DriveEnd::Failed("je ne connais pas cette destination".into()));
+    };
+    let Some(origin) = wd
+        .villages
+        .all
+        .iter()
+        .min_by(|a, b| geo::arc_m(a.unit, here, radius).total_cmp(&geo::arc_m(b.unit, here, radius)))
+        .cloned()
+    else {
+        return Ok(DriveEnd::Failed("je ne sais pas où je suis".into()));
+    };
+    let Some(access) = wd.graph.locate(dest.unit) else {
+        return Ok(DriveEnd::Failed("il n'y a pas de route jusque là".into()));
+    };
+    let dest_access = geo::scale(geo::lonlat_to_unit(access.lonlat.0, access.lonlat.1), radius);
+    if wd.route(here, dest_access).is_none() {
+        return Ok(DriveEnd::Failed("il n'y a pas de route jusque là".into()));
+    }
+    let plan = Plan {
+        radius,
+        origin,
+        dest,
+        dest_access,
+        garage: String::new(),
+        kiosk: None,
+        door,
+        seat_key: seat.key.clone(),
+        params: VehicleParams {
+            wheelbase_m: veh.wheelbase_m,
+            max_steer_rad: veh.max_steer_deg.to_radians(),
+            steer_min_ratio: veh.steer_min_ratio,
+            steer_falloff_kmh: veh.steer_speed_falloff_kmh,
+            turn_speed_rad_s: veh.steer_speed.unwrap_or(TURN_SPEED_RAD_S),
+            return_speed_rad_s: veh.steer_return_speed.unwrap_or(RETURN_SPEED_RAD_S),
+        },
+        max_speed_kmh: wd.config.max_speed_kmh,
+        avoid_buildings: false,
+        truck_layout: truck_l.clone(),
+        wd,
+    };
+    info!(npc = %npc, %truck, origin = %plan.origin.name, dest = %plan.dest.name, "driving on request");
+    DriveToFactory::set_phase(ctx, "drive", json!({"destination": plan.dest.name, "on_request": true}));
+    ctx.state.set_status(NpcStatus::Driving);
+    // Un arrêt précédent a pu serrer le frein à main : on le desserre avant de partir.
+    if !set_control(ctx, truck, "vehicle_handbrake", false, |s| s.handbrake).await? {
+        warn!(npc = %npc, %truck, "hand brake would not release");
+    }
+    let arrived = drive(ctx, &plan, truck, None).await;
+    let out = park_and_exit(ctx, &plan, truck).await;
+    ctx.state.set_status(NpcStatus::Idle);
+    let arrived = arrived?;
+    if !out? {
+        warn!(npc = %npc, %truck, "could not get out of the truck");
+    }
+    Ok(if arrived { DriveEnd::Arrived } else { DriveEnd::Failed("la route est coupée ou je me suis arrêté".into()) })
+}
+
+/// Arrête net `truck` : plus de gaz, frein, frein à main.
+pub(crate) async fn brake_truck(ctx: &ActionContext, truck: &str) -> Result<()> {
+    if let Some(desk) = ctx.send.desk() {
+        return desk.brake().await;
+    }
+    send_input(ctx, truck, &Command::STOP).await?;
+    let _ = set_control(ctx, truck, "vehicle_handbrake", true, |s| s.handbrake).await?;
+    Ok(())
 }
 
 #[cfg(test)]

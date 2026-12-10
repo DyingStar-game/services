@@ -24,7 +24,7 @@ use std::{
 };
 
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::geo;
 use crate::horizon::messages::Vec3;
@@ -113,11 +113,7 @@ pub fn parse_roads(text: &str) -> Result<Vec<RoadDef>, serde_json::Error> {
     let mut out = Vec::new();
     for f in fc.features {
         let p = &f.properties;
-        let road_type = p
-            .get("road_type")
-            .and_then(Value::as_str)
-            .unwrap_or("road")
-            .to_ascii_lowercase();
+        let road_type = p.get("road_type").and_then(Value::as_str).unwrap_or("road").to_ascii_lowercase();
         if road_type == "railway" {
             continue;
         }
@@ -138,19 +134,11 @@ pub fn parse_roads(text: &str) -> Result<Vec<RoadDef>, serde_json::Error> {
         if !seen.insert(key) {
             continue;
         }
-        let speed_kmh = p
-            .get("speed_limit")
-            .and_then(Value::as_f64)
-            .filter(|s| *s > 0.0)
-            .unwrap_or(DEFAULT_SPEED_KMH);
+        let speed_kmh = p.get("speed_limit").and_then(Value::as_f64).filter(|s| *s > 0.0).unwrap_or(DEFAULT_SPEED_KMH);
         let (default_width, default_lanes) = default_profile(&road_type);
         let width_m = p.get("width").and_then(Value::as_f64).filter(|w| *w > 0.0).unwrap_or(default_width);
-        let lanes = p
-            .get("lanes")
-            .and_then(Value::as_u64)
-            .filter(|l| *l > 0)
-            .map(|l| l.min(16) as u8)
-            .unwrap_or(default_lanes);
+        let lanes =
+            p.get("lanes").and_then(Value::as_u64).filter(|l| *l > 0).map(|l| l.min(16) as u8).unwrap_or(default_lanes);
         out.push(RoadDef { road_type, speed_kmh, width_m, lanes, centerline });
     }
     Ok(out)
@@ -240,11 +228,7 @@ impl Grid {
         Self { cell: cell_rad, map: HashMap::new() }
     }
     fn key(&self, u: Vec3) -> (i64, i64, i64) {
-        (
-            (u.x / self.cell).floor() as i64,
-            (u.y / self.cell).floor() as i64,
-            (u.z / self.cell).floor() as i64,
-        )
+        ((u.x / self.cell).floor() as i64, (u.y / self.cell).floor() as i64, (u.z / self.cell).floor() as i64)
     }
     fn insert(&mut self, u: Vec3, id: usize) {
         self.map.entry(self.key(u)).or_default().push(id);
@@ -253,13 +237,7 @@ impl Grid {
         let (x, y, z) = self.key(u);
         (-1..=1).flat_map(move |dx| {
             (-1..=1).flat_map(move |dy| {
-                (-1..=1).flat_map(move |dz| {
-                    self.map
-                        .get(&(x + dx, y + dy, z + dz))
-                        .into_iter()
-                        .flatten()
-                        .copied()
-                })
+                (-1..=1).flat_map(move |dz| self.map.get(&(x + dx, y + dy, z + dz)).into_iter().flatten().copied())
             })
         })
     }
@@ -284,13 +262,7 @@ impl PartialOrd for QItem {
 
 impl RoadGraph {
     pub fn build(roads: Vec<RoadDef>, radius_m: f64, snap_m: f64) -> Self {
-        let mut g = RoadGraph {
-            radius_m,
-            nodes: Vec::new(),
-            edges: Vec::new(),
-            adj: Vec::new(),
-            roads,
-        };
+        let mut g = RoadGraph { radius_m, nodes: Vec::new(), edges: Vec::new(), adj: Vec::new(), roads };
         let mut grid = Grid::new((snap_m / radius_m).max(1e-12));
         // Which road first created each node: a vertex only merges into a
         // node of ANOTHER road (or an exact duplicate), so a road's own closely
@@ -332,14 +304,7 @@ impl RoadGraph {
     fn add_edge(&mut self, a: usize, b: usize, road: usize) -> usize {
         let length_m = self.lonlat_length(self.nodes[a].lonlat, self.nodes[b].lonlat);
         let rd = &self.roads[road];
-        let e = Edge {
-            a,
-            b,
-            length_m,
-            cost: length_m * rd.cost_factor(),
-            speed_kmh: rd.speed_kmh,
-            road,
-        };
+        let e = Edge { a, b, length_m, cost: length_m * rd.cost_factor(), speed_kmh: rd.speed_kmh, road };
         let id = self.edges.len();
         self.edges.push(e);
         self.adj[a].push(id);
@@ -350,11 +315,7 @@ impl RoadGraph {
     /// Length of the lon/lat-linear segment between two points, integrated in
     /// ~100 m steps (a straight line in degrees is not a great circle).
     fn lonlat_length(&self, a: (f64, f64), b: (f64, f64)) -> f64 {
-        let chord = geo::arc_m(
-            geo::lonlat_to_unit(a.0, a.1),
-            geo::lonlat_to_unit(b.0, b.1),
-            self.radius_m,
-        );
+        let chord = geo::arc_m(geo::lonlat_to_unit(a.0, a.1), geo::lonlat_to_unit(b.0, b.1), self.radius_m);
         let n = ((chord / 100.0).ceil() as usize).clamp(1, 10_000);
         let mut len = 0.0;
         let mut prev = geo::lonlat_to_unit(a.0, a.1);
@@ -370,14 +331,11 @@ impl RoadGraph {
     /// Connect each dead end to the road it touches mid-segment, by splitting
     /// that segment at the touching point.
     fn join_t_junctions(&mut self, snap_m: f64) {
-        let dead_ends: Vec<usize> = (0..self.nodes.len())
-            .filter(|&n| self.adj[n].len() == 1)
-            .collect();
+        let dead_ends: Vec<usize> = (0..self.nodes.len()).filter(|&n| self.adj[n].len() == 1).collect();
         for n in dead_ends {
             let own_road = self.edges[self.adj[n][0]].road;
             let ll = self.nodes[n].lonlat;
-            let Some(loc) = self.locate_filtered(ll, |e| e.road != own_road && e.a != n && e.b != n)
-            else {
+            let Some(loc) = self.locate_filtered(ll, |e| e.road != own_road && e.a != n && e.b != n) else {
                 continue;
             };
             if loc.offset_m > snap_m {
@@ -647,11 +605,7 @@ impl RoadGraph {
         }
         for w in legs.windows(2) {
             let ((a, _), (b, speed)) = (w[0], w[1]);
-            let chord = geo::arc_m(
-                geo::lonlat_to_unit(a.0, a.1),
-                geo::lonlat_to_unit(b.0, b.1),
-                self.radius_m,
-            );
+            let chord = geo::arc_m(geo::lonlat_to_unit(a.0, a.1), geo::lonlat_to_unit(b.0, b.1), self.radius_m);
             let n = ((chord / ROUTE_STEP_M).ceil() as usize).max(1);
             for i in 1..=n {
                 push(geo::lerp_lonlat(a, b, i as f64 / n as f64), speed, &mut points);

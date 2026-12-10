@@ -17,12 +17,6 @@ pub struct OutboundEnvelope<'a> {
     pub data: Value,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Vec2 {
-    pub x: f64,
-    pub y: f64,
-}
-
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq)]
 pub struct Vec3 {
     pub x: f64,
@@ -115,7 +109,7 @@ pub enum GorcKind {
 }
 
 impl GorcKind {
-    pub fn from_str(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         match s {
             "gorc_zone_enter" => Some(Self::ZoneEnter),
             "gorc_zone_exit" => Some(Self::ZoneExit),

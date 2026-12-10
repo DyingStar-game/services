@@ -1,0 +1,1645 @@
+openapi: 3.1.0
+info:
+  title: DyingStar NPC client API
+  version: 0.1.0
+  description: |
+    The API of one NPC client (`npc-client`), for its owner: the NPCs it plays, which it
+    declares to the NPC gateway within its token's limit, pauses, hands to other clients and
+    lets go, and the behaviours it plays them with (dialogues, minds, definitions), kept and
+    versioned in the client. It serves the client's page (the studio) at `/`. The gateway's own API
+    (`openapi.yaml`) is the admins'.
+
+    Listens on `NPC_CLIENT_API_BIND` (default `127.0.0.1:9500`; `off`: none). Beyond the
+    loopback interface a token is required (`NPC_CLIENT_API_TOKEN`, 16+ characters), sent as
+    `Authorization: Bearer <token>`.
+
+    An MCP server for its owner's AI assistant answers at `/mcp` (JSON-RPC, Streamable HTTP,
+    same protection); see docs/NPC_CLIENT.md.
+
+    The operator's routes (tag Operator: shift patterns, workplaces, manual tasks, logs) are
+    what the admin panel uses on the cluster client, the one the project runs (Service
+    `service-npc-cluster-client`, in the cluster only).
+
+    On this machine, only requests for it (`Host: localhost`, `127.0.0.1`, `[::1]`) and, from a
+    browser, from its own page (`Origin`) are served (403 otherwise).
+
+    The NPC list is the one of the client's last round with the gateway (every 60 s, and right
+    after a request of this API). Errors: `{ "error": "<CODE>", "message": "<text>" }`.
+servers:
+- url: http://127.0.0.1:9500
+security:
+- {}
+- bearer: []
+paths:
+  /api/status:
+    get:
+      operationId: status
+      summary: The client, its gateway, its token's limit, its model
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Status' }
+  /api/auth:
+    get:
+      operationId: authInfo
+      summary: How to sign in to this client (answered to anyone)
+      description: >-
+        `token`: it asks for its API token; `oidc`: staff sign in with the game's Keycloak
+        (the cluster client's studio: code + PKCE on this public client), then send the access
+        token as `Authorization: Bearer`. Reads need a moderation role, changes `admin` or `supervisor`.
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, oidc, adminUrl]
+                properties:
+                  token: { type: boolean }
+                  adminUrl: { type: [string, 'null'], description: 'The admin panel (`NPC_CLIENT_ADMIN_URL`): an NPC links to its moderation there (`/npcs/{id}?tab=moderation`)' }
+                  oidc:
+                    oneOf:
+                      - type: 'null'
+                      - type: object
+                        required: [issuer, clientId]
+                        properties:
+                          issuer: { type: string }
+                          clientId: { type: string }
+  /api/settings/connection:
+    post:
+      operationId: rememberConnection
+      summary: Keep the gateway's address and key this client runs with (npc-client.env), for its next starts
+      responses:
+        '200':
+          description: Kept
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [remembered]
+                properties: { remembered: { type: boolean } }
+  /api/characters/talk:
+    post:
+      operationId: talkToCharacter
+      summary: Talk to a character without it being in game (its model answers a line)
+      description: >-
+        With the character as it is on the screen (saved or not): its persona and voice, the
+        language model in force (Settings). Nothing is kept. Refused (409) with no model on.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [form, text]
+              properties:
+                form: { type: object, additionalProperties: true }
+                text: { type: string, maxLength: 300 }
+                history:
+                  type: array
+                  description: 'The talk so far: [who, what], who being `player` or `npc`'
+                  items: { type: array, minItems: 2, maxItems: 2, items: { type: string } }
+      responses:
+        '200':
+          description: 'What it says (null, it keeps quiet)'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [say, model, latencyMs]
+                properties:
+                  say: { type: [string, 'null'] }
+                  model: { type: string }
+                  latencyMs: { type: integer }
+        '400': { description: No voice, or a line not 1 to 300 characters }
+        '409': { description: No language model is on }
+        '502': { description: The model server did not answer }
+  /api/characters/persona:
+    post:
+      operationId: suggestPersona
+      summary: A persona proposed by the language model from a few words (a text to read and correct)
+      description: >-
+        Nothing is kept: the owner reads it, corrects it and saves the character. Written in
+        `lang` (`fr` or `en`). 409 with no model on, 502 if the model does not answer as asked.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 64 }
+                hint: { type: string, maxLength: 300, description: Its character, its trade, its manner, in a few words }
+                current: { type: string, maxLength: 2000, description: What it has now, to improve }
+                lang: { type: string, enum: [fr, en] }
+      responses:
+        '200':
+          description: The proposal
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [persona, model, latencyMs]
+                properties:
+                  persona: { type: string }
+                  model: { type: string }
+                  latencyMs: { type: integer }
+  /api/characters/{key}/rename:
+    post:
+      operationId: renameCharacter
+      summary: Rename a character, and its NPC in game with it
+      description: >-
+        Asked of the gateway: the name must be a first and a last name, free in the whole game;
+        a client renames an NPC once a day at most, never while it is sanctioned (its moderation
+        follows its id). The gateway keeps the names it had. Without an NPC yet, the character alone.
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties: { name: { type: string } }
+      responses:
+        '200':
+          description: Renamed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name]
+                properties:
+                  name: { type: string }
+                  npc: { type: [string, 'null'] }
+        '400': { description: Not a first and a last name }
+        '403': { description: Its NPC is sanctioned }
+        '409': { description: Taken in game, or renamed less than 24 hours ago }
+  /api/names/suggest:
+    get:
+      operationId: suggestName
+      summary: A name free in the whole game, drawn by the gateway, to propose
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name]
+                properties: { name: { type: string } }
+  /api/names/check:
+    get:
+      operationId: checkName
+      summary: Whether a new NPC could take this name in game (asked of the gateway)
+      parameters:
+        - { name: name, in: query, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: >-
+            `free`; else `reason`: `taken` (an NPC of the game has it), `invalid` (not a first
+            and a last name). `unchecked`: the gateway could not say (the declaration will).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [free]
+                properties:
+                  free: { type: boolean }
+                  reason: { type: string, enum: [taken, invalid, unchecked] }
+                  message: { type: string }
+  /api/dashboard:
+    get:
+      operationId: dashboard
+      summary: How it is going, at a glance (its NPCs, the game, the model, what needs a look)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [gateway, npcs, model, attention, windowMinutes]
+                properties:
+                  gateway:
+                    type: object
+                    required: [reachable]
+                    properties: { reachable: { type: boolean } }
+                  npcs:
+                    type: object
+                    required: [held, max, playing, off, blocked]
+                    properties:
+                      held: { type: integer }
+                      max: { type: integer }
+                      playing: { type: integer }
+                      off: { type: integer, description: Turned off by its owner }
+                      blocked: { type: integer, description: The game does not let them play (global switch, moderation) }
+                  model:
+                    type: object
+                    required: [on, model, stats, costly]
+                    properties:
+                      on: { type: boolean }
+                      model: { type: string }
+                      costly:
+                        type: array
+                        description: The NPCs that spent the most tokens since the model was set, the costliest first
+                        items:
+                          type: object
+                          required: [id, name, turns, fallbacks, tokensIn, tokensOut]
+                          properties:
+                            id: { type: string }
+                            name: { type: string }
+                            turns: { type: integer }
+                            fallbacks: { type: integer }
+                            tokensIn: { type: integer }
+                            tokensOut: { type: integer }
+                            latencyMs: { type: [integer, 'null'], description: Mean time of its successful turns }
+                      stats:
+                        description: 'Counters since the model was set (null, no model on)'
+                        oneOf:
+                          - type: 'null'
+                          - type: object
+                            required: [turns, ok, retried, fallbacks, fallbackRate, tokensIn, tokensOut, latencyMs]
+                            properties:
+                              turns: { type: integer }
+                              ok: { type: integer }
+                              retried: { type: integer }
+                              fallbacks:
+                                type: object
+                                required: [timeout, backend, rejected, other, total]
+                                properties:
+                                  timeout: { type: integer }
+                                  backend: { type: integer }
+                                  rejected: { type: integer }
+                                  other: { type: integer }
+                                  total: { type: integer }
+                              fallbackRate: { type: number }
+                              tokensIn: { type: integer }
+                              tokensOut: { type: integer }
+                              latencyMs:
+                                type: object
+                                required: [samples]
+                                properties:
+                                  samples: { type: integer }
+                                  p50: { type: [integer, 'null'] }
+                                  p95: { type: [integer, 'null'] }
+                  attention:
+                    type: array
+                    description: NPCs with a warning or an error in the last `windowMinutes`, the most vocal first
+                    items:
+                      type: object
+                      required: [id, name, errors, warnings, last]
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        errors: { type: integer }
+                        warnings: { type: integer }
+                        last:
+                          type: object
+                          required: [level, message]
+                          properties: { level: { type: string }, message: { type: string } }
+                  windowMinutes: { type: integer }
+  /api/settings/llm:
+    get:
+      operationId: getLlmSettings
+      summary: The language model as set in the studio, over the environment's (keys never read back)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LlmSettings' }
+    put:
+      operationId: setLlmSettings
+      summary: Set it; kept, and in force at once (its NPCs start again with it)
+      description: >-
+        Each field set wins over the environment (`LLM_*`); left out or null, the environment's.
+        A key left out is kept, `""` takes it away, a value sets it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LlmSettingsChange' }
+      responses:
+        '200':
+          description: As kept now
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LlmSettings' }
+        '400': { description: An address, a name or a value the client could not use }
+  /api/settings/llm/test:
+    post:
+      operationId: testLlm
+      summary: Whether a model server answers (with this address and key), and the models it offers
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                baseUrl: { type: string, description: Absent, the server in force (or the named one) }
+                apiKey: { type: string, description: Absent, the key kept for that server }
+                provider: { type: string }
+      responses:
+        '200':
+          description: Its answer
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: { type: boolean }
+                  models: { type: array, items: { type: string } }
+                  error: { type: string }
+  /api/setup:
+    post:
+      operationId: setup
+      summary: 'First run only: the gateway''s address and the player''s key, kept in npc-client.env'
+      description: |
+        Served while the client has no gateway (`GET /api/status` answers `{ "setup": true }`
+        then). The key is checked with the gateway first; the client then starts on the same
+        address.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [gatewayUrl, key]
+              properties:
+                gatewayUrl: { type: string, description: 'https://…, wss://… or ws://…' }
+                key: { type: string }
+                insecure: { type: boolean, default: false, description: Accept an unverified certificate (development) }
+                remember: { type: boolean, default: true, description: 'Kept in npc-client.env for the next starts; false: for this run only' }
+      responses:
+        '200':
+          description: The gateway knows the key
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [npcs, max]
+                properties:
+                  npcs: { type: integer, description: NPCs the key already holds }
+                  max: { type: integer }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/settings/forget:
+    post:
+      operationId: forgetSettings
+      summary: Forget the kept gateway and key (npc-client.env), then stop; started again, the client asks for them
+      responses:
+        '200':
+          description: Forgotten; the client stops
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [forgotten, stopping]
+                properties:
+                  forgotten: { type: boolean, description: There were kept settings }
+                  stopping: { type: boolean }
+  /api/definitions:
+    get:
+      operationId: definitions
+      summary: The definitions it was started with
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/DefinitionSummary' } }
+  /api/npcs:
+    get:
+      operationId: listNpcs
+      summary: Its NPCs, what each does now
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, max]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Npc' } }
+                  max: { type: integer }
+    post:
+      operationId: declareNpc
+      summary: Declare a new NPC to the gateway
+      description: |
+        Within the token's limit. Names: 1 to 32 letters, spaces, hyphens or apostrophes each,
+        unique in the game; both absent: generated. `definition`: one of its definitions without
+        `npc`; absent, the NPC gets a role (with role templates), else it is not played.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                firstName: { type: string }
+                lastName: { type: string }
+                planet: { type: string }
+                definition: { type: string, description: 'A character without `npc`, by its key (or its name in game)' }
+      responses:
+        '201': { description: Declared, content: { application/json: { schema: { $ref: '#/components/schemas/Npc' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/npcs/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      operationId: getNpc
+      summary: One NPC, with its needs, promises, mind and what it knows from the game's services
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Npc'
+                - type: object
+                  properties:
+                    needs: { type: [object, 'null'], additionalProperties: { type: number } }
+                    promises: { type: array, items: { type: object } }
+                    mind: { type: [object, 'null'], description: Goal, what it does, feels, may promise }
+                    knowledge: { type: [object, 'null'], description: Corporations, friends, money, goods }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: releaseNpc
+      summary: Let it go for good (the gateway deletes its account; the client forgets it)
+      responses:
+        '204': { description: Released }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/npcs/{id}/pause:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    post:
+      operationId: pauseNpc
+      summary: Out of game until resumed (its owner's choice)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Npc' } } } }
+  /api/npcs/{id}/resume:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    post:
+      operationId: resumeNpc
+      summary: Back in game at the next round
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Npc' } } } }
+  /api/npcs/{id}/export:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    post:
+      operationId: exportNpc
+      summary: Hand it to another client
+      description: |
+        The package (its memory, needs, promises, and a transfer code valid 15 minutes) for the
+        other client's `/api/import`. It stays this client's until claimed.
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Package' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/import:
+    post:
+      operationId: importNpc
+      summary: Take an NPC another client exported
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [package]
+              additionalProperties: false
+              properties:
+                package: { $ref: '#/components/schemas/Package' }
+                definition: { type: string, description: 'A character without `npc`, by its key (or its name in game)' }
+      responses:
+        '201': { description: Taken, content: { application/json: { schema: { $ref: '#/components/schemas/Npc' } } } }
+        '404': { description: Unknown or expired code, $ref: '#/components/responses/Error' }
+        '409': { description: Over the limit, or changed hands, $ref: '#/components/responses/Error' }
+  /api/backup:
+    get:
+      operationId: backup
+      summary: Everything this client keeps, as one file (behaviours' latest versions, each NPC's memory); nobody is moved
+      responses:
+        '200':
+          description: The backup
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [formatVersion, content, npcs]
+                properties:
+                  formatVersion: { type: integer }
+                  at: { type: string }
+                  content: { type: object, additionalProperties: { type: array, items: { type: object, required: [name, yaml], properties: { name: { type: string }, yaml: { type: string } } } } }
+                  npcs: { type: array, items: { type: object, additionalProperties: true } }
+  /api/backup/restore:
+    post:
+      operationId: restoreBackup
+      summary: Put a backup back as new versions; fills the memory of NPCs that have none
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [formatVersion], additionalProperties: true, properties: { formatVersion: { type: integer } } } } } }
+      responses:
+        '200':
+          description: What came back
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [restored, skipped, npcsRemembered]
+                properties:
+                  restored: { type: integer }
+                  npcsRemembered: { type: integer }
+                  skipped: { type: array, items: { type: object, required: [kind, name, why], properties: { kind: { type: string }, name: { type: string }, why: { type: string } } } }
+  /api/npcs/{id}/memories:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      operationId: memories
+      summary: Its memory, newest first
+      parameters:
+      - { name: filter, in: query, schema: { type: string } }
+      - { name: page, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Memory' } }
+                  nextPage: { type: [string, 'null'] }
+    delete:
+      operationId: forgetAll
+      summary: Forget everything
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { forgotten: { type: integer } } } } } }
+  /api/npcs/{id}/memories/{memoryId}:
+    parameters:
+    - { $ref: '#/components/parameters/id' }
+    - { name: memoryId, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: forget
+      summary: Forget one memory
+      responses:
+        '204': { description: Forgotten }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/npcs/{id}/unheard:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      operationId: unheard
+      summary: What players said that none of its dialogues took, the most said first (a week, a hundred sentences)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Unheard' } }
+    delete:
+      operationId: forgetUnheard
+      summary: Forget them all
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { forgotten: { type: integer } } } } } }
+  /api/npcs/{id}/unheard/{key}:
+    parameters:
+    - { $ref: '#/components/parameters/id' }
+    - { name: key, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: forgetOneUnheard
+      summary: Forget one sentence (its key)
+      responses:
+        '204': { description: Forgotten }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/content/{kind}:
+    parameters: [{ $ref: '#/components/parameters/kind' }]
+    get:
+      operationId: listBehaviours
+      summary: Shipped templates and the owner's behaviours of a kind
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/BehaviourItem' } }
+  /api/content/{kind}/import:
+    parameters: [{ $ref: '#/components/parameters/kind' }]
+    post:
+      operationId: importBehaviour
+      summary: Keep a shared behaviour (YAML) as a new version of the owner's
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [yaml]
+              properties:
+                yaml: { type: string }
+                name: { type: string, description: 'Needed for a mind; a dialogue is named by its id' }
+      responses:
+        '201': { description: Kept, content: { application/json: { schema: { $ref: '#/components/schemas/Saved' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/content/{kind}/{name}:
+    parameters: [{ $ref: '#/components/parameters/kind' }, { $ref: '#/components/parameters/name' }]
+    get:
+      operationId: getBehaviour
+      summary: Its text (the owner's version, else its template), and for a dialogue its form for the canvas
+      parameters: [{ name: version, in: query, schema: { type: integer } }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BehaviourText' }
+        '404': { $ref: '#/components/responses/Error' }
+    put:
+      operationId: saveBehaviour
+      summary: A new version, checked first (an invalid one is never kept nor played)
+      description: A dialogue saved reaches the NPCs in game that have it; a mind or a definition, at an NPC's next session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                yaml: { type: string }
+                form: { type: object, description: 'Its form instead of `yaml`: a dialogue as written, a mind or a definition as its YAML tree' }
+                note: { type: string, maxLength: 200 }
+      responses:
+        '200': { description: Kept, content: { application/json: { schema: { $ref: '#/components/schemas/Saved' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteBehaviour
+      summary: The owner's version goes (its history stays); its template, if any, is back
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { description: Still used and without a template, $ref: '#/components/responses/Error' }
+  /api/content/{kind}/{name}/history:
+    parameters: [{ $ref: '#/components/parameters/kind' }, { $ref: '#/components/parameters/name' }]
+    get:
+      operationId: behaviourHistory
+      summary: Its versions, newest first (50 kept)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Version' } }
+  /api/content/{kind}/{name}/restore:
+    parameters: [{ $ref: '#/components/parameters/kind' }, { $ref: '#/components/parameters/name' }]
+    post:
+      operationId: restoreBehaviour
+      summary: An old version comes back, as a new one
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [version], properties: { version: { type: integer } } } } }
+      responses:
+        '200': { description: Restored, content: { application/json: { schema: { $ref: '#/components/schemas/Saved' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/content/{kind}/{name}/export:
+    parameters: [{ $ref: '#/components/parameters/kind' }, { $ref: '#/components/parameters/name' }]
+    get:
+      operationId: exportBehaviour
+      summary: The YAML, as a file to share
+      responses:
+        '200': { description: OK, content: { application/yaml: { schema: { type: string } } } }
+  /api/dialogues/try:
+    post:
+      operationId: tryDialogue
+      summary: Play a dialogue with a player's lines, without the game
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [dialogue, lines]
+              properties:
+                dialogue: { type: object, description: The dialogue's form }
+                lines:
+                  type: array
+                  maxItems: 50
+                  items:
+                    type: object
+                    required: [text]
+                    properties:
+                      text: { type: string }
+                      pick: { type: integer, description: 'When words do not tell: the meaning the model would pick' }
+                facts: { type: object, additionalProperties: { type: number } }
+      responses:
+        '200':
+          description: 'Each step: what the NPC says (or the brief its model gets), the facts set, where it ends'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [steps, facts]
+                properties:
+                  steps: { type: array, items: { $ref: '#/components/schemas/TryStep' } }
+                  facts: { type: object, additionalProperties: { type: number } }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/minds/try:
+    post:
+      operationId: tryMind
+      summary: 'In a situation, how each goal of a mind scores and why, which one wins, its plan'
+      description: |
+        The mind: a saved one (`name`), or as being edited (`form`, `yaml`). Unset needs start where
+        the mind says, traits halfway in their range.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                form: { type: object }
+                yaml: { type: string }
+                inputs: { type: object, additionalProperties: { type: number }, description: 'need.hunger, trait.sociable, nearby.npc, invited, hour…' }
+                event:
+                  type: object
+                  description: What happens, for its rules
+                  properties:
+                    hears: { type: string, description: What a player says }
+                    meets: { type: string, enum: [player, npc] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Bench' }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/minds/catalog:
+    get:
+      operationId: mindCatalog
+      summary: What a mind may be made of (inputs, curves, steps, the game's actions, dialogues), for the editor's lists
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/MindCatalog' } } } }
+  /api/definitions/catalog:
+    get:
+      operationId: definitionCatalog
+      summary: What a definition may be made of (actions, tools, places, minds, dialogues, model servers by name), for the editor's lists
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/DefinitionCatalog' } } } }
+  /api/live:
+    get:
+      operationId: live
+      summary: 'Its NPCs every second (server-sent events, event `npcs`: `{ items, max }`)'
+      description: |
+        A browser's event stream cannot send a header: with a token, give a ticket from
+        `POST /api/live/ticket` as `ticket` (used once, within 30 s). The token itself is never
+        put in an address.
+      parameters: [{ name: ticket, in: query, schema: { type: string } }]
+      responses:
+        '200': { description: Event stream, content: { text/event-stream: { schema: { type: string } } } }
+  /api/live/ticket:
+    post:
+      operationId: liveTicket
+      summary: A ticket for the live view's address, used once within 30 s
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ticket, expiresIn]
+                properties:
+                  ticket: { type: string }
+                  expiresIn: { type: integer, description: Seconds }
+  # ─── Operator: shift patterns, workplaces, manual tasks, logs ─────────────
+  # The cluster client serves these to the admin panel's BFF (in the cluster
+  # only); a player's client to its studio. `X-Npc-Actor` names who changes
+  # something (logged, kept as `updatedBy` / `createdBy`).
+  /api/schedule/patterns:
+    get:
+      operationId: listPatterns
+      tags: [Operator]
+      summary: Shift patterns in force (as edited, else the shipped file)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Pattern' } }
+    post:
+      operationId: createPattern
+      tags: [Operator]
+      summary: A new pattern, played at once
+      parameters: [{ $ref: '#/components/parameters/actor' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PatternBody' } } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/PatternEnvelope' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/schedule/patterns/{name}:
+    parameters:
+    - { name: name, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getPattern
+      tags: [Operator]
+      summary: One pattern
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/PatternEnvelope' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    put:
+      operationId: updatePattern
+      tags: [Operator]
+      summary: Replace its grid (and description)
+      parameters: [{ $ref: '#/components/parameters/actor' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PatternBody' } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/PatternEnvelope' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deletePattern
+      tags: [Operator]
+      summary: Delete it (NPCs on it are no longer gated by hours)
+      parameters: [{ $ref: '#/components/parameters/actor' }]
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/schedule/import:
+    post:
+      operationId: importSchedules
+      tags: [Operator]
+      summary: Import a schedules file (YAML of config/schedules.yaml)
+      parameters: [{ $ref: '#/components/parameters/actor' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mode:
+                  type: string
+                  enum: [missing, overwrite]
+                  default: missing
+                  description: '`missing` only adds absent patterns and mapping rows; `overwrite` replaces them'
+                yaml: { type: string, description: 'Absent = the file the client was started with' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [report]
+                properties:
+                  report: { $ref: '#/components/schemas/ImportReport' }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/schedule/activity-actions:
+    get:
+      operationId: getActivityActions
+      tags: [Operator]
+      summary: Which actions each activity allows (`always` = in every activity)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ActivityActions' } } } }
+    put:
+      operationId: setActivityActions
+      tags: [Operator]
+      summary: Replace the actions of the activities given (others unchanged)
+      parameters: [{ $ref: '#/components/parameters/actor' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: { type: array, items: { type: string } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ActivityActions' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/schedule/legend:
+    get:
+      operationId: getScheduleLegend
+      tags: [Operator]
+      summary: What each letter of a grid means
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [hoursPerDay, letters]
+                properties:
+                  hoursPerDay: { type: integer }
+                  letters:
+                    type: array
+                    items:
+                      type: object
+                      required: [letter, activity]
+                      description: The interface words the activity id in its language
+                      properties:
+                        letter: { type: string }
+                        activity: { $ref: '#/components/schemas/Activity' }
+  /api/villages:
+    get:
+      operationId: listVillages
+      tags: [Operator]
+      summary: Mining villages (NPCs and storekeepers it placed there, warehouse) and factories
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [planet, mining, factories]
+                properties:
+                  planet: { type: string }
+                  mining: { type: array, items: { $ref: '#/components/schemas/MiningVillage' } }
+                  factories:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, lon, lat]
+                      properties:
+                        name: { type: string }
+                        lon: { type: number }
+                        lat: { type: number }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/villages/{code}/workplace:
+    parameters:
+    - { name: code, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: setWorkplace
+      tags: [Operator]
+      summary: The warehouse its storekeepers work at (they move there at their next session)
+      parameters: [{ $ref: '#/components/parameters/actor' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [warehouseId]
+              properties:
+                warehouseId: { type: string, format: uuid }
+                warehouseCode: { type: string }
+                scenename: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [workplace]
+                properties:
+                  workplace: { $ref: '#/components/schemas/Workplace' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteWorkplace
+      tags: [Operator]
+      summary: Back to the nearest warehouse seen
+      parameters: [{ $ref: '#/components/parameters/actor' }]
+      responses:
+        '204': { description: Removed }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/task-kinds:
+    get:
+      operationId: getTaskKinds
+      tags: [Operator]
+      summary: Kinds of manual task, their parameters, the actions that may be run by hand
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [kinds, actions, actionConfigs]
+                properties:
+                  kinds:
+                    type: array
+                    items:
+                      type: object
+                      required: [kind, params]
+                      properties:
+                        kind: { $ref: '#/components/schemas/TaskKind' }
+                        params: { type: object, additionalProperties: { type: string }, description: Parameter name -> human description }
+                  actions: { type: array, items: { type: string } }
+                  actionConfigs:
+                    type: object
+                    description: Action -> its config fields (for `run_action.config`)
+                    additionalProperties: { type: object, additionalProperties: { type: string } }
+  /api/npcs/{id}/tasks:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      operationId: listTasks
+      tags: [Operator]
+      summary: Its tasks, open first, then the last 100
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Task' } }
+        '404': { $ref: '#/components/responses/Error' }
+    post:
+      operationId: createTask
+      tags: [Operator]
+      summary: Give it a task, played in place of what it does, in order
+      parameters: [{ $ref: '#/components/parameters/actor' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/NewTask' } } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/TaskEnvelope' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/npcs/{id}/tasks/{taskId}:
+    parameters:
+    - { $ref: '#/components/parameters/id' }
+    - { name: taskId, in: path, required: true, schema: { type: integer, format: int64 } }
+    delete:
+      operationId: cancelTask
+      tags: [Operator]
+      summary: Cancel an open task (stopped when running)
+      parameters: [{ $ref: '#/components/parameters/actor' }]
+      responses:
+        '200': { description: Cancelled, content: { application/json: { schema: { $ref: '#/components/schemas/TaskEnvelope' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/npcs/{id}/logs:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      operationId: getNpcLogs
+      tags: [Operator]
+      summary: Its recent log lines (kept in memory, `NPC_LOG_BUFFER_LINES` per NPC)
+      parameters:
+      - { name: since, in: query, schema: { type: integer, minimum: 0 }, description: Only lines with a greater `seq` (poll with the last `lastSeq`) }
+      - { name: level, in: query, schema: { type: string, enum: [error, warn, info, debug, trace] }, description: Minimum level }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, lastSeq]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/LogLine' } }
+                  lastSeq: { type: integer }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/npcs/{id}/config:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      operationId: getNpcConfig
+      tags: [Operator]
+      summary: Its role (assignment), what is set by hand over it, and what it is made of
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/NpcConfig' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      operationId: patchNpcConfig
+      tags: [Operator]
+      summary: Change its role and set fields by hand over it (`null` = back to its role); played at once
+      parameters: [{ $ref: '#/components/parameters/actor' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/NpcConfigPatch' } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/NpcConfig' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { description: 'Played on a definition, a slot taken, no warehouse known for the village', content: { application/json: { schema: { type: object } } } }
+  /api/npcs/{id}/reassign:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    post:
+      operationId: reassignNpc
+      tags: [Operator]
+      summary: Forget its role (not what is set by hand); it is given one again
+      parameters: [{ $ref: '#/components/parameters/actor' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/NpcConfig' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer }
+  parameters:
+    id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    kind: { name: kind, in: path, required: true, schema: { type: string, enum: [dialogues, minds, definitions, templates] }, description: 'A template: a whole character to start from (definition, mind, dialogues), never played' }
+    name: { name: name, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' } }
+    actor: { name: X-Npc-Actor, in: header, required: false, schema: { type: string, maxLength: 128 }, description: Who makes the change (the admin panel's BFF sets it) }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, message]
+            properties:
+              error: { type: string }
+              message: { type: string }
+  schemas:
+    LlmProviderView:
+      type: object
+      required: [baseUrl, apiKeySet]
+      properties:
+        baseUrl: { type: string }
+        apiKeySet: { type: boolean }
+        timeoutMs: { type: [integer, 'null'] }
+        maxConcurrency: { type: [integer, 'null'] }
+    LlmSettings:
+      type: object
+      required: [set, environment, inForce]
+      properties:
+        set:
+          type: object
+          description: What the studio set (null, the environment's)
+          required: [enabled, baseUrl, apiKeySet, model, timeoutMs, maxConcurrency, providers, modelTiers]
+          properties:
+            modelTiers: { $ref: '#/components/schemas/ModelTiers' }
+            enabled: { type: [boolean, 'null'] }
+            baseUrl: { type: [string, 'null'] }
+            apiKeySet: { type: boolean }
+            model: { type: [string, 'null'] }
+            timeoutMs: { type: [integer, 'null'] }
+            maxConcurrency: { type: [integer, 'null'] }
+            providers: { type: object, additionalProperties: { $ref: '#/components/schemas/LlmProviderView' } }
+        environment:
+          type: object
+          description: What the environment gives under it (its keys neither)
+          required: [enabled, baseUrl, apiKeySet, model, timeoutMs, maxConcurrency, providers, modelTiers]
+          properties:
+            modelTiers: { $ref: '#/components/schemas/ModelTiers' }
+            enabled: { type: boolean }
+            baseUrl: { type: string }
+            apiKeySet: { type: boolean }
+            model: { type: [string, 'null'] }
+            timeoutMs: { type: integer }
+            maxConcurrency: { type: integer }
+            providers: { type: object, additionalProperties: { $ref: '#/components/schemas/LlmProviderView' } }
+        inForce:
+          type: object
+          required: [enabled, model]
+          properties:
+            enabled: { type: boolean }
+            model: { type: string }
+    ModelTiers:
+      type: object
+      description: 'The size declared for each model, by name: the harness adapts its prompt, what the model reads, its tokens and its tools to it'
+      additionalProperties: { type: string, enum: [small, medium, large] }
+    LlmSettingsChange:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled: { type: [boolean, 'null'] }
+        baseUrl: { type: [string, 'null'] }
+        apiKey: { type: [string, 'null'], description: 'Left out: kept; "": taken away' }
+        model: { type: [string, 'null'] }
+        timeoutMs: { type: [integer, 'null'] }
+        maxConcurrency: { type: [integer, 'null'] }
+        modelTiers: { $ref: '#/components/schemas/ModelTiers', description: 'Given whole: a model left out has no declared size' }
+        providers:
+          type: object
+          additionalProperties:
+            type: object
+            additionalProperties: false
+            required: [baseUrl]
+            properties:
+              baseUrl: { type: string }
+              apiKey: { type: [string, 'null'] }
+              timeoutMs: { type: [integer, 'null'] }
+              maxConcurrency: { type: [integer, 'null'] }
+    Status:
+      type: object
+      required: [gateway, npcs, paused, definitions, roles, population, model, remembered]
+      properties:
+        setup: { type: boolean, description: 'First run: no gateway yet (the only field then; see /api/setup)' }
+        gateway:
+          type: object
+          required: [urls, reachable]
+          properties:
+            urls: { type: array, items: { type: string } }
+            reachable: { type: boolean }
+        npcs:
+          type: object
+          required: [held, max, playing]
+          properties:
+            held: { type: integer }
+            max: { type: integer }
+            playing: { type: integer }
+        paused: { type: integer }
+        definitions: { type: integer }
+        roles: { type: boolean, description: It has role templates (storekeepers, villagers) }
+        population: { type: integer, description: NPCs it keeps for the roles }
+        model: { type: [string, 'null'], description: Its default model, when a model is enabled }
+        remembered: { type: boolean, description: Its gateway and key are kept in npc-client.env }
+        version: { type: string, description: This client's version }
+        latestClient: { type: [string, 'null'], description: The newest client version the gateway announced (NPC_CLIENT_LATEST), when it did }
+    DefinitionSummary:
+      type: object
+      required: [key, name, npc, count, mind, dialogues, actionProfile]
+      properties:
+        key: { type: string, description: 'Its key (its file''s or its name in the studio): what its NPCs are kept under, and what `definition` names' }
+        name: { type: string, description: Its name in game (one NPC's name; two characters cannot share it) }
+        npc: { type: [string, 'null'], description: The NPC it names, if any }
+        count: { type: [integer, 'null'], description: NPCs it keeps (without `npc`) }
+        mind: { type: [string, 'null'] }
+        dialogues: { type: array, items: { type: string } }
+        actionProfile: { type: array, items: { type: string } }
+    BehaviourItem:
+      type: object
+      required: [name, template, own, usedBy]
+      properties:
+        name: { type: string }
+        template: { type: boolean, description: A template ships with the client }
+        own:
+          type: [object, 'null']
+          required: [version, at]
+          properties: { version: { type: integer }, at: { type: string, format: date-time } }
+        usedBy: { type: array, items: { type: string }, description: 'Who names it: definitions, minds, roles' }
+    BehaviourText:
+      type: object
+      required: [kind, name, from, version, template, yaml, form]
+      properties:
+        kind: { type: string, enum: [dialogue, mind, definition, template] }
+        name: { type: string }
+        from: { type: string, enum: [own, template] }
+        version: { type: [integer, 'null'] }
+        template: { type: boolean }
+        yaml: { type: string }
+        form: { type: [object, 'null'], description: 'A dialogue as written (DialogueFile), with `layout` for the canvas; a mind or a definition as its YAML tree' }
+    Version:
+      type: object
+      required: [version, at, note, deleted]
+      properties:
+        version: { type: integer }
+        at: { type: string, format: date-time }
+        note: { type: [string, 'null'] }
+        deleted: { type: boolean }
+    TryStep:
+      type: object
+      required: [player, intents, npc]
+      properties:
+        player: { type: string }
+        intents: { type: [array, 'null'], items: { type: string }, description: 'The meanings words did not tell apart (the model picks one)' }
+        npc:
+          type: [object, 'null']
+          required: [node, say, brief, ended]
+          properties:
+            node: { type: string }
+            say: { type: [string, 'null'] }
+            brief:
+              type: [object, 'null']
+              required: [brief, facts]
+              properties:
+                brief: { type: string }
+                facts: { type: array, items: { type: string } }
+            ended: { type: boolean }
+        effects: { type: object, additionalProperties: true }
+    Bench:
+      type: object
+      required: [rules, goals, winner, plan, inputs]
+      properties:
+        rules:
+          type: array
+          description: The rules that fired (their urges and facts count in the scores)
+          items:
+            type: object
+            required: [rule, about, effects]
+            properties:
+              rule: { type: string }
+              about: { type: [string, 'null'] }
+              effects: { type: array, items: { type: string }, description: What it does, in words }
+        goals:
+          type: array
+          description: Best first
+          items:
+            type: object
+            required: [goal, about, weight, urgent, score, considered]
+            properties:
+              goal: { type: string }
+              about: { type: [string, 'null'] }
+              weight: { type: number }
+              urgent: { type: boolean }
+              score: { type: number }
+              considered:
+                type: array
+                items:
+                  type: object
+                  required: [input, value, score]
+                  properties: { input: { type: string }, value: { type: number }, score: { type: number } }
+        winner: { type: [string, 'null'] }
+        plan:
+          type: [array, 'null']
+          description: 'The winner''s plan; null with a winner: no method works from here'
+          items:
+            type: object
+            required: [text, label]
+            properties: { text: { type: string }, label: { type: string } }
+        inputs: { type: object, additionalProperties: { type: number }, description: The situation as the mind saw it }
+    MindCatalog:
+      type: object
+      required: [inputs, curves, primitives, actions, dialogues]
+      properties:
+        inputs:
+          type: array
+          items:
+            type: object
+            required: [prefix, named]
+            description: An id; the studio words it in its language (`input.<prefix>`)
+            properties:
+              prefix: { type: string }
+              named: { type: boolean }
+              names: { type: array, items: { type: string } }
+        curves: { type: array, items: { type: string } }
+        primitives: { type: array, items: { type: string } }
+        actions: { type: array, items: { type: string } }
+        dialogues: { type: array, items: { type: string } }
+    DefinitionCatalog:
+      type: object
+      required: [actions, tools, places, minds, dialogues, model, scheduleLetters]
+      properties:
+        actions: { type: array, items: { type: string } }
+        tools: { type: array, items: { type: string } }
+        places: { type: array, items: { type: string } }
+        minds: { type: array, items: { type: string } }
+        dialogues: { type: array, items: { type: string } }
+        model:
+          type: object
+          required: [enabled, default, providers]
+          properties:
+            enabled: { type: boolean }
+            default: { type: string }
+            providers: { type: array, items: { type: string } }
+        scheduleLetters: { type: object, additionalProperties: { $ref: '#/components/schemas/Activity' }, description: 'Letter -> its activity id (`T` work, `.` off)' }
+    Place:
+      type: object
+      required: [uuid, position]
+      description: A position local to the object `uuid` (a depot, a building…)
+      properties:
+        uuid: { type: string }
+        planet: { type: [string, 'null'] }
+        position:
+          type: object
+          required: [x, y, z]
+          properties: { x: { type: number }, y: { type: number }, z: { type: number } }
+    NpcConfigPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        role: { type: string, enum: [storekeeper, villager, unassigned] }
+        villageCode: { type: [string, 'null'] }
+        storekeeperSlot: { type: integer, minimum: 1 }
+        schedulePattern: { type: [string, 'null'] }
+        actionProfile: { type: [array, 'null'], items: { type: string } }
+        placeWhereWork: { oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }] }
+        home: { oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }] }
+        actionTiming: { type: [object, 'null'], additionalProperties: { type: object } }
+        actionConfig: { type: [object, 'null'], additionalProperties: { type: object } }
+    NpcConfig:
+      type: object
+      required: [npcId, source, definition, assignment, overrides, effective]
+      properties:
+        npcId: { type: string, format: uuid }
+        source: { type: string, enum: [role, definition], description: '`definition`: its owner edits it in the studio' }
+        definition: { type: [string, 'null'] }
+        assignment:
+          oneOf:
+          - type: object
+            properties:
+              role: { type: string }
+              villageCode: { type: [string, 'null'] }
+              storekeeperSlot: { type: [integer, 'null'] }
+              warehouseId: { type: [string, 'null'] }
+              scenename: { type: [string, 'null'] }
+          - type: 'null'
+        overrides: { type: object, additionalProperties: true, description: The fields set by hand }
+        effective:
+          description: What it is made of (its role and the overrides), null without a role
+          oneOf:
+          - type: object
+            properties:
+              role: { type: string }
+              villageCode: { type: [string, 'null'] }
+              storekeeperSlot: { type: [integer, 'null'] }
+              schedulePattern: { type: [string, 'null'] }
+              actionProfile: { type: array, items: { type: string } }
+              placeWhereWork: { oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }] }
+              home: { oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }] }
+              actionTiming: { type: object, additionalProperties: true }
+              actionConfig: { type: object, additionalProperties: true }
+          - type: 'null'
+        storekeeperSlots: { type: integer }
+    Pattern:
+      type: object
+      required: [name, description, days, source, updatedAt, updatedBy]
+      properties:
+        name: { type: string }
+        description: { type: [string, 'null'] }
+        days:
+          type: array
+          items: { type: string, description: 'One char per planetary hour: T t r a . l' }
+        source: { type: string, enum: [import, panel] }
+        updatedAt: { type: string, format: date-time }
+        updatedBy: { type: [string, 'null'] }
+    PatternBody:
+      type: object
+      required: [days]
+      properties:
+        name: { type: string, pattern: '^[a-z0-9_]{1,64}$' }
+        description: { type: string }
+        days:
+          type: array
+          minItems: 1
+          maxItems: 14
+          items: { type: string, pattern: '^[Ttra.l]+$' }
+    PatternEnvelope:
+      type: object
+      required: [pattern]
+      properties:
+        pattern: { $ref: '#/components/schemas/Pattern' }
+    ImportReport:
+      type: object
+      required: [created, updated, skipped, errors]
+      properties:
+        created: { type: array, items: { type: string } }
+        updated: { type: array, items: { type: string } }
+        skipped: { type: array, items: { type: string } }
+        errors: { type: array, items: { type: string } }
+    ActivityActions:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: object
+          additionalProperties: { type: array, items: { type: string } }
+    Activity:
+      type: string
+      description: Only what the game has; a meal or other activities come back with it
+      enum: [work, off]
+    Workplace:
+      type: object
+      required: [villageCode, warehouseId, warehouseCode, scenename, source, updatedAt, updatedBy]
+      properties:
+        villageCode: { type: string }
+        warehouseId: { type: string, format: uuid }
+        warehouseCode: { type: [string, 'null'] }
+        scenename: { type: [string, 'null'] }
+        source: { type: string, enum: [manual] }
+        updatedAt: { type: string, format: date-time }
+        updatedBy: { type: [string, 'null'] }
+    MiningVillage:
+      type: object
+      required: [name, lon, lat, npcs, storekeepers, storekeeperSlots, workplace, factory]
+      properties:
+        name: { type: string }
+        lon: { type: number }
+        lat: { type: number }
+        npcs: { type: integer, description: NPCs this client gave a role there }
+        storekeepers: { type: integer }
+        storekeeperSlots: { type: integer }
+        workplace:
+          oneOf: [{ $ref: '#/components/schemas/Workplace' }, { type: 'null' }]
+        factory:
+          oneOf:
+          - type: object
+            properties:
+              factory: { type: string }
+              road_cost_m: { type: [number, 'null'] }
+              configured: { type: boolean }
+          - type: 'null'
+    TaskKind:
+      type: string
+      enum: [go_to_position, run_action, wait]
+    NewTask:
+      type: object
+      required: [kind]
+      properties:
+        kind: { $ref: '#/components/schemas/TaskKind' }
+        params:
+          type: object
+          additionalProperties: true
+          description: |
+            go_to_position: {position: {x,y,z}, uuid?, hold_s? (60), timeout_s? (300)};
+            run_action: {action, config?, duration_s? (300)}; wait: {seconds}
+        forceOnline: { type: boolean, default: false, description: Bring the NPC in game even off its hours }
+    Task:
+      type: object
+      required: [id, npcId, kind, params, forceOnline, status, error, createdBy, createdAt, startedAt, finishedAt]
+      properties:
+        id: { type: integer, format: int64 }
+        npcId: { type: string, format: uuid }
+        kind: { $ref: '#/components/schemas/TaskKind' }
+        params: { type: object, additionalProperties: true }
+        forceOnline: { type: boolean }
+        status: { type: string, enum: [pending, running, done, failed, timeout, cancelled] }
+        error: { type: [string, 'null'] }
+        createdBy: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        startedAt: { type: [string, 'null'], format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time }
+    TaskEnvelope:
+      type: object
+      required: [task]
+      properties:
+        task: { $ref: '#/components/schemas/Task' }
+    LogLine:
+      type: object
+      required: [seq, ts, level, target, message, fields]
+      properties:
+        seq: { type: integer }
+        ts: { type: string, format: date-time }
+        level: { type: string, enum: [ERROR, WARN, INFO, DEBUG, TRACE] }
+        target: { type: string }
+        message: { type: string }
+        fields: { type: object, additionalProperties: true }
+    Saved:
+      type: object
+      required: [name, version]
+      properties:
+        name: { type: string }
+        version: { type: integer }
+    Npc:
+      type: object
+      required: [id, name, mayPlay, playing, paused, definition, definitionName, role, status, goal, doing]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        mayPlay: { type: boolean, description: The gateway lets it play (global switch, moderation) }
+        playing: { type: boolean }
+        paused: { type: boolean }
+        definition: { type: [string, 'null'], description: The key of the character it is played on }
+        definitionName: { type: [string, 'null'], description: That character's name in game }
+        role:
+          type: [object, 'null']
+          required: [role, village, slot]
+          properties:
+            role: { type: string }
+            village: { type: [string, 'null'] }
+            slot: { type: [integer, 'null'] }
+        status: { type: [string, 'null'], description: at_work, going_home, walking… }
+        goal: { type: [string, 'null'] }
+        doing: { type: [string, 'null'] }
+    Memory:
+      type: object
+      properties:
+        id: { type: integer }
+        at: { type: string, format: date-time }
+        subject: { type: [string, 'null'] }
+        subject_name: { type: [string, 'null'] }
+        note: { type: string }
+        importance: { type: integer }
+    Unheard:
+      type: object
+      required: [text, key, times, lastAt]
+      properties:
+        text: { type: string, description: The sentence as first said }
+        key: { type: string, description: 'It without case, accents or punctuation: what counts as the same sentence' }
+        times: { type: integer }
+        lastAt: { type: string, format: date-time }
+    Package:
+      type: object
+      required: [format_version, npc, name, code, memories, promises]
+      properties:
+        format_version: { type: integer, const: 1 }
+        npc: { type: string, format: uuid }
+        name: { type: string }
+        code: { type: string }
+        memories: { type: array, items: { $ref: '#/components/schemas/Memory' } }
+        needs: { type: [object, 'null'] }
+        promises: { type: array, items: { type: object } }

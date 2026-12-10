@@ -5,10 +5,10 @@
 //! database's job (`npcs_display_name_uq`); the caller retries on a clash.
 
 use fake::{
-    Fake,
     faker::name::raw::{FirstName, LastName},
     locales::{DE_DE, EN, FR_FR, IT_IT, PT_BR},
     rand::RngExt,
+    Fake,
 };
 use rand::Rng;
 
@@ -22,13 +22,8 @@ enum Locale {
     PtBr,
 }
 
-const LOCALES: &[(Locale, u32)] = &[
-    (Locale::Fr, 4),
-    (Locale::En, 3),
-    (Locale::De, 1),
-    (Locale::It, 1),
-    (Locale::PtBr, 1),
-];
+const LOCALES: &[(Locale, u32)] =
+    &[(Locale::Fr, 4), (Locale::En, 3), (Locale::De, 1), (Locale::It, 1), (Locale::PtBr, 1)];
 
 #[derive(Default)]
 pub struct NameGenerator;
@@ -78,8 +73,8 @@ pub fn generate_login(rng: &mut impl Rng) -> String {
 mod tests {
     use std::collections::HashSet;
 
-    use fake::rand::{SeedableRng as _, rngs::StdRng as FakeRng};
-    use rand::{SeedableRng, rngs::StdRng};
+    use fake::rand::{rngs::StdRng as FakeRng, SeedableRng as _};
+    use rand::{rngs::StdRng, SeedableRng};
 
     use super::*;
 

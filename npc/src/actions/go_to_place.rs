@@ -1,8 +1,8 @@
 use async_trait::async_trait;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tracing::{info, warn};
 
-use super::{Action, ActionContext, trip::TripWatch};
+use super::{trip::TripWatch, Action, ActionContext};
 use crate::{error::Result, npc::spec::PlaceWhereWork, npc::state::NpcStatus};
 
 /// Blackboard keys under which the NPC remembers its spawn position (its
@@ -32,11 +32,8 @@ impl PlaceTarget {
             PlaceTarget::SpawnHome => {
                 let position = ctx.state.get(HOME_POSITION_KEY)?;
                 // The frame the spawn position was expressed in (empty = root).
-                let uuid = ctx
-                    .state
-                    .get(HOME_PARENT_KEY)
-                    .and_then(|v| v.as_str().map(str::to_string))
-                    .unwrap_or_default();
+                let uuid =
+                    ctx.state.get(HOME_PARENT_KEY).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
                 Some((uuid, position))
             }
         }
@@ -45,8 +42,7 @@ impl PlaceTarget {
 
 /// Generic "walk to a place and settle there" action, driven by the schedule.
 ///
-/// It backs the MVP activity behaviours — `go_home` (off-shift), `go_to_meal`
-/// (`r`) and `mandatory_activity` (`a`) — which differ only in their target and
+/// It backs `go_home` (off shift); other such trips would differ only in their target and
 /// the [`NpcStatus`] they travel through / settle into. The choreography mirrors
 /// [`GoingToWork`](super::going_to_work::GoingToWork):
 ///
@@ -77,14 +73,7 @@ impl GoToPlace {
         terminal: NpcStatus,
         priority: i32,
     ) -> Self {
-        Self {
-            name,
-            target,
-            traveling,
-            terminal,
-            priority,
-            trip: TripWatch::new(),
-        }
+        Self { name, target, traveling, terminal, priority, trip: TripWatch::new() }
     }
 
     /// Walk the NPC to `uuid`/`position` and start the arrival watchdog.
@@ -92,13 +81,9 @@ impl GoToPlace {
         // Reset any stale server-side arrival flag before walking (same
         // hazard as GoingToWork: a persisted `npc_arrived` would complete
         // the trip instantly).
-        ctx.send
-            .send("player", "client_action", arrived_ack_data(uuid))
-            .await?;
+        ctx.send.send("player", "client_action", arrived_ack_data(uuid)).await?;
         ctx.world.clear_arrived();
-        ctx.send
-            .send("player", "client_action", go_to_position_data(uuid, position))
-            .await?;
+        ctx.send.send("player", "client_action", go_to_position_data(uuid, position)).await?;
         self.trip.dispatched();
         ctx.state.set_status(self.traveling);
         Ok(())
@@ -145,9 +130,7 @@ impl Action for GoToPlace {
         } else if status == self.traveling {
             if ctx.world.npc_arrived() {
                 info!(npc = %ctx.npc_name, action = self.name, place = %uuid, "arrived");
-                ctx.send
-                    .send("player", "client_action", arrived_ack_data(&uuid))
-                    .await?;
+                ctx.send.send("player", "client_action", arrived_ack_data(&uuid)).await?;
                 ctx.world.clear_arrived();
                 self.trip.arrived();
                 ctx.state.set_status(self.terminal);
@@ -189,7 +172,7 @@ fn arrived_ack_data(uuid: &str) -> Value {
 mod tests {
     use std::sync::Arc;
 
-    use rand::{SeedableRng, rngs::StdRng};
+    use rand::{rngs::StdRng, SeedableRng};
     use serde_json::json;
 
     use super::*;
@@ -201,11 +184,7 @@ mod tests {
     };
 
     fn place() -> PlaceWhereWork {
-        PlaceWhereWork {
-            uuid: "home-uuid".into(),
-            planet: None,
-            position: Vec3 { x: 1.0, y: 0.0, z: 2.0 },
-        }
+        PlaceWhereWork { uuid: "home-uuid".into(), planet: None, position: Vec3 { x: 1.0, y: 0.0, z: 2.0 } }
     }
 
     fn ctx() -> (ActionContext, tokio::sync::mpsc::Receiver<Value>) {
@@ -218,6 +197,7 @@ mod tests {
             rng: StdRng::seed_from_u64(0),
             allowed_actions: None,
             depot_role: crate::depot::DepotRole::Uncoordinated,
+            npc_id: None,
         };
         (ctx, rx)
     }
@@ -236,23 +216,11 @@ mod tests {
     }
 
     fn go_home_configured() -> GoToPlace {
-        GoToPlace::new(
-            "go_home",
-            PlaceTarget::Configured(Some(place())),
-            NpcStatus::GoingHome,
-            NpcStatus::AtHome,
-            120,
-        )
+        GoToPlace::new("go_home", PlaceTarget::Configured(Some(place())), NpcStatus::GoingHome, NpcStatus::AtHome, 120)
     }
 
     fn go_home_spawn() -> GoToPlace {
-        GoToPlace::new(
-            "go_home",
-            PlaceTarget::SpawnHome,
-            NpcStatus::GoingHome,
-            NpcStatus::AtHome,
-            120,
-        )
+        GoToPlace::new("go_home", PlaceTarget::SpawnHome, NpcStatus::GoingHome, NpcStatus::AtHome, 120)
     }
 
     #[test]
@@ -270,8 +238,7 @@ mod tests {
     fn spawn_home_resolves_once_remembered() {
         let (c, _rx) = ctx();
         c.state.set_status(NpcStatus::AtWork);
-        c.state
-            .set(HOME_POSITION_KEY, json!({ "x": 3.0, "y": 0.5, "z": 4.0 }));
+        c.state.set(HOME_POSITION_KEY, json!({ "x": 3.0, "y": 0.5, "z": 4.0 }));
         c.state.set(HOME_PARENT_KEY, json!("depot-uuid"));
         assert!(go_home_spawn().can_run(&c));
     }
@@ -281,7 +248,7 @@ mod tests {
         let (c, _rx) = ctx();
         c.state.set_status(NpcStatus::AtWork);
         assert!(go_home_configured().can_run(&c));
-        c.state.set_status(NpcStatus::AtMeal);
+        c.state.set_status(NpcStatus::Walking);
         assert!(go_home_configured().can_run(&c));
     }
 
@@ -324,8 +291,7 @@ mod tests {
     async fn spawn_home_walks_to_remembered_position() {
         let (mut c, mut rx) = ctx();
         c.state.set_status(NpcStatus::AtWork);
-        c.state
-            .set(HOME_POSITION_KEY, json!({ "x": 3.0, "y": 0.5, "z": 4.0 }));
+        c.state.set(HOME_POSITION_KEY, json!({ "x": 3.0, "y": 0.5, "z": 4.0 }));
         c.state.set(HOME_PARENT_KEY, json!("depot-uuid"));
 
         go_home_spawn().run(&mut c).await.unwrap();
@@ -340,15 +306,15 @@ mod tests {
     async fn an_unanswered_trip_is_set_off_again() {
         let (mut ctx, mut rx) = ctx();
         let a = GoToPlace::new(
-            "go_to_meal",
+            "go_home",
             PlaceTarget::Configured(Some(place())),
-            NpcStatus::GoingToMeal,
-            NpcStatus::AtMeal,
+            NpcStatus::GoingHome,
+            NpcStatus::AtHome,
             120,
         );
 
         a.run(&mut ctx).await.unwrap();
-        assert_eq!(ctx.state.status(), NpcStatus::GoingToMeal);
+        assert_eq!(ctx.state.status(), NpcStatus::GoingHome);
         while rx.try_recv().is_ok() {}
 
         // En route, no arrival notice yet: stand down.
@@ -360,7 +326,7 @@ mod tests {
         a.run(&mut ctx).await.unwrap();
         assert_eq!(rx.try_recv().unwrap()["data"]["action"], json!("npc_arrived_ack"));
         assert_eq!(rx.try_recv().unwrap()["data"]["action"], json!("npc_go_to_position"));
-        assert_eq!(ctx.state.status(), NpcStatus::GoingToMeal);
+        assert_eq!(ctx.state.status(), NpcStatus::GoingHome);
         assert!(!a.can_run(&ctx));
     }
 }

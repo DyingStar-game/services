@@ -2,10 +2,7 @@ use std::{collections::HashSet, sync::Arc};
 
 use rand::rngs::StdRng;
 
-use crate::{
-    depot::DepotRole, horizon::client::HorizonSender, npc::state::NpcState,
-    world::view::WorldView,
-};
+use crate::{depot::DepotRole, horizon::client::HorizonSender, npc::state::NpcState, world::view::WorldView};
 
 /// Per-tick context handed to every [`Action`](super::Action). Carries the
 /// NPC's view of the world, its shared mutable state, plus a sender to talk
@@ -24,4 +21,7 @@ pub struct ActionContext {
     /// the depot's `reception_owner` claim or the deterministic fallback. Read by
     /// the two depot actions to split the work between magasiniers.
     pub depot_role: DepotRole,
+    /// Keycloak id of this NPC (its account on the player APIs: social, economie).
+    /// `None` outside a live runtime (tests).
+    pub npc_id: Option<uuid::Uuid>,
 }

@@ -58,9 +58,27 @@ impl EventSink {
         Self { tx: Some(tx) }
     }
 
+    /// A sink that writes to the log, for a process without a database.
+    pub fn log() -> Self {
+        let (tx, mut rx) = mpsc::channel::<NewEvent>(256);
+        tokio::spawn(async move {
+            while let Some(e) = rx.recv().await {
+                tracing::info!(kind = %e.kind, level = e.level, data = ?e.data, "{}", e.message);
+            }
+        });
+        Self { tx: Some(tx) }
+    }
+
     /// A sink that drops everything (tests).
     pub fn disabled() -> Self {
         Self { tx: None }
+    }
+
+    /// Un puits dont on lit les événements émis (tests).
+    #[cfg(test)]
+    pub fn capture() -> (Self, mpsc::Receiver<NewEvent>) {
+        let (tx, rx) = mpsc::channel(64);
+        (Self { tx: Some(tx) }, rx)
     }
 
     pub fn emit(
@@ -99,7 +117,7 @@ impl EventSink {
     }
 }
 
-/// Hourly cleanup: events older than `days`, finished tasks older than 30 days.
+/// Hourly cleanup: events older than `days`.
 pub fn spawn_retention(pool: PgPool, days: u32) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(3600));
@@ -109,9 +127,6 @@ pub fn spawn_retention(pool: PgPool, days: u32) {
                 Ok(n) if n > 0 => tracing::info!(deleted = n, "pruned old NPC events"),
                 Ok(_) => {}
                 Err(e) => warn!(error = %e, "failed to prune NPC events"),
-            }
-            if let Err(e) = crate::db::tasks::prune(&pool, 30).await {
-                warn!(error = %e, "failed to prune NPC tasks");
             }
         }
     });

@@ -41,19 +41,12 @@ impl TripWatch {
     /// Whether the walk in flight has gone unanswered for [`ARRIVAL_TIMEOUT`].
     /// `false` when no walk is in flight.
     pub fn timed_out(&self) -> bool {
-        self.dispatched_at
-            .lock()
-            .unwrap()
-            .is_some_and(|t| t.elapsed() >= ARRIVAL_TIMEOUT)
+        self.dispatched_at.lock().unwrap().is_some_and(|t| t.elapsed() >= ARRIVAL_TIMEOUT)
     }
 
     /// How long the walk in flight has been unanswered, for logging.
     pub fn waiting_s(&self) -> u64 {
-        self.dispatched_at
-            .lock()
-            .unwrap()
-            .map(|t| t.elapsed().as_secs())
-            .unwrap_or(0)
+        self.dispatched_at.lock().unwrap().map(|t| t.elapsed().as_secs()).unwrap_or(0)
     }
 
     /// Backdate the stamp so a test can reach the timeout without sleeping

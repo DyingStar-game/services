@@ -1,11 +1,13 @@
 openapi: 3.1.0
 info:
   title: DyingStar NPC service API
-  version: 0.2.0
+  version: 0.3.0
   description: |
-    Admin API of the NPC service: the NPC roster (stored in PostgreSQL, one Keycloak user per
-    NPC in group `npcs` with realm role `npc`), the global switch, manual tasks, shift
-    schedules, logs and events. Used by the adminpanel BFF.
+    Admin API of the NPC service: the NPCs' identities (stored in PostgreSQL, one Keycloak user
+    per NPC in group `npcs` with realm role `npc`), the global switch and events. Used by the
+    adminpanel BFF. The NPCs are played by clients through the gateway (the project's own client in the
+    cluster among them); moderation, gateway tokens and the clients' NPCs
+    are described in `docs/NPC_GATEWAY.md`.
 
     Authentication (Keycloak): `/api/admin/*` needs a staff bearer token with a moderation role
     (`moderator`, `admin`, `supervisor`); writes need `admin` or `supervisor`. Dev only
@@ -13,19 +15,19 @@ info:
 
     Errors: `{ "error": "<CODE>", "message": "<text>" }`.
 
-    An NPC runs (is connected to Horizon) when the global switch is on and its own `enabled`
-    is set. Changes are applied by a background reconciler within a second or two; `live`
-    reflects the current state.
+    NPCs are declared by their clients (within their token's limit), which decide when they play
+    while the global switch is on; moderation takes one out of game at once. `live` is what its
+    client reports.
 servers:
 - url: http://localhost:9400
 tags:
 - name: Public
 - name: Settings
 - name: NPCs
-- name: Tasks
-- name: Logs
-- name: Schedules
-- name: Villages
+- name: Moderation
+  description: Interventions on an NPC in game, wherever its client runs (NPC_GATEWAY.md); audited
+- name: Gateway
+  description: Gateway tokens, the NPC clients' keys, and the NPCs connected through them
 - name: Debug
 security:
 - bearer: []
@@ -44,6 +46,30 @@ paths:
                 type: string
                 const: ok
 
+  /gateway/legacy:
+    get:
+      operationId: getLegacy
+      tags: [Gateway]
+      summary: What the service of develop knew of its NPCs, for the cluster client to take over once
+      description: >-
+        Roles, villages, storekeeper slots, shifts, places, and the shift patterns and warehouses
+        the admin panel had set, archived by migration 0009. Only the cluster client's token
+        (`Authorization: Bearer npcgw_…`); 204 once taken over.
+      security: []
+      responses:
+        '200': { description: The archive (npcs, patterns, activityActions, workplaces) }
+        '204': { description: Nothing left }
+        '401': { description: No or unknown key }
+        '403': { description: Not the cluster client's token }
+    delete:
+      operationId: dropLegacy
+      tags: [Gateway]
+      summary: Taken over; the archive is dropped
+      security: []
+      responses:
+        '204': { description: Dropped }
+        '401': { description: No or unknown key }
+        '403': { description: Not the cluster client's token }
   /api/admin/settings:
     get:
       tags: [Settings]
@@ -85,12 +111,10 @@ paths:
     get:
       tags: [NPCs]
       operationId: listNpcs
-      summary: The roster with live status
+      summary: The NPCs with their live status (as their clients report it)
       parameters:
-      - { name: village, in: query, schema: { type: string }, description: Village code (e.g. M0012) }
-      - { name: role, in: query, schema: { $ref: '#/components/schemas/Role' } }
-      - { name: enabled, in: query, schema: { type: boolean } }
-      - { name: online, in: query, schema: { type: boolean }, description: Connected to Horizon right now }
+      - { name: token, in: query, schema: { $ref: '#/components/schemas/Uuid' }, description: The NPCs of one token }
+      - { name: online, in: query, schema: { type: boolean }, description: In game right now }
       - { name: q, in: query, schema: { type: string }, description: Substring of the display name or login }
       - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 100 } }
       - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
@@ -108,59 +132,24 @@ paths:
                     items: { $ref: '#/components/schemas/Npc' }
                   total: { type: integer }
         '400': { $ref: '#/components/responses/Error' }
-    post:
-      tags: [NPCs]
-      operationId: createNpcs
-      summary: Create NPCs (generated names, Keycloak accounts)
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateNpcs'
-      responses:
-        '201':
-          description: Created (`errors` lists the NPCs that could not be created)
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [created, errors]
-                properties:
-                  created:
-                    type: array
-                    items: { $ref: '#/components/schemas/Npc' }
-                  errors:
-                    type: array
-                    items: { type: string }
-        '400': { $ref: '#/components/responses/Error' }
-        '403': { $ref: '#/components/responses/Error' }
-        '409': { $ref: '#/components/responses/Error' }
-        '502': { $ref: '#/components/responses/Error' }
 
-  /api/admin/npcs/bulk:
+  /api/admin/npcs/bulk-delete:
     post:
       tags: [NPCs]
-      operationId: bulkNpcs
-      summary: Spawn, despawn or delete several NPCs (by ids or by count)
-      description: |
-        With `count`, `spawn` picks the oldest disabled NPCs; `despawn` and `delete` pick the most
-        recent enabled ones, non-storekeepers first. `village` / `role` narrow the pick.
+      operationId: bulkDeleteNpcs
+      summary: Delete several NPCs (accounts and rows; they leave the game at once)
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [action]
+              required: [ids]
               properties:
-                action: { type: string, enum: [spawn, despawn, delete] }
                 ids:
                   type: array
+                  maxItems: 1000
                   items: { $ref: '#/components/schemas/Uuid' }
-                count: { type: integer, minimum: 1, maximum: 1000 }
-                village: { type: string }
-                role: { $ref: '#/components/schemas/Role' }
       responses:
         '200':
           description: OK
@@ -168,9 +157,9 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [affected, errors]
+                required: [deleted, errors]
                 properties:
-                  affected:
+                  deleted:
                     type: array
                     items: { $ref: '#/components/schemas/Uuid' }
                   errors:
@@ -185,23 +174,23 @@ paths:
     get:
       tags: [NPCs]
       operationId: getNpc
-      summary: One NPC with its routine, recent tasks, live state and workplace
+      summary: One NPC with its live status
       responses:
         '200':
           description: OK
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/NpcDetail'
+                $ref: '#/components/schemas/NpcEnvelope'
         '404': { $ref: '#/components/responses/Error' }
     patch:
       tags: [NPCs]
       operationId: patchNpc
-      summary: Edit an NPC (hot-pushed to its runtime)
+      summary: Edit an NPC's identity (names, planet, notes)
       description: |
-        Absent fields are left unchanged; `null` clears a nullable field. Setting `role` by hand
-        locks it (no automatic assignment) unless it is `unassigned`. A rename is propagated to
-        Keycloak and shows in Horizon at the next connection.
+        Absent fields are left unchanged; `null` clears a nullable field. A rename is propagated to
+        Keycloak and shows in Horizon at the next connection. What it does (role, shifts,
+        workplace, model) and when it plays are its client's.
       requestBody:
         required: true
         content:
@@ -222,60 +211,12 @@ paths:
     delete:
       tags: [NPCs]
       operationId: deleteNpc
-      summary: Delete an NPC (runtime, Keycloak user, row)
+      summary: Delete an NPC (Keycloak user, row; it leaves the game)
       responses:
         '204': { description: Deleted }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '502': { $ref: '#/components/responses/Error' }
-
-  /api/admin/npcs/{id}/spawn:
-    parameters:
-    - $ref: '#/components/parameters/npcId'
-    post:
-      tags: [NPCs]
-      operationId: spawnNpc
-      summary: Enable one NPC
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/NpcEnvelope' }
-        '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
-
-  /api/admin/npcs/{id}/despawn:
-    parameters:
-    - $ref: '#/components/parameters/npcId'
-    post:
-      tags: [NPCs]
-      operationId: despawnNpc
-      summary: Disable one NPC
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/NpcEnvelope' }
-        '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
-
-  /api/admin/npcs/{id}/reassign:
-    parameters:
-    - $ref: '#/components/parameters/npcId'
-    post:
-      tags: [NPCs]
-      operationId: reassignNpc
-      summary: Forget role and workplace; the automatic assignment runs again
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/NpcEnvelope' }
-        '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
 
   /api/admin/npcs/{id}/reset-credentials:
     parameters:
@@ -290,36 +231,11 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '502': { $ref: '#/components/responses/Error' }
 
-  /api/admin/npcs/{id}/logs:
-    parameters:
-    - $ref: '#/components/parameters/npcId'
-    get:
-      tags: [Logs]
-      operationId: getNpcLogs
-      summary: Recent log lines of an NPC (in memory, lost on restart)
-      parameters:
-      - { name: since, in: query, schema: { type: integer, minimum: 0, default: 0 }, description: Only lines with a greater `seq` (poll with the last `lastSeq`) }
-      - { name: level, in: query, schema: { type: string, enum: [error, warn, info, debug, trace] }, description: Minimum level }
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [items, lastSeq]
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: '#/components/schemas/LogLine' }
-                  lastSeq: { type: integer }
-        '400': { $ref: '#/components/responses/Error' }
-
   /api/admin/npcs/{id}/events:
     parameters:
     - $ref: '#/components/parameters/npcId'
     get:
-      tags: [Logs]
+      tags: [NPCs]
       operationId: getNpcEvents
       summary: Key events of an NPC, newest first
       parameters:
@@ -333,9 +249,36 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/EventList' }
 
+  /api/admin/npcs/{id}/names:
+    get:
+      operationId: npcNames
+      tags: [NPCs]
+      summary: The names it was known by, newest first (its moderation follows its id, not its name)
+      parameters: [{ $ref: '#/components/parameters/npcId' }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [oldName, newName, byWhom, byClient, at]
+                      properties:
+                        oldName: { type: string }
+                        newName: { type: string }
+                        byWhom: { type: string }
+                        byClient: { type: boolean }
+                        at: { type: string, format: date-time }
+        '404': { description: No such NPC }
   /api/admin/events:
     get:
-      tags: [Logs]
+      tags: [NPCs]
       operationId: listEvents
       summary: Key events of every NPC and service-wide ones, newest first
       parameters:
@@ -349,105 +292,157 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/EventList' }
 
-  /api/admin/npcs/{id}/tasks:
-    parameters:
-    - $ref: '#/components/parameters/npcId'
+  /api/admin/npcs/{id}/moderation:
+    parameters: [{ $ref: '#/components/parameters/npcId' }]
     get:
-      tags: [Tasks]
-      operationId: listNpcTasks
-      summary: Open tasks first, then the most recent finished ones
+      tags: [Moderation]
+      operationId: getNpcModeration
+      summary: Its silence, sanctions, client connection and the last 50 interventions
       responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [items]
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: '#/components/schemas/Task' }
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ModerationStatus' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/admin/npcs/{id}/quiet:
+    parameters: [{ $ref: '#/components/parameters/npcId' }]
     post:
-      tags: [Tasks]
-      operationId: createNpcTask
-      summary: Give an NPC a task (pre-empts its schedule)
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/NewTask'
+      tags: [Moderation]
+      operationId: quietNpc
+      summary: 'Silence it (a moderator gives durationS, at most 3600; an admin may omit it: until lifted)'
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/QuietBody' } } } }
       responses:
-        '201':
-          description: Queued
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/TaskEnvelope' }
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderAnswer' } } } }
         '400': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
-
-  /api/admin/npcs/{id}/tasks/{taskId}:
-    parameters:
-    - $ref: '#/components/parameters/npcId'
-    - name: taskId
-      in: path
-      required: true
-      schema: { type: integer, format: int64 }
     delete:
-      tags: [Tasks]
-      operationId: cancelNpcTask
-      summary: Cancel an open task (aborts it when running)
+      tags: [Moderation]
+      operationId: unquietNpc
+      summary: Lift its silence
       responses:
-        '200':
-          description: Cancelled
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/TaskEnvelope' }
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderAnswer' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/admin/npcs/{id}/move:
+    parameters: [{ $ref: '#/components/parameters/npcId' }]
+    post:
+      tags: [Moderation]
+      operationId: moveNpc
+      summary: Send it somewhere (409 when not in game); `accepted` = under way, its end is audited
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/MoveBody' } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderAnswer' } } } }
+        '400': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
-
-  /api/admin/task-kinds:
-    get:
-      tags: [Tasks]
-      operationId: getTaskKinds
-      summary: Task kinds, their parameters and the actions that can be run by hand
+  /api/admin/npcs/{id}/stop:
+    parameters: [{ $ref: '#/components/parameters/npcId' }]
+    post:
+      tags: [Moderation]
+      operationId: stopNpc
+      summary: Stop what it does (brakes a vehicle it drives)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Reason' } } } }
       responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [kinds, actions, actionConfigs]
-                properties:
-                  kinds:
-                    type: array
-                    items:
-                      type: object
-                      required: [kind, params]
-                      properties:
-                        kind: { $ref: '#/components/schemas/TaskKind' }
-                        params:
-                          type: object
-                          additionalProperties: { type: string }
-                          description: Parameter name -> human description
-                  actions:
-                    type: array
-                    items: { type: string }
-                  actionConfigs:
-                    type: object
-                    additionalProperties:
-                      type: object
-                      additionalProperties: { type: string }
-                    description: Action -> its config fields (for `run_action.config`)
-
-  /api/admin/schedule/patterns:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderAnswer' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/admin/npcs/{id}/kick:
+    parameters: [{ $ref: '#/components/parameters/npcId' }]
+    post:
+      tags: [Moderation]
+      operationId: kickNpc
+      summary: Cut its session (its client may reconnect); a reason is required
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Reason' } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderAnswer' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/admin/npcs/{id}/quarantine:
+    parameters: [{ $ref: '#/components/parameters/npcId' }]
+    post:
+      tags: [Moderation]
+      operationId: quarantineNpc
+      summary: Keep it out of game until lifted; a reason is required
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Reason' } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderAnswer' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [Moderation]
+      operationId: unquarantineNpc
+      summary: Lift its quarantine (admin)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderAnswer' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/admin/npcs/{id}/ban:
+    parameters: [{ $ref: '#/components/parameters/npcId' }]
+    post:
+      tags: [Moderation]
+      operationId: banNpc
+      summary: Ban it from work (admin); a reason is required
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Reason' } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderAnswer' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [Moderation]
+      operationId: unbanNpc
+      summary: Lift its ban (admin)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderAnswer' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/admin/npcs/{id}/remote/memories:
+    parameters: [{ $ref: '#/components/parameters/npcId' }]
     get:
-      tags: [Schedules]
-      operationId: listPatterns
+      tags: [Moderation]
+      operationId: getRemoteMemories
+      summary: Its memory, as its client says it (audited; its client's word, not evidence)
+      parameters:
+      - { name: filter, in: query, schema: { type: string } }
+      - { name: page, in: query, schema: { type: string } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/admin/npcs/{id}/remote/forget:
+    parameters: [{ $ref: '#/components/parameters/npcId' }]
+    post:
+      tags: [Moderation]
+      operationId: forgetRemoteMemory
+      summary: Have its client forget one memory (memoryId) or all
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, properties: { memoryId: { type: string }, reason: { type: string, maxLength: 500 } } } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderAnswer' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/admin/npcs/{id}/remote/dialogue:
+    parameters: [{ $ref: '#/components/parameters/npcId' }]
+    post:
+      tags: [Moderation]
+      operationId: giveRemoteDialogue
+      summary: A game master gives it a dialogue tree (yaml) and/or opens one for a player
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/DialogueBody' } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/OrderAnswer' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/admin/remote-npcs:
+    get:
+      tags: [Moderation]
+      operationId: listRemoteNpcs
+      summary: NPCs connected through the gateway now, with their client's state
       responses:
         '200':
           description: OK
@@ -459,95 +454,267 @@ paths:
                 properties:
                   items:
                     type: array
-                    items: { $ref: '#/components/schemas/Pattern' }
+                    items:
+                      type: object
+                      required: [id, client]
+                      properties:
+                        id: { $ref: '#/components/schemas/Uuid' }
+                        client: { $ref: '#/components/schemas/RemoteView' }
+  /api/npcs/{id}/report:
     post:
-      tags: [Schedules]
-      operationId: createPattern
+      tags: [Moderation]
+      operationId: reportNpc
+      summary: A player reports an NPC (any signed-in player; once per NPC a day, ten an hour)
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/Uuid' } }
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              allOf:
-              - $ref: '#/components/schemas/PatternBody'
-              - type: object
-                required: [name]
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, enum: [speech, behaviour, other] }
+                note: { type: string, maxLength: 300 }
+      responses:
+        '201':
+          description: Filed
+          content: { application/json: { schema: { type: object, required: [id], properties: { id: { type: integer, format: int64 } } } } }
+        '409': { description: Already reported, or too many reports this hour }
+  /api/admin/reports:
+    get:
+      tags: [Moderation]
+      operationId: listReports
+      summary: What players reported, newest first
+      parameters:
+        - { name: open, in: query, schema: { type: boolean }, description: Only those nobody handled }
+        - { name: npc, in: query, schema: { $ref: '#/components/schemas/Uuid' } }
+        - { name: limit, in: query, schema: { type: integer, maximum: 200 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/NpcReport' } }
+  /api/admin/reports/{id}/handle:
+    post:
+      tags: [Moderation]
+      operationId: handleReport
+      summary: Mark a report handled (any moderation role)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '204': { description: Handled }
+        '404': { description: No such open report }
+  /api/admin/speech-blocklist:
+    get:
+      tags: [Moderation]
+      operationId: listSpeechBlocklist
+      summary: The words and phrases no NPC may say
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/SpeechEntry' } }
+    post:
+      tags: [Moderation]
+      operationId: addSpeechBlocklistEntry
+      summary: Forbid a word or phrase (admin); kept without case or accents, at most 8 words
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phrase]
+              properties:
+                phrase: { type: string }
+      responses:
+        '201':
+          description: Created, in force at once
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entry]
+                properties:
+                  entry: { $ref: '#/components/schemas/SpeechEntry' }
+        '409': { description: Already listed }
+  /api/admin/speech-blocklist/test:
+    post:
+      tags: [Moderation]
+      operationId: testSpeechBlocklist
+      summary: Would an NPC be refused this text?
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [blocked]
+                properties:
+                  blocked: { type: boolean }
+  /api/admin/speech-blocklist/{id}:
+    delete:
+      tags: [Moderation]
+      operationId: removeSpeechBlocklistEntry
+      summary: Allow it again (admin)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '204': { description: Removed }
+        '404': { description: No such entry }
+  /api/admin/moderation/audit:
+    get:
+      tags: [Moderation]
+      operationId: listModerationAudit
+      summary: Every intervention on every NPC, newest first
+      parameters:
+        - { name: kind, in: query, schema: { type: string } }
+        - { name: npc, in: query, schema: { $ref: '#/components/schemas/Uuid' } }
+        - { name: before, in: query, schema: { type: integer, format: int64 }, description: The `next` of the previous page }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: '#/components/schemas/ModerationAudit'
+                        - { type: object, required: [npcId], properties: { npcId: { $ref: '#/components/schemas/Uuid' } } }
+                  next: { type: [integer, 'null'] }
+  /api/admin/remote-npcs/dialogue:
+    post:
+      tags: [Moderation]
+      operationId: giveDialogueToMany
+      summary: One dialogue tree to many connected NPCs (those listed, or all; at most 2000)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [yaml]
+              properties:
+                yaml: { type: string }
+                npcs: { type: array, items: { $ref: '#/components/schemas/Uuid' } }
+                reason: { type: string, maxLength: 500 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sent, absent]
+                properties:
+                  sent:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        npc: { $ref: '#/components/schemas/Uuid' }
+                        orderId: { type: string }
+                        outcome: { $ref: '#/components/schemas/Outcome' }
+                  absent: { type: array, items: { $ref: '#/components/schemas/Uuid' } }
+        '400': { $ref: '#/components/responses/Error' }
+
+  /api/admin/gateway-tokens:
+    get:
+      tags: [Gateway]
+      operationId: listGatewayTokens
+      summary: Every token, its NPCs and how many are connected
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/GatewayTokenListed' } }
+    post:
+      tags: [Gateway]
+      operationId: createGatewayToken
+      summary: A new token (admin); its key is shown this once
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/GatewayTokenCreate' } } } }
       responses:
         '201':
           description: Created
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/PatternEnvelope' }
+              schema:
+                type: object
+                required: [token, key]
+                properties:
+                  token: { $ref: '#/components/schemas/GatewayToken' }
+                  key: { type: string, description: 'npcgw_…, shown once' }
         '400': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
-        '409': { $ref: '#/components/responses/Error' }
-
-  /api/admin/schedule/patterns/{name}:
+  /api/admin/gateway-tokens/{id}:
     parameters:
-    - name: name
-      in: path
-      required: true
-      schema: { type: string, pattern: '^[a-z0-9_]{1,64}$' }
-    get:
-      tags: [Schedules]
-      operationId: getPattern
+    - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/Uuid' } }
+    patch:
+      tags: [Gateway]
+      operationId: patchGatewayToken
+      summary: Change its limit or grants (admin); a grant changed closes its NPCs' channels
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/GatewayTokenPatch' } } } }
       responses:
         '200':
           description: OK
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/PatternEnvelope' }
-        '404': { $ref: '#/components/responses/Error' }
-    put:
-      tags: [Schedules]
-      operationId: updatePattern
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/PatternBody' }
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/PatternEnvelope' }
+              schema:
+                type: object
+                required: [token]
+                properties:
+                  token: { $ref: '#/components/schemas/GatewayToken' }
         '400': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
     delete:
-      tags: [Schedules]
-      operationId: deletePattern
+      tags: [Gateway]
+      operationId: deleteGatewayToken
+      summary: Delete it and the NPCs its client declared (admin)
       responses:
         '204': { description: Deleted }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
-        '409':
-          description: Used by NPCs
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
-
-  /api/admin/schedule/import:
+  /api/admin/gateway-tokens/{id}/rotate:
+    parameters:
+    - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/Uuid' } }
     post:
-      tags: [Schedules]
-      operationId: importSchedules
-      summary: Import config/schedules.yaml (or the given YAML) into the database
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                mode:
-                  type: string
-                  enum: [missing, overwrite]
-                  default: missing
-                  description: '`missing` only adds absent patterns and mapping rows; `overwrite` replaces them'
-                yaml:
-                  type: string
-                  description: YAML in the format of config/schedules.yaml; absent = the file shipped with the service
+      tags: [Gateway]
+      operationId: rotateGatewayToken
+      summary: A new key (admin), shown this once; the old one stops at once
       responses:
         '200':
           description: OK
@@ -555,161 +722,11 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [report]
+                required: [key]
                 properties:
-                  report: { $ref: '#/components/schemas/ImportReport' }
-        '400': { $ref: '#/components/responses/Error' }
-        '403': { $ref: '#/components/responses/Error' }
-
-  /api/admin/schedule/activity-actions:
-    get:
-      tags: [Schedules]
-      operationId: getActivityActions
-      summary: Activity -> actions allowed during it (`always` = in every activity)
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ActivityActions' }
-    put:
-      tags: [Schedules]
-      operationId: putActivityActions
-      summary: Replace the actions of the activities given (others unchanged)
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              propertyNames:
-                enum: [work, transmission, meal, mandatory, off, always]
-              additionalProperties:
-                type: array
-                items: { type: string }
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ActivityActions' }
-        '400': { $ref: '#/components/responses/Error' }
-        '403': { $ref: '#/components/responses/Error' }
-
-  /api/admin/schedule/legend:
-    get:
-      tags: [Schedules]
-      operationId: getScheduleLegend
-      summary: Meaning of the grid letters
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [hoursPerDay, letters]
-                properties:
-                  hoursPerDay: { type: integer }
-                  letters:
-                    type: array
-                    items:
-                      type: object
-                      required: [letter, activity, label]
-                      properties:
-                        letter: { type: string }
-                        activity: { $ref: '#/components/schemas/Activity' }
-                        label: { type: string }
-
-  /api/admin/villages:
-    get:
-      tags: [Villages]
-      operationId: listVillages
-      summary: Mining villages (NPCs, storekeepers, workplace, Factory) and Factory villages
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [planet, mining, factories]
-                properties:
-                  planet: { type: string }
-                  mining:
-                    type: array
-                    items: { $ref: '#/components/schemas/MiningVillage' }
-                  factories:
-                    type: array
-                    items:
-                      type: object
-                      required: [name, lon, lat]
-                      properties:
-                        name: { type: string }
-                        lon: { type: number }
-                        lat: { type: number }
-        '400': { $ref: '#/components/responses/Error' }
-
-  /api/admin/villages/{code}/workplace:
-    parameters:
-    - name: code
-      in: path
-      required: true
-      schema: { type: string }
-    put:
-      tags: [Villages]
-      operationId: setVillageWorkplace
-      summary: Set by hand the cargo_depot a village's storekeepers work at
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [warehouseId]
-              properties:
-                warehouseId: { $ref: '#/components/schemas/Uuid' }
-                warehouseCode: { type: string }
-                scenename: { type: string }
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [workplace]
-                properties:
-                  workplace: { $ref: '#/components/schemas/Workplace' }
-        '400': { $ref: '#/components/responses/Error' }
-        '403': { $ref: '#/components/responses/Error' }
-    delete:
-      tags: [Villages]
-      operationId: deleteVillageWorkplace
-      summary: Forget the workplace (resolved again at the next assignment)
-      responses:
-        '204': { description: Deleted }
+                  key: { type: string }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
-
-  /api/admin/debug/world:
-    get:
-      tags: [Debug]
-      operationId: debugWorld
-      summary: What each running NPC sees on its workplace object
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [count, npcs]
-                properties:
-                  count: { type: integer }
-                  npcs:
-                    type: array
-                    items: { type: object }
 
   /api/admin/debug/routes/{from}/{to}:
     get:
@@ -793,6 +810,168 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
   schemas:
+    Reason:
+      type: object
+      additionalProperties: false
+      properties:
+        reason: { type: string, maxLength: 500, description: Required for a sanction (kick, quarantine, ban) }
+    QuietBody:
+      type: object
+      additionalProperties: false
+      properties:
+        durationS: { type: integer, minimum: 1, description: 'Required for a moderator (at most 3600); absent for an admin: until lifted' }
+        reason: { type: string, maxLength: 500 }
+    MoveBody:
+      description: What the control channel orders; `hold_s` at most 3600
+      oneOf:
+      - type: object
+        required: [kind, place_id]
+        properties:
+          kind: { const: go_to_place }
+          place_id: { type: string, description: A place it sees }
+          hold_s: { type: integer, minimum: 0 }
+          reason: { type: string }
+      - type: object
+        required: [kind, position]
+        properties:
+          kind: { const: go_to_position }
+          position: { $ref: '#/components/schemas/Vec3' }
+          frame: { type: [string, 'null'], description: Object the position is local to }
+          hold_s: { type: integer, minimum: 0 }
+          reason: { type: string }
+      - type: object
+        required: [kind]
+        properties:
+          kind: { const: go_home }
+          hold_s: { type: integer, minimum: 0 }
+          reason: { type: string }
+    Vec3:
+      type: object
+      required: [x, y, z]
+      properties:
+        x: { type: number }
+        y: { type: number }
+        z: { type: number }
+    DialogueBody:
+      type: object
+      additionalProperties: false
+      properties:
+        yaml: { type: string, description: A dialogue tree (docs/NPC_DIALOGUES.md), for this session }
+        open: { type: string, description: The id of one of its dialogues to open now, with `player` }
+        player: { $ref: '#/components/schemas/Uuid' }
+        reason: { type: string, maxLength: 500 }
+    Outcome:
+      type: string
+      enum: [done, accepted, failed, refused, non_cooperative]
+    OrderAnswer:
+      type: object
+      required: [outcome]
+      properties:
+        orderId: { type: string }
+        outcome: { $ref: '#/components/schemas/Outcome' }
+        detail: { type: [string, 'null'] }
+    Mute:
+      type: object
+      required: [by]
+      properties:
+        until_s: { type: [integer, 'null'], description: Epoch seconds; null = until lifted }
+        by: { type: string }
+        reason: { type: [string, 'null'] }
+    RemoteView:
+      type: object
+      properties:
+        version: { type: string }
+        capabilities: { type: array, items: { type: string } }
+        connectedAt: { type: integer, description: Epoch seconds }
+        lastSeen: { type: integer, description: Epoch seconds }
+        state: { type: [object, 'null'], additionalProperties: true, description: 'What its client last said: action, status, muted…' }
+        reports: { type: array, items: { type: object, additionalProperties: true } }
+        refused: { type: object, additionalProperties: { type: integer }, description: 'What the gateway refused of its acts since it connected, by reason (`too many acts`, `busy`…)' }
+    ModerationAudit:
+      type: object
+      required: [id, ts, kind, moderatorId, data]
+      properties:
+        id: { type: integer, format: int64 }
+        ts: { $ref: '#/components/schemas/Timestamp' }
+        kind: { type: string }
+        moderatorId: { $ref: '#/components/schemas/Uuid' }
+        data: { type: object, additionalProperties: true }
+    ModerationStatus:
+      type: object
+      required: [mute, quarantined, banned, remote, audit]
+      properties:
+        mute: { oneOf: [{ $ref: '#/components/schemas/Mute' }, { type: 'null' }] }
+        quarantined: { type: boolean }
+        banned: { type: boolean }
+        remote: { oneOf: [{ $ref: '#/components/schemas/RemoteView' }, { type: 'null' }], description: null = not connected }
+        audit: { type: array, items: { $ref: '#/components/schemas/ModerationAudit' } }
+    ServiceGrants:
+      type: object
+      description: 'The game services its NPCs may use: social, economie, inventory, market, mission'
+      additionalProperties: { type: string, enum: [read, write] }
+    NpcReport:
+      type: object
+      required: [id, npcId, reporter, reason, note, createdAt]
+      properties:
+        id: { type: integer, format: int64 }
+        npcId: { $ref: '#/components/schemas/Uuid' }
+        reporter: { $ref: '#/components/schemas/Uuid' }
+        reason: { type: string, enum: [speech, behaviour, other] }
+        note: { type: string }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+        handledBy: { type: [string, 'null'] }
+        handledAt: { type: [string, 'null'], format: date-time }
+    SpeechEntry:
+      type: object
+      required: [id, phrase, addedAt]
+      properties:
+        id: { type: integer, format: int64 }
+        phrase: { type: string }
+        addedBy: { type: [string, 'null'] }
+        addedAt: { type: string, format: date-time }
+    GatewayToken:
+      type: object
+      required: [id, label, maxNpcs, vehicles, provisioned, services, createdBy, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        label: { type: string }
+        maxNpcs: { type: integer, description: How many NPCs its client may declare (1 to 500) }
+        vehicles: { type: boolean, description: Vehicle skills granted }
+        provisioned: { type: boolean, description: 'The cluster client''s token: its key is set at start' }
+        services: { $ref: '#/components/schemas/ServiceGrants' }
+        writesPerHour: { type: [integer, 'null'], description: 'Writes to the game''s services per hour (0: no limit); null: the service''s default' }
+        sayPerMinute: { type: [integer, 'null'], description: 'Sentences per minute for each NPC (1 to 600); null: the gateway''s default (60)' }
+        createdBy: { type: [string, 'null'] }
+        createdAt: { $ref: '#/components/schemas/Timestamp' }
+    GatewayTokenListed:
+      allOf:
+      - $ref: '#/components/schemas/GatewayToken'
+      - type: object
+        required: [npcs, connected]
+        properties:
+          npcs: { type: array, items: { $ref: '#/components/schemas/Uuid' } }
+          connected: { type: integer }
+          declared: { type: integer, description: NPCs its client declared (against maxNpcs) }
+          lastSeen: { type: [integer, 'null'], description: 'Epoch seconds, the latest word from any connected NPC of this client' }
+          dropsLastHour: { type: integer, description: Times a channel of this client dropped within the hour }
+    GatewayTokenCreate:
+      type: object
+      additionalProperties: false
+      required: [label]
+      properties:
+        label: { type: string, minLength: 1 }
+        maxNpcs: { type: integer, minimum: 1, maximum: 500 }
+        vehicles: { type: boolean }
+        services: { $ref: '#/components/schemas/ServiceGrants' }
+    GatewayTokenPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        maxNpcs: { type: integer, minimum: 1, maximum: 500 }
+        vehicles: { type: boolean }
+        services: { $ref: '#/components/schemas/ServiceGrants' }
+        writesPerHour: { type: [integer, 'null'], minimum: 0, maximum: 100000, description: 'null: back to the default' }
+        sayPerMinute: { type: [integer, 'null'], minimum: 1, maximum: 600, description: 'null: back to the default' }
     Error:
       type: object
       required: [error, message]
@@ -807,47 +986,23 @@ components:
     Timestamp:
       type: string
       format: date-time
-    Role:
-      type: string
-      enum: [unassigned, storekeeper, villager, custom]
-      description: |
-        `unassigned`: decided at first spawn (storekeeper of its Mining village for the first five,
-        villager after). `custom`: configured by hand.
-    Activity:
-      type: string
-      enum: [work, transmission, meal, mandatory, off]
-    Vec3:
-      type: object
-      required: [x, y, z]
-      properties:
-        x: { type: number }
-        y: { type: number }
-        z: { type: number }
-    Place:
-      type: object
-      required: [uuid, position]
-      description: A position local to the object `uuid` (a depot, a building…)
-      properties:
-        uuid: { type: string }
-        planet: { type: [string, 'null'] }
-        position: { $ref: '#/components/schemas/Vec3' }
     CurrentAction:
       type: object
       required: [name, source, taskId, startedAt]
       properties:
-        name: { type: string, description: 'Action name, or `manual:<kind|action>` for a task' }
-        source: { type: string, enum: [schedule, manual] }
+        name: { type: string, description: What its client says it does }
+        source: { type: string, enum: [client, moderation] }
         taskId: { type: [integer, 'null'], format: int64 }
         startedAt: { $ref: '#/components/schemas/Timestamp' }
     LiveStatus:
       type: object
       required: [running, connected, status, currentAction, runningSince]
       properties:
-        running: { type: boolean, description: The runtime exists (enabled and global switch on) }
-        connected: { type: boolean, description: Has a Horizon session (false while off-shift) }
+        running: { type: boolean, description: A client plays it }
+        connected: { type: boolean, description: In game (false while off-shift) }
         status:
           type: [string, 'null']
-          description: FSM status while connected (idle, at_home, going_to_work, at_work, walking…)
+          description: What its client reports (idle, at_home, going_to_work, at_work, walking…)
         currentAction:
           oneOf:
           - $ref: '#/components/schemas/CurrentAction'
@@ -858,10 +1013,8 @@ components:
           - type: 'null'
     Npc:
       type: object
-      required: [id, login, firstName, lastName, displayName, enabled, role, roleLocked, villageCode,
-        storekeeperSlot, schedulePattern, actionProfile, placeWhereWork, home, mealPlace, mandatoryPlace,
-        actionTiming, actionConfig, kcState, kcError, firstSpawnAt, lastSeenAt, notes, createdBy,
-        createdAt, updatedAt, live]
+      required: [id, login, firstName, lastName, displayName, tokenId, planet, kcState, kcError, lastSeenAt,
+        notes, createdBy, createdAt, updatedAt, live]
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
@@ -870,35 +1023,12 @@ components:
         firstName: { type: string }
         lastName: { type: string }
         displayName: { type: string, description: Shown in game (preferred_username) }
-        enabled: { type: boolean }
-        role: { $ref: '#/components/schemas/Role' }
-        roleLocked: { type: boolean, description: The automatic assignment leaves this NPC alone }
-        villageCode: { type: [string, 'null'] }
-        storekeeperSlot: { type: [integer, 'null'], minimum: 1, maximum: 5 }
-        schedulePattern: { type: [string, 'null'] }
-        actionProfile:
-          type: array
-          items: { type: string }
-        placeWhereWork:
-          oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }]
-        home:
-          oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }]
-        mealPlace:
-          oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }]
-        mandatoryPlace:
-          oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }]
-        actionTiming:
-          type: object
-          description: 'Action -> {once, cooldown_ms, min_interval_ms, timeout_ms}'
-          additionalProperties: true
-        actionConfig:
-          type: object
-          description: Per-action config blocks (depot_store_reception_to_temp_area, depot_store_item, take_a_walk, drive_to_factory)
-          additionalProperties: true
+        tokenId:
+          oneOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }]
+          description: The token whose client declared it
+        planet: { type: [string, 'null'], description: Its planet (its clock); null = the service default }
         kcState: { type: string, enum: [ready, error] }
         kcError: { type: [string, 'null'] }
-        firstSpawnAt:
-          oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
         lastSeenAt:
           oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
         notes: { type: [string, 'null'] }
@@ -911,147 +1041,14 @@ components:
       required: [npc]
       properties:
         npc: { $ref: '#/components/schemas/Npc' }
-    Routine:
-      type: object
-      required: [pattern, patternMissing, planet, rotationH, day, hour, activity, allowedActions, days]
-      properties:
-        pattern: { type: [string, 'null'] }
-        patternMissing: { type: boolean, description: The pattern is set but unknown }
-        planet: { type: string }
-        rotationH: { type: number }
-        day: { type: integer, description: Rota day (0-based) }
-        hour: { type: integer, description: Planetary hour }
-        activity:
-          oneOf: [{ $ref: '#/components/schemas/Activity' }, { type: 'null' }]
-        allowedActions:
-          oneOf:
-          - type: array
-            items: { type: string }
-          - type: 'null'
-          description: null = no schedule gating
-        days:
-          oneOf:
-          - type: array
-            items: { type: string }
-          - type: 'null'
-    NpcDetail:
-      type: object
-      required: [npc, routine, tasks, state, workplace]
-      properties:
-        npc: { $ref: '#/components/schemas/Npc' }
-        routine:
-          oneOf: [{ $ref: '#/components/schemas/Routine' }, { type: 'null' }]
-        tasks:
-          type: array
-          items: { $ref: '#/components/schemas/Task' }
-        state:
-          oneOf:
-          - type: object
-            properties:
-              state:
-                type: object
-                properties:
-                  status: { type: string }
-                  board: { type: object, additionalProperties: true }
-              position:
-                oneOf: [{ $ref: '#/components/schemas/Vec3' }, { type: 'null' }]
-              parent: { type: [string, 'null'] }
-          - type: 'null'
-          description: Live FSM state and blackboard while connected
-        workplace:
-          oneOf: [{ $ref: '#/components/schemas/Workplace' }, { type: 'null' }]
-    CreateNpcs:
-      type: object
-      properties:
-        count: { type: integer, minimum: 1, maximum: 50, default: 1 }
-        role:
-          type: string
-          enum: [unassigned, villager, custom]
-          default: unassigned
-        enabled: { type: boolean, default: false, description: Spawn right away }
-        schedulePattern: { type: string }
-        actionProfile:
-          type: array
-          items: { type: string }
-        firstName: { type: string, description: Imposed name (count must be 1) }
-        lastName: { type: string }
     NpcPatch:
       type: object
       additionalProperties: false
       properties:
         firstName: { type: string, minLength: 1, maxLength: 64 }
         lastName: { type: string, minLength: 1, maxLength: 64 }
-        enabled: { type: boolean }
-        role: { $ref: '#/components/schemas/Role' }
-        roleLocked: { type: boolean }
-        villageCode: { type: [string, 'null'] }
-        storekeeperSlot: { type: [integer, 'null'], minimum: 1, maximum: 5 }
-        schedulePattern: { type: [string, 'null'] }
-        actionProfile:
-          type: array
-          items: { type: string }
-        placeWhereWork:
-          oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }]
-        home:
-          oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }]
-        mealPlace:
-          oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }]
-        mandatoryPlace:
-          oneOf: [{ $ref: '#/components/schemas/Place' }, { type: 'null' }]
-        actionTiming:
-          type: [object, 'null']
-          additionalProperties: true
-        actionConfig:
-          type: [object, 'null']
-          additionalProperties: true
+        planet: { type: [string, 'null'] }
         notes: { type: [string, 'null'] }
-    TaskKind:
-      type: string
-      enum: [go_to_position, run_action, wait]
-    NewTask:
-      type: object
-      required: [kind]
-      properties:
-        kind: { $ref: '#/components/schemas/TaskKind' }
-        params:
-          type: object
-          additionalProperties: true
-          description: |
-            go_to_position: {position: {x,y,z}, uuid?, hold_s? (60), timeout_s? (300)};
-            run_action: {action, config?, duration_s? (300)}; wait: {seconds}
-        forceOnline: { type: boolean, default: false, description: Connect the NPC even off-shift }
-    Task:
-      type: object
-      required: [id, npcId, kind, params, forceOnline, status, error, createdBy, createdAt, startedAt, finishedAt]
-      properties:
-        id: { type: integer, format: int64 }
-        npcId: { $ref: '#/components/schemas/Uuid' }
-        kind: { $ref: '#/components/schemas/TaskKind' }
-        params: { type: object, additionalProperties: true }
-        forceOnline: { type: boolean }
-        status: { type: string, enum: [pending, running, done, failed, timeout, cancelled] }
-        error: { type: [string, 'null'] }
-        createdBy: { type: [string, 'null'] }
-        createdAt: { $ref: '#/components/schemas/Timestamp' }
-        startedAt:
-          oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
-        finishedAt:
-          oneOf: [{ $ref: '#/components/schemas/Timestamp' }, { type: 'null' }]
-    TaskEnvelope:
-      type: object
-      required: [task]
-      properties:
-        task: { $ref: '#/components/schemas/Task' }
-    LogLine:
-      type: object
-      required: [seq, ts, level, target, message, fields]
-      properties:
-        seq: { type: integer }
-        ts: { $ref: '#/components/schemas/Timestamp' }
-        level: { type: string, enum: [ERROR, WARN, INFO, DEBUG, TRACE] }
-        target: { type: string }
-        message: { type: string }
-        fields: { type: object, additionalProperties: true }
     Event:
       type: object
       required: [id, npcId, ts, kind, level, message, data]
@@ -1082,90 +1079,6 @@ components:
         items:
           type: array
           items: { $ref: '#/components/schemas/Event' }
-    Pattern:
-      type: object
-      required: [name, description, days, source, updatedAt, updatedBy]
-      properties:
-        name: { type: string }
-        description: { type: [string, 'null'] }
-        days:
-          type: array
-          items: { type: string, description: 'One char per planetary hour: T t r a . l' }
-        source: { type: string, enum: [import, panel] }
-        updatedAt: { $ref: '#/components/schemas/Timestamp' }
-        updatedBy: { type: [string, 'null'] }
-    PatternBody:
-      type: object
-      required: [days]
-      properties:
-        name: { type: string, pattern: '^[a-z0-9_]{1,64}$' }
-        description: { type: string }
-        days:
-          type: array
-          minItems: 1
-          maxItems: 14
-          items: { type: string, pattern: '^[Ttra.l]+$' }
-    PatternEnvelope:
-      type: object
-      required: [pattern]
-      properties:
-        pattern: { $ref: '#/components/schemas/Pattern' }
-    ImportReport:
-      type: object
-      required: [created, updated, skipped, errors]
-      properties:
-        created:
-          type: array
-          items: { type: string }
-        updated:
-          type: array
-          items: { type: string }
-        skipped:
-          type: array
-          items: { type: string }
-        errors:
-          type: array
-          items: { type: string }
-    ActivityActions:
-      type: object
-      required: [items]
-      properties:
-        items:
-          type: object
-          additionalProperties:
-            type: array
-            items: { type: string }
-    Workplace:
-      type: object
-      required: [villageCode, warehouseId, warehouseCode, scenename, source, updatedAt, updatedBy]
-      properties:
-        villageCode: { type: string }
-        warehouseId: { $ref: '#/components/schemas/Uuid' }
-        warehouseCode: { type: [string, 'null'] }
-        scenename: { type: [string, 'null'] }
-        source: { type: string, enum: [usim, world, manual] }
-        updatedAt: { $ref: '#/components/schemas/Timestamp' }
-        updatedBy: { type: [string, 'null'] }
-    MiningVillage:
-      type: object
-      required: [name, lon, lat, npcs, storekeepers, storekeeperSlots, workplace, factory]
-      properties:
-        name: { type: string }
-        lon: { type: number }
-        lat: { type: number }
-        npcs: { type: integer }
-        storekeepers: { type: integer }
-        storekeeperSlots: { type: integer }
-        workplace:
-          oneOf: [{ $ref: '#/components/schemas/Workplace' }, { type: 'null' }]
-        factory:
-          oneOf:
-          - type: object
-            properties:
-              factory: { type: string }
-              road_cost_m: { type: [number, 'null'] }
-              configured: { type: boolean }
-          - type: 'null'
     SettingsResponse:
       type: object
       required: [settings, counts]

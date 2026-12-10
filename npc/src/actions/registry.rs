@@ -27,6 +27,28 @@ struct Entry {
 /// catalogue by `NpcSpec.action_profile`, together with each action's timing
 /// and per-session schedule state. The scheduler enforces timing here so
 /// individual actions don't hand-roll cooldowns or once-per-session flags.
+/// Every action an NPC may be given: what the game has (walking, talking, the
+/// depot's work). Driving stays with the gateway's skills, not an NPC's routine.
+pub const KNOWN: [&str; 12] = [
+    "detect_player_and_greet",
+    "llm_turn",
+    "dialogue",
+    "go_to_point",
+    "reception_players",
+    "going_to_work",
+    "depot_store_reception_to_temp_area",
+    "depot_store_item",
+    "depot_reception_coordinator",
+    "go_home",
+    "follow_player",
+    "take_a_walk",
+];
+
+/// Whether an action by this name exists.
+pub fn known(name: &str) -> bool {
+    KNOWN.contains(&name)
+}
+
 pub struct ActionRegistry {
     entries: Vec<Entry>,
 }
@@ -34,23 +56,40 @@ pub struct ActionRegistry {
 impl ActionRegistry {
     /// Build the catalogue of every known action for one NPC. Actions that are
     /// configured per NPC read what they need from `spec`.
-    pub fn catalogue(spec: &NpcSpec) -> Vec<Arc<dyn Action>> {
+    pub fn catalogue(spec: &NpcSpec, llm: Option<&Arc<crate::llm::LlmRuntime>>) -> Vec<Arc<dyn Action>> {
+        // Drapeau `goap` : promenade et trajet au travail passent sous le contrôle du
+        // planificateur (`planned`) ; sans lui, les actions sont enregistrées telles quelles.
+        let goap = spec.goap;
+        let going_to_work: Arc<dyn Action> =
+            Arc::new(super::going_to_work::GoingToWork::new(spec.place_where_work.clone()));
+        let take_a_walk: Arc<dyn Action> = Arc::new(super::take_a_walk::TakeAWalk::new(spec.take_a_walk.clone()));
+        let (going_to_work, take_a_walk): (Arc<dyn Action>, Arc<dyn Action>) = if goap {
+            (
+                Arc::new(super::planned::Planned::work(going_to_work, spec.place_where_work.is_some())),
+                Arc::new(super::planned::Planned::stroll(take_a_walk)),
+            )
+        } else {
+            (going_to_work, take_a_walk)
+        };
+        // Where each player stands in the NPC's dialogue trees, one state for the
+        // two actions that play them (with a model, without).
+        let talks = Arc::clone(&spec.dialogues);
         vec![
             Arc::new(super::detect_player_and_greet::DetectPlayerAndGreet::default()),
+            // Dialogue par modèle local ; inerte sans bloc `llm:` ni LLM_ENABLED.
+            Arc::new(super::llm_turn::LlmTurn::new(spec, llm.cloned())),
+            // Ses arbres de dialogue, quand aucun modèle ne les joue.
+            Arc::new(super::dialogue_turn::DialogueTurn::new(talks, spec, llm.cloned())),
             Arc::new(super::go_to_point::GoToPoint::default()),
             Arc::new(super::reception_players::ReceptionPlayers::new(
                 spec.place_where_work.as_ref().map(|p| p.uuid.clone()),
             )),
-            Arc::new(super::going_to_work::GoingToWork::new(
-                spec.place_where_work.clone(),
+            going_to_work,
+            Arc::new(super::depot_store_reception_to_temp_area::DepotStoreReceptionToTempArea::new(
+                spec.place_where_work.as_ref().map(|p| p.uuid.clone()),
+                spec.place_where_work.as_ref().map(|p| p.position),
+                spec.depot_store_reception_to_temp_area.clone(),
             )),
-            Arc::new(
-                super::depot_store_reception_to_temp_area::DepotStoreReceptionToTempArea::new(
-                    spec.place_where_work.as_ref().map(|p| p.uuid.clone()),
-                    spec.place_where_work.as_ref().map(|p| p.position),
-                    spec.depot_store_reception_to_temp_area.clone(),
-                ),
-            ),
             Arc::new(super::depot_store_item::DepotStoreItem::new(
                 spec.place_where_work.as_ref().map(|p| p.uuid.clone()),
                 spec.depot_store_item.clone(),
@@ -76,48 +115,28 @@ impl ActionRegistry {
                 crate::npc::state::NpcStatus::AtHome,
                 120,
             )),
-            Arc::new(super::go_to_place::GoToPlace::new(
-                "go_to_meal",
-                super::go_to_place::PlaceTarget::Configured(spec.meal_place.clone()),
-                crate::npc::state::NpcStatus::GoingToMeal,
-                crate::npc::state::NpcStatus::AtMeal,
-                120,
-            )),
-            Arc::new(super::go_to_place::GoToPlace::new(
-                "mandatory_activity",
-                super::go_to_place::PlaceTarget::Configured(spec.mandatory_place.clone()),
-                crate::npc::state::NpcStatus::GoingToMandatory,
-                crate::npc::state::NpcStatus::DoingMandatory,
-                120,
-            )),
+            // Suit le joueur qu'on l'a prié de suivre (jamais de lui-même).
+            Arc::new(super::follow_player::FollowPlayer::default()),
             // Ambient strolling: hop to a random point nearby, pause, repeat.
-            Arc::new(super::take_a_walk::TakeAWalk::new(spec.take_a_walk.clone())),
-            // Mining village → garage kiosk → truck → by road → Factory village.
-            Arc::new(super::drive_to_factory::DriveToFactory::new(
-                spec.drive_to_factory.clone(),
-            )),
-            Arc::new(super::check_vehicle_components::CheckVehicleComponents),
-            Arc::new(super::go_sell_object::GoSellObject),
+            take_a_walk,
         ]
     }
 
     /// Keep only catalogue entries named in the NPC's `action_profile`, and
     /// resolve each one's effective timing = code default merged with any
     /// per-NPC override in `spec.action_timing`.
-    pub fn from_spec(spec: &NpcSpec) -> Self {
-        let entries = Self::catalogue(spec)
+    pub fn from_spec(spec: &NpcSpec, llm: Option<&Arc<crate::llm::LlmRuntime>>) -> Self {
+        let entries = Self::catalogue(spec, llm)
             .into_iter()
-            .filter(|a| spec.action_profile.iter().any(|n| n == a.name()))
+            // Its dialogue trees are played whatever its profile says (a game
+            // master may give it one live).
+            .filter(|a| spec.action_profile.iter().any(|n| n == a.name()) || a.name() == "dialogue")
             .map(|action| {
                 let timing = match spec.action_timing.get(action.name()) {
                     Some(ov) => ov.apply(action.timing()),
                     None => action.timing(),
                 };
-                Entry {
-                    action,
-                    timing,
-                    sched: Mutex::new(SchedState::default()),
-                }
+                Entry { action, timing, sched: Mutex::new(SchedState::default()) }
             })
             .collect();
         Self { entries }
@@ -159,17 +178,27 @@ impl ActionRegistry {
                 None => true,
             })
             .filter(|e| e.action.can_run(ctx))
-            .max_by_key(|e| e.action.priority())
+            .max_by_key(|e| (e.action.layer(), e.action.priority()))
+            .map(|e| Arc::clone(&e.action))
+    }
+
+    /// L'action, s'il y en a une, qui peut répondre à un joueur pendant qu'une autre action
+    /// occupe l'emplacement (mêmes garde-fous horaires que `pick`).
+    pub fn chat_candidate(&self, ctx: &ActionContext) -> Option<Arc<dyn Action>> {
+        self.entries
+            .iter()
+            .filter(|e| match &ctx.allowed_actions {
+                Some(allowed) => allowed.contains(e.action.name()),
+                None => true,
+            })
+            .find(|e| e.action.chat_while_busy(ctx))
             .map(|e| Arc::clone(&e.action))
     }
 
     /// Effective timing for an action, e.g. so the scheduler can apply its run
     /// timeout. `None` if the name is unknown to this registry.
     pub fn timing_of(&self, name: &str) -> Option<ActionTiming> {
-        self.entries
-            .iter()
-            .find(|e| e.action.name() == name)
-            .map(|e| e.timing.clone())
+        self.entries.iter().find(|e| e.action.name() == name).map(|e| e.timing.clone())
     }
 
     /// Record that an action's run has started: stamps `last_started` and bumps
@@ -196,13 +225,10 @@ mod tests {
     use std::{sync::Arc, time::Duration};
 
     use async_trait::async_trait;
-    use rand::{SeedableRng, rngs::StdRng};
+    use rand::{rngs::StdRng, SeedableRng};
 
-    use super::*;
-    use crate::{
-        error::Result, horizon::client::HorizonSender, npc::state::NpcState,
-        world::view::WorldView,
-    };
+    use super::{super::Layer, *};
+    use crate::{error::Result, horizon::client::HorizonSender, npc::state::NpcState, world::view::WorldView};
 
     /// Always-eligible action with configurable name/priority/timing.
     struct Dummy {
@@ -226,6 +252,131 @@ mod tests {
         }
     }
 
+    /// Dummy rangé dans une couche donnée.
+    struct Layered {
+        name: &'static str,
+        layer: Layer,
+        priority: i32,
+    }
+
+    #[async_trait]
+    impl Action for Layered {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+        fn layer(&self) -> Layer {
+            self.layer
+        }
+        fn priority(&self) -> i32 {
+            self.priority
+        }
+        fn can_run(&self, _ctx: &ActionContext) -> bool {
+            true
+        }
+        async fn run(&self, _ctx: &mut ActionContext) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    fn registry_of(actions: Vec<Layered>) -> ActionRegistry {
+        ActionRegistry {
+            entries: actions
+                .into_iter()
+                .map(|a| Entry {
+                    timing: ActionTiming::default(),
+                    action: Arc::new(a),
+                    sched: Mutex::new(SchedState::default()),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_higher_layer_beats_a_higher_priority_in_a_lower_one() {
+        let r = registry_of(vec![
+            Layered { name: "work", layer: Layer::Routine, priority: 200 },
+            Layered { name: "player_request", layer: Layer::Goal, priority: 1 },
+            Layered { name: "stroll", layer: Layer::Ambient, priority: 999 },
+        ]);
+        assert_eq!(r.pick(&dummy_ctx()).unwrap().name(), "player_request", "but explicite > routine");
+        let r = registry_of(vec![
+            Layered { name: "work", layer: Layer::Routine, priority: 1 },
+            Layered { name: "stroll", layer: Layer::Ambient, priority: 999 },
+        ]);
+        assert_eq!(r.pick(&dummy_ctx()).unwrap().name(), "work", "routine > ambiance, même à priorité plus basse");
+    }
+
+    #[test]
+    fn priority_still_ranks_actions_within_a_layer() {
+        let r = registry_of(vec![
+            Layered { name: "home", layer: Layer::Routine, priority: 120 },
+            Layered { name: "work", layer: Layer::Routine, priority: 200 },
+            Layered { name: "greet", layer: Layer::Routine, priority: 100 },
+        ]);
+        assert_eq!(r.pick(&dummy_ctx()).unwrap().name(), "work");
+    }
+
+    #[test]
+    fn existing_actions_without_a_layer_keep_their_old_ordering() {
+        // `Dummy` ne déclare pas de couche : tous en Routine, donc départagés par la priorité seule.
+        let a = Dummy { name: "a", timing: ActionTiming::default() };
+        assert_eq!(a.layer(), Layer::Routine);
+    }
+
+    /// Action qui sait répondre pendant qu'une autre tient l'emplacement.
+    struct Chatty {
+        name: &'static str,
+        chatty: bool,
+    }
+
+    #[async_trait]
+    impl Action for Chatty {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+        fn can_run(&self, _ctx: &ActionContext) -> bool {
+            false
+        }
+        fn chat_while_busy(&self, _ctx: &ActionContext) -> bool {
+            self.chatty
+        }
+        async fn run(&self, _ctx: &mut ActionContext) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    fn registry_of_chatty(actions: Vec<Chatty>) -> ActionRegistry {
+        ActionRegistry {
+            entries: actions
+                .into_iter()
+                .map(|a| Entry {
+                    timing: ActionTiming::default(),
+                    action: Arc::new(a),
+                    sched: Mutex::new(SchedState::default()),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn the_chat_candidate_is_an_action_that_can_talk_while_busy() {
+        let r =
+            registry_of_chatty(vec![Chatty { name: "mute", chatty: false }, Chatty { name: "talker", chatty: true }]);
+        assert_eq!(r.chat_candidate(&dummy_ctx()).unwrap().name(), "talker");
+        let none = registry_of_chatty(vec![Chatty { name: "mute", chatty: false }]);
+        assert!(none.chat_candidate(&dummy_ctx()).is_none());
+    }
+
+    #[test]
+    fn the_chat_candidate_still_obeys_the_schedule_gate() {
+        let r = registry_of_chatty(vec![Chatty { name: "talker", chatty: true }]);
+        let mut ctx = dummy_ctx();
+        ctx.allowed_actions = Some(["go_home".to_string()].into_iter().collect());
+        assert!(r.chat_candidate(&ctx).is_none(), "action non permise à cette heure");
+        ctx.allowed_actions = Some(["talker".to_string()].into_iter().collect());
+        assert!(r.chat_candidate(&ctx).is_some());
+    }
+
     fn registry_with(action: Dummy) -> ActionRegistry {
         ActionRegistry {
             entries: vec![Entry {
@@ -246,18 +397,13 @@ mod tests {
             rng: StdRng::seed_from_u64(0),
             allowed_actions: None,
             depot_role: crate::depot::DepotRole::Uncoordinated,
+            npc_id: None,
         }
     }
 
     #[test]
     fn once_action_is_picked_only_before_it_has_run() {
-        let reg = registry_with(Dummy {
-            name: "once",
-            timing: ActionTiming {
-                once: true,
-                ..Default::default()
-            },
-        });
+        let reg = registry_with(Dummy { name: "once", timing: ActionTiming { once: true, ..Default::default() } });
         let ctx = dummy_ctx();
         assert!(reg.pick(&ctx).is_some());
         reg.mark_started("once");
@@ -268,27 +414,18 @@ mod tests {
     fn cooldown_blocks_until_elapsed() {
         let reg = registry_with(Dummy {
             name: "cd",
-            timing: ActionTiming {
-                cooldown: Some(Duration::from_secs(3600)),
-                ..Default::default()
-            },
+            timing: ActionTiming { cooldown: Some(Duration::from_secs(3600)), ..Default::default() },
         });
         let ctx = dummy_ctx();
         reg.mark_started("cd");
         reg.mark_finished("cd");
-        assert!(
-            reg.pick(&ctx).is_none(),
-            "still within cooldown of last finish"
-        );
+        assert!(reg.pick(&ctx).is_none(), "still within cooldown of last finish");
     }
 
     #[test]
     fn schedule_gate_filters_out_disallowed_actions() {
         use std::collections::HashSet;
-        let reg = registry_with(Dummy {
-            name: "work",
-            timing: ActionTiming::default(),
-        });
+        let reg = registry_with(Dummy { name: "work", timing: ActionTiming::default() });
         let mut ctx = dummy_ctx();
 
         // No schedule => eligible.
@@ -305,10 +442,7 @@ mod tests {
 
     #[test]
     fn unrestricted_action_is_always_eligible() {
-        let reg = registry_with(Dummy {
-            name: "free",
-            timing: ActionTiming::default(),
-        });
+        let reg = registry_with(Dummy { name: "free", timing: ActionTiming::default() });
         let ctx = dummy_ctx();
         assert!(reg.pick(&ctx).is_some());
         reg.mark_started("free");

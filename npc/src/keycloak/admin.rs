@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use reqwest::{Method, StatusCode};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::ServiceToken;
@@ -80,11 +80,7 @@ impl KcAdmin {
         if res.status() != StatusCode::CREATED {
             return Err(Self::fail(res, "create user").await);
         }
-        let location = res
-            .headers()
-            .get(reqwest::header::LOCATION)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or_default();
+        let location = res.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()).unwrap_or_default();
         location
             .rsplit('/')
             .next()

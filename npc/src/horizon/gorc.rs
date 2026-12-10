@@ -15,9 +15,7 @@ pub fn standardize(raw: RawFrame) -> StandardizedFrame {
                 return StandardizedFrame::InitAck { player_id: pid };
             }
             "error" => {
-                return StandardizedFrame::Error {
-                    message: raw.message.clone().unwrap_or_default(),
-                };
+                return StandardizedFrame::Error { message: raw.message.clone().unwrap_or_default() };
             }
             // gorc_zone_enter / gorc_zone_exit can ride on either `type` or `event_type`.
             "gorc_zone_enter" | "gorc_zone_exit" => {
@@ -31,27 +29,21 @@ pub fn standardize(raw: RawFrame) -> StandardizedFrame {
 
     // GORC shape B: dispatch on `event_type`.
     if let Some(et) = raw.event_type.as_deref() {
-        if GorcKind::from_str(et).is_some() {
+        if GorcKind::parse(et).is_some() {
             if let Some(g) = build_gorc(et, &raw) {
                 return StandardizedFrame::Gorc(g);
             }
         }
         // Service shape C: only `event_type`, no GORC mapping.
-        return StandardizedFrame::Other {
-            name: et.to_string(),
-            payload: raw.data.unwrap_or(Value::Null),
-        };
+        return StandardizedFrame::Other { name: et.to_string(), payload: raw.data.unwrap_or(Value::Null) };
     }
 
     // Unknown frame: surface as `Other` with whatever name we have.
-    StandardizedFrame::Other {
-        name: raw.type_.unwrap_or_else(|| "unknown".to_string()),
-        payload: Value::Null,
-    }
+    StandardizedFrame::Other { name: raw.type_.unwrap_or_else(|| "unknown".to_string()), payload: Value::Null }
 }
 
 fn build_gorc(name: &str, raw: &RawFrame) -> Option<GorcFrame> {
-    let kind = GorcKind::from_str(name)?;
+    let kind = GorcKind::parse(name)?;
     let object_id = raw.object_id.clone()?;
     let object_type = raw.object_type.clone().unwrap_or_default();
 
@@ -123,10 +115,7 @@ mod tests {
                 assert_eq!(g.channel, 6);
                 assert_eq!(g.object_id, "o1");
                 assert_eq!(g.object_type, "ship");
-                assert_eq!(
-                    g.data.get("scenename").and_then(|s| s.as_str()),
-                    Some("res://x.tscn")
-                );
+                assert_eq!(g.data.get("scenename").and_then(|s| s.as_str()), Some("res://x.tscn"));
             }
             _ => panic!("expected Gorc"),
         }
@@ -149,7 +138,7 @@ mod tests {
             StandardizedFrame::Gorc(g) => {
                 assert_eq!(g.kind, GorcKind::Update);
                 assert_eq!(g.sub_event.as_deref(), Some("move"));
-                assert_eq!(g.data.get("position").is_some(), true);
+                assert!(g.data.get("position").is_some());
             }
             _ => panic!("expected Gorc"),
         }

@@ -24,6 +24,14 @@ pub struct PlayerState {
     /// When [`conversation`](Self::conversation) was last set, so a listener can
     /// ignore stale lines.
     pub conversation_at: Option<Instant>,
+    /// Quand le **texte** de `conversation` a changé pour la dernière fois.
+    /// Le serveur renvoie la propriété à chaque mise à jour du joueur : `conversation_at`
+    /// est donc rafraîchi sans cesse, alors que celui-ci ne bouge que pour une
+    /// nouvelle réplique (clé de déduplication de `llm_turn`).
+    pub conversation_since: Option<Instant>,
+    /// Propriété répliquée `is_npc` : un PNJ (compte du service `npc`) et non une personne.
+    /// Faux tant que Horizon ne l'a pas annoncée.
+    pub is_npc: bool,
     pub last_seen: Instant,
 }
 
@@ -37,6 +45,8 @@ impl PlayerState {
             rotation: Vec3::default(),
             conversation: None,
             conversation_at: None,
+            conversation_since: None,
+            is_npc: false,
             last_seen: Instant::now(),
         }
     }

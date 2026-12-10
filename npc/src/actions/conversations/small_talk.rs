@@ -13,12 +13,7 @@ impl Conversation for SmallTalk {
         "small_talk"
     }
 
-    async fn run(
-        &self,
-        _ctx: &mut ActionContext,
-        _target_uuid: &str,
-        _target_name: Option<&str>,
-    ) -> Result<()> {
+    async fn run(&self, _ctx: &mut ActionContext, _target_uuid: &str, _target_name: Option<&str>) -> Result<()> {
         // TODO: implement multi-turn small talk.
         Ok(())
     }

@@ -1,4 +1,4 @@
-use sqlx::{PgPool, postgres::PgPoolOptions};
+use sqlx::{postgres::PgPoolOptions, PgPool};
 use tracing::{info, warn};
 
 use crate::error::Result;
@@ -24,11 +24,7 @@ async fn connect_with_retry(database_url: &str) -> Result<PgPool> {
     let delay = std::time::Duration::from_secs(5);
 
     for attempt in 1..=max_attempts {
-        match PgPoolOptions::new()
-            .max_connections(10)
-            .connect(database_url)
-            .await
-        {
+        match PgPoolOptions::new().max_connections(10).connect(database_url).await {
             Ok(pool) => return Ok(pool),
             Err(e) if attempt < max_attempts => {
                 warn!(attempt, max_attempts, error = %e, "PostgreSQL not ready, retrying in 5s");

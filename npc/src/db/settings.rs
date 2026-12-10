@@ -14,9 +14,7 @@ pub struct Settings {
 }
 
 pub async fn get(pool: &PgPool) -> Result<Settings> {
-    Ok(sqlx::query_as("SELECT npcs_enabled, updated_at, updated_by FROM settings")
-        .fetch_one(pool)
-        .await?)
+    Ok(sqlx::query_as("SELECT npcs_enabled, updated_at, updated_by FROM settings").fetch_one(pool).await?)
 }
 
 pub async fn set_enabled(pool: &PgPool, enabled: bool, by: Option<&str>) -> Result<Settings> {

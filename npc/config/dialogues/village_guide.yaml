@@ -1,0 +1,35 @@
+# Example dialogue (docs/NPC_DIALOGUES.md): the guide shows the way to what
+# the game has. `say` is said word for word; `llm` is an instruction the model
+# words in the NPC's way of speaking.
+format_version: 1
+id: village_guide
+style:
+  tone: accueillant, direct, tutoie tout le monde
+  examples:
+    - { player: "Salut", npc: "Salut ! Nouveau au village ? Je peux te montrer le coin." }
+    - { player: "C'est quoi ici ?", npc: "Un village minier. On extrait, on stocke, on expédie." }
+start:
+  match: [aide, perdu, "ou aller", "quoi faire", visite, guide]
+  intent: le joueur cherche quoi faire ou où aller
+  node: offer
+nodes:
+  offer:
+    llm: Propose au joueur de lui indiquer l'entrepôt, le garage ou le téléporteur
+    facts:
+      - "L'entrepôt (le dépôt de fret) reçoit les caisses des joueurs : les magasiniers les rangent"
+      - "Au garage, un kiosque fait venir un camion"
+      - "Le téléporteur mène aux autres lieux"
+    choices:
+      - { match: [entrepot, depot, caisse, livrer], intent: il veut aller à l'entrepôt, to: depot }
+      - { match: [garage, camion, vehicule], intent: il veut un véhicule, to: garage }
+      - { match: [teleporteur, voyager, partir], intent: il veut partir ailleurs, to: teleporter }
+    otherwise: { llm: "Redemande gentiment : l'entrepôt, le garage ou le téléporteur ?" }
+  depot:
+    llm: Indique l'entrepôt et dis qu'on y dépose ses caisses à la réception
+    end: true
+  garage:
+    llm: Indique le garage et explique qu'on fait venir un camion au kiosque
+    end: true
+  teleporter:
+    say: "Le téléporteur, c'est par là. Bon voyage !"
+    end: true

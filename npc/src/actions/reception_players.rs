@@ -42,11 +42,7 @@ pub struct ReceptionPlayers {
 
 impl ReceptionPlayers {
     pub fn new(work_uuid: Option<String>) -> Self {
-        Self {
-            work_uuid,
-            cooldown: RETURN_COOLDOWN,
-            last_seen: Mutex::new(HashMap::new()),
-        }
+        Self { work_uuid, cooldown: RETURN_COOLDOWN, last_seen: Mutex::new(HashMap::new()) }
     }
 
     /// Players currently at the reception who deserve a greeting: never seen
@@ -58,10 +54,7 @@ impl ReceptionPlayers {
         // An entry older than the cooldown no longer suppresses a greeting,
         // so it can go — this also keeps the map from growing forever.
         seen.retain(|_, t| now.duration_since(*t) < self.cooldown);
-        self.waiting_players(ctx)
-            .into_iter()
-            .filter(|p| seen.insert(p.clone(), now).is_none())
-            .collect()
+        self.waiting_players(ctx).into_iter().filter(|p| seen.insert(p.clone(), now).is_none()).collect()
     }
 
     /// Player UUIDs currently listed in the depot's `reception_players` array.
@@ -94,10 +87,7 @@ impl Action for ReceptionPlayers {
 
     fn timing(&self) -> ActionTiming {
         // Poll the reception at ~0.5 Hz rather than on every scheduler tick.
-        ActionTiming {
-            min_interval: Some(CHECK_INTERVAL),
-            ..Default::default()
-        }
+        ActionTiming { min_interval: Some(CHECK_INTERVAL), ..Default::default() }
     }
 
     fn can_run(&self, ctx: &ActionContext) -> bool {
@@ -138,8 +128,8 @@ impl Action for ReceptionPlayers {
 mod tests {
     use std::sync::Arc;
 
-    use rand::{SeedableRng, rngs::StdRng};
-    use serde_json::{Value, json};
+    use rand::{rngs::StdRng, SeedableRng};
+    use serde_json::{json, Value};
 
     use super::*;
     use crate::{
@@ -161,6 +151,7 @@ mod tests {
             rng: StdRng::seed_from_u64(0),
             allowed_actions: None,
             depot_role: crate::depot::DepotRole::Uncoordinated,
+            npc_id: None,
         };
         (ctx, rx)
     }

@@ -15,12 +15,7 @@ impl Conversation for Greet {
         "greet"
     }
 
-    async fn run(
-        &self,
-        ctx: &mut ActionContext,
-        target_uuid: &str,
-        target_name: Option<&str>,
-    ) -> Result<()> {
+    async fn run(&self, ctx: &mut ActionContext, target_uuid: &str, target_name: Option<&str>) -> Result<()> {
         // Fall back to a nameless hello rather than blurting out a UUID.
         let text = match target_name {
             Some(name) => format!("Hello {name}"),

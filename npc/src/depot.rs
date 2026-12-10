@@ -46,6 +46,33 @@ pub fn role_from_owner(owner_prop: Option<&Value>, my_uuid: &str) -> Option<Depo
 }
 
 /// One magasinier as far as depot coordination cares.
+/// The NPC's role at its depot this tick: the `reception_owner` claim the
+/// depot replicates, unless held by a co-worker off shift; else the
+/// deterministic election. Same answer for the service's NPCs and a client's.
+pub fn role_now(
+    world: &crate::world::view::WorldView,
+    depot_uuid: Option<&str>,
+    my_uuid: &str,
+    workforce: &DepotWorkforce,
+    schedule: &Schedule,
+    now: PlanetTime,
+) -> DepotRole {
+    let Some(d) = depot_uuid else { return DepotRole::Uncoordinated };
+    let owner = world.objects.get(d).and_then(|o| o.property("reception_owner").cloned());
+    // A counter still owned by a co-worker who is off shift blocks every
+    // magasinier that IS on shift: they all read themselves as stockers and
+    // nobody ever takes the box off the reception. Ignore such a claim.
+    let stale = owner
+        .as_ref()
+        .and_then(|v| v.as_str())
+        .filter(|o| !o.is_empty() && *o != my_uuid)
+        .is_some_and(|o| workforce.is_off_shift_worker(d, o, schedule, now));
+    match role_from_owner(owner.as_ref(), my_uuid).filter(|_| !stale) {
+        Some(r) => r,
+        None => workforce.role_for(d, my_uuid, schedule, now),
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Worker {
     uuid: String,
@@ -77,10 +104,7 @@ impl DepotWorkforce {
         let mut map = self.by_depot.write().unwrap();
         let workers = map.entry(place.uuid.clone()).or_default();
         workers.retain(|w| w.uuid != spec.uuid);
-        workers.push(Worker {
-            uuid: spec.uuid.clone(),
-            pattern: spec.schedule.clone(),
-        });
+        workers.push(Worker { uuid: spec.uuid.clone(), pattern: spec.schedule.clone() });
     }
 
     /// Drop an NPC from every depot bucket (dropping empty buckets).
@@ -96,8 +120,8 @@ impl DepotWorkforce {
     /// right now — i.e. its `reception_owner` claim is stale and must not be
     /// allowed to keep the counter shut.
     ///
-    /// This happens whenever an NPC holds the counter while walking off to a
-    /// meal, a mandatory activity or home (the game server can also grant the
+    /// This happens whenever an NPC holds the counter while walking off
+    /// home (the game server can also grant the
     /// role on its own, so the owner may never have claimed — and therefore
     /// never releases). Every co-worker then reads itself as
     /// [`Stocker`](DepotRole::Stocker) and a box deposited at the reception sits
@@ -134,13 +158,7 @@ impl DepotWorkforce {
     /// uuid so every NPC computes the same winner with no communication. An NPC
     /// not on shift is `Uncoordinated` (its depot actions are schedule-gated off
     /// anyway).
-    pub fn role_for(
-        &self,
-        depot_uuid: &str,
-        my_uuid: &str,
-        schedule: &Schedule,
-        now: PlanetTime,
-    ) -> DepotRole {
+    pub fn role_for(&self, depot_uuid: &str, my_uuid: &str, schedule: &Schedule, now: PlanetTime) -> DepotRole {
         let map = self.by_depot.read().unwrap();
         let Some(workers) = map.get(depot_uuid) else {
             return DepotRole::Uncoordinated;
@@ -192,11 +210,7 @@ mod tests {
     const DEPOT: &str = "depot-1";
 
     fn pt(day: u32, hour: u32) -> PlanetTime {
-        PlanetTime {
-            day,
-            hour,
-            hour_f: hour as f64,
-        }
+        PlanetTime { day, hour, hour_f: hour as f64 }
     }
 
     fn spec(uuid: &str, pattern: Option<&str>) -> NpcSpec {
@@ -204,6 +218,7 @@ mod tests {
             name: Some(uuid.to_string()),
             uuid: uuid.to_string(),
             action_profile: vec![],
+            dialogues: Default::default(),
             place_where_work: Some(PlaceWhereWork {
                 uuid: DEPOT.to_string(),
                 planet: None,
@@ -211,13 +226,13 @@ mod tests {
             }),
             schedule: pattern.map(str::to_string),
             home: None,
-            meal_place: None,
-            mandatory_place: None,
             action_timing: Default::default(),
             depot_store_reception_to_temp_area: None,
             depot_store_item: None,
             take_a_walk: None,
             drive_to_factory: None,
+            goap: false,
+            llm: None,
         }
     }
 
@@ -238,19 +253,10 @@ schedules:
 
     #[test]
     fn owner_property_decides_role() {
-        assert_eq!(
-            role_from_owner(Some(&json!("me")), "me"),
-            Some(DepotRole::Reception)
-        );
-        assert_eq!(
-            role_from_owner(Some(&json!("other")), "me"),
-            Some(DepotRole::Stocker)
-        );
+        assert_eq!(role_from_owner(Some(&json!("me")), "me"), Some(DepotRole::Reception));
+        assert_eq!(role_from_owner(Some(&json!("other")), "me"), Some(DepotRole::Stocker));
         // Empty = claimed by nobody yet -> stock until we win the claim.
-        assert_eq!(
-            role_from_owner(Some(&json!("")), "me"),
-            Some(DepotRole::Stocker)
-        );
+        assert_eq!(role_from_owner(Some(&json!("")), "me"), Some(DepotRole::Stocker));
         // Absent entirely -> fall back to the deterministic election.
         assert_eq!(role_from_owner(None, "me"), None);
     }
@@ -310,4 +316,39 @@ schedules:
         wf.remove_uuid("a");
         assert_eq!(wf.role_for(DEPOT, "a", &s, pt(0, 2)), DepotRole::Uncoordinated);
     }
+}
+
+/// A cargo_depot the NPC sees: the warehouse its client may make it work at.
+#[derive(Debug, Clone)]
+pub struct DepotCandidate {
+    pub uuid: uuid::Uuid,
+    pub scenename: Option<String>,
+    pub planet_pos: crate::horizon::messages::Vec3,
+}
+
+/// Where the NPC stands on the planet and the cargo_depots it sees: what its
+/// client needs to give it a role. `None` until its position resolves.
+pub fn seen_from_here(
+    world: &crate::world::view::WorldView,
+) -> Option<(crate::horizon::messages::Vec3, Vec<DepotCandidate>)> {
+    use crate::actions::driving;
+    let wd = crate::world_data::WorldData::shared()?;
+    let radius = wd.radius_m();
+    let planet_pos = driving::my_planet_position(world, radius)?;
+    let depots = world
+        .objects
+        .iter()
+        .filter(|o| o.object_type == "cargo_depot")
+        .filter_map(|o| {
+            let uuid = uuid::Uuid::parse_str(&o.uuid).ok()?;
+            let pos = match &o.parent_id {
+                Some(parent) if !parent.is_empty() => {
+                    driving::object_point_to_planet(world, parent, o.position, radius)?
+                }
+                _ => o.position,
+            };
+            Some(DepotCandidate { uuid, scenename: o.scenename.clone(), planet_pos: pos })
+        })
+        .collect();
+    Some((planet_pos, depots))
 }

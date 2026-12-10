@@ -1,0 +1,34 @@
+{{- if and .Values.clusterClient.enabled .Values.clusterClient.api.enabled }}
+# The cluster client's API, inside the cluster only: the admin panel's BFF
+# reaches it with the token of the Secret below (shift patterns, workplaces,
+# manual tasks, logs). Never behind a route or a NodePort.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "service-npc.fullname" . }}-cluster-client
+  labels:
+    {{- include "service-npc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: cluster-client
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.clusterClient.api.port }}
+      targetPort: client-api
+      protocol: TCP
+      name: client-api
+  selector:
+    app.kubernetes.io/name: {{ include "service-npc.name" . }}-cluster-client
+    app.kubernetes.io/instance: {{ .Release.Name }}
+{{- if not .Values.clusterClient.api.existingSecret }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "service-npc.clusterApiSecret" . }}
+  labels:
+    {{- include "service-npc.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  token: {{ required "clusterClient.api.token (16+ characters) or clusterClient.api.existingSecret" .Values.clusterClient.api.token | quote }}
+{{- end }}
+{{- end }}

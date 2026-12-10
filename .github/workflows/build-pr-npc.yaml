@@ -39,11 +39,35 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: npc
+      - name: cargo fmt
+        run: cargo fmt -- --check
+      - name: cargo clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
       - name: cargo test
         env:
           # The database tests create one database per test on this server.
           NPC_TEST_DATABASE_URL: postgres://test:test@localhost:5432/postgres
         run: cargo test --locked
+
+  studio:
+    name: Studio (npc-client's page)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: npc/studio
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: npc/studio/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
+

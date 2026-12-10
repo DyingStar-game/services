@@ -90,8 +90,7 @@ impl SlotLayouts {
     pub fn shared() -> Arc<SlotLayouts> {
         static SHARED: OnceLock<Arc<SlotLayouts>> = OnceLock::new();
         Arc::clone(SHARED.get_or_init(|| {
-            let dir = std::env::var("SLOT_LAYOUTS_DIR")
-                .unwrap_or_else(|_| "config/slot_layouts".to_string());
+            let dir = std::env::var("SLOT_LAYOUTS_DIR").unwrap_or_else(|_| "config/slot_layouts".to_string());
             Arc::new(SlotLayouts::load(Path::new(&dir)))
         }))
     }
@@ -226,8 +225,7 @@ mod tests {
 
     #[test]
     fn front_defaults_to_plus_z() {
-        let layout: SlotLayout =
-            serde_json::from_str(r#"{"slots": [[1.0, 2.0, 3.0]]}"#).unwrap();
+        let layout: SlotLayout = serde_json::from_str(r#"{"slots": [[1.0, 2.0, 3.0]]}"#).unwrap();
         assert_eq!(layout.front, [0.0, 0.0, 1.0]);
         let s = layout.slot(0).unwrap();
         assert_eq!((s.x, s.y, s.z), (1.0, 2.0, 3.0));

@@ -1,0 +1,17 @@
+{{- if and .Values.gateway.webTransport.enabled .Values.gateway.webTransport.certificate.enabled }}
+# Terminated by the service itself: QUIC cannot go through Traefik (cf. the
+# horizon chart).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "service-npc.fullname" . }}-gateway
+  labels:
+    {{- include "service-npc.labels" . | nindent 4 }}
+spec:
+  secretName: {{ include "service-npc.gatewaySecret" . }}
+  dnsNames:
+    {{- required "gateway.webTransport.certificate.dnsNames is required" .Values.gateway.webTransport.certificate.dnsNames | toYaml | nindent 4 }}
+  issuerRef:
+    name: {{ .Values.gateway.webTransport.certificate.issuerName }}
+    kind: {{ .Values.gateway.webTransport.certificate.issuerKind }}
+{{- end }}

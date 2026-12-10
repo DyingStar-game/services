@@ -4,13 +4,15 @@
 
 pub mod connection;
 pub mod events;
+pub mod gateway_tokens;
+pub mod legacy;
+pub mod moderation;
 pub mod npcs;
-pub mod patterns;
+pub mod reports;
 pub mod settings;
-pub mod tasks;
-pub mod workplaces;
+pub mod speech;
 
 #[cfg(test)]
-pub mod testdb;
-#[cfg(test)]
 mod it;
+#[cfg(test)]
+pub mod testdb;

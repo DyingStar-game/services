@@ -2,7 +2,7 @@
 //! `NPC_TEST_DATABASE_URL` (e.g. `postgres://postgres:test@localhost:55432/postgres`).
 //! Tests using it are skipped when the variable is unset.
 
-use sqlx::{PgPool, postgres::PgPoolOptions};
+use sqlx::{postgres::PgPoolOptions, PgPool};
 use uuid::Uuid;
 
 pub async fn fresh() -> Option<PgPool> {

@@ -12,7 +12,7 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use jsonwebtoken::{Algorithm, Validation, decode, decode_header};
+use jsonwebtoken::{decode, decode_header, Algorithm, Validation};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -41,8 +41,20 @@ impl Caller {
         self.username.clone().unwrap_or_else(|| self.id.to_string())
     }
 
+    /// A moderation role at least (`moderator`, `admin`, `supervisor`): may read.
+    pub fn is_staff(&self) -> bool {
+        self.moderation_level().is_some()
+    }
+
     fn moderation_level(&self) -> Option<usize> {
         MODERATION.iter().rposition(|r| self.roles.contains(*r))
+    }
+
+    pub fn gateway_role(&self) -> crate::gateway::Role {
+        match self.require_admin() {
+            Ok(()) => crate::gateway::Role::Admin,
+            Err(_) => crate::gateway::Role::Moderator,
+        }
     }
 
     /// `admin` or `supervisor`: required for every write.
@@ -85,11 +97,17 @@ impl Auth {
         }
     }
 
-    async fn caller(&self, headers: &HeaderMap) -> Result<Caller> {
+    /// For an NPC client's own API (the cluster client's): staff tokens of this
+    /// issuer, keys from `jwks_url`. No bypass.
+    pub fn for_client(issuer: String, jwks_url: String, audience: Option<String>, http: reqwest::Client) -> Self {
+        Self { jwks: Jwks::new(jwks_url, http), issuer, audience, bypass: false }
+    }
+
+    pub async fn caller(&self, headers: &HeaderMap) -> Result<Caller> {
         if self.bypass {
             if let Some(id) = header(headers, "x-player-id") {
-                let id = Uuid::parse_str(id)
-                    .map_err(|_| NpcError::Unauthorized("X-Player-Id must be a UUID".into()))?;
+                let id =
+                    Uuid::parse_str(id).map_err(|_| NpcError::Unauthorized("X-Player-Id must be a UUID".into()))?;
                 let roles = header(headers, "x-player-roles")
                     .map(|r| r.split(',').map(|s| s.trim().to_string()).collect())
                     .unwrap_or_default();
@@ -114,11 +132,7 @@ impl Auth {
             .as_deref()
             .and_then(|s| Uuid::parse_str(s).ok())
             .ok_or_else(|| NpcError::Unauthorized("sub must be a UUID".into()))?;
-        Ok(Caller {
-            id,
-            username: claims.preferred_username,
-            roles: claims.realm_access.roles.into_iter().collect(),
-        })
+        Ok(Caller { id, username: claims.preferred_username, roles: claims.realm_access.roles.into_iter().collect() })
     }
 }
 

@@ -103,8 +103,7 @@ impl WorldData {
         SHARED
             .get_or_init(|| {
                 let dir = std::env::var("WORLD_DATA_DIR").unwrap_or_else(|_| "config/world".into());
-                let cfg = std::env::var("ROUTING_CONFIG")
-                    .unwrap_or_else(|_| "config/routing.yaml".into());
+                let cfg = std::env::var("ROUTING_CONFIG").unwrap_or_else(|_| "config/routing.yaml".into());
                 match WorldData::load(Path::new(&dir), Path::new(&cfg)) {
                     Ok(w) => Some(Arc::new(w)),
                     Err(e) => {
@@ -118,8 +117,7 @@ impl WorldData {
 
     pub fn load(dir: &Path, routing_path: &Path) -> anyhow::Result<Self> {
         let config: RoutingConfig = match fs::read_to_string(routing_path) {
-            Ok(t) => serde_yaml::from_str(&t)
-                .with_context(|| format!("parsing {}", routing_path.display()))?,
+            Ok(t) => serde_yaml::from_str(&t).with_context(|| format!("parsing {}", routing_path.display()))?,
             Err(_) => {
                 info!(path = %routing_path.display(), "no routing config; using defaults");
                 RoutingConfig::default()
@@ -133,8 +131,7 @@ impl WorldData {
         )
         .with_context(|| format!("parsing {}", poi_path.display()))?;
         let roads = road_graph::parse_roads(
-            &fs::read_to_string(&roads_path)
-                .with_context(|| format!("reading {}", roads_path.display()))?,
+            &fs::read_to_string(&roads_path).with_context(|| format!("reading {}", roads_path.display()))?,
         )
         .with_context(|| format!("parsing {}", roads_path.display()))?;
         Ok(Self::build(config, &poi, roads))
@@ -184,24 +181,15 @@ impl WorldData {
                     continue;
                 }
             }
-            let Some(from) = self.graph.locate(m.unit).filter(|l| l.offset_m <= self.config.max_access_m)
-            else {
+            let Some(from) = self.graph.locate(m.unit).filter(|l| l.offset_m <= self.config.max_access_m) else {
                 continue;
             };
             let costs = self.graph.costs_to(&from, &targets);
-            let best = costs
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| c.is_finite())
-                .min_by(|a, b| a.1.total_cmp(b.1));
+            let best = costs.iter().enumerate().filter(|(_, c)| c.is_finite()).min_by(|a, b| a.1.total_cmp(b.1));
             if let Some((i, c)) = best {
                 out.insert(
                     m.name.clone(),
-                    FactoryChoice {
-                        factory: factories[i].0.name.clone(),
-                        road_cost_m: Some(*c),
-                        configured: false,
-                    },
+                    FactoryChoice { factory: factories[i].0.name.clone(), road_cost_m: Some(*c), configured: false },
                 );
             }
         }
@@ -277,11 +265,7 @@ mod tests {
         assert_eq!(w.config.planet, "tarsis_3");
         assert!(w.villages.of_kind(VillageKind::Mining).count() > 50);
         assert!(w.graph.node_count() > 1000);
-        assert!(
-            w.factory_for.len() > 30,
-            "only {} mining villages got a factory",
-            w.factory_for.len()
-        );
+        assert!(w.factory_for.len() > 30, "only {} mining villages got a factory", w.factory_for.len());
         // Pick one and route it end to end.
         let (m, choice) = w.factory_for.iter().next().unwrap();
         let from = w.village_position(w.villages.by_name(m).unwrap());

@@ -1,16 +1,17 @@
-//! Recent log lines of each NPC, kept in memory for the admin panel.
+//! Recent log lines of each NPC, kept in memory for the admin panel and the
+//! client's owner (`client::operator`).
 //!
-//! Every NPC runtime runs inside a tracing span named `npc` carrying the NPC's
-//! uuid (`id`). [`NpcLogLayer`] files each event emitted under such a span —
-//! including those of the actions it spawns — into that NPC's ring buffer.
-//! Lost on restart by design: the durable history is `npc_events`.
+//! Every NPC a client plays runs inside a tracing span named `npc` carrying
+//! the NPC's uuid (`id`). [`NpcLogLayer`] files each event emitted under such
+//! a span — including those of the actions it spawns — into that NPC's ring
+//! buffer. Lost on restart by design.
 
 use std::{
     collections::VecDeque,
     fmt::Write as _,
     sync::{
-        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
     },
 };
 
@@ -19,11 +20,11 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
 use tracing::{
-    Event, Level, Subscriber,
     field::{Field, Visit},
     span::{Attributes, Id},
+    Event, Level, Subscriber,
 };
-use tracing_subscriber::{Layer, layer::Context, registry::LookupSpan};
+use tracing_subscriber::{layer::Context, registry::LookupSpan, Layer};
 
 /// Name of the span every NPC runtime runs in.
 pub const NPC_SPAN: &str = "npc";
@@ -38,6 +39,19 @@ pub struct LogLine {
     pub target: String,
     pub message: String,
     pub fields: Map<String, Value>,
+}
+
+static HUB: std::sync::OnceLock<Arc<LogHub>> = std::sync::OnceLock::new();
+
+/// The hub the process files its NPCs' lines in, once installed.
+pub fn hub() -> Option<Arc<LogHub>> {
+    HUB.get().cloned()
+}
+
+/// A hub of `capacity` lines per NPC for this process, and its layer.
+pub fn install(capacity: usize) -> NpcLogLayer {
+    let hub = Arc::clone(HUB.get_or_init(|| LogHub::new(capacity)));
+    NpcLogLayer::new(hub)
 }
 
 pub struct LogHub {
@@ -111,9 +125,7 @@ where
 
     fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
         let Some(scope) = ctx.event_scope(event) else { return };
-        let Some(npc) = scope
-            .from_root()
-            .find_map(|span| span.extensions().get::<NpcSpanId>().map(|n| n.0.clone()))
+        let Some(npc) = scope.from_root().find_map(|span| span.extensions().get::<NpcSpanId>().map(|n| n.0.clone()))
         else {
             return;
         };

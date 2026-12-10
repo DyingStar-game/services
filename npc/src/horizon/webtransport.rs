@@ -53,12 +53,8 @@ pub async fn connect(cfg: &Config, token: &str) -> Result<(HorizonSender, Horizo
     };
     let endpoint = Endpoint::client(config).map_err(|e| err("endpoint", e))?;
     let connection = endpoint.connect(url).await.map_err(|e| err(&format!("dial {url}"), e))?;
-    let (mut send, mut recv) = connection
-        .open_bi()
-        .await
-        .map_err(|e| err("open stream", e))?
-        .await
-        .map_err(|e| err("open stream", e))?;
+    let (mut send, mut recv) =
+        connection.open_bi().await.map_err(|e| err("open stream", e))?.await.map_err(|e| err("open stream", e))?;
 
     let session = Arc::new(Mutex::new(BitcodeSession::new(Compression::with_codec(cfg.horizon_compression))));
     let init = json!({

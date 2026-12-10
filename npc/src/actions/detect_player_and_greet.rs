@@ -1,14 +1,15 @@
 use std::{
-    sync::{Mutex, atomic::{AtomicBool, Ordering}},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     time::{Duration, Instant},
 };
 
 use async_trait::async_trait;
 use tracing::{debug, warn};
 
-use super::{
-    Action, ActionContext, ActionTiming, conversations::Conversation, conversations::greet::Greet,
-};
+use super::{conversations::greet::Greet, conversations::Conversation, Action, ActionContext, ActionTiming};
 use crate::error::Result;
 
 /// Players further than this from the NPC are never greeted.
@@ -66,19 +67,13 @@ impl DetectPlayerAndGreet {
 
         let mut best: Option<(String, f64)> = None;
         for p in ctx.world.players.iter() {
-            let on_cd = map
-                .get(p.key())
-                .map(|t| now.duration_since(*t) < self.cooldown)
-                .unwrap_or(false);
+            let on_cd = map.get(p.key()).map(|t| now.duration_since(*t) < self.cooldown).unwrap_or(false);
             if on_cd {
                 continue;
             }
             // Positions are local to each entity's parent, so both sides must
             // be lifted into the root frame before they can be subtracted.
-            let Some(there) = ctx
-                .world
-                .resolve_global(p.position, p.parent_id.as_deref())
-            else {
+            let Some(there) = ctx.world.resolve_global(p.position, p.parent_id.as_deref()) else {
                 debug!(
                     npc = %ctx.npc_name,
                     player = %p.key(),
@@ -123,11 +118,7 @@ impl Action for DetectPlayerAndGreet {
         // The 60s greet throttle is *per player* (`last_greet` below), which
         // the scheduler's per-action `cooldown` cannot express, so that stays
         // hand-rolled.
-        ActionTiming {
-            min_interval: Some(GREET_INTERVAL),
-            timeout: Some(GREET_TIMEOUT),
-            ..Default::default()
-        }
+        ActionTiming { min_interval: Some(GREET_INTERVAL), timeout: Some(GREET_TIMEOUT), ..Default::default() }
     }
 
     fn can_run(&self, ctx: &ActionContext) -> bool {
@@ -141,10 +132,7 @@ impl Action for DetectPlayerAndGreet {
             // across an await point can deadlock the world view.
             let name = ctx.world.players.get(&uuid).and_then(|p| p.name.clone());
             Greet.run(ctx, &uuid, name.as_deref()).await?;
-            self.last_greet
-                .lock()
-                .unwrap()
-                .insert(uuid, Instant::now());
+            self.last_greet.lock().unwrap().insert(uuid, Instant::now());
         }
         Ok(())
     }
@@ -154,7 +142,7 @@ impl Action for DetectPlayerAndGreet {
 mod tests {
     use std::sync::Arc;
 
-    use rand::{SeedableRng, rngs::StdRng};
+    use rand::{rngs::StdRng, SeedableRng};
 
     use super::*;
     use crate::{
@@ -176,6 +164,7 @@ mod tests {
             rng: StdRng::seed_from_u64(0),
             allowed_actions: None,
             depot_role: crate::depot::DepotRole::Uncoordinated,
+            npc_id: None,
         }
     }
 

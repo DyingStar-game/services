@@ -125,4 +125,3 @@ pub fn trace(ctrl: &mut Controller, sim: &mut Sim, secs: f64, mut each: impl FnM
         t += dt;
     }
 }
-

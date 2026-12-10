@@ -170,13 +170,13 @@ names (code-default, overridden by the `activity_actions` rows):
 `(schedule, clock.now())` and only those actions are eligible — layered on top of
 the NPC's static `action_profile` and each action's `can_run`.
 
-Besides `magasinier_1..5`, `config/schedules.yaml` holds the mining-village rota families
+Besides `storekeeper_1..5`, `config/schedules.yaml` holds the mining-village rota families
 (ADR `docs/adr/0003` at the repository root):
 
-- `equipe_1..5`: copies of the storekeepers, for every 24/7 role;
-- `jour_1..5`: day posts, with `jour_k` resting on day k;
-- `soir_1..3`: the bar;
-- `enfant`, `retraite`, `refugie`.
+- `crew_1..5`: copies of the storekeepers, for every 24/7 role;
+- `day_1..5`: day posts, with `day_k` resting on day k;
+- `evening_1..3`: the bar;
+- `child`, `retired`, `refugee`.
 
 The file's `activity_actions` adds `drive_to_factory` to work. The letter `l` (leisure)
 has no action yet and is parsed as off-shift.

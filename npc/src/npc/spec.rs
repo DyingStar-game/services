@@ -124,6 +124,12 @@ pub struct NpcSpec {
     #[serde(default)]
     pub action_profile: Vec<String>,
 
+    /// Its dialogue trees and where each player stands in them
+    /// (`crate::dialogue`), set by whoever plays it and shared by the actions that
+    /// play them; not part of the stored configuration.
+    #[serde(skip)]
+    pub dialogues: std::sync::Arc<std::sync::Mutex<crate::dialogue::Dialogues>>,
+
     /// Where the NPC works. `None` = stays in its habitation.
     #[serde(default)]
     pub place_where_work: Option<PlaceWhereWork>,
@@ -139,14 +145,6 @@ pub struct NpcSpec {
     /// habitation), remembered at session start — so this is usually left unset.
     #[serde(default)]
     pub home: Option<PlaceWhereWork>,
-
-    /// Common zone the NPC goes to for meals (`r`). Target of `go_to_meal`.
-    #[serde(default)]
-    pub meal_place: Option<PlaceWhereWork>,
-
-    /// Area for mandatory activities (`a`). Target of `mandatory_activity`.
-    #[serde(default)]
-    pub mandatory_place: Option<PlaceWhereWork>,
 
     /// Per-action timing overrides, keyed by `Action::name()`. Actions not
     /// listed here use their code-default [`ActionTiming`]. Lets designers tune
@@ -173,9 +171,27 @@ pub struct NpcSpec {
     /// sane default — only `action_profile` gates it.
     #[serde(default)]
     pub drive_to_factory: Option<DriveToFactoryConfig>,
+
+    /// Pilote les comportements autonomes (`take_a_walk`, `going_to_work`) par le
+    /// planificateur d'objectifs : chacun n'est éligible que s'il est sur le chemin de son
+    /// but (voir `actions::planned`). `false` = comportement historique, inchangé.
+    #[serde(default)]
+    pub goap: bool,
+
+    /// Harnais LLM (dialogue et décisions via un modèle local). `None` = PNJ
+    /// entièrement scripté, comme avant : aucun appel réseau, aucun changement.
+    #[serde(default)]
+    pub llm: Option<crate::llm::LlmConfig>,
 }
 
 /// YAML schema for `config/npcs.yaml`.
+impl NpcSpec {
+    /// An NPC known by its id and name only.
+    pub fn bare(uuid: &str, name: &str) -> Self {
+        serde_json::from_value(serde_json::json!({ "uuid": uuid, "name": name })).expect("a spec with defaults")
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct RosterFile {
     #[serde(default)]
@@ -231,12 +247,8 @@ npcs:
 
     #[test]
     fn override_applies_over_defaults_and_clears_on_zero() {
-        let base = ActionTiming {
-            once: false,
-            cooldown: Some(Duration::from_secs(60)),
-            min_interval: None,
-            timeout: None,
-        };
+        let base =
+            ActionTiming { once: false, cooldown: Some(Duration::from_secs(60)), min_interval: None, timeout: None };
         let ov = TimingOverride {
             once: Some(true),
             cooldown_ms: Some(0), // clears the 60s default
@@ -264,10 +276,7 @@ npcs:
 "#,
         )
         .unwrap();
-        let cfg = roster.npcs[0]
-            .depot_store_reception_to_temp_area
-            .as_ref()
-            .unwrap();
+        let cfg = roster.npcs[0].depot_store_reception_to_temp_area.as_ref().unwrap();
         assert_eq!(cfg.boxes_type_allowed, vec!["hauling_box.tscn"]);
     }
 
@@ -333,6 +342,23 @@ npcs:
         )
         .unwrap();
         assert!(roster.npcs[0].take_a_walk.is_none());
+    }
+
+    #[test]
+    fn parses_llm_block_and_defaults_to_none() {
+        let roster: RosterFile = serde_yaml::from_str(
+            r#"
+npcs:
+  - uuid: "b4a36a46-4424-4f66-bd14-caaf8be287cb"
+    llm: { model: "qwen2.5:3b", tools: [say, no_op] }
+  - uuid: "c4a36a46-4424-4f66-bd14-caaf8be287cb"
+"#,
+        )
+        .unwrap();
+        let llm = roster.npcs[0].llm.as_ref().unwrap();
+        assert_eq!(llm.model.as_deref(), Some("qwen2.5:3b"));
+        assert!(llm.enabled, "enabled vaut true par défaut quand le bloc existe");
+        assert!(roster.npcs[1].llm.is_none(), "sans bloc : PNJ scripté");
     }
 
     #[test]

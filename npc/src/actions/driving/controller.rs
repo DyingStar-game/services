@@ -143,7 +143,11 @@ impl VehicleParams {
     /// Wheel turn rate for a steer command of sign `steer` with the wheels at
     /// `now`: back toward centre is faster than out.
     pub fn rate(&self, steer: f64, now: f64) -> f64 {
-        if now != 0.0 && steer.signum() != now.signum() { self.return_speed_rad_s } else { self.turn_speed_rad_s }
+        if now != 0.0 && steer.signum() != now.signum() {
+            self.return_speed_rad_s
+        } else {
+            self.turn_speed_rad_s
+        }
     }
 }
 
@@ -517,10 +521,14 @@ impl Controller {
         let heading = {
             let (hx, hy) = tan.project_dir(obs.forward);
             let n = hx.hypot(hy);
-            if n < 1e-6 { (0.0, 1.0) } else { (hx / n, hy / n) }
+            if n < 1e-6 {
+                (0.0, 1.0)
+            } else {
+                (hx / n, hy / n)
+            }
         };
-        let ld = (self.tuning.lookahead_k_s * speed.abs())
-            .clamp(self.tuning.lookahead_min_m, self.tuning.lookahead_max_m);
+        let ld =
+            (self.tuning.lookahead_k_s * speed.abs()).clamp(self.tuning.lookahead_min_m, self.tuning.lookahead_max_m);
         let target = self.lookahead_point(&at, ld);
         let (tx, ty) = target;
         let dist_t = tx.hypot(ty).max(0.1);
@@ -530,11 +538,13 @@ impl Controller {
         let want = if alpha.abs() > std::f64::consts::FRAC_PI_2 {
             // Target behind: pure pursuit's sin α fades to nothing there, so
             // just turn hard toward it (left when dead behind).
-            if alpha >= 0.0 { lock } else { -lock }
+            if alpha >= 0.0 {
+                lock
+            } else {
+                -lock
+            }
         } else {
-            (2.0 * self.params.wheelbase_m * alpha.sin() / dist_t)
-                .atan()
-                .clamp(-lock, lock)
+            (2.0 * self.params.wheelbase_m * alpha.sin() / dist_t).atan().clamp(-lock, lock)
         };
         let steer = self.steer_toward(want, steering_now);
 
@@ -605,15 +615,18 @@ impl Controller {
     fn steer_toward(&self, want: f64, now: f64) -> f64 {
         let err = want - now;
         let cmd = (err / (self.params.rate(err, now) * self.tuning.steer_tau_s)).clamp(-1.0, 1.0);
-        if err.abs() > 0.002 && cmd.abs() <= STEER_DEAD_ZONE { STEER_DEAD_ZONE * 1.5 * cmd.signum() } else { cmd }
+        if err.abs() > 0.002 && cmd.abs() <= STEER_DEAD_ZONE {
+            STEER_DEAD_ZONE * 1.5 * cmd.signum()
+        } else {
+            cmd
+        }
     }
 
     /// Integrate our own wheel-angle estimate (used only when the vehicle does
     /// not replicate `steering`).
     fn track_steer(&mut self, steer: f64, dt: f64, speed: f64) {
         let lock = self.params.lock_rad(speed);
-        self.steer_est =
-            (self.steer_est + steer * self.params.rate(steer, self.steer_est) * dt).clamp(-lock, lock);
+        self.steer_est = (self.steer_est + steer * self.params.rate(steer, self.steer_est) * dt).clamp(-lock, lock);
     }
 
     /// `s_now` and `lateral` from the vehicle's projection (the origin of the
@@ -648,8 +661,8 @@ impl Controller {
         const WINDOW: usize = 60;
         let end = (self.idx + WINDOW).min(self.pts.len() - 1);
         let mut best = (self.idx, f64::INFINITY);
-        for i in self.idx..=end {
-            let (x, y) = at(&self.pts[i]);
+        for (i, p) in self.pts.iter().enumerate().take(end + 1).skip(self.idx) {
+            let (x, y) = at(p);
             let d = x.hypot(y);
             if d < best.1 {
                 best = (i, d);
@@ -743,14 +756,18 @@ fn curvature(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> f64 {
     let ca = (a.0 - c.0).hypot(a.1 - c.1);
     let cross = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
     let denom = ab * bc * ca;
-    if denom < 1e-9 { 0.0 } else { 2.0 * cross.abs() / denom }
+    if denom < 1e-9 {
+        0.0
+    } else {
+        2.0 * cross.abs() / denom
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    use crate::actions::driving::testkit::{R, Sim, params, road, route, trace};
+    use crate::actions::driving::testkit::{params, road, route, trace, Sim, R};
 
     /// Drive the sim through the controller; returns (arrived, max cross-track,
     /// sim, resets requested).
@@ -888,7 +905,8 @@ mod tests {
     #[test]
     fn steering_left_is_positive() {
         // Target to the north while heading east: turn left.
-        let mut ctrl = Controller::new(route(&[(0.0, 0.0), (5.0, 0.0), (5.0, 100.0)], 30.0), params(), Tuning::default());
+        let mut ctrl =
+            Controller::new(route(&[(0.0, 0.0), (5.0, 0.0), (5.0, 100.0)], 30.0), params(), Tuning::default());
         let sim = Sim { x: 4.0, y: 0.0, yaw: 0.0, v: 3.0, steer: 0.0, blocked: false };
         match ctrl.step(&sim.obs(), 0.1) {
             Step::Drive(c) => assert!(c.steer > 0.0, "steer {}", c.steer),

@@ -147,10 +147,15 @@ impl BitcodeSession {
             ServerFrame::ZoneEnter { handle, object_id, object_type, channel, zone_data } => {
                 let object_id = uuid::Uuid::from_bytes(object_id).to_string();
                 let (zone_data, epoch) = match bitcode::decode::<ds_protocol::PropState>(&zone_data) {
-                    Ok(state) => (Value::Object(joined(&state.transform, state.data.into_value())), state.transform.epoch),
+                    Ok(state) => {
+                        (Value::Object(joined(&state.transform, state.data.into_value())), state.transform.epoch)
+                    }
                     Err(_) => (Value::Null, 0),
                 };
-                self.objects.insert(handle, ObjectInfo { object_id: object_id.clone(), object_type: object_type.clone(), epoch });
+                self.objects.insert(
+                    handle,
+                    ObjectInfo { object_id: object_id.clone(), object_type: object_type.clone(), epoch },
+                );
                 json!({
                     "type": "gorc_zone_enter",
                     "object_id": object_id,
@@ -258,45 +263,66 @@ mod tests {
 
     fn ack(session: &mut BitcodeSession, names: &[&str]) {
         let event_table = names.iter().enumerate().map(|(i, n)| (i as u16 + 1, n.to_string())).collect();
-        let bytes = wire(session, &ServerFrame::HelloAck { protocol_version: PROTOCOL_VERSION, codec: 1, dictionary_id: None, event_table });
+        let bytes = wire(
+            session,
+            &ServerFrame::HelloAck { protocol_version: PROTOCOL_VERSION, codec: 1, dictionary_id: None, event_table },
+        );
         assert!(session.decode(&bytes).is_empty());
     }
 
     fn state(position: [f64; 3], epoch: u32, data: Value) -> Vec<u8> {
         bitcode::encode(&ds_protocol::PropState {
-            transform: ds_protocol::TransformUpdate { epoch, position: Some(position), rotation: Some([0.0, 0.5, 0.0]), ..Default::default() },
+            transform: ds_protocol::TransformUpdate {
+                epoch,
+                position: Some(position),
+                rotation: Some([0.0, 0.5, 0.0]),
+                ..Default::default()
+            },
             data: ds_protocol::DynValue::from(&data),
         })
     }
 
     fn enter(session: &mut BitcodeSession, handle: u32, object_id: uuid::Uuid, epoch: u32) -> StandardizedFrame {
-        let bytes = wire(session, &ServerFrame::ZoneEnter {
-            handle,
-            object_id: *object_id.as_bytes(),
-            object_type: "player".into(),
-            channel: 0,
-            zone_data: state([1.0, 2.0, 3.0], epoch, json!({"parent_id": "planet"})),
-        });
+        let bytes = wire(
+            session,
+            &ServerFrame::ZoneEnter {
+                handle,
+                object_id: *object_id.as_bytes(),
+                object_type: "player".into(),
+                channel: 0,
+                zone_data: state([1.0, 2.0, 3.0], epoch, json!({"parent_id": "planet"})),
+            },
+        );
         session.decode(&bytes).pop().unwrap()
     }
 
     fn transform(session: &BitcodeSession, handle: u32, seq: u16, epoch: u32, x: f64) -> Vec<u8> {
-        wire(session, &ServerFrame::GorcEvent {
-            handle,
-            channel: 0,
-            seq,
-            event: session.key("move/transform"),
-            payload: bitcode::encode(&ds_protocol::TransformUpdate { epoch, position: Some([x, 0.0, 0.0]), ..Default::default() }),
-        })
+        wire(
+            session,
+            &ServerFrame::GorcEvent {
+                handle,
+                channel: 0,
+                seq,
+                event: session.key("move/transform"),
+                payload: bitcode::encode(&ds_protocol::TransformUpdate {
+                    epoch,
+                    position: Some([x, 0.0, 0.0]),
+                    ..Default::default()
+                }),
+            },
+        )
     }
 
     #[test]
     fn events_become_the_json_messages() {
         let mut s = session();
-        let bytes = wire(&s, &ServerFrame::Event {
-            key: EventKey::name("player:init_ack"),
-            payload: bitcode::encode(&ds_protocol::DynValue::from(&json!({"type": "init_ack", "player_id": "u1"}))),
-        });
+        let bytes = wire(
+            &s,
+            &ServerFrame::Event {
+                key: EventKey::name("player:init_ack"),
+                payload: bitcode::encode(&ds_protocol::DynValue::from(&json!({"type": "init_ack", "player_id": "u1"}))),
+            },
+        );
         match s.decode(&bytes).as_slice() {
             [StandardizedFrame::InitAck { player_id }] => assert_eq!(player_id, "u1"),
             other => panic!("expected InitAck, got {other:?}"),
@@ -342,13 +368,19 @@ mod tests {
         ack(&mut s, &["move", "move/transform"]);
         enter(&mut s, 5, uuid::Uuid::new_v4(), 1);
         assert!(s.decode(&transform(&s, 5, 3, 2, 1.0)).is_empty(), "epoch 2 not announced yet");
-        let update = wire(&s, &ServerFrame::GorcEvent {
-            handle: 5,
-            channel: 0,
-            seq: 3,
-            event: s.key("move"),
-            payload: bitcode::encode(&ds_protocol::PropUpdate { epoch: 2, data: ds_protocol::DynValue::from(&json!({"parent_id": "city"})) }),
-        });
+        let update = wire(
+            &s,
+            &ServerFrame::GorcEvent {
+                handle: 5,
+                channel: 0,
+                seq: 3,
+                event: s.key("move"),
+                payload: bitcode::encode(&ds_protocol::PropUpdate {
+                    epoch: 2,
+                    data: ds_protocol::DynValue::from(&json!({"parent_id": "city"})),
+                }),
+            },
+        );
         match s.decode(&update).as_slice() {
             [StandardizedFrame::Gorc(g)] => assert_eq!(g.data["parent_id"], json!("city")),
             other => panic!("expected the update, got {other:?}"),
@@ -360,7 +392,9 @@ mod tests {
     fn envelopes_use_the_plugins_payload_types() {
         let mut s = session();
         ack(&mut s, &["player:client_action"]);
-        let init = s.encode_envelope(&json!({"namespace": "player", "event": "init", "data": {"token": "t", "is_npc": true}})).unwrap();
+        let init = s
+            .encode_envelope(&json!({"namespace": "player", "event": "init", "data": {"token": "t", "is_npc": true}}))
+            .unwrap();
         let body = s.compression.unwrap(&init, MAX_FRAME).unwrap();
         match decode_client(&body, MAX_FRAME).unwrap() {
             ClientFrame::Event { key, payload } => {
@@ -370,7 +404,9 @@ mod tests {
             }
             other => panic!("expected an event, got {other:?}"),
         }
-        let action = s.encode_envelope(&json!({"namespace": "player", "event": "client_action", "data": {"action": "sit"}})).unwrap();
+        let action = s
+            .encode_envelope(&json!({"namespace": "player", "event": "client_action", "data": {"action": "sit"}}))
+            .unwrap();
         match decode_client(&s.compression.unwrap(&action, MAX_FRAME).unwrap(), MAX_FRAME).unwrap() {
             ClientFrame::Event { key, payload } => {
                 assert_eq!(key, EventKey::Id(1), "declared events go by id");

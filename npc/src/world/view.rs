@@ -4,7 +4,7 @@ use dashmap::DashMap;
 
 use crate::{
     horizon::messages::{GorcFrame, GorcKind, Vec3},
-    world::state::{ObjectState, PlayerState, parse_vec3},
+    world::state::{parse_vec3, ObjectState, PlayerState},
 };
 
 /// Live view of everything Horizon is replicating into the NPC's GORC zones.
@@ -95,11 +95,33 @@ impl WorldView {
         None
     }
 
+    /// The vehicle this NPC is seated in, according to the vehicles' replicated
+    /// `seats` map (seat → occupant uuid). Seated, the server reports a position
+    /// local to the vehicle while `parent_id` stays on whatever it was before
+    /// (the planet…), so `my_parent` cannot be trusted on its own.
+    pub fn seated_vehicle(&self) -> Option<String> {
+        self.objects
+            .iter()
+            .find(|o| {
+                o.object_type == "vehicle"
+                    && o.property("seats")
+                        .and_then(|s| s.as_object())
+                        .is_some_and(|seats| seats.values().any(|who| who.as_str() == Some(self.my_uuid.as_str())))
+            })
+            .map(|o| o.uuid.clone())
+    }
+
+    /// The frame this NPC's position is expressed in: the vehicle it sits in,
+    /// else the parent Horizon reports.
+    pub fn my_frame(&self) -> Option<String> {
+        self.seated_vehicle().or_else(|| self.my_parent())
+    }
+
     /// This NPC's position in the root frame, or `None` if it or any ancestor
     /// is not yet known.
     pub fn my_global_position(&self) -> Option<Vec3> {
         let local = self.my_position()?;
-        self.resolve_global(local, self.my_parent().as_deref())
+        self.resolve_global(local, self.my_frame().as_deref())
     }
 
     /// This NPC's position expressed in `frame`'s coordinate system (e.g. the
@@ -126,11 +148,7 @@ impl WorldView {
             };
             self.resolve_global(pos, pid.as_deref())?
         };
-        Some(Vec3 {
-            x: npc.x - origin.x,
-            y: npc.y - origin.y,
-            z: npc.z - origin.z,
-        })
+        Some(Vec3 { x: npc.x - origin.x, y: npc.y - origin.y, z: npc.z - origin.z })
     }
 
     /// `local` (expressed in `parent_id`'s frame) re-expressed in `frame`'s
@@ -162,11 +180,7 @@ impl WorldView {
             *self.my_position.write().unwrap() = Some(p);
         }
         if let Some(parent) = frame.data.get("parent_id").and_then(|v| v.as_str()) {
-            *self.my_parent.write().unwrap() = if parent.is_empty() {
-                None
-            } else {
-                Some(parent.to_string())
-            };
+            *self.my_parent.write().unwrap() = if parent.is_empty() { None } else { Some(parent.to_string()) };
         }
         // Keep every other replicated property (e.g. server-driven flags like
         // `npc_arrived`) so actions can react to them. Only frames that carry a
@@ -189,9 +203,7 @@ impl WorldView {
     ///
     /// [`clear_arrived`]: Self::clear_arrived
     pub fn npc_arrived(&self) -> bool {
-        self.my_property("npc_arrived")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false)
+        self.my_property("npc_arrived").and_then(|v| v.as_bool()).unwrap_or(false)
     }
 
     /// Forget a locally cached arrival flag once it has been acknowledged, so a
@@ -224,10 +236,15 @@ impl WorldView {
                     let mut o = self
                         .objects
                         .entry(frame.object_id.clone())
-                        .or_insert_with(|| {
-                            ObjectState::new(frame.object_id.clone(), frame.object_type.clone())
-                        });
+                        .or_insert_with(|| ObjectState::new(frame.object_id.clone(), frame.object_type.clone()));
                     apply_object_data(&mut o, frame);
+                    tracing::debug!(
+                        id = %frame.object_id,
+                        kind = %frame.object_type,
+                        channel = frame.channel,
+                        data = %frame.data,
+                        "object entered"
+                    );
                     Some(WorldEvent::ObjectEntered(frame.object_id.clone()))
                 }
             }
@@ -281,22 +298,6 @@ impl WorldView {
             }
         }
     }
-
-    /// Find the nearest other player to `from`. Returns `(uuid, distance²)`.
-    pub fn nearest_player(&self, from: Vec3) -> Option<(String, f64)> {
-        let mut best: Option<(String, f64)> = None;
-        for entry in self.players.iter() {
-            let p = entry.value();
-            let dx = p.position.x - from.x;
-            let dy = p.position.y - from.y;
-            let dz = p.position.z - from.z;
-            let d2 = dx * dx + dy * dy + dz * dz;
-            if best.as_ref().is_none_or(|(_, bd)| d2 < *bd) {
-                best = Some((p.uuid.clone(), d2));
-            }
-        }
-        best
-    }
 }
 
 fn apply_player_data(ps: &mut PlayerState, frame: &GorcFrame) {
@@ -307,12 +308,11 @@ fn apply_player_data(ps: &mut PlayerState, frame: &GorcFrame) {
             ps.name = Some(name.to_string());
         }
     }
+    if let Some(is_npc) = frame.data.get("is_npc").and_then(|v| v.as_bool()) {
+        ps.is_npc = is_npc;
+    }
     if let Some(parent) = frame.data.get("parent_id").and_then(|v| v.as_str()) {
-        ps.parent_id = if parent.is_empty() {
-            None
-        } else {
-            Some(parent.to_string())
-        };
+        ps.parent_id = if parent.is_empty() { None } else { Some(parent.to_string()) };
     }
     if let Some(p) = parse_vec3(&frame.data, "position") {
         ps.position = p;
@@ -326,10 +326,17 @@ fn apply_player_data(ps: &mut PlayerState, frame: &GorcFrame) {
     if let Some(c) = frame.data.get("conversation") {
         match c.as_str() {
             Some(text) if !text.is_empty() => {
+                if ps.conversation.as_deref() != Some(text) {
+                    tracing::debug!(speaker = %ps.uuid, name = ?ps.name, %text, "réplique reçue");
+                    ps.conversation_since = Some(Instant::now());
+                }
                 ps.conversation = Some(text.to_string());
                 ps.conversation_at = Some(Instant::now());
             }
-            _ => ps.conversation = None,
+            _ => {
+                ps.conversation = None;
+                ps.conversation_since = None;
+            }
         }
     }
     ps.last_seen = Instant::now();
@@ -337,11 +344,7 @@ fn apply_player_data(ps: &mut PlayerState, frame: &GorcFrame) {
 
 fn apply_object_data(o: &mut ObjectState, frame: &GorcFrame) {
     if let Some(parent) = frame.data.get("parent_id").and_then(|v| v.as_str()) {
-        o.parent_id = if parent.is_empty() {
-            None
-        } else {
-            Some(parent.to_string())
-        };
+        o.parent_id = if parent.is_empty() { None } else { Some(parent.to_string()) };
     }
     if let Some(p) = parse_vec3(&frame.data, "position") {
         o.position = p;
@@ -494,7 +497,7 @@ mod tests {
 
         // A "move" frame carries no name; it must not wipe the known one.
         v.apply(&GorcFrame {
-            kind: GorcKind::from_str("move").unwrap(),
+            kind: GorcKind::parse("move").unwrap(),
             channel: 0,
             object_id: "other".into(),
             object_type: "player".into(),
@@ -512,7 +515,7 @@ mod tests {
         v.apply(&enter_player("other", (1.0, 0.0, 1.0)));
         // Horizon sends "move", not "update", for player transforms.
         v.apply(&GorcFrame {
-            kind: GorcKind::from_str("move").expect("\"move\" must map to a GORC kind"),
+            kind: GorcKind::parse("move").expect("\"move\" must map to a GORC kind"),
             channel: 0,
             object_id: "other".into(),
             object_type: "player".into(),
@@ -532,9 +535,7 @@ mod tests {
         v.apply(&enter_object("city", (1000.0, 0.0, 1000.0), None));
         v.apply(&enter_object("building", (10.0, 0.0, 0.0), Some("city")));
         // A player 2m inside the building resolves to 1012,0,1000.
-        let g = v
-            .resolve_global(Vec3 { x: 2.0, y: 0.0, z: 0.0 }, Some("building"))
-            .expect("chain is fully known");
+        let g = v.resolve_global(Vec3 { x: 2.0, y: 0.0, z: 0.0 }, Some("building")).expect("chain is fully known");
         assert_eq!((g.x, g.y, g.z), (1012.0, 0.0, 1000.0));
     }
 
@@ -552,10 +553,7 @@ mod tests {
         let v = WorldView::new("me".into());
         v.apply(&enter_object("building", (10.0, 0.0, 0.0), Some("city")));
         // "city" was never seen, so the sum would be wrong, not merely partial.
-        assert_eq!(
-            v.resolve_global(Vec3 { x: 2.0, y: 0.0, z: 0.0 }, Some("building")),
-            None
-        );
+        assert_eq!(v.resolve_global(Vec3 { x: 2.0, y: 0.0, z: 0.0 }, Some("building")), None);
     }
 
     #[test]
@@ -577,16 +575,6 @@ mod tests {
     }
 
     #[test]
-    fn finds_nearest_player() {
-        let v = WorldView::new("self".into());
-        v.apply(&enter_player("a", (10.0, 0.0, 0.0)));
-        v.apply(&enter_player("b", (2.0, 0.0, 0.0)));
-        let (id, d2) = v.nearest_player(Vec3::default()).unwrap();
-        assert_eq!(id, "b");
-        assert!((d2 - 4.0).abs() < 1e-9);
-    }
-
-    #[test]
     fn self_property_update_frame_sets_server_flags() {
         let v = WorldView::new("me".into());
         // The live `npc_arrived` notice arrives as an update_property frame
@@ -603,6 +591,61 @@ mod tests {
         });
         assert!(v.npc_arrived(), "self update_property must reach my_props");
         assert!(!v.has_other_player(), "self must not appear as another player");
+    }
+
+    #[test]
+    fn a_seated_npc_is_located_through_its_vehicle_not_its_stale_parent() {
+        let v = WorldView::new("me".into());
+        v.apply(&GorcFrame {
+            kind: GorcKind::ZoneEnter,
+            channel: 6,
+            object_id: "pl".into(),
+            object_type: "planet".into(),
+            player_id: None,
+            timestamp: None,
+            sub_event: None,
+            data: json!({"position": {"x": 0.0, "y": 0.0, "z": 0.0}}),
+        });
+        let truck = |seats: serde_json::Value| GorcFrame {
+            kind: GorcKind::ZoneEnter,
+            channel: 6,
+            object_id: "truck".into(),
+            object_type: "vehicle".into(),
+            player_id: None,
+            timestamp: None,
+            sub_event: None,
+            data: json!({"position": {"x": 5000.0, "y": 0.0, "z": 7000.0}, "parent_id": "pl", "seats": seats}),
+        };
+        // Debout, sur la planète.
+        v.apply(&GorcFrame {
+            kind: GorcKind::ZoneEnter,
+            channel: 0,
+            object_id: "me".into(),
+            object_type: "player".into(),
+            player_id: None,
+            timestamp: None,
+            sub_event: None,
+            data: json!({"position": {"x": 5004.0, "y": 0.0, "z": 7000.0}, "parent_id": "pl"}),
+        });
+        v.apply(&truck(json!({"seat_driver": ""})));
+        assert_eq!(v.seated_vehicle(), None);
+        assert_eq!(v.my_global_position().unwrap().x, 5004.0);
+        // Assis : position locale au camion (~1 m), `parent_id` obsolète (la planète).
+        v.apply(&GorcFrame {
+            kind: GorcKind::UpdateProperty,
+            channel: 0,
+            object_id: "me".into(),
+            object_type: "player".into(),
+            player_id: None,
+            timestamp: None,
+            sub_event: None,
+            data: json!({"position": {"x": -1.5, "y": 1.0, "z": -1.1}}),
+        });
+        v.apply(&truck(json!({"seat_driver": "me"})));
+        assert_eq!(v.seated_vehicle().as_deref(), Some("truck"));
+        assert_eq!(v.my_parent().as_deref(), Some("pl"), "le parent annoncé reste obsolète");
+        let g = v.my_global_position().unwrap();
+        assert!((g.x - 4998.5).abs() < 1e-9 && (g.z - 6998.9).abs() < 1e-9, "{g:?}");
     }
 
     #[test]

@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use super::KcAdmin;
 use crate::{
-    crypto::{PasswordBox, random_password},
+    crypto::{random_password, PasswordBox},
     db,
     error::{NpcError, Result},
     events::EventSink,
@@ -205,10 +205,7 @@ impl TokenManager {
             .map_err(|e| GrantError::Other(NpcError::upstream("keycloak", 0, e.to_string())))?;
         let status = res.status();
         if status.is_success() {
-            return res
-                .json()
-                .await
-                .map_err(|e| GrantError::Other(NpcError::upstream("keycloak", 0, e.to_string())));
+            return res.json().await.map_err(|e| GrantError::Other(NpcError::upstream("keycloak", 0, e.to_string())));
         }
         let body: TokenError = res.json().await.unwrap_or(TokenError { error: None, error_description: None });
         let reason = format!(
@@ -258,8 +255,6 @@ fn store(e: &mut Entry, t: TokenResponse) -> String {
     let exp = now + life;
     let reuse_until = if life > MIN_REMAINING * 2 { exp } else { now + life / 2 + MIN_REMAINING };
     e.access = Some((t.access_token.clone(), reuse_until));
-    e.refresh = t
-        .refresh_token
-        .map(|r| (r, now + Duration::from_secs(t.refresh_expires_in.unwrap_or(0))));
+    e.refresh = t.refresh_token.map(|r| (r, now + Duration::from_secs(t.refresh_expires_in.unwrap_or(0))));
     t.access_token
 }

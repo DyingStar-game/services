@@ -25,11 +25,7 @@ pub fn dot(a: Vec3, b: Vec3) -> f64 {
 }
 
 pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    Vec3 {
-        x: a.y * b.z - a.z * b.y,
-        y: a.z * b.x - a.x * b.z,
-        z: a.x * b.y - a.y * b.x,
-    }
+    Vec3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x }
 }
 
 pub fn length(a: Vec3) -> f64 {
@@ -230,10 +226,8 @@ mod tests {
     #[test]
     fn euler_yaw_follows_godot() {
         // Basis(Vector3.UP, PI/2) * Vector3(1,0,0) == Vector3(0,0,-1)
-        let r = rotate_euler_yxz(
-            Vec3 { x: 1.0, y: 0.0, z: 0.0 },
-            Vec3 { x: 0.0, y: std::f64::consts::FRAC_PI_2, z: 0.0 },
-        );
+        let r =
+            rotate_euler_yxz(Vec3 { x: 1.0, y: 0.0, z: 0.0 }, Vec3 { x: 0.0, y: std::f64::consts::FRAC_PI_2, z: 0.0 });
         assert!(close(r.x, 0.0, 1e-12) && close(r.z, -1.0, 1e-12));
     }
 }

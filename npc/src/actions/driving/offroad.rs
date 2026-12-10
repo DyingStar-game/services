@@ -124,7 +124,11 @@ fn dist_to_polygon(p: (f64, f64), poly: &[(f64, f64)]) -> f64 {
         let t = if l2 == 0.0 { 0.0 } else { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0) };
         best = best.min((a.0 + dx * t - p.0).hypot(a.1 + dy * t - p.1));
     }
-    if inside && n >= 3 { 0.0 } else { best }
+    if inside && n >= 3 {
+        0.0
+    } else {
+        best
+    }
 }
 
 #[derive(Copy, Clone, PartialEq)]
@@ -148,16 +152,8 @@ impl PartialOrd for QItem {
 /// as a few waypoints (planet frame, on the sphere of `start`'s radius),
 /// `start` and `goal` included. A start or goal inside an inflated obstacle is
 /// moved to the nearest free spot. `None` when no way through exists.
-pub fn plan(
-    start: Vec3,
-    goal: Vec3,
-    obstacles: &[Obstacle],
-    clearance_m: f64,
-    cell_m: f64,
-) -> Option<Vec<Vec3>> {
-    MARGINS_M
-        .iter()
-        .find_map(|&m| plan_within(start, goal, obstacles, clearance_m, cell_m, m))
+pub fn plan(start: Vec3, goal: Vec3, obstacles: &[Obstacle], clearance_m: f64, cell_m: f64) -> Option<Vec<Vec3>> {
+    MARGINS_M.iter().find_map(|&m| plan_within(start, goal, obstacles, clearance_m, cell_m, m))
 }
 
 fn plan_within(
@@ -387,13 +383,12 @@ mod tests {
     /// direction — and every leg of the path stays clear of every footprint.
     #[test]
     fn the_real_villages_can_be_driven_out_of_in_every_direction() {
-        use crate::scene_layouts::{GARAGE_SCENE, SceneLayouts};
+        use crate::scene_layouts::{SceneLayouts, GARAGE_SCENE};
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/scene_layouts");
         let layouts = SceneLayouts::load(&dir);
         let garage = layouts.get(GARAGE_SCENE).expect("garage layout");
         let spawn = garage.kiosks[0].spawn.clone().expect("spawn");
-        let outside_local =
-            geo::add(spawn.position(), geo::scale(spawn.forward(), 15.0));
+        let outside_local = geo::add(spawn.position(), geo::scale(spawn.forward(), 15.0));
         // Layout frame on the tangent plane: x = east, z = south (Godot -Z = north).
         let to_plane = |v: Vec3| at(v.x, -v.z);
         for scene in [
@@ -402,11 +397,8 @@ mod tests {
         ] {
             let village = layouts.get(scene).expect("village layout");
             assert!(!village.obstacles.is_empty() && !village.garages.is_empty());
-            let obstacles: Vec<Obstacle> = village
-                .obstacles
-                .iter()
-                .map(|o| o.corner_points().map(to_plane).collect())
-                .collect();
+            let obstacles: Vec<Obstacle> =
+                village.obstacles.iter().map(|o| o.corner_points().map(to_plane).collect()).collect();
             for g in &village.garages {
                 let start = to_plane(g.to_village(outside_local));
                 for k in 0..8 {

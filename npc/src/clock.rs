@@ -78,10 +78,7 @@ pub struct PlanetClock {
 
 impl PlanetClock {
     pub fn new(params: Arc<ClockParams>, rotation_h: f64) -> Self {
-        Self {
-            params,
-            rotation_h: if rotation_h > 0.0 { rotation_h } else { 25.0 },
-        }
+        Self { params, rotation_h: if rotation_h > 0.0 { rotation_h } else { 25.0 } }
     }
 
     pub fn rotation_h(&self) -> f64 {
@@ -93,6 +90,19 @@ impl PlanetClock {
         self.time_at(unix_now())
     }
 
+    /// Planetary seconds per real second (0 when the clock is pinned).
+    pub fn rate(&self) -> f64 {
+        if self.params.override_unix.is_some() {
+            0.0
+        } else {
+            self.params.time_scale
+        }
+    }
+
+    pub fn rota_days(&self) -> u32 {
+        self.params.rota_days
+    }
+
     /// Planetary time for a given real Unix second — pure, so it is unit-testable
     /// without touching the system clock.
     pub fn time_at(&self, real_unix: f64) -> PlanetTime {
@@ -100,21 +110,14 @@ impl PlanetClock {
         let period_s = self.rotation_h * 3600.0;
         let total_days = (eff / period_s).floor();
         let hour_f = (eff - total_days * period_s) / 3600.0;
-        let day = ((total_days as i64) + self.params.rota_epoch_offset_days)
-            .rem_euclid(self.params.rota_days as i64) as u32;
-        PlanetTime {
-            day,
-            hour: hour_f.floor() as u32,
-            hour_f,
-        }
+        let day =
+            ((total_days as i64) + self.params.rota_epoch_offset_days).rem_euclid(self.params.rota_days as i64) as u32;
+        PlanetTime { day, hour: hour_f.floor() as u32, hour_f }
     }
 }
 
 fn unix_now() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs_f64()
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64()
 }
 
 #[cfg(test)]
@@ -165,10 +168,7 @@ mod tests {
 
     #[test]
     fn override_freezes_time() {
-        let p = Arc::new(ClockParams {
-            override_unix: Some(10.0 * 3600.0),
-            ..(*params()).clone()
-        });
+        let p = Arc::new(ClockParams { override_unix: Some(10.0 * 3600.0), ..(*params()).clone() });
         let clk = PlanetClock::new(p, 25.0);
         // Whatever "real" time we pass, the frozen override wins.
         assert_eq!(clk.time_at(0.0).hour, 10);
@@ -189,10 +189,7 @@ mod tests {
 
     #[test]
     fn epoch_offset_shifts_the_rota_day() {
-        let p = Arc::new(ClockParams {
-            rota_epoch_offset_days: 2,
-            ..(*params()).clone()
-        });
+        let p = Arc::new(ClockParams { rota_epoch_offset_days: 2, ..(*params()).clone() });
         let clk = PlanetClock::new(p, 25.0);
         assert_eq!(clk.time_at(0.0).day, 2); // day 0 + offset 2
     }

@@ -285,8 +285,16 @@ impl Traffic {
             .filter(|o| o.back() > me.s + TRUCK_HALF_L * 0.5 && o.blocks(path(o.s.max(me.s), &self.manoeuvre)))
             .min_by(|a, b| gap(a).total_cmp(&gap(b)));
 
-        let mut out =
-            Decision { mode: Mode::Cruise, manoeuvre: None, speed_cap: None, stop_at: None, bypass: None, lead: None, honk: false, attended: None };
+        let mut out = Decision {
+            mode: Mode::Cruise,
+            manoeuvre: None,
+            speed_cap: None,
+            stop_at: None,
+            bypass: None,
+            lead: None,
+            honk: false,
+            attended: None,
+        };
         let Some(lead) = lead else {
             return self.clear(now, me, out);
         };
@@ -302,7 +310,13 @@ impl Traffic {
             let lanes = road.lanes_at(lead.s);
             let (lo, _) = lanes.centre_range(TRUCK_HALF_W, EDGE_M, OFFROAD_HALF_M);
             if !lead.blocks(lo) {
-                let m = Manoeuvre { s_in0: me.s, s_in1: me.s + 8.0, s_out0: lead.back() + 2.0 * TRUCK_HALF_L + 3.0, s_out1: lead.back() + 2.0 * TRUCK_HALF_L + 13.0, d_m: lo };
+                let m = Manoeuvre {
+                    s_in0: me.s,
+                    s_in1: me.s + 8.0,
+                    s_out0: lead.back() + 2.0 * TRUCK_HALF_L + 3.0,
+                    s_out1: lead.back() + 2.0 * TRUCK_HALF_L + 13.0,
+                    d_m: lo,
+                };
                 self.manoeuvre = Some(m);
                 out.manoeuvre = Some(m);
                 out.speed_cap = Some(me.v.min(5.0));
@@ -326,7 +340,11 @@ impl Traffic {
         let others: Vec<&Seen> = near
             .iter()
             .copied()
-            .filter(|o| o.back() > span.0 && o.front() < span.1 && (moving || o.v_along.abs() <= STANDING_MPS || o.id == lead.id))
+            .filter(|o| {
+                o.back() > span.0
+                    && o.front() < span.1
+                    && (moving || o.v_along.abs() <= STANDING_MPS || o.id == lead.id)
+            })
             .collect();
         let want = road.base_offset_at(lead.s);
         let Some(target) = free_offset(range, &others, want) else {
@@ -356,7 +374,10 @@ impl Traffic {
             // Everything seen, not only what is within the horizon: oncoming
             // traffic matters from further away.
             let coming = seen.iter().any(|o| {
-                o.v_along < -0.5 && o.blocks(target) && o.s > me.s && o.s - me.s < need + (-o.v_along) * t_pass + ONCOMING_MARGIN_M
+                o.v_along < -0.5
+                    && o.blocks(target)
+                    && o.s > me.s
+                    && o.s - me.s < need + (-o.v_along) * t_pass + ONCOMING_MARGIN_M
             });
             if coming && !self.manoeuvre.is_some_and(|m| (m.d_m - target).abs() < 0.3 && me.s > m.s_in1) {
                 if moving {
@@ -527,11 +548,16 @@ pub fn detour(
     let blockage = ctrl.position_at((req.s_from + req.s_to) / 2.0, 0.0, radius);
     // Every box near the blockage — not only the blockers: what stands by the
     // road is where the detour goes.
-    for ob in obstacles.iter().filter(|o| req.blockers.contains(&o.id) || geo::arc_m(o.pos, blockage, radius) < DETOUR_KEEP_CLEAR_M) {
+    for ob in obstacles
+        .iter()
+        .filter(|o| req.blockers.contains(&o.id) || geo::arc_m(o.pos, blockage, radius) < DETOUR_KEEP_CLEAR_M)
+    {
         let up = geo::normalized(ob.pos);
         let side = geo::normalized(geo::cross(up, ob.axis));
         let fwd = geo::normalized(geo::cross(side, up));
-        let corner = |a: f64, b: f64| geo::add(ob.pos, geo::add(geo::scale(fwd, a * ob.half_l), geo::scale(side, b * ob.half_w)));
+        let corner = |a: f64, b: f64| {
+            geo::add(ob.pos, geo::add(geo::scale(fwd, a * ob.half_l), geo::scale(side, b * ob.half_w)))
+        };
         polys.push(vec![corner(1.0, 1.0), corner(1.0, -1.0), corner(-1.0, -1.0), corner(-1.0, 1.0)]);
         if req.blockers.contains(&ob.id) {
             if let Some(spot) = ctrl.project(start, ob.pos, 200.0, 40.0) {
@@ -646,7 +672,17 @@ mod tests {
     }
 
     fn truck(id: &str, s: f64, d: f64, v: f64) -> Seen {
-        Seen { id: id.into(), kind: Kind::Vehicle, s, d, half_along: 1.8, half_across: 0.9, v_along: v, v_across: 0.0, occupied: false }
+        Seen {
+            id: id.into(),
+            kind: Kind::Vehicle,
+            s,
+            d,
+            half_along: 1.8,
+            half_across: 0.9,
+            v_along: v,
+            v_across: 0.0,
+            occupied: false,
+        }
     }
 
     #[test]
@@ -710,7 +746,17 @@ mod tests {
     #[test]
     fn stops_for_someone_crossing() {
         let mut t = Traffic::default();
-        let walker = Seen { id: "p".into(), kind: Kind::Person, s: 25.0, d: 2.5, half_along: 0.3, half_across: 0.3, v_along: 0.0, v_across: -1.4, occupied: true };
+        let walker = Seen {
+            id: "p".into(),
+            kind: Kind::Person,
+            s: 25.0,
+            d: 2.5,
+            half_along: 0.3,
+            half_across: 0.3,
+            v_along: 0.0,
+            v_across: -1.4,
+            occupied: true,
+        };
         let d = t.decide(0.0, me(0.0, 10.0), &[walker], &TwoLane);
         assert_eq!(d.mode, Mode::Yield);
         assert!(d.stop_at.unwrap() < 25.0 - TRUCK_HALF_L);
@@ -719,8 +765,28 @@ mod tests {
     fn blockage(occupied: bool) -> Vec<Seen> {
         // Image 2: a truck across the whole road, a crate filling the rest.
         vec![
-            Seen { id: "across".into(), kind: Kind::Vehicle, s: 40.0, d: -0.5, half_along: 0.9, half_across: 2.4, v_along: 0.0, v_across: 0.0, occupied },
-            Seen { id: "crate".into(), kind: Kind::Prop, s: 40.5, d: 2.2, half_along: 0.6, half_across: 0.6, v_along: 0.0, v_across: 0.0, occupied: false },
+            Seen {
+                id: "across".into(),
+                kind: Kind::Vehicle,
+                s: 40.0,
+                d: -0.5,
+                half_along: 0.9,
+                half_across: 2.4,
+                v_along: 0.0,
+                v_across: 0.0,
+                occupied,
+            },
+            Seen {
+                id: "crate".into(),
+                kind: Kind::Prop,
+                s: 40.5,
+                d: 2.2,
+                half_along: 0.6,
+                half_across: 0.6,
+                v_along: 0.0,
+                v_across: 0.0,
+                occupied: false,
+            },
         ]
     }
 
@@ -754,7 +820,17 @@ mod tests {
         let mut t = Traffic::default();
         // Nobody in the truck across the road, but a walker 12 m from it.
         let mut seen = blockage(false);
-        seen.push(Seen { id: "walker".into(), kind: Kind::Person, s: 52.0, d: 4.0, half_along: 0.3, half_across: 0.3, v_along: 0.0, v_across: 0.0, occupied: true });
+        seen.push(Seen {
+            id: "walker".into(),
+            kind: Kind::Person,
+            s: 52.0,
+            d: 4.0,
+            half_along: 0.3,
+            half_across: 0.3,
+            v_along: 0.0,
+            v_across: 0.0,
+            occupied: true,
+        });
         let stop = t.decide(0.0, me(0.0, 10.0), &seen, &TwoLane).stop_at.unwrap();
         let mut honks = Vec::new();
         let mut bypass_at = None;
@@ -780,14 +856,34 @@ mod tests {
         // Someone 40 m away does not.
         let mut t = Traffic::default();
         let mut seen = blockage(false);
-        seen.push(Seen { id: "far".into(), kind: Kind::Person, s: 85.0, d: 0.0, half_along: 0.3, half_across: 0.3, v_along: 0.0, v_across: 0.0, occupied: true });
+        seen.push(Seen {
+            id: "far".into(),
+            kind: Kind::Person,
+            s: 85.0,
+            d: 0.0,
+            half_along: 0.3,
+            half_across: 0.3,
+            v_along: 0.0,
+            v_across: 0.0,
+            occupied: true,
+        });
         assert_eq!(t.decide(0.0, me(0.0, 10.0), &seen, &TwoLane).attended, Some(false));
     }
 
     #[test]
     fn drives_on_when_the_blockage_moves_away() {
         let mut t = Traffic::default();
-        let across = Seen { id: "across".into(), kind: Kind::Vehicle, s: 40.0, d: 0.0, half_along: 0.9, half_across: 3.0, v_along: 0.0, v_across: 0.0, occupied: false };
+        let across = Seen {
+            id: "across".into(),
+            kind: Kind::Vehicle,
+            s: 40.0,
+            d: 0.0,
+            half_along: 0.9,
+            half_across: 3.0,
+            v_along: 0.0,
+            v_across: 0.0,
+            occupied: false,
+        };
         let d = t.decide(0.0, me(20.0, 0.0), std::slice::from_ref(&across), &TwoLane);
         assert_eq!(d.mode, Mode::Blocked);
         // Gone: hold a moment, then cruise.
@@ -803,7 +899,7 @@ mod tests {
 
     use crate::actions::driving::{
         controller::{Step, Tuning},
-        testkit::{R, Sim, params, road},
+        testkit::{params, road, Sim, R},
     };
 
     fn tangent() -> geo::Tangent {
@@ -814,7 +910,16 @@ mod tests {
     fn boxed(id: &str, kind: Kind, x: f64, y: f64, yaw: f64, half_w: f64, half_l: f64) -> Obstacle {
         let tan = tangent();
         let axis = geo::add(geo::scale(tan.east, yaw.cos()), geo::scale(tan.north, yaw.sin()));
-        Obstacle { id: id.into(), kind, pos: tan.unproject(x, y), axis, half_w, half_l, vel: Vec3::default(), occupied: false }
+        Obstacle {
+            id: id.into(),
+            kind,
+            pos: tan.unproject(x, y),
+            axis,
+            half_w,
+            half_l,
+            vel: Vec3::default(),
+            occupied: false,
+        }
     }
 
     /// Gap between two boxes (x, y, yaw, half_w, half_l), sampled along their
@@ -919,7 +1024,8 @@ mod tests {
     fn stops_at_a_blocked_road_then_drives_round_it() {
         // A truck parked across the road and a crate filling the rest; nobody
         // about, so after a few seconds the truck goes round off the road.
-        let across = boxed("across", Kind::Vehicle, 150.0, -0.5, std::f64::consts::FRAC_PI_2, TRUCK_HALF_W, TRUCK_HALF_L);
+        let across =
+            boxed("across", Kind::Vehicle, 150.0, -0.5, std::f64::consts::FRAC_PI_2, TRUCK_HALF_W, TRUCK_HALF_L);
         let crate_ = boxed("crate", Kind::Prop, 150.5, 2.4, 0.0, 0.65, 1.25);
         let mut sim = Sim { x: 0.0, y: -1.75, yaw: 0.0, v: 0.0, steer: 0.0, blocked: false };
         let run = drive(&mut sim, &[across, crate_], 90.0);
@@ -935,7 +1041,8 @@ mod tests {
     fn a_detour_keeps_clear_of_what_stands_beside_the_road_too() {
         // The blockage, plus containers on the left verge: the detour must go
         // right, or round them as well, without touching any.
-        let across = boxed("across", Kind::Vehicle, 150.0, -0.5, std::f64::consts::FRAC_PI_2, TRUCK_HALF_W, TRUCK_HALF_L);
+        let across =
+            boxed("across", Kind::Vehicle, 150.0, -0.5, std::f64::consts::FRAC_PI_2, TRUCK_HALF_W, TRUCK_HALF_L);
         let crate_ = boxed("crate", Kind::Prop, 150.5, 2.4, 0.0, 0.65, 1.25);
         let verge = boxed("verge", Kind::Prop, 150.0, 7.0, 0.0, 1.2, 6.0);
         let mut sim = Sim { x: 0.0, y: -1.75, yaw: 0.0, v: 0.0, steer: 0.0, blocked: false };
@@ -947,7 +1054,17 @@ mod tests {
 
     #[test]
     fn free_offset_picks_the_nearest_gap() {
-        let o = |d: f64, h: f64| Seen { id: "x".into(), kind: Kind::Prop, s: 0.0, d, half_along: 1.0, half_across: h, v_along: 0.0, v_across: 0.0, occupied: false };
+        let o = |d: f64, h: f64| Seen {
+            id: "x".into(),
+            kind: Kind::Prop,
+            s: 0.0,
+            d,
+            half_along: 1.0,
+            half_across: h,
+            v_along: 0.0,
+            v_across: 0.0,
+            occupied: false,
+        };
         let (a, b) = (o(-1.5, 0.9), o(3.4, 0.3));
         let range = lanes::lanes(3.0, 2).centre_range(TRUCK_HALF_W, EDGE_M, OFFROAD_HALF_M);
         // Left of the first, right of the second: room between them.
