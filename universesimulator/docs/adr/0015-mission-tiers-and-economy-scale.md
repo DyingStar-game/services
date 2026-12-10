@@ -59,6 +59,15 @@ We will take option 2.
   that purity pays -- in a sale, in a mission's count -- and that refining gives as many kilograms of
   ingots as went in. A typical crate (30 % pure) holds 15 kg of gold whether crushed or refined; it was
   22 kg crushed while the rock counted.
+- **Amended 2026-12-09.** Since 2026-12-01 the game's ores weigh a fifth of their real weight, no longer a
+  25th: a typical crate holds 76 kg of gold, and a full crate of crushed ore weighs 151 kg on a truck (its
+  own 50 kg and the barren rock; 126 kg as ingots). Sixteen of them, 2.4 t, left a solo player's truck
+  unable to move (it stops at 1.2 × its 1 300 kg). A truckload is now as many crates as the bed holds
+  (`TRUCK_CRATES`) **and** the truck's rated payload bears (`TRUCK_PAYLOAD_KG` = 1 300 kg, the game's
+  `Vehicle.max_payload`), each crate weighing `crateLoadKg` (seed; else its goods and a 50 kg crate): a
+  solo mission of crushed gold is up to 8 crates, 608 kg, of ingots 10 crates, 760 kg. The seed follows the
+  game's factor so that the economy keeps its number of crates and its pay per crate: `crateKg` 76,
+  `economyScale` 125, the base prices (6 and 12 a kg) and `freightRatePerTkm` (50) divided by five.
 
 ## Consequences
 

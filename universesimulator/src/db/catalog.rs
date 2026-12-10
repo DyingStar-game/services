@@ -177,14 +177,18 @@ pub struct Resource {
     pub mined: Option<String>,
     /// The same in French, with its article ("de l'or").
     pub mined_fr: Option<String>,
-    /// What a crate of it typically weighs in the game (kg): a truckload is TRUCK_CRATES of them.
+    /// What a crate of it typically holds in the game (kg of the goods): a truckload is a number of them.
     pub crate_kg: f64,
+    /// What such a crate weighs on a truck (kg), the crate and its barren rock included: how many a
+    /// truck's payload bears. None: its goods and an empty crate (tiers::EMPTY_CRATE_KG).
+    pub crate_load_kg: Option<f64>,
 }
 
 impl Resource {
     /// A truckload of it, in its own unit (simulation::tiers::truckload): the unit of the mission tiers.
     pub fn truckload(&self) -> i64 {
-        crate::simulation::tiers::truckload(self.crate_kg, self.mass_per_unit_kg)
+        let load = self.crate_load_kg.unwrap_or(self.crate_kg + crate::simulation::tiers::EMPTY_CRATE_KG);
+        crate::simulation::tiers::truckload(self.crate_kg, load, self.mass_per_unit_kg)
     }
 }
 
@@ -211,9 +215,13 @@ pub struct ResourceInput {
     pub mined: Option<String>,
     #[serde(default)]
     pub mined_fr: Option<String>,
-    /// What a crate of it typically weighs in the game (kg).
+    /// What a crate of it typically holds in the game (kg of the goods).
     #[serde(default = "default_crate_kg")]
     pub crate_kg: f64,
+    /// What such a crate weighs on a truck (kg), crate and barren rock included. None: its goods and an
+    /// empty crate.
+    #[serde(default)]
+    pub crate_load_kg: Option<f64>,
 }
 
 fn default_unit() -> String {
@@ -229,7 +237,7 @@ fn default_crate_kg() -> f64 {
 }
 
 /// The columns of a `Resource`, in every query that reads one.
-const RESOURCE_COLS: &str = "id, code, name, name_fr, category, unit, inventory_good_type, mass_per_unit_kg, base_price, refined_from, mined, mined_fr, crate_kg";
+const RESOURCE_COLS: &str = "id, code, name, name_fr, category, unit, inventory_good_type, mass_per_unit_kg, base_price, refined_from, mined, mined_fr, crate_kg, crate_load_kg";
 
 pub async fn list_resources(pool: &PgPool) -> Result<Vec<Resource>> {
     Ok(sqlx::query_as(&format!("SELECT {RESOURCE_COLS} FROM resources ORDER BY code"))
@@ -259,11 +267,12 @@ pub async fn find_resource(pool: &PgPool, code: Option<&str>, good_type: Option<
 pub async fn upsert_resource(pool: &PgPool, r: &ResourceInput) -> Result<Resource> {
     Ok(sqlx::query_as(&format!(
         r#"
-        INSERT INTO resources (code, name, category, unit, inventory_good_type, mass_per_unit_kg, base_price, refined_from, name_fr, mined, mined_fr, crate_kg)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        INSERT INTO resources (code, name, category, unit, inventory_good_type, mass_per_unit_kg, base_price, refined_from, name_fr, mined, mined_fr, crate_kg, crate_load_kg)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
         ON CONFLICT (code) DO UPDATE SET
             name = $2, category = $3, unit = $4, inventory_good_type = $5,
-            mass_per_unit_kg = $6, base_price = $7, refined_from = $8, name_fr = $9, mined = $10, mined_fr = $11, crate_kg = $12, updated_at = now()
+            mass_per_unit_kg = $6, base_price = $7, refined_from = $8, name_fr = $9, mined = $10, mined_fr = $11, crate_kg = $12,
+            crate_load_kg = $13, updated_at = now()
         RETURNING {RESOURCE_COLS}
         "#
     ))
@@ -279,6 +288,7 @@ pub async fn upsert_resource(pool: &PgPool, r: &ResourceInput) -> Result<Resourc
     .bind(&r.mined)
     .bind(&r.mined_fr)
     .bind(r.crate_kg)
+    .bind(r.crate_load_kg)
     .fetch_one(pool)
     .await?)
 }

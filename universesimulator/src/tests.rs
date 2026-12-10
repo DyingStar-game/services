@@ -435,6 +435,7 @@ async fn ingots(st: &AppState) -> catalog::Resource {
         mined: None,
         mined_fr: None,
         crate_kg: 25.0,
+        crate_load_kg: None,
         category: "ore".into(),
         unit: "kg".into(),
         inventory_good_type: "ingot_fer".into(),
