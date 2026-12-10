@@ -412,16 +412,18 @@ async fn a_leg_offered_again_checks_its_goods_are_still_there(pool: PgPool) {
     let other = legs(&st).await.into_iter().find(|l| l.seq == 0 && l.id != first.id).unwrap();
     assert_eq!((first.from_warehouse_id, other.from_warehouse_id), (Some(id(D3A)), Some(id(D3A))), "both load in the city");
     // Its mission expires, and meanwhile the city's warehouses gave water away: 300 l are left, enough for
-    // this leg alone, but the other leg still counts on 250 of them.
+    // one leg of 250 l, not for both. The other leg, repriced by the drop (its urgency moved), is offered
+    // again in the same tick: whichever of the two is offered first keeps the water, the other fails.
     fake.set_quantity(Holder::warehouse(id(D3A)), "water", 300);
     fake.set_quantity(Holder::warehouse(id(D3B)), "water", 0);
     fake.set_mission_status(first.mission_id.unwrap(), "expired");
     simulation::tick(&st, true).await.unwrap();
-    let again = legs(&st).await.into_iter().find(|l| l.id == first.id).unwrap();
-    assert_ne!(again.status, "published", "never offered with crates nobody can load");
-    assert_eq!(orders::get_order(&st.pool, first.order_id).await.unwrap().unwrap().status, "failed");
-    let other = legs(&st).await.into_iter().find(|l| l.id == other.id).unwrap();
-    assert_eq!(other.status, "published", "the leg that counted on them first keeps them");
+    let after = legs(&st).await;
+    let status = |leg: Uuid| after.iter().find(|l| l.id == leg).unwrap().status.clone();
+    let published: Vec<Uuid> = [first.id, other.id].into_iter().filter(|l| status(*l) == "published").collect();
+    assert_eq!(published.len(), 1, "never both offered on the same 300 l: {} / {}", status(first.id), status(other.id));
+    let lost = if published[0] == first.id { other.order_id } else { first.order_id };
+    assert_eq!(orders::get_order(&st.pool, lost).await.unwrap().unwrap().status, "failed", "the other finds nothing left");
 }
 
 /// Ingots refined from the ore the mining village holds: the city's shortage is met with the ore.
