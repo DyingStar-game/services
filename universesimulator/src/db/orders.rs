@@ -343,6 +343,26 @@ pub async fn outgoing(pool: &PgPool, federation: Uuid) -> Result<Vec<(Uuid, Uuid
     .await?)
 }
 
+/// Quantity of [good] (the good loaded: crushed ore for ingots) that the open transport legs other than
+/// [except] are to take from [warehouse]: those held there or published from there. Like `outgoing`, a leg
+/// counts until it is completed -- its crates already loaded are counted twice (gone from the stock and
+/// still promised), so the warehouse looks a little short for a while, never too full.
+pub async fn promised_from_warehouse(pool: &PgPool, warehouse: Uuid, good: Uuid, except: Uuid) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT COALESCE(sum(l.quantity), 0)::BIGINT FROM supply_order_legs l
+         JOIN supply_orders o ON o.id = l.order_id
+         JOIN resources r ON r.id = o.resource_id
+         LEFT JOIN resources i ON i.code = r.refined_from
+         WHERE l.from_warehouse_id = $1 AND COALESCE(i.id, o.resource_id) = $2 AND l.id <> $3
+           AND o.kind = 'transport' AND o.status IN ('planned', 'in_progress') AND l.status IN ('held', 'published')",
+    )
+    .bind(warehouse)
+    .bind(good)
+    .bind(except)
+    .fetch_one(pool)
+    .await?)
+}
+
 /// Open order count per (destination, resource).
 pub async fn open_order_count(pool: &PgPool, destination: Uuid, resource: Uuid) -> Result<i64> {
     Ok(sqlx::query_scalar(

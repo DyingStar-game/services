@@ -124,6 +124,25 @@ async fn publish(st: &AppState, fed: &Federation, leg: &Leg) -> Result<bool> {
         };
         orders::set_leg_held(&st.pool, leg.id, None, from, to).await?;
         Leg { status: "held".into(), hold_id: None, from_warehouse_id: from, to_warehouse_id: Some(to), ..leg.clone() }
+    } else if order.kind == "transport" && leg.seq == 0 && leg.from_warehouse_id.is_some() {
+        // Held again (a mission cancelled, expired or repriced): its warehouse may have given its goods to
+        // other missions meanwhile. Published anyway, the players found too few crates to load (playtest
+        // 2026-12-09: 24 kg of 80 on the shelves).
+        let Some(from_village) = leg.from_village_id else { return Ok(false) };
+        let still = match leg.from_warehouse_id {
+            Some(w) if free_at(st, w, leg, &input).await? >= leg.quantity => Some(w),
+            _ => source_warehouse(st, &order, leg, from_village, &input).await?,
+        };
+        let Some(from) = still else {
+            warn!(order = %order.id, leg = leg.seq, "origin no longer has the goods; order failed");
+            orders::close_order(&st.pool, order.id, "failed", Some("origin stock insufficient")).await?;
+            return Ok(false);
+        };
+        if Some(from) != leg.from_warehouse_id {
+            let to = leg.to_warehouse_id.ok_or_else(|| AppError::conflict("NO_WAREHOUSE", "leg without destination warehouse"))?;
+            orders::set_leg_held(&st.pool, leg.id, None, Some(from), to).await?;
+        }
+        Leg { from_warehouse_id: Some(from), ..leg.clone() }
     } else {
         leg.clone()
     };
@@ -169,12 +188,19 @@ async fn source_warehouse(st: &AppState, order: &SupplyOrder, leg: &Leg, village
     }
     let mut best: Option<(Uuid, i64)> = None;
     for w in stocks::village_warehouses(st, village, None).await? {
-        let available = stocks::refresh_one(st, w.id, resource.id, &resource.inventory_good_type).await?.available();
-        if available >= leg.quantity && best.is_none_or(|(_, b)| available > b) {
-            best = Some((w.id, available));
+        let free = free_at(st, w.id, leg, resource).await?;
+        if free >= leg.quantity && best.is_none_or(|(_, b)| free > b) {
+            best = Some((w.id, free));
         }
     }
     Ok(best.map(|(w, _)| w))
+}
+
+/// What [warehouse] holds of [resource] that no other open transport leg than [leg] is to take: two
+/// missions must not count on the same crates (nothing holds them in `inventory`).
+async fn free_at(st: &AppState, warehouse: Uuid, leg: &Leg, resource: &Resource) -> Result<i64> {
+    let available = stocks::refresh_one(st, warehouse, resource.id, &resource.inventory_good_type).await?.available();
+    Ok(available - orders::promised_from_warehouse(&st.pool, warehouse, resource.id, leg.id).await?)
 }
 
 /// Village names of a leg, for mission texts: (from, to, refinery) -- the refinery, asked for only when
