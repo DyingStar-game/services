@@ -3,10 +3,10 @@
 # ============================================
 # Stage 1: Base image with pnpm
 # ============================================
-FROM node:22.20.0-slim AS base
+FROM node:22-alpine AS base
 
-# Enable corepack for pnpm
-RUN corepack enable && corepack prepare pnpm@latest --activate
+# Enable corepack for pnpm (version pinned by `packageManager` in package.json)
+RUN corepack enable
 
 WORKDIR /app
 
@@ -44,20 +44,24 @@ FROM base AS prod-deps
 
 COPY package.json pnpm-lock.yaml ./
 
-# Install all dependencies (drizzle-kit needed for migrations at runtime)
-RUN pnpm install --frozen-lockfile
+# Migrations run with drizzle-orm (dist/scripts/db/migrate.mjs): no dev dependency at runtime
+RUN pnpm install --frozen-lockfile --prod
 
 # ============================================
 # Stage 5: Production image
 # ============================================
-FROM node:22.20.0-slim AS production
+FROM node:22-alpine AS production
 
-# Install npm for running scripts
-RUN corepack enable && corepack prepare pnpm@latest --activate
+# Pick up Alpine security fixes released after the base image, and drop the
+# package managers (npm, corepack, yarn): the app runs with plain `node` and
+# they carry most of the image's CVEs (bundled tar, cross-spawn, sigstore...).
+RUN apk upgrade --no-cache \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+    /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 
 # Create non-root user for security
-RUN groupadd --gid 1001 nodejs && \
-    useradd --uid 1001 --gid nodejs --shell /bin/bash --create-home nodejs
+RUN addgroup -g 1001 nodejs && adduser -u 1001 -G nodejs -D nodejs
 
 WORKDIR /app
 
@@ -68,9 +72,8 @@ COPY --from=prod-deps --chown=nodejs:nodejs /app/node_modules ./node_modules
 COPY --from=builder --chown=nodejs:nodejs /app/dist ./dist
 COPY --from=builder --chown=nodejs:nodejs /app/package.json ./
 
-# Copy drizzle migrations (needed for db:migrate at runtime)
+# Copy drizzle migrations (applied at startup by dist/scripts/db/migrate.mjs)
 COPY --from=builder --chown=nodejs:nodejs /app/drizzle ./drizzle
-COPY --from=builder --chown=nodejs:nodejs /app/drizzle.config.ts ./
 
 # Copy data files if needed
 COPY --from=builder --chown=nodejs:nodejs /app/data ./data
