@@ -6,7 +6,13 @@ pub mod metrics;
 pub mod rest;
 pub mod websocket;
 
-use std::{net::SocketAddr, sync::Arc};
+use std::{
+    net::SocketAddr,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use tokio::{net::TcpListener, sync::broadcast, time};
 use tracing::{info, warn};
@@ -65,6 +71,9 @@ async fn main() -> anyhow::Result<()> {
         Arc::clone(&config),
     );
 
+    let type_index_ready = Arc::new(AtomicBool::new(false));
+    spawn_type_index_watch(Arc::clone(&session), Arc::clone(&config), Arc::clone(&type_index_ready));
+
     // Build and start the axum server.
     let state = AppState {
         session,
@@ -72,6 +81,7 @@ async fn main() -> anyhow::Result<()> {
         cache,
         config: Arc::clone(&config),
         broadcaster,
+        type_index_ready,
     };
 
     let ws_addr = SocketAddr::from(([0, 0, 0, 0], config.ws_port));
@@ -93,6 +103,26 @@ async fn main() -> anyhow::Result<()> {
     axum::serve(ws_listener, build_router(state).layer(axum::middleware::from_fn(metrics::track))).await?;
 
     Ok(())
+}
+
+/// Spawn a background task that polls ScyllaDB until the `object_def` index is built, then sets
+/// `ready`. The first start on a full table builds it in the background (seconds for ~100 000 items).
+fn spawn_type_index_watch(session: Arc<Session>, config: Arc<Config>, ready: Arc<AtomicBool>) {
+    tokio::spawn(async move {
+        let mut interval = time::interval(time::Duration::from_secs(5));
+        loop {
+            interval.tick().await;
+            match crate::db::queries::type_index_built(&session, &config.scylla_keyspace).await {
+                Ok(true) => {
+                    ready.store(true, Ordering::Relaxed);
+                    info!("object_def index built: searches by type use it");
+                    return;
+                }
+                Ok(false) => info!("object_def index still building: searches by type scan the table"),
+                Err(e) => warn!("Cannot read the object_def index status: {e:#}"),
+            }
+        }
+    });
 }
 
 /// Spawn a background task that swaps the dual-cache and flushes the drained

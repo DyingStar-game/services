@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, atomic::AtomicBool};
 
 use axum::{
     Router,
@@ -27,6 +27,9 @@ pub struct AppState {
     /// Broadcast channel used to push events from the REST API to all active
     /// WebSocket connections.
     pub broadcaster: broadcast::Sender<String>,
+    /// Set once ScyllaDB has built the `object_def` index: until then, a REST search by type
+    /// scans the whole table, since the index could miss items.
+    pub type_index_ready: Arc<AtomicBool>,
 }
 
 /// Build the axum router with the `/ws` WebSocket endpoint.
