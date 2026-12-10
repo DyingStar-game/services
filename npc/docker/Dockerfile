@@ -20,21 +20,16 @@ COPY src ./src
 RUN touch src/main.rs && cargo build --release
 
 # ─── Stage 2: minimal runtime ──────────────────────────────────────────────
-FROM debian:bookworm-slim AS runtime
-
-RUN apt-get update && apt-get install -y \
-    libssl3 \
-    ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
-
-RUN groupadd -g 1001 appgroup && useradd -u 1001 -g appgroup -s /bin/sh -m appuser
+FROM gcr.io/distroless/cc-debian13 AS runtime
+# Distroless (glibc, libssl, libgcc, CA certificates; no shell, no package manager), on the
+# same Debian release as the rust:*-slim builder (trixie) so the binary finds the libraries it
+# was linked against. Same UID 1001 as before (the weather and monitoring charts pin it).
 
 WORKDIR /app
-COPY --from=builder /app/target/release/npc ./npc
-COPY config ./config
+COPY --from=builder --chown=1001:1001 /app/target/release/npc ./npc
+COPY --chown=1001:1001 config ./config
 
-RUN chown -R appuser:appgroup /app
-USER appuser
+USER 1001:1001
 
 EXPOSE 9400
 
