@@ -8,6 +8,7 @@ import morgan from 'morgan';
 import { env } from './config/env.js';
 import { testConnection } from './db/connection.js';
 import { runMigrations } from './db/migrate.js';
+import { metricsMiddleware, startMetricsServer } from './lib/metrics.js';
 import { serveOpenapi } from './lib/openapi.js';
 import { serviceAuth } from './middleware/auth.js';
 import { errorHandler } from './middleware/errorHandler.js';
@@ -19,6 +20,8 @@ import { startExpirySweep } from './scheduler.js';
 
 const app = express();
 
+// First of all: times every request (see lib/metrics.ts; served on its own port).
+app.use(metricsMiddleware);
 // First: resolves `Accept-Language` for every route (player, internal, health) — the
 // error handler and `t()` read it from the request/ambient context.
 app.use(languageMiddleware);
@@ -73,6 +76,7 @@ async function start(): Promise<void> {
     console.warn('No Economy credentials: reward settlement will fail until ECONOMY_SERVICE_CLIENT_SECRET is set');
   }
 
+  startMetricsServer();
   app.listen(env.port, () => {
     console.log(`DyingStar Mission API listening on http://localhost:${env.port}`);
   });

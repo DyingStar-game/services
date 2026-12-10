@@ -9,6 +9,7 @@ import { closeCache, connectCache, initCache } from './cache/valkey.js';
 import { env } from './config/env.js';
 import { testConnection } from './db/connection.js';
 import { runMigrations } from './db/migrate.js';
+import { metricsMiddleware, startMetricsServer } from './lib/metrics.js';
 import { serveOpenapi } from './lib/openapi.js';
 import { serviceAuth } from './middleware/auth.js';
 import { errorHandler } from './middleware/errorHandler.js';
@@ -21,6 +22,8 @@ import { startRehabilitationScheduler } from './services/reputation.service.js';
 
 const app = express();
 
+// First of all: times every request (see lib/metrics.ts; served on its own port).
+app.use(metricsMiddleware);
 // First: resolves `Accept-Language` for every route (player, internal, health).
 app.use(languageMiddleware);
 app.use(morgan(env.nodeEnv === 'production' ? 'combined' : 'dev'));
@@ -95,6 +98,7 @@ async function start(): Promise<void> {
     console.log(`Playtime flush every ${env.valkey.playtimeFlushIntervalMinutes} min`);
   }
 
+  startMetricsServer();
   app.listen(env.port, () => {
     console.log(`DyingStar Social API listening on http://localhost:${env.port}`);
   });

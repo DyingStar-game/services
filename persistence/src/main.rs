@@ -2,6 +2,7 @@ pub mod cache;
 pub mod config;
 pub mod db;
 pub mod error;
+pub mod metrics;
 pub mod rest;
 pub mod websocket;
 
@@ -81,14 +82,15 @@ async fn main() -> anyhow::Result<()> {
     let rest_listener = TcpListener::bind(rest_addr).await?;
     info!("REST API server listening on http://{rest_addr}");
 
-    let rest_router = build_rest_router(state.clone());
+    let rest_router = build_rest_router(state.clone()).layer(axum::middleware::from_fn(metrics::track));
+    metrics::serve();
     tokio::spawn(async move {
         if let Err(e) = axum::serve(rest_listener, rest_router).await {
             tracing::error!("REST server error: {e}");
         }
     });
 
-    axum::serve(ws_listener, build_router(state)).await?;
+    axum::serve(ws_listener, build_router(state).layer(axum::middleware::from_fn(metrics::track))).await?;
 
     Ok(())
 }

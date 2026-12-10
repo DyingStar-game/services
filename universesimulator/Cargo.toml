@@ -41,6 +41,9 @@ async-trait = "0.1"
 
 # Logging / tracing
 tracing = "0.1"
+
+# Prometheus metrics (src/metrics.rs); "process" adds CPU, memory and fds of the process
+prometheus = { version = "0.13", features = ["process"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
 # Error handling
@@ -59,3 +62,6 @@ time = { version = "0.3", features = ["serde", "formatting", "parsing"] }
 # Request fingerprint for idempotent deliveries
 sha2 = "0.10"
 subtle = "2"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
