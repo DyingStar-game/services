@@ -18,8 +18,8 @@
   "dependencies": {
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
-    "drizzle-orm": "^0.44.7",
-    "express": "^4.21.2",
+    "drizzle-orm": "^0.45.4",
+    "express": "^4.22.3",
     "jose": "^5.9.6",
     "morgan": "^1.10.0",
     "pg": "^8.16.3",
