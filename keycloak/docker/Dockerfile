@@ -26,7 +26,18 @@ ENV KC_DB=postgres \
 COPY --from=download /home/curl_user/download/keycloak-discord-1.3.1.jar /opt/keycloak/providers/keycloak-discord-1.3.1.jar
 
 # Pre-build the optimized server distribution.
-RUN /opt/keycloak/bin/kc.sh build --features=client-admin-api:v2
+#
+# Build-time options must match what the Keycloak CR passes at start
+# (kubernetes/keycloak-managed/chart/templates/03-keycloak.yaml, additionalOptions):
+# with `start --optimized`, a build-time option whose value differs from the one
+# persisted here makes Keycloak exit with code 2 before starting.
+# Runtime options (tracing-endpoint, tracing-protocol, http-metrics-histograms-enabled)
+# stay in the CR.
+RUN /opt/keycloak/bin/kc.sh build \
+      --features=client-admin-api:v2 \
+      --event-metrics-user-enabled=true \
+      --tracing-enabled=true \
+      --tracing-sampler-type=parentbased_always_off
 
 FROM quay.io/keycloak/keycloak:${KEYCLOAK_VERSION}
 
