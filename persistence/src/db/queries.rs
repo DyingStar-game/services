@@ -1,17 +1,26 @@
 use anyhow::Context;
+use futures::stream::BoxStream;
 use futures::StreamExt;
+use scylla::client::pager::QueryPager;
 use scylla::client::session::Session;
 use scylla::statement::prepared::PreparedStatement;
+use scylla::statement::Consistency;
 use scylla::statement::unprepared::Statement;
 use tracing::{debug, warn};
 
 use crate::websocket::messages::{Item, Vec3};
+
+/// Secondary index on `items.object_def`: a search by type then reads only the items of that type
+/// instead of the whole table (127 000 rows in preprod, ~6 s per REST page without it).
+pub const TYPE_INDEX: &str = "items_object_def_idx";
 
 /// Prepared statements bundled together for reuse.
 pub struct Queries {
     pub upsert_item: PreparedStatement,
     pub get_item: PreparedStatement,
     pub delete_item: PreparedStatement,
+    /// Every item of one type, through [`TYPE_INDEX`].
+    pub items_of_type: PreparedStatement,
 }
 
 impl Queries {
@@ -38,31 +47,91 @@ impl Queries {
             .await
             .context("Failed to prepare delete_item statement")?;
 
-        Ok(Self { upsert_item, get_item, delete_item })
+        let mut items_of_type = session
+            .prepare(format!(
+                "SELECT uuid, object_def, data, parent_id, scenename, position, rotation \
+                 FROM {keyspace}.items WHERE object_def = ?"
+            ))
+            .await
+            .context("Failed to prepare items_of_type statement")?;
+        items_of_type.set_page_size(ITEMS_PAGE_SIZE);
+
+        Ok(Self { upsert_item, get_item, delete_item, items_of_type })
     }
 }
 
-/// Rows ScyllaDB returns per page when every item is read.
+/// Rows ScyllaDB returns per page when items are streamed.
 pub const ITEMS_PAGE_SIZE: i32 = 5000;
 
 type ItemRow = (String, String, String, Option<String>, Option<String>, Option<String>, Option<String>);
 
 /// Every item of the database as a stream, read [`ITEMS_PAGE_SIZE`] rows at a time: only the
 /// current page is held in memory. Rows that cannot be read are skipped with a warning.
-pub async fn stream_all_items(
-    session: &Session,
-    keyspace: &str,
-) -> anyhow::Result<impl futures::Stream<Item = Item> + Send + Unpin> {
+pub async fn stream_all_items(session: &Session, keyspace: &str) -> anyhow::Result<BoxStream<'static, Item>> {
     let statement = Statement::new(format!(
         "SELECT uuid, object_def, data, parent_id, scenename, position, rotation FROM {keyspace}.items"
     ))
     .with_page_size(ITEMS_PAGE_SIZE);
-    let rows_stream = session
-        .query_iter(statement, ())
+    let pager = session.query_iter(statement, ()).await.context("Failed to start query_iter")?;
+    rows_to_items(pager)
+}
+
+/// The items of one type as a stream, read through [`TYPE_INDEX`] [`ITEMS_PAGE_SIZE`] rows at a
+/// time. Only complete once the index is built ([`type_index_built`]); before that it can miss items.
+pub async fn stream_items_of_type(
+    session: &Session,
+    queries: &Queries,
+    object_type: &str,
+) -> anyhow::Result<BoxStream<'static, Item>> {
+    let pager = session
+        .execute_iter(queries.items_of_type.clone(), (object_type,))
         .await
-        .context("Failed to start query_iter")?
-        .rows_stream::<ItemRow>()
-        .context("Failed to create typed rows stream")?;
+        .context("Failed to start items_of_type")?;
+    rows_to_items(pager)
+}
+
+/// Creates [`TYPE_INDEX`] if it does not exist. On a table that already holds items, ScyllaDB
+/// builds it in the background: [`type_index_built`] tells when it can be read.
+pub async fn create_type_index(session: &Session, keyspace: &str) -> anyhow::Result<()> {
+    session
+        .query_unpaged(format!("CREATE INDEX IF NOT EXISTS {TYPE_INDEX} ON {keyspace}.items (object_def)"), ())
+        .await
+        .context("Failed to create the object_def index")?;
+    Ok(())
+}
+
+/// Whether every node has finished building [`TYPE_INDEX`]. ScyllaDB backs an index with a view
+/// named `<index>_index` and records its build status per node.
+///
+/// Read at consistency ONE: `system_distributed` is replicated 3 times, so the driver's default
+/// LOCAL_QUORUM fails on a single-node ScyllaDB (ours in every environment).
+pub async fn type_index_built(session: &Session, keyspace: &str) -> anyhow::Result<bool> {
+    let mut statement = Statement::new(
+        "SELECT status FROM system_distributed.view_build_status WHERE keyspace_name = ? AND view_name = ?",
+    );
+    statement.set_consistency(Consistency::One);
+    let statuses = session
+        .query_unpaged(statement, (keyspace, format!("{TYPE_INDEX}_index")))
+        .await
+        .context("Failed to read view_build_status")?
+        .into_rows_result()
+        .context("view_build_status returned no rows")?
+        .rows::<(String,)>()
+        .context("Failed to read view_build_status rows")?
+        .map(|row| row.map(|(status,)| status))
+        .collect::<Result<Vec<_>, _>>()
+        .context("Failed to deserialise view_build_status")?;
+    Ok(index_is_built(&statuses))
+}
+
+/// Built when at least one node reported and all of them report SUCCESS.
+fn index_is_built(statuses: &[String]) -> bool {
+    !statuses.is_empty() && statuses.iter().all(|s| s == "SUCCESS")
+}
+
+/// Database rows as items; rows that cannot be read are skipped with a warning.
+fn rows_to_items(pager: QueryPager) -> anyhow::Result<BoxStream<'static, Item>> {
+    let rows_stream = pager.rows_stream::<ItemRow>().context("Failed to create typed rows stream")?;
     Ok(rows_stream.filter_map(|row| async move {
         match row {
             Ok(row) => row_to_item(row),
@@ -90,13 +159,6 @@ fn row_to_item(row: ItemRow) -> Option<Item> {
     }
 }
 
-/// Every item collected into a `Vec<Item>` (the REST search). The WebSocket `get_all_items`
-/// streams instead ([`stream_all_items`]): collecting ~20 000 items killed the service at 128Mi.
-pub async fn get_all_items(session: &Session, keyspace: &str) -> anyhow::Result<Vec<Item>> {
-    let items: Vec<Item> = stream_all_items(session, keyspace).await?.collect().await;
-    debug!("Fetched {} items from database", items.len());
-    Ok(items)
-}
 
 /// Fetch a single item by UUID. Returns `None` if not found.
 pub async fn get_item_by_uuid(
@@ -222,7 +284,7 @@ pub async fn batch_upsert_items(
 
 #[cfg(test)]
 mod tests {
-    use super::row_to_item;
+    use super::{index_is_built, row_to_item};
 
     fn row(data: &str, position: Option<&str>) -> super::ItemRow {
         ("u1".into(), "miningrock".into(), data.into(), Some("p1".into()), None, position.map(String::from), None)
@@ -241,5 +303,15 @@ mod tests {
     #[test]
     fn a_row_with_broken_data_is_skipped() {
         assert!(row_to_item(row("not json", None)).is_none());
+    }
+
+    #[test]
+    fn the_index_is_built_only_when_every_node_succeeded() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert!(!index_is_built(&s(&[])));
+        assert!(!index_is_built(&s(&["STARTED"])));
+        assert!(!index_is_built(&s(&["SUCCESS", "STARTED"])));
+        assert!(index_is_built(&s(&["SUCCESS"])));
+        assert!(index_is_built(&s(&["SUCCESS", "SUCCESS"])));
     }
 }

@@ -57,6 +57,8 @@ pub async fn connect(
         .await
         .context("Failed to create items table")?;
 
+    crate::db::queries::create_type_index(&session, keyspace).await?;
+
     info!("Keyspace '{keyspace}' and table 'items' are ready");
     Ok(session)
 }

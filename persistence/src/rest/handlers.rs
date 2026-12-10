@@ -1,14 +1,19 @@
+use std::sync::atomic::Ordering;
+
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
 };
+use futures::StreamExt;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::{
-    db::queries::{delete_item_by_uuid, get_all_items, get_item_by_uuid, upsert_single_item},
+    db::queries::{
+        delete_item_by_uuid, get_item_by_uuid, stream_all_items, stream_items_of_type, upsert_single_item,
+    },
     error::AppError,
     websocket::{
         messages::{BridgeEventEnvelope, GenericPropsRequest, Item, PutItemRequest, Vec3},
@@ -125,41 +130,36 @@ pub async fn create_item(
 
 /// GET /items
 /// Search all items with optional filters and pagination.
+///
+/// With `object_type`, only the items of that type are read, through the `object_def` index once
+/// it is built; otherwise the whole table is. Either way the rows are streamed and only the
+/// requested page is kept in memory, the others being counted for `total`.
 pub async fn get_items(
     State(state): State<AppState>,
     Query(params): Query<GetItemsParams>,
 ) -> Result<impl IntoResponse, AppError> {
-    let all = get_all_items(&state.session, &state.config.scylla_keyspace).await?;
+    let mut candidates = match params.object_type.as_deref() {
+        Some(object_type) if state.type_index_ready.load(Ordering::Relaxed) => {
+            stream_items_of_type(&state.session, &state.queries, object_type).await?
+        }
+        _ => stream_all_items(&state.session, &state.config.scylla_keyspace).await?,
+    };
 
-    let filtered: Vec<&Item> = all
-        .iter()
-        .filter(|item| {
-            params
-                .object_type
-                .as_deref()
-                .map_or(true, |f| item.object_type == f)
-                && params
-                    .parent_id
-                    .as_deref()
-                    .map_or(true, |f| item.parent_id.as_deref() == Some(f))
-                && params
-                    .scenename
-                    .as_deref()
-                    .map_or(true, |f| item.scenename.as_deref() == Some(f))
-        })
-        .collect();
-
-    let total = filtered.len();
     let page_size = params.page_size.max(1);
     let page = params.page.max(1);
     let skip = (page - 1) * page_size;
 
-    let items: Vec<Value> = filtered
-        .into_iter()
-        .skip(skip)
-        .take(page_size)
-        .map(item_to_json)
-        .collect();
+    let mut total = 0;
+    let mut items: Vec<Value> = Vec::new();
+    while let Some(item) = candidates.next().await {
+        if !matches_filters(&item, &params) {
+            continue;
+        }
+        if total >= skip && items.len() < page_size {
+            items.push(item_to_json(&item));
+        }
+        total += 1;
+    }
 
     Ok(Json(serde_json::json!({
         "items": items,
@@ -167,6 +167,13 @@ pub async fn get_items(
         "page": page,
         "page_size": page_size,
     })))
+}
+
+/// Whether an item passes the `object_type`, `parent_id` and `scenename` filters of a search.
+fn matches_filters(item: &Item, params: &GetItemsParams) -> bool {
+    params.object_type.as_deref().map_or(true, |f| item.object_type == f)
+        && params.parent_id.as_deref().map_or(true, |f| item.parent_id.as_deref() == Some(f))
+        && params.scenename.as_deref().map_or(true, |f| item.scenename.as_deref() == Some(f))
 }
 
 /// GET /items/:uuid
@@ -243,4 +250,42 @@ pub async fn delete_item(
     delete_item_by_uuid(&state.session, &state.queries, &uuid).await?;
     state.cache.remove(&uuid);
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GetItemsParams, matches_filters};
+    use crate::websocket::messages::Item;
+
+    fn item(object_type: &str, parent_id: Option<&str>) -> Item {
+        Item {
+            uuid: "u1".into(),
+            object_type: object_type.into(),
+            object_data: vec![],
+            parent_id: parent_id.map(String::from),
+            scenename: None,
+            position: None,
+            rotation: None,
+        }
+    }
+
+    fn params(object_type: Option<&str>, parent_id: Option<&str>) -> GetItemsParams {
+        GetItemsParams {
+            object_type: object_type.map(String::from),
+            parent_id: parent_id.map(String::from),
+            scenename: None,
+            page: 1,
+            page_size: 100,
+        }
+    }
+
+    #[test]
+    fn filters_combine() {
+        let planet = item("planet", Some("star"));
+        assert!(matches_filters(&planet, &params(None, None)));
+        assert!(matches_filters(&planet, &params(Some("planet"), Some("star"))));
+        assert!(!matches_filters(&planet, &params(Some("moon"), None)));
+        assert!(!matches_filters(&planet, &params(Some("planet"), Some("other"))));
+        assert!(!matches_filters(&item("planet", None), &params(None, Some("star"))));
+    }
 }
