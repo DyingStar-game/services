@@ -6,6 +6,21 @@ on:
       - develop
     paths:
       - "chatauth/**"
+  workflow_dispatch:
+    inputs:
+      no_cache:
+        description: "Disable Docker layer cache (force full rebuild)"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+  # Weekly rebuild of develop without cache: picks up the security fixes of the base image and of the
+  # OS packages (apk / apt upgrade layers), which the registry cache would otherwise keep, then restarts
+  # the preprod Deployment like a merge does.
+  schedule:
+    - cron: "0 4 * * 1"
 
 jobs:
   build:
@@ -19,6 +34,7 @@ jobs:
       image_tag: develop
       chart_name: service-chatauth
       trigger_preprod_deploy: true
+      no_cache: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.no_cache == 'true') }}
     secrets:
       HARBOR_USERNAME: ${{ secrets.HARBOR_USERNAME }}
       HARBOR_PASSWORD: ${{ secrets.HARBOR_PASSWORD }}

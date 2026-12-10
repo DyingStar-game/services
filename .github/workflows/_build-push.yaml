@@ -100,7 +100,9 @@ jobs:
           tags: ${{ steps.tags.outputs.tags }}
           no-cache: ${{ inputs.no_cache }}
           cache-from: ${{ !inputs.no_cache && inputs.push && format('type=registry,ref={0}:buildcache-{1}', inputs.image_name, inputs.image_tag) || '' }}
-          cache-to: ${{ !inputs.no_cache && inputs.push && format('type=registry,ref={0}:buildcache-{1},mode=max', inputs.image_name, inputs.image_tag) || '' }}
+          # A no-cache build still writes the cache: the next build then starts from these fresh layers
+          # (apk / apt upgrade) instead of the stale ones the weekly rebuild replaced.
+          cache-to: ${{ inputs.push && format('type=registry,ref={0}:buildcache-{1},mode=max', inputs.image_name, inputs.image_tag) || '' }}
 
       - name: Trigger preprod deployment
         if: inputs.trigger_preprod_deploy
