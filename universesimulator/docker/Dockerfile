@@ -20,19 +20,16 @@ COPY openapi.yaml ./openapi.yaml
 RUN touch src/main.rs && cargo build --release
 
 # ── Stage 2: runtime ──────────────────────────────────────────────────────────
-FROM debian:bookworm-slim
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
-
-RUN useradd -u 1001 -m appuser
+FROM gcr.io/distroless/cc-debian13
+# Distroless (glibc, libssl, libgcc, CA certificates; no shell, no package manager), on the
+# same Debian release as the rust:*-slim builder (trixie) so the binary finds the libraries it
+# was linked against. Same UID 1001 as before (the weather and monitoring charts pin it).
 
 WORKDIR /app
-COPY --from=builder /app/target/release/universesimulator ./universesimulator
-COPY seeds ./seeds
+COPY --from=builder --chown=1001:1001 /app/target/release/universesimulator ./universesimulator
+COPY --chown=1001:1001 seeds ./seeds
 
-USER appuser
+USER 1001:1001
 
 EXPOSE 9600
 

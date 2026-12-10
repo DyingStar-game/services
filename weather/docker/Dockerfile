@@ -27,23 +27,22 @@ COPY weather/crates ./crates
 RUN find crates -name '*.rs' -exec touch {} + && cargo build --release -p weather-service
 
 # ─── Stage 2: minimal runtime ──────────────────────────────────────────────
-FROM debian:bookworm-slim AS runtime
-
-RUN apt-get update && apt-get install -y ca-certificates && rm -rf /var/lib/apt/lists/*
-RUN groupadd -g 1001 appgroup && useradd -u 1001 -g appgroup -s /bin/sh -m appuser
+FROM gcr.io/distroless/cc-debian13 AS runtime
+# Distroless (glibc, libssl, libgcc, CA certificates; no shell, no package manager), on the
+# same Debian release as the rust:*-slim builder (trixie) so the binary finds the libraries it
+# was linked against. Same UID 1001 as before (the weather and monitoring charts pin it).
 
 WORKDIR /app
-COPY --from=builder /app/target/release/weather ./weather
+COPY --from=builder --chown=1001:1001 /app/target/release/weather ./weather
 # The system's physical parameters (one source, shared with resourcesDynamic) and the weather's own knobs.
-COPY resourcesDynamic/data/system ./data/system
-COPY weather/data/climate ./data/climate
+COPY --chown=1001:1001 resourcesDynamic/data/system ./data/system
+COPY --chown=1001:1001 weather/data/climate ./data/climate
 # The atmosphere model's settings and rasters (used only when ATMOSPHERE_BODIES is set). Its
 # checkpoints go to PostgreSQL (DATABASE_URL, the table is created at start) or, without it, to
 # ATMOSPHERE_STATE_DIR (then a persistent volume); neither = the atmosphere mode does not start.
-COPY weather/data/atmosphere ./data/atmosphere
+COPY --chown=1001:1001 weather/data/atmosphere ./data/atmosphere
 
-RUN chown -R appuser:appgroup /app
-USER appuser
+USER 1001:1001
 
 ENV PORT=9400 \
     SYSTEM_JSON=data/system/tarsis.json \
