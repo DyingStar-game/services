@@ -644,6 +644,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/dialogues/translate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Translate a dialogue into a language, cold, as a draft to read
+         * @description What is missing or stale of the dialogue (its `translations` tell which: each entry carries the fingerprint of the source text it was made from), words that open a branch included, with the model of the Settings and `glossary` names kept as they are. Nothing is kept: put `translation` in the dialogue's `translations[language]` and save it. A translation is played in game only once it is marked `reviewed` by its author.
+         */
+        post: operations["translateDialogue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/dialogues/translations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The translations of a dialogue, to read them against their source */
+        post: operations["dialogueTranslations"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/minds/try": {
         parameters: {
             query?: never;
@@ -2652,6 +2689,100 @@ export interface operations {
                         facts: {
                             [key: string]: number;
                         };
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    translateDialogue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The dialogue's form */
+                    dialogue: Record<string, never>;
+                    /** @description `en`, `English`, `español` (2 to 40 letters) */
+                    language: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The translation (a draft), and how many texts it translated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        language: string;
+                        translation: Record<string, never>;
+                        translated: number;
+                        model: string;
+                        latencyMs: number;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            /** @description No language model is on */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The model server did not answer */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    dialogueTranslations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The dialogue's form */
+                    dialogue: Record<string, never>;
+                };
+            };
+        };
+        responses: {
+            /** @description Per language, each translatable text with its source and whether it is still made from it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        languages: {
+                            language: string;
+                            reviewed: boolean;
+                            /** @description Texts missing or made from a source that has changed */
+                            stale: number;
+                            total: number;
+                            rows: {
+                                key: string;
+                                /** @description A text, or the words of a `match` */
+                                source: unknown;
+                                text?: string | null;
+                                words: string[];
+                                fresh: boolean;
+                            }[];
+                        }[];
                     };
                 };
             };

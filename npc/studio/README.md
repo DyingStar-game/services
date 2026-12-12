@@ -21,6 +21,9 @@ reprendre, formulaires guidés, messages en langage courant, réglages avancés 
 - **Rôles** (seulement sur un client qui joue des rôles, celui du cluster) : les
   comportements des villageois et magasiniers. Ailleurs, rien n'est partagé : l'esprit et
   les dialogues d'un personnage ne se voient que dans ce personnage.
+- **Traductions** (onglet d'un dialogue) : le modèle des Réglages traduit le dialogue hors jeu, mots-clés compris
+  (`POST /api/dialogues/translate`) ; l'auteur relit chaque texte en face de sa source, le corrige, puis marque la
+  langue comme relue : seulement alors elle est jouée. Un texte dont la source a changé est « à retraduire ».
 - Partout : versions (comparer, rétablir), l'adresse suit l'écran
   (`#/characters/maija_walter`), quitter sans enregistrer demande d'abord.
 

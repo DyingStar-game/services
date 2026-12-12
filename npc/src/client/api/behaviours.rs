@@ -15,6 +15,7 @@ pub(super) fn studio(_: Api) -> Router<Api> {
         .route("/api/content/{kind}/{name}/export", get(content_export))
         .route("/api/dialogues/try", post(dialogue_try))
         .route("/api/dialogues/translate", post(dialogue_translate))
+        .route("/api/dialogues/translations", post(dialogue_translations))
         .route("/api/minds/try", post(mind_try))
         .route("/api/minds/catalog", get(mind_catalog))
         .route("/api/definitions/catalog", get(definition_catalog))
@@ -546,4 +547,16 @@ pub(super) async fn dialogue_translate(State(api): State<Api>, Json(b): Json<Tra
         "model": settings.default_model,
         "latencyMs": started.elapsed().as_millis() as u64,
     })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TranslationsBody {
+    dialogue: crate::dialogue::DialogueFile,
+}
+
+/// The translations of a dialogue as an author reads them: per language, each text with its source and
+/// whether it is still made from it.
+pub(super) async fn dialogue_translations(Json(b): Json<TranslationsBody>) -> Result<Json<Value>> {
+    Ok(Json(json!({ "languages": crate::dialogue::translate::review(&b.dialogue) })))
 }

@@ -15,6 +15,7 @@ import {
 import { api, type TryStep } from '../api';
 import { explain } from '../labels';
 import { LineCard, StartCard } from './Cards';
+import { TranslatePanel } from './Translate';
 import { anyOverlap, freeSpot, spread, type Box } from './overlap';
 import {
   START,
@@ -39,7 +40,7 @@ import { Tabs } from '../ui/Tabs';
 import { useUnsavedGuard } from '../ui/useUnsaved';
 
 const cards = { line: LineCard, start: StartCard };
-type Tab = 'edit' | 'try' | 'history';
+type Tab = 'edit' | 'try' | 'translate' | 'history';
 
 type Props = {
   name: string;
@@ -388,6 +389,7 @@ function EditorInner({ name, fresh, onClose, onDirty, onSaveReady, bound }: Prop
             tabs={[
               ['edit', t('dialogue.settings')],
               ['try', t('dialogue.try')],
+              ['translate', t('dialogue.translations')],
               ...(bound ? [] : ([['history', t('editor.versions')]] as [Tab, string][])),
             ]}
             value={tab}
@@ -407,6 +409,7 @@ function EditorInner({ name, fresh, onClose, onDirty, onSaveReady, bound }: Prop
                 <StartPanel d={d} onChange={change} issues={issues.filter((i) => !i.node).map((i) => i.text)} />
               ))}
             {tab === 'try' && <TryPanel d={clean(d)} />}
+            {tab === 'translate' && <TranslatePanel d={d} onChange={change} />}
             {tab === 'history' && (
               <History
                 kind="dialogues"

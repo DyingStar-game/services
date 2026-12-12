@@ -161,6 +161,31 @@ pub fn localized(f: &DialogueFile, lang: &str, drafts: bool) -> DialogueFile {
     out
 }
 
+/// What the studio shows an author reading a translation: per language, each text with its source, and
+/// whether the entry is still made from the source as it is now.
+pub fn review(f: &DialogueFile) -> Vec<Value> {
+    f.translations
+        .iter()
+        .map(|(lang, tr)| {
+            let late = stale(f, lang);
+            let rows: Vec<Value> = sources(f)
+                .into_iter()
+                .map(|(key, source)| {
+                    let e = tr.entries.get(&key);
+                    json!({
+                        "key": key,
+                        "source": match &source { Source::Text(t) => json!(t), Source::Words(w) => json!(w) },
+                        "text": e.and_then(|e| e.text.clone()),
+                        "words": e.map(|e| e.words.clone()).unwrap_or_default(),
+                        "fresh": !late.contains(&key),
+                    })
+                })
+                .collect();
+            json!({ "language": lang, "reviewed": tr.reviewed, "stale": late.len(), "total": rows.len(), "rows": rows })
+        })
+        .collect()
+}
+
 fn valid_language(lang: &str) -> bool {
     (2..=40).contains(&lang.chars().count())
         && lang.chars().all(|c| c.is_alphabetic() || c == '-' || c == '_' || c == ' ')
@@ -408,6 +433,22 @@ mod tests {
         let tr = run(&b, &f).await.unwrap();
         assert!(tr.entries["nodes.accueil.say"].text.as_deref().unwrap().contains("pioche"));
         assert!(b.seen.lock().unwrap()[1].messages.last().unwrap().content.contains("ne se traduit pas"));
+    }
+
+    #[tokio::test]
+    async fn the_review_lists_each_text_with_its_source_and_whether_it_is_fresh() {
+        let mut f = file();
+        let replies = replies(&f);
+        let texts: Vec<&str> = replies.iter().map(String::as_str).collect();
+        let tr = run(&FakeBackend::replying(&texts), &f).await.unwrap();
+        f.translations.insert("en".into(), tr);
+        f.nodes.get_mut("accueil").unwrap().say = Some("Changé.".into());
+        let r = review(&f);
+        assert_eq!((r[0]["language"].as_str(), r[0]["stale"].as_u64(), r[0]["reviewed"].as_bool()), (Some("en"), Some(1), Some(false)));
+        let say = r[0]["rows"].as_array().unwrap().iter().find(|x| x["key"] == "nodes.accueil.say").unwrap();
+        assert_eq!((say["source"].as_str(), say["fresh"].as_bool()), (Some("Changé."), Some(false)));
+        assert!(say["text"].as_str().unwrap().starts_with("EN "), "the old translation is shown, to be redone");
+        assert!(review(&file()).is_empty());
     }
 
     #[tokio::test]

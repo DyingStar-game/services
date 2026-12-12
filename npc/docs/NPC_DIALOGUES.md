@@ -132,6 +132,9 @@ traduire un dialogue une fois, hors jeu, et l'auteur relit.
   donnent un brouillon lisible en anglais et en espagnol, y compris les mots-clés (« quoi faire » → « what to
   do » / « qué hacer »). Le 9B a laissé « what's up » pour « quoi faire » : relire reste nécessaire. Pour un
   gros arbre, le 9B se justifie : personne n'attend en jeu.
+- **Studio** : onglet « Traductions » d'un dialogue (`studio/src/dialogue/Translate.tsx`) : glossaire, traduire dans une
+  langue, relire en face de la source, corriger, marquer relue, retraduire ce qui est périmé
+  (`POST /api/dialogues/translations` donne les lignes à relire).
 - **Pas fait** : le choix de la langue au moment de jouer (attend la langue envoyée par le client Godot ;
-  `localized` est prêt), un bouton dans l'interface web du studio (l'API existe), une liste `languages` qui
+  `localized` est prêt), une liste `languages` qui
   limite un personnage à quelques langues, la traduction du lore.

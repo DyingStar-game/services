@@ -27,6 +27,7 @@ export type Bench = Schemas['Bench'];
 export type MindCatalog = Schemas['MindCatalog'];
 export type DefinitionCatalog = Schemas['DefinitionCatalog'];
 export type TryStep = Schemas['TryStep'];
+export type DialogueTranslations = Reply<'dialogueTranslations'>;
 export type Task = Schemas['Task'];
 export type NewTask = Schemas['NewTask'];
 export type LogLine = Schemas['LogLine'];
@@ -148,6 +149,10 @@ export const api = {
   definitionCatalog: () => call<DefinitionCatalog>('GET', '/api/definitions/catalog'),
   tryDialogue: (dialogue: unknown, lines: { text: string; pick?: number }[], facts: Record<string, number>) =>
     call<Reply<'tryDialogue'>>('POST', '/api/dialogues/try', { dialogue, lines, facts }),
+  translateDialogue: (dialogue: unknown, language: string) =>
+    call<Reply<'translateDialogue'>>('POST', '/api/dialogues/translate', { dialogue, language }),
+  dialogueTranslations: (dialogue: unknown) =>
+    call<Reply<'dialogueTranslations'>>('POST', '/api/dialogues/translations', { dialogue }),
   // What its NPCs do by hand, and what they log (the operator's routes).
   taskKinds: () => call<TaskKinds>('GET', '/api/task-kinds'),
   tasks: (id: string) => call<Reply<'listTasks'>>('GET', `/api/npcs/${enc(id)}/tasks`),

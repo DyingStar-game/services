@@ -805,6 +805,51 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '409': { description: No language model is on }
         '502': { description: The model server did not answer }
+  /api/dialogues/translations:
+    post:
+      operationId: dialogueTranslations
+      summary: The translations of a dialogue, to read them against their source
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [dialogue]
+              additionalProperties: false
+              properties:
+                dialogue: { type: object, description: The dialogue's form, with its translations }
+      responses:
+        '200':
+          description: Per language, each translatable text with its source and whether it is still made from it
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [languages]
+                properties:
+                  languages:
+                    type: array
+                    items:
+                      type: object
+                      required: [language, reviewed, stale, total, rows]
+                      properties:
+                        language: { type: string }
+                        reviewed: { type: boolean }
+                        stale: { type: integer, description: Texts missing or made from a source that has changed }
+                        total: { type: integer }
+                        rows:
+                          type: array
+                          items:
+                            type: object
+                            required: [key, source, words, fresh]
+                            properties:
+                              key: { type: string }
+                              source: { description: 'A text, or the words of a `match`' }
+                              text: { type: [string, 'null'] }
+                              words: { type: array, items: { type: string } }
+                              fresh: { type: boolean }
+        '400': { $ref: '#/components/responses/Error' }
   /api/minds/try:
     post:
       operationId: tryMind
