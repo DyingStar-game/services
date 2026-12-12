@@ -3,7 +3,7 @@
  * and head transfer. Modelled on `corporations.service.ts`, but a profile (player **or** NPC) may
  * hold any office — including the head office (mayor / president / head of state).
  */
-import { and, asc, count, desc, eq, ilike, inArray, or } from 'drizzle-orm';
+import { and, asc, count, desc, eq, ilike, inArray, isNull, or } from 'drizzle-orm';
 import { t } from '../i18n/index.js';
 
 import { db } from '../db/connection.js';
@@ -808,6 +808,38 @@ export async function addNpcPoliticalMember(
   });
   await recordActivity(playerId, 'political_member_appointed', { entityId, office: office.name });
   return member;
+}
+
+/**
+ * Gives a vacant head office to an NPC member (game server via the internal API): the village chooses a new
+ * head after the old one died, which `transferPoliticalHead` cannot do since it needs the sitting head.
+ * @param entityId - Entity id.
+ * @param playerId - NPC profile id, already a member of the entity.
+ * @returns Updated entity.
+ */
+export async function appointNpcPoliticalHead(entityId: string, playerId: string): Promise<PoliticalEntity> {
+  const entity = await requirePoliticalEntity(entityId);
+  if (entity.headId) throw conflict(t('conflict.head_not_vacant'));
+  await requireProfile(playerId);
+  if (!(await isNpc(playerId))) throw new HttpError(400, 'NOT_AN_NPC', t('npc.add_only'));
+  await requireMemberRow(entityId, playerId);
+  const headOffice = (await listPoliticalOffices(entityId)).find((o) => o.isHead)!;
+  const updated = await db.transaction(async (tx) => {
+    await tx
+      .update(politicalMembers)
+      .set({ officeId: headOffice.id })
+      .where(and(eq(politicalMembers.entityId, entityId), eq(politicalMembers.playerId, playerId)));
+    const [e] = await tx
+      .update(politicalEntities)
+      .set({ headId: playerId, updatedAt: new Date() })
+      .where(and(eq(politicalEntities.id, entityId), isNull(politicalEntities.headId)))
+      .returning();
+    if (!e) throw conflict(t('conflict.head_not_vacant'));
+    await recordPoliticalActivity(entityId, null, 'head_appointed', { playerId }, tx);
+    return e;
+  });
+  await recordActivity(playerId, 'political_head_received', { entityId });
+  return updated;
 }
 
 /**

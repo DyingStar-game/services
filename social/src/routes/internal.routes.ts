@@ -41,6 +41,7 @@ import {
   requirePoliticalEntity,
   setPoliticalEntityParentAsSystem,
   transferPoliticalHead,
+  appointNpcPoliticalHead,
   updatePoliticalEntity,
 } from '../services/politics.service.js';
 import { getPresence, setPresence, setPresenceBatch } from '../services/presence.service.js';
@@ -458,6 +459,17 @@ internalRoutes.post(
     const entity = await requirePoliticalEntity(req.params.entityId);
     if (!entity.headId) throw new HttpError(409, 'NO_HEAD', 'Political entity has no head');
     res.json(await transferPoliticalHead(req.params.entityId, entity.headId, req.body.playerId));
+  }),
+);
+
+/** POST /politics/:entityId/appoint-head — Give a vacant head office to an NPC member. */
+internalRoutes.post(
+  '/politics/:entityId/appoint-head',
+  requireServiceRole(SERVICE_ROLES.politicsWrite),
+  validate(politicalEntityIdParams, 'params'),
+  validate(targetPlayerBody),
+  asyncHandler(async (req, res) => {
+    res.json(await appointNpcPoliticalHead(req.params.entityId, req.body.playerId));
   }),
 );
 

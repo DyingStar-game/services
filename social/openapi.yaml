@@ -3309,6 +3309,35 @@ paths:
         '403': { $ref: '#/components/responses/ServiceForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /api/internal/politics/{entityId}/appoint-head:
+    post:
+      tags: [internal]
+      operationId: internalAppointPoliticalHead
+      summary: Give a vacant head office to an NPC member (the village chose a new head)
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/politicalEntityId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [playerId]
+              properties:
+                playerId: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Updated entity
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PoliticalEntity' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ServiceForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
   /api/internal/players/{playerId}/politics:
     parameters:
       - $ref: '#/components/parameters/playerId'
