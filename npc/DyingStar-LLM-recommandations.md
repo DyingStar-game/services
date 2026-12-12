@@ -1039,6 +1039,8 @@ les blocs CHANGELOG_EN / CHANGELOG_FR. Montre-moi les résultats avant de passer
 - Argent des PNJ : versé par la **trésorerie du village**, de la même façon qu'aux joueurs ; ensuite le PNJ
   gère lui-même ses besoins et son argent (R9 bis).
 - Foule et faune hors périmètre de ce document.
+- Langues (R19) : le client du jeu (Godot) envoie la langue ; les PNJ se calent dessus. La langue d'un PNJ vient
+  aussi de ses dialogues écrits (`style.language`). Traduction à froid des dialogues par le studio : à faire.
 
 ## 9. Questions ouvertes à trancher avant de coder
 

@@ -24,6 +24,12 @@ une cantine, est illustratif : le jeu n'a pas encore de repas).
   les arbres la parle aussi, quelle que soit celle du joueur (exception à la règle « répondre dans la
   langue du joueur », `LlmConfig::language_line`). `llm.language` du personnage, s'il est donné, passe
   avant. Sans langue déclarée, il répond dans celle du joueur. Aucun dialogue livré n'en déclare une.
+  **Décision (12 décembre 2026) :** la langue du joueur n'est pas devinée : c'est le **client du jeu (Godot)
+  qui l'envoie**, les PNJ se calent sur la langue de Godot. Le champ exact du message est à négocier avec
+  l'équipe Godot ; tant qu'il n'existe pas, le modèle suit la langue de la phrase du joueur (règle du prompt).
+  **Piste** (non commencée) : le studio traduit les dialogues à froid (brouillon à relire, mots `match`
+  compris, empreinte du source pour repérer une traduction périmée) pour que les PNJ parlent toutes les
+  langues du jeu ; `languages` limiterait un personnage à quelques-unes.
 - Un nœud peut poser des faits `has.*` dans l'esprit du PNJ (`docs/NPC_CERVEAU.md`) :
   une conversation peut donc faire naître un but (une course, une quête).
 - Les données restent au client (fichiers, SQLite) ; la gateway ne fait que relayer.
