@@ -376,3 +376,72 @@ pub async fn village_facts(pool: &PgPool, village: &crate::db::world::Village) -
         live,
     })
 }
+
+// ── Embodiments ──────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct Embodiment {
+    pub notable_id: Uuid,
+    pub village_id: Uuid,
+    pub post: Option<String>,
+    pub appearance_uuid: Uuid,
+    pub traits: serde_json::Value,
+    pub born_years: f64,
+    pub wealth_share: i64,
+    pub state: String,
+    pub npc_id: Option<Uuid>,
+    pub arrival_village_id: Option<Uuid>,
+}
+
+/// Who should be embodied: the living holders of a post (the fixed characters of a village). The row of a
+/// holder is created `requested` the first time it is asked for; one whose notable died is `released`.
+pub async fn embodiments(pool: &PgPool, village: Option<Uuid>) -> Result<Vec<Embodiment>> {
+    sqlx::query(
+        "INSERT INTO population_embodiments (notable_id)
+         SELECT p.holder FROM village_posts p JOIN notables n ON n.id = p.holder AND n.died_years IS NULL
+         WHERE p.holder IS NOT NULL ON CONFLICT (notable_id) DO NOTHING",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "UPDATE population_embodiments e SET state = 'released', updated_at = now()
+         FROM notables n WHERE n.id = e.notable_id AND n.died_years IS NOT NULL AND e.state <> 'released'",
+    )
+    .execute(pool)
+    .await?;
+    Ok(sqlx::query_as(
+        "SELECT e.notable_id, n.village_id, (SELECT p.post FROM village_posts p WHERE p.holder = n.id ORDER BY p.post LIMIT 1) AS post,
+                n.appearance_uuid, n.traits, n.born_years, n.wealth_share, e.state, e.npc_id, e.arrival_village_id
+         FROM population_embodiments e JOIN notables n ON n.id = e.notable_id
+         WHERE $1::UUID IS NULL OR n.village_id = $1 ORDER BY n.village_id, e.notable_id",
+    )
+    .bind(village)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Allowed moves: requested -> arriving -> embodied -> released, and released -> requested (again later).
+pub fn embodiment_move_allowed(from: &str, to: &str) -> bool {
+    from == to || matches!((from, to), ("requested", "arriving") | ("arriving", "embodied") | ("embodied", "released") | ("arriving", "released") | ("requested", "released") | ("released", "requested"))
+}
+
+pub async fn set_embodiment(pool: &PgPool, notable: Uuid, to: &str, npc: Option<Uuid>, arrival_village: Option<Uuid>) -> Result<Option<Embodiment>> {
+    let Some(from): Option<String> = sqlx::query_scalar("SELECT state FROM population_embodiments WHERE notable_id = $1").bind(notable).fetch_optional(pool).await? else {
+        return Ok(None);
+    };
+    if !embodiment_move_allowed(&from, to) {
+        return Err(crate::error::AppError::conflict("EMBODIMENT_STATE", format!("{from} -> {to} is not allowed")));
+    }
+    sqlx::query(
+        "UPDATE population_embodiments SET state = $2, npc_id = CASE WHEN $2 = 'released' THEN NULL ELSE COALESCE($3, npc_id) END,
+            arrival_village_id = COALESCE($4, arrival_village_id), updated_at = now() WHERE notable_id = $1",
+    )
+    .bind(notable)
+    .bind(to)
+    .bind(npc)
+    .bind(arrival_village)
+    .execute(pool)
+    .await?;
+    Ok(embodiments(pool, None).await?.into_iter().find(|e| e.notable_id == notable))
+}

@@ -1083,6 +1083,77 @@ paths:
                     type: integer
         '400':
           $ref: '#/components/responses/Error'
+  /api/internal/population/embodiments:
+    get:
+      tags:
+      - Internal
+      operationId: listEmbodiments
+      summary: The characters the game should have a body for (holders of a post) and how far each one is
+      parameters:
+      - name: village
+        in: query
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: Embodiments
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Embodiment'
+  /api/internal/population/embodiments/{id}:
+    put:
+      tags:
+      - Internal
+      operationId: putEmbodiment
+      summary: 'Moves an embodiment on: requested, arriving, embodied, released (released can be requested again)'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: The notable
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - state
+              properties:
+                state:
+                  type: string
+                  enum:
+                  - requested
+                  - arriving
+                  - embodied
+                  - released
+                npcId:
+                  $ref: '#/components/schemas/Uuid'
+                arrivalVillageId:
+                  $ref: '#/components/schemas/Uuid'
+                  description: The village Horizon chose for the NPC, noted after its arrival
+      responses:
+        '200':
+          description: The embodiment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Embodiment'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
   /api/admin/population/notables:
     get:
       tags:
@@ -2719,6 +2790,44 @@ components:
           enum:
           - live
           - dryrun
+    Embodiment:
+      type: object
+      required:
+      - notableId
+      - villageId
+      - appearanceUuid
+      - traits
+      - bornYears
+      - wealthShare
+      - state
+      properties:
+        notableId:
+          $ref: '#/components/schemas/Uuid'
+        villageId:
+          $ref: '#/components/schemas/Uuid'
+        post:
+          type:
+          - string
+          - 'null'
+        appearanceUuid:
+          $ref: '#/components/schemas/Uuid'
+        traits:
+          type: object
+          additionalProperties: true
+        bornYears:
+          type: number
+        wealthShare:
+          type: integer
+        state:
+          type: string
+        npcId:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        arrivalVillageId:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
     VillageFacts:
       type: object
       required:

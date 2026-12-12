@@ -122,3 +122,31 @@ pub async fn put_presence(State(st): State<AppState>, Json(body): Json<PresenceB
     let list: Vec<(Uuid, i32)> = body.villages.iter().map(|v| (v.village_id, v.players)).collect();
     Ok(Json(json!({ "saved": db::set_presence(&st.pool, &list).await? })))
 }
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbodimentQuery {
+    pub village: Option<Uuid>,
+}
+
+/// The characters the game should have a body for (holders of a post), and how far each one is.
+pub async fn embodiments(State(st): State<AppState>, Query(q): Query<EmbodimentQuery>) -> Result<Json<Value>> {
+    Ok(Json(json!({ "items": db::embodiments(&st.pool, q.village).await? })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EmbodimentBody {
+    /// `requested`, `arriving`, `embodied` or `released`.
+    pub state: String,
+    pub npc_id: Option<Uuid>,
+    /// The village the NPC actually landed in (Horizon chooses it; the notable is matched after the arrival).
+    pub arrival_village_id: Option<Uuid>,
+}
+
+pub async fn put_embodiment(State(st): State<AppState>, axum::extract::Path(id): axum::extract::Path<Uuid>, Json(body): Json<EmbodimentBody>) -> Result<Json<db::Embodiment>> {
+    if !["requested", "arriving", "embodied", "released"].contains(&body.state.as_str()) {
+        return Err(AppError::BadRequest("state must be requested, arriving, embodied or released".into()));
+    }
+    Ok(Json(db::set_embodiment(&st.pool, id, &body.state, body.npc_id, body.arrival_village_id).await?.ok_or_else(|| AppError::NotFound(format!("embodiment {id}")))?))
+}

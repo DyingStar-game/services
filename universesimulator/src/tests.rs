@@ -1327,3 +1327,39 @@ async fn the_living_population_drives_per_thousand_flows_only_when_coupled(pool:
     db::put_setting(&st.pool, "default", "", "couple_economy", 0.0).await.unwrap();
     assert!((rate(&st).await - (-10.0 * world_pop / 1000.0)).abs() < 1e-9, "switched off again");
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn post_holders_are_asked_for_in_a_body_and_the_move_is_followed(pool: PgPool) {
+    use crate::db::population as db;
+    let (st, _fake) = setup(pool, 1_000_000).await;
+    db::put_setting(&st.pool, "default", "", "notable_start_share", 0.1).await.unwrap();
+    db::put_setting(&st.pool, "default", "", "post_vacancy_years", 0.0).await.unwrap();
+    db::set_enabled(&st.pool, true).await.unwrap();
+    simulation::tick(&st, true).await.unwrap();
+    sqlx::query("UPDATE population_state SET last_step_at = now() - interval '3 hours 5 minutes'").execute(&st.pool).await.unwrap();
+    simulation::tick(&st, true).await.unwrap();
+    let (status, res) = call(&st, "GET", &format!("/api/internal/population/embodiments?village={}", id(V1)), &[SERVICE], None).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    let items = res["items"].as_array().unwrap();
+    assert!(!items.is_empty() && items.len() <= 2, "at most the mayor and the merchant: {res}");
+    assert!(items.iter().all(|e| e["state"] == "requested" && e["post"].is_string() && e["appearanceUuid"].is_string()));
+    let notable = items[0]["notableId"].as_str().unwrap().to_string();
+    let path = format!("/api/internal/population/embodiments/{notable}");
+    let npc = Uuid::from_u128(0x99);
+    let (status, res) = call(&st, "PUT", &path, &[SERVICE], Some(json!({ "state": "embodied" }))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "requested cannot jump to embodied: {res}");
+    let (status, res) = call(&st, "PUT", &path, &[SERVICE], Some(json!({ "state": "arriving", "npcId": npc }))).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    let (_, res) = call(&st, "PUT", &path, &[SERVICE], Some(json!({ "state": "embodied", "arrivalVillageId": id(V2) }))).await;
+    assert_eq!((res["state"].as_str(), res["npcId"].as_str().map(str::to_string)), (Some("embodied"), Some(npc.to_string())));
+    assert_eq!(res["arrivalVillageId"], json!(id(V2)), "the village Horizon chose, noted after the arrival");
+    let (status, _) = call(&st, "PUT", &path, &[SERVICE], Some(json!({ "state": "nonsense" }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = call(&st, "PUT", &format!("/api/internal/population/embodiments/{}", Uuid::from_u128(1)), &[SERVICE], Some(json!({ "state": "arriving" }))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // A notable who dies is released, its NPC detached.
+    sqlx::query("UPDATE notables SET died_years = 1 WHERE id = $1").bind(notable.parse::<Uuid>().unwrap()).execute(&st.pool).await.unwrap();
+    let (_, res) = call(&st, "GET", &format!("/api/internal/population/embodiments?village={}", id(V1)), &[SERVICE], None).await;
+    let dead = res["items"].as_array().unwrap().iter().find(|e| e["notableId"] == json!(notable)).unwrap();
+    assert_eq!(dead["state"], "released");
+}
