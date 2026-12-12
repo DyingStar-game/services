@@ -25,7 +25,7 @@ export type DialogueFile = {
   glossary?: string[];
   /** The same tree in other languages, by language; read by the author before it is played. */
   translations?: Record<string, Translation>;
-  style?: { tone?: string; examples?: { player: string; npc: string }[] };
+  style?: { tone?: string; language?: string; examples?: { player: string; npc: string }[] };
   start: { match?: string[]; intent?: string; node: string; when?: string[]; once?: boolean };
   nodes: Record<string, NodeDef>;
   layout?: Record<string, [number, number]>;

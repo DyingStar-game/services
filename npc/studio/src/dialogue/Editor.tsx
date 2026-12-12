@@ -467,6 +467,11 @@ function StartPanel({ d, onChange, issues }: { d: DialogueFile; onChange: (d: Di
         <input value={style.tone ?? ''} placeholder={t('dialogue.gruffButFair')} onChange={(e) => setStyle({ tone: e.target.value || undefined })} />
         <small>{t('dialogue.modelSpeaksWayDialogue')}</small>
       </label>
+      <label>
+        {t('dialogue.onlyLanguage')}
+        <input value={style.language ?? ''} placeholder={t('dialogue.onlyLanguageHint')} onChange={(e) => setStyle({ language: e.target.value || undefined })} />
+        <small>{t('dialogue.onlyLanguageHelp')}</small>
+      </label>
       <Examples examples={style.examples ?? []} onChange={(examples) => setStyle({ examples })} />
       <details>
         <summary>{t('common.advanced')}</summary>

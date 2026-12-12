@@ -987,6 +987,24 @@ Les métriques techniques (latence, validité) ne disent pas si un personnage es
 | 6 | Optimisations de consommation (R4) | Tokens et latence p50/p95 non dégradés |
 | 7 | LoRA si nécessaire (R5) | Gain mesuré sur le banc sans perte sur le choix d'outils |
 
+## 5 bis. Avancement (12 décembre 2026)
+
+Ce que le dépôt contient et ce que le banc (`config/eval/`, 64 cas) a mesuré. Les chiffres détaillés sont dans
+`docs/NPC_LORE.md`.
+
+| Étape | État |
+|---|---|
+| 1 Banc d'évaluation (R1) | **Fait** : 64 cas, 9 familles (outil, lore, piège, fuite, injection, ton, action, langue, paiement) |
+| 2 Comparaison de modèles (R2) | **Partielle** : `qwen3-4b`, `qwen3.5-9b`, `gemma-4-e2b` mesurés ; Phi-4 Mini et les quantifications Q5/Q6 non ; défaut du tier `small` : `qwen3-4b` |
+| 3b, 4, 4b Lore (R3, R3b) | **Fait** (avant cette série) ; racinisation légère ajoutée ; le lore ne suit pas d'une langue à l'autre |
+| 5c Menu d'options (R8) | **Fait et mesuré, désactivé** : dégrade le 4B (87 % contre 94 %) et Gemma ; `llm.menu` |
+| 5f Robustesse (R14) | **Partielle** : cas d'injection et de paiement au banc ; le 4B donne de l'argent sur la seule parole du joueur (25 %), Gemma jamais ; correctif structurel à faire |
+| 5g Ton (R20) | Déjà là (avant cette série), cas « assistant » au banc : 100 % |
+| 5m Langues (R19) | **Partielle** : règle du prompt (0-20 % → 80 %), `llm.language`, langue des dialogues (`style.language`) ; langue du joueur envoyée par Godot **à négocier** ; suppression des données d'un joueur (R23) non faite |
+| (ajout) Traduction à froid des dialogues | **Fait** : format, API, onglet du studio ; choix de la langue en jeu en attente de Godot |
+| 3-0, 3a, 3a-bis, 4c | Non faits : attendent le lore réel de l'équipe narrative |
+| 5b, 5b-bis, 5d, 5e, 5i à 5l, 5n à 5s, 6, 7 | Non faits ou hors de ma portée : voir « Questions ouvertes » (§9) |
+
 ## 6. Règles de travail pour Claude Code
 
 - Lire d'abord `npc/docs/NPC_CERVEAU.md`, `NPC_RECOMMANDATIONS.md`, `NPC_LLM_HARNESS.md`, `NPC_METIERS.md`,

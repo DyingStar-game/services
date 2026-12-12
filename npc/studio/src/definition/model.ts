@@ -11,6 +11,8 @@ export type Llm = {
   provider?: string;
   tools?: string[];
   persona?: string;
+  /** The only language it speaks (`français`, `la langue des mineurs`); absent: the player's. */
+  language?: string;
   [k: string]: unknown;
 };
 export type DefinitionForm = {
