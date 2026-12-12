@@ -124,7 +124,10 @@ mod tests {
         let gate = Arc::new(Gate::new(1));
         let first = gate.acquire(HIGH).await;
         let g = gate.clone();
-        let gave_up = tokio::time::timeout(std::time::Duration::from_millis(20), async move { g.acquire(HIGH).await.0 as *const _ as usize }).await;
+        let gave_up = tokio::time::timeout(std::time::Duration::from_millis(20), async move {
+            g.acquire(HIGH).await.0 as *const _ as usize
+        })
+        .await;
         assert!(gave_up.is_err());
         drop(first);
         // The place is free again, not lost to the one that left.

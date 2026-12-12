@@ -12,6 +12,7 @@
 //! État : lots 1, 3 et 4 du dossier de reprise (types, outils + validateur,
 //! backend). Rien n'est encore branché dans le scheduler (lot 5, `llm_turn`).
 
+pub mod alias;
 pub mod backend;
 pub mod eval;
 pub mod gate;
@@ -59,7 +60,7 @@ impl LlmRuntime {
     /// The lore lines for what a character just heard: its own scope, the size of its model.
     pub fn lore_for(&self, cfg: &LlmConfig, heard: &str) -> Vec<lore::Passage> {
         let Some(store) = &self.lore else { return Vec::new() };
-        let n = cfg.tier(&self.settings).map_or(4, ModelTier::lore_passages);
+        let (n, _) = ModelTier::lore_budget(cfg.tier(&self.settings));
         store.search(heard, &cfg.knowledge, n)
     }
 
@@ -482,6 +483,15 @@ impl Default for LlmConfig {
 }
 
 impl LlmConfig {
+    /// What one player may receive from this NPC per day: `pay_per_player_day`, else one maximal gift.
+    pub fn pay_cap_per_player_day(&self) -> u64 {
+        if self.pay_per_player_day > 0 {
+            self.pay_per_player_day
+        } else {
+            self.pay_max
+        }
+    }
+
     /// Refuse une configuration incohérente ; appelé avant toute écriture en base.
     pub fn validate(&self) -> Result<(), LlmError> {
         let bad = |m: String| Err(LlmError::Config(m));

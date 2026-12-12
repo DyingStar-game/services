@@ -6,7 +6,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::Deserialize;
 
-use crate::error::{NpcError, Result};
+use crate::{
+    error::{NpcError, Result},
+    hash::stable_hash,
+};
 
 pub const FORMAT_VERSION: u32 = 1;
 pub const MAX_BYTES: usize = 256 * 1024;
@@ -86,18 +89,6 @@ pub struct Trait {
     pub max: f64,
     pub high: Option<String>,
     pub low: Option<String>,
-}
-
-/// FNV-1a: a hash that stays the same from one build to the next.
-fn stable_hash(parts: &[&str]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for p in parts {
-        for b in p.bytes().chain([0u8]) {
-            h ^= u64::from(b);
-            h = h.wrapping_mul(0x0100_0000_01b3);
-        }
-    }
-    h
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -76,11 +76,12 @@ fn config(paths: &[String]) -> anyhow::Result<ClientConfig> {
 /// universesimulator, to embody its notables: set by `NPC_USIM_URL` and the secret of the client's service account.
 fn usim_config() -> Option<npc::client::embodiment::UsimConfig> {
     let var = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty());
-    let url = var("NPC_USIM_URL").filter(|u| !u.is_empty())?;
-    let client_secret = var("NPC_USIM_CLIENT_SECRET").filter(|s| !s.is_empty())?;
+    let url = var("NPC_USIM_URL")?;
+    let client_secret = var("NPC_USIM_CLIENT_SECRET")?;
     Some(npc::client::embodiment::UsimConfig {
         url,
-        token_url: var("NPC_USIM_TOKEN_URL").unwrap_or_else(|| "http://keycloak:8080/realms/dyingstar/protocol/openid-connect/token".into()),
+        token_url: var("NPC_USIM_TOKEN_URL")
+            .unwrap_or_else(|| "http://keycloak:8080/realms/dyingstar/protocol/openid-connect/token".into()),
         client_id: var("NPC_USIM_CLIENT_ID").unwrap_or_else(|| "svc-npc-client".into()),
         client_secret,
         social_url: var("NPC_SOCIAL_URL"),

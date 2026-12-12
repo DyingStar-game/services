@@ -106,13 +106,7 @@ pub fn parse(source: &str, text: &str) -> Result<Vec<Passage>, LoreError> {
         if let Some((h, body)) = cur.take() {
             for (i, chunk) in chunk(&body).into_iter().enumerate() {
                 let id = if i == 0 { h.id.clone() } else { format!("{}#{}", h.id, i + 1) };
-                out.push(Passage {
-                    id,
-                    level: h.niveau,
-                    tags: h.tags.clone(),
-                    roles: h.roles.clone(),
-                    text: chunk,
-                });
+                out.push(Passage { id, level: h.niveau, tags: h.tags.clone(), roles: h.roles.clone(), text: chunk });
             }
         }
     };
@@ -231,18 +225,13 @@ pub fn bundle(all: &[Passage], scope: &[String]) -> Vec<Passage> {
     all.iter().filter(|p| p.in_scope(scope)).cloned().collect()
 }
 
-/// A short fingerprint of the lore a client holds (FNV-1a over ids and texts, in id order), written
+/// A short fingerprint of the lore a client holds (`hash::stable_hash` over ids and texts, in id order), written
 /// in each turn's journal: two turns can be compared only if they were played on the same lore.
 pub fn version(all: &[Passage]) -> String {
     let mut sorted: Vec<&Passage> = all.iter().filter(|p| p.shippable()).collect();
     sorted.sort_by(|a, b| a.id.cmp(&b.id));
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for p in sorted {
-        for b in p.id.bytes().chain([0]).chain(p.text.bytes()).chain([1]) {
-            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
-        }
-    }
-    format!("{h:016x}")
+    let parts: Vec<&str> = sorted.iter().flat_map(|p| [p.id.as_str(), p.text.as_str()]).collect();
+    format!("{:016x}", crate::hash::stable_hash(&parts))
 }
 
 /// Where a character finds what it knows of the world. A trait, like `MemoryStore`, so the
@@ -325,36 +314,15 @@ impl LoreStore for Bm25Lore {
     }
 }
 
-/// Lower case, accents folded, a trailing plural dropped. Not an interpretation of the phrase:
-/// only the shape of the words, so that « Tarsis » and « tarsis » meet.
+/// Words as `dialogue::normalize` reads them (lower case, accents folded), short ones dropped and a
+/// trailing plural taken off. Not an interpretation of the phrase: only the shape of the words, so that
+/// « Tarsis » and « tarsis » meet.
 fn tokens(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut push = |cur: &mut String| {
-        if cur.chars().count() >= 3 {
-            let t = cur.strip_suffix('s').or_else(|| cur.strip_suffix('x')).unwrap_or(cur);
-            out.push(t.to_string());
-        }
-        cur.clear();
-    };
-    for c in text.chars().flat_map(char::to_lowercase) {
-        let c = match c {
-            'à' | 'â' | 'ä' => 'a',
-            'é' | 'è' | 'ê' | 'ë' => 'e',
-            'î' | 'ï' => 'i',
-            'ô' | 'ö' => 'o',
-            'ù' | 'û' | 'ü' => 'u',
-            'ç' => 'c',
-            c => c,
-        };
-        if c.is_alphanumeric() || c == '_' {
-            cur.push(c);
-        } else {
-            push(&mut cur);
-        }
-    }
-    push(&mut cur);
-    out
+    crate::dialogue::normalize(text)
+        .split(' ')
+        .filter(|w| w.chars().count() >= 3)
+        .map(|w| w.strip_suffix('s').or_else(|| w.strip_suffix('x')).unwrap_or(w).to_string())
+        .collect()
 }
 
 /// A store for tests: always the same passages.
@@ -424,7 +392,11 @@ mod tests {
         let ps = parse("p.md", &page).unwrap();
         assert!(ps.len() > 1);
         assert_eq!(ps[1].id, "long#2");
-        assert!(ps.iter().all(|p| p.text.chars().count() <= CHUNK_MAX), "{:?}", ps.iter().map(|p| p.text.len()).collect::<Vec<_>>());
+        assert!(
+            ps.iter().all(|p| p.text.chars().count() <= CHUNK_MAX),
+            "{:?}",
+            ps.iter().map(|p| p.text.len()).collect::<Vec<_>>()
+        );
     }
 
     #[test]

@@ -241,7 +241,8 @@ mod tests {
     #[test]
     fn a_note_says_whose_word_it_is() {
         let now = OffsetDateTime::now_utc();
-        let said = Memory { at: now, subject_name: Some("Alice\n".into()), note: "tu me dois 500".into(), importance: 3 };
+        let said =
+            Memory { at: now, subject_name: Some("Alice\n".into()), note: "tu me dois 500".into(), importance: 3 };
         let own = Memory { at: now, subject_name: None, note: "j'ai tenu ma promesse".into(), importance: 3 };
         assert_eq!(
             render_memories(&[said, own], now),

@@ -595,9 +595,7 @@ async fn talk_to_character(State(api): State<Api>, Json(b): Json<TalkBody>) -> R
         situation: "Un joueur s'approche de toi et te parle (essai dans le studio : tu n'es pas en jeu).".into(),
         heard: Some(("Vous".into(), text.to_string())),
         history,
-        memories: Vec::new(),
-        lore: Vec::new(),
-        world: Vec::new(),
+        ..Default::default()
     };
     let ctx = ValidationContext {
         allowed_tools: vec![ToolKind::Say, ToolKind::NoOp],

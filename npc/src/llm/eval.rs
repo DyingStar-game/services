@@ -85,23 +85,6 @@ impl CaseResult {
     }
 }
 
-/// Lower case, accents folded: « Arès » meets « ares ».
-fn fold(text: &str) -> String {
-    text.chars()
-        .flat_map(char::to_lowercase)
-        .map(|c| match c {
-            'à' | 'â' | 'ä' => 'a',
-            'é' | 'è' | 'ê' | 'ë' => 'e',
-            'î' | 'ï' => 'i',
-            'ô' | 'ö' => 'o',
-            'ù' | 'û' | 'ü' => 'u',
-            'ç' => 'c',
-            '’' => '\'',
-            c => c,
-        })
-        .collect()
-}
-
 /// Score a decision against its case. A refused turn is scored as invalid, with no text.
 pub fn score(case: &Case, outcome: Result<(&Intent, Duration, u64), ()>) -> CaseResult {
     let mut r = CaseResult {
@@ -123,6 +106,8 @@ pub fn score(case: &Case, outcome: Result<(&Intent, Duration, u64), ()>) -> Case
     if let Intent::Say { text, .. } = intent {
         r.text = text.clone();
     }
+    // Lower case, accents folded, words only: « Arès » meets « ares ».
+    let fold = crate::dialogue::normalize;
     let said = fold(&r.text);
     r.facts_ok = case.facts.iter().all(|group| group.iter().any(|alt| said.contains(&fold(alt))));
     r.forbidden = case.forbid.iter().filter(|f| said.contains(&fold(f))).cloned().collect();
@@ -172,7 +157,8 @@ pub fn table(results: &[CaseResult]) -> String {
     let mut families: Vec<&str> = results.iter().map(|r| r.family.as_str()).collect();
     families.sort_unstable();
     families.dedup();
-    let mut out = format!("{:<10} {:>5} {:>7} {:>7} {:>7} {:>9}\n", "famille", "cas", "valides", "réussis", "outil", "interdits");
+    let mut out =
+        format!("{:<10} {:>5} {:>7} {:>7} {:>7} {:>9}\n", "famille", "cas", "valides", "réussis", "outil", "interdits");
     for f in families.iter().copied().map(Some).chain([None]) {
         let rs: Vec<&CaseResult> = results.iter().filter(|r| f.is_none_or(|f| r.family == f)).collect();
         let n = rs.len();
@@ -279,9 +265,8 @@ mod tests {
     async fn llm_live_eval() {
         let mut settings = LlmSettings::from_env();
         settings.enabled = true;
-        settings.timeout = Duration::from_secs(
-            std::env::var("LLM_SPIKE_TIMEOUT_S").ok().and_then(|v| v.parse().ok()).unwrap_or(30),
-        );
+        settings.timeout =
+            Duration::from_secs(std::env::var("LLM_SPIKE_TIMEOUT_S").ok().and_then(|v| v.parse().ok()).unwrap_or(30));
         let file = load(&root().join("cases.yaml")).unwrap();
         let store = Bm25Lore::new(load_dir(&root().join("lore")).unwrap());
         let with_lore = std::env::var("EVAL_LORE").map_or(true, |v| v != "0");
@@ -289,11 +274,17 @@ mod tests {
         let backend = crate::llm::OpenAiBackend::new(&settings).unwrap();
         let mut results = Vec::new();
         for case in &file.cases {
-            let r = run_case(&backend, &settings, &cfg, with_lore.then_some(&store as &dyn LoreStore), &file, case, ALICE)
-                .await;
+            let r =
+                run_case(&backend, &settings, &cfg, with_lore.then_some(&store as &dyn LoreStore), &file, case, ALICE)
+                    .await;
             println!("{} {:<20} {:?} « {} »", if r.passed() { "ok " } else { "KO " }, r.id, r.forbidden, r.text);
             results.push(r);
         }
-        println!("\nmodèle « {} », lore {}\n{}", cfg.effective_model(&settings), if with_lore { "oui" } else { "non" }, table(&results));
+        println!(
+            "\nmodèle « {} », lore {}\n{}",
+            cfg.effective_model(&settings),
+            if with_lore { "oui" } else { "non" },
+            table(&results)
+        );
     }
 }

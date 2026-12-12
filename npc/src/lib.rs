@@ -13,6 +13,7 @@ pub mod dialogue;
 pub mod error;
 pub mod events;
 pub mod gateway;
+pub mod hash;
 pub mod horizon;
 pub mod keycloak;
 pub mod llm;

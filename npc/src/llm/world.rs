@@ -51,27 +51,51 @@ pub fn weather_lines(body: &Value) -> Vec<String> {
     out
 }
 
+/// The `items` of a list answer.
+fn items(list: &Value) -> impl Iterator<Item = &Value> {
+    list.get("items").and_then(Value::as_array).into_iter().flatten()
+}
+
+fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(Value::as_str)
+}
+
 /// The single village of a `GET /api/villages` answer that bears `name` (or its code), as the simulator
 /// knows it. Two or none: `None`, a wrong village's shortages are worse than none.
 fn village_named<'a>(villages: &'a Value, name: &str) -> Option<&'a Value> {
-    let mut found = villages.get("items")?.as_array()?.iter().filter(|v| {
-        ["name", "code"].iter().any(|k| v.get(k).and_then(Value::as_str).is_some_and(|n| n.eq_ignore_ascii_case(name)))
-    });
+    let mut found = items(villages)
+        .filter(|v| ["name", "code"].iter().any(|k| str_of(v, k).is_some_and(|n| n.eq_ignore_ascii_case(name))));
     let one = found.next()?;
     found.next().is_none().then_some(one)
 }
 
-fn resource_name(resources: &Value, id: &str) -> Option<String> {
-    let r = resources.get("items")?.as_array()?.iter().find(|r| r.get("id").and_then(Value::as_str) == Some(id))?;
-    let n = r.get("nameFr").and_then(Value::as_str).or_else(|| r.get("name").and_then(Value::as_str))?;
+/// A resource of a `GET /api/resources` answer, by id.
+fn resource<'a>(resources: &'a Value, id: &str) -> Option<&'a Value> {
+    items(resources).find(|r| str_of(r, "id") == Some(id))
+}
+
+/// Its name as a player reads it: French when there is one.
+fn resource_name(r: &Value) -> Option<String> {
+    let n = str_of(r, "nameFr").or_else(|| str_of(r, "name"))?;
     Some(super::validate::sanitize_text(n)).filter(|n| !n.is_empty())
 }
 
 /// "de eau" -> "d'eau".
 fn de(name: &str) -> String {
     let vowel = name.chars().next().is_some_and(|c| "aeiouyhàâéèêîôû".contains(c.to_ascii_lowercase()));
-    if vowel { format!("d'{name}") } else { format!("de {name}") }
+    if vowel {
+        format!("d'{name}")
+    } else {
+        format!("de {name}")
+    }
 }
+
+/// Shortages told at most, and prices.
+const MAX_SHORTAGES: usize = 3;
+const MAX_PRICES: usize = 2;
+/// A price is told when it is this far from the base price: a quarter more, a fifth less.
+const DEAR: f64 = 1.25;
+const CHEAP: f64 = 0.8;
 
 /// What the village is short of (stock under the minimum its policy sets), the worst first.
 pub fn shortage_lines(villages: &Value, resources: &Value, village: &str) -> Vec<String> {
@@ -83,73 +107,94 @@ pub fn shortage_lines(villages: &Value, resources: &Value, village: &str) -> Vec
         .flatten()
         .filter_map(|s| {
             let (q, min) = (s.get("quantity")?.as_i64()?, s.get("minThreshold")?.as_i64()?);
-            let id = s.get("resourceId")?.as_str()?.to_string();
-            (min > 0 && q < min).then_some((q as f64 / min as f64, id, q))
+            let name = resource_name(resource(resources, str_of(s, "resourceId")?)?)?;
+            (min > 0 && q < min).then_some((q as f64 / min as f64, name, q))
         })
         .collect();
     short.sort_by(|a, b| a.0.total_cmp(&b.0));
     short
         .into_iter()
-        .filter_map(|(_, id, q)| Some((resource_name(resources, &id)?, q)))
-        .take(3)
-        .map(|(name, q)| if q <= 0 { format!("le village n'a plus {}", de(&name)) } else { format!("le village manque {}", de(&name)) })
+        .take(MAX_SHORTAGES)
+        .map(|(_, name, q)| {
+            if q <= 0 {
+                format!("le village n'a plus {}", de(&name))
+            } else {
+                format!("le village manque {}", de(&name))
+            }
+        })
         .collect()
 }
 
-/// The prices far from the usual one (a quarter more, or a fifth less than the base price), the furthest first.
+/// The prices far from the usual one, the furthest first. They hold for the federation, not the village.
 pub fn price_lines(prices: &Value, resources: &Value) -> Vec<String> {
-    let mut off: Vec<(f64, String)> = prices
-        .get("items")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+    let mut off: Vec<(f64, String)> = items(prices)
         .filter_map(|p| {
-            let id = p.get("resourceId")?.as_str()?;
-            let unit = p.get("unitPrice")?.as_f64()?;
-            let base = resources.get("items")?.as_array()?.iter().find(|r| r.get("id").and_then(Value::as_str) == Some(id))?.get("basePrice")?.as_f64()?;
-            let ratio = unit / base;
-            (base > 0.0 && (ratio >= 1.25 || ratio <= 0.8)).then_some((ratio, resource_name(resources, id).unwrap_or_default()))
+            let r = resource(resources, str_of(p, "resourceId")?)?;
+            let base = r.get("basePrice")?.as_f64().filter(|b| *b > 0.0)?;
+            let ratio = p.get("unitPrice")?.as_f64()? / base;
+            (ratio >= DEAR || ratio <= CHEAP).then_some((ratio, resource_name(r)?))
         })
-        .filter(|(_, n)| !n.is_empty())
         .collect();
     off.sort_by(|a, b| (b.0 - 1.0).abs().total_cmp(&(a.0 - 1.0).abs()));
     off.into_iter()
-        .take(2)
+        .take(MAX_PRICES)
         .map(|(r, n)| {
             let pct = ((r - 1.0).abs() * 100.0).round();
-            if r > 1.0 { format!("{n} se paie en ce moment {pct:.0} % plus cher que d'habitude") } else { format!("{n} se paie en ce moment {pct:.0} % moins cher que d'habitude") }
+            let way = if r > 1.0 { "plus cher" } else { "moins cher" };
+            format!("{n} se paie en ce moment {pct:.0} % {way} que d'habitude")
         })
         .collect()
 }
 
-/// Ask the services; what one does not answer is simply absent.
-/// `weather`: the body's name in the weather service and where the character stands (lon, lat),
-/// when both are known.
-pub async fn fetch(desk: &Desk, weather: Option<(&str, (f64, f64))>, village: Option<&str>) -> Vec<String> {
-    let mut out = Vec::new();
-    if let Some((body, (lon, lat))) = weather {
-        let mut call = get("weather", &format!("/api/v1/{body}/point"));
-        call.query.insert("lon".into(), format!("{lon:.4}"));
-        call.query.insert("lat".into(), format!("{lat:.4}"));
-        if let Ok((200, b)) = desk.ask(call).await {
-            out.extend(weather_lines(&b));
-        }
+/// A service's answer, or `None` when it does not answer well: its facts are then simply absent.
+async fn read(desk: &Desk, call: crate::gateway::services::ServiceCall) -> Option<Value> {
+    match desk.ask(call).await {
+        Ok((200, b)) => Some(b),
+        _ => None,
     }
-    if let Some(village) = village {
-        let (villages, resources) = (desk.ask(get("universesimulator", "/api/villages")).await, desk.ask(get("universesimulator", "/api/resources")).await);
-        if let (Ok((200, villages)), Ok((200, resources))) = (villages, resources) {
-            out.extend(shortage_lines(&villages, &resources, village));
-            if let Ok((200, prices)) = desk.ask(get("universesimulator", "/api/prices")).await {
-                out.extend(price_lines(&prices, &resources));
-            }
-        }
-    }
+}
+
+async fn weather_facts(desk: &Desk, body: &str, (lon, lat): (f64, f64)) -> Vec<String> {
+    let mut call = get("weather", &format!("/api/v1/{body}/point"));
+    call.query.insert("lon".into(), format!("{lon:.4}"));
+    call.query.insert("lat".into(), format!("{lat:.4}"));
+    read(desk, call).await.map(|b| weather_lines(&b)).unwrap_or_default()
+}
+
+async fn economy_facts(desk: &Desk, village: &str) -> Vec<String> {
+    let sim = |path: &str| read(desk, get("universesimulator", path));
+    let Some(resources) = sim("/api/resources").await else { return Vec::new() };
+    let mut out = sim("/api/villages").await.map(|v| shortage_lines(&v, &resources, village)).unwrap_or_default();
+    out.extend(sim("/api/prices").await.map(|p| price_lines(&p, &resources)).unwrap_or_default());
+    out
+}
+
+async fn mission_facts(desk: &Desk) -> Vec<String> {
     let mut call = get("mission", "/api/missions");
     call.query.insert("status".into(), "available".into());
     call.query.insert("limit".into(), MAX_FACTS.to_string());
-    if let Ok((200, body)) = desk.ask(call).await {
-        out.extend(mission_lines(&body));
+    read(desk, call).await.map(|b| mission_lines(&b)).unwrap_or_default()
+}
+
+/// Where the character is, for the facts that depend on it.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Here<'a> {
+    /// The body's name in the weather service and the position (lon, lat), when both are known.
+    pub weather: Option<(&'a str, (f64, f64))>,
+    /// The name of the village the character stands in.
+    pub village: Option<&'a str>,
+}
+
+/// Ask the services; what one does not answer is simply absent.
+pub async fn fetch(desk: &Desk, here: Here<'_>) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some((body, at)) = here.weather {
+        out.extend(weather_facts(desk, body, at).await);
     }
+    if let Some(village) = here.village {
+        out.extend(economy_facts(desk, village).await);
+    }
+    out.extend(mission_facts(desk).await);
     out
 }
 
@@ -201,14 +246,23 @@ mod tests {
     fn an_unknown_or_ambiguous_village_gets_no_shortage() {
         let (mut v, r, _) = sim();
         assert!(shortage_lines(&v, &r, "Ailleurs").is_empty());
-        v["items"].as_array_mut().unwrap().push(json!({ "name": "MINE NORD", "stocks": [{ "resourceId": "r1", "quantity": 0, "minThreshold": 5 }] }));
+        v["items"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "name": "MINE NORD", "stocks": [{ "resourceId": "r1", "quantity": 0, "minThreshold": 5 }] }));
         assert!(shortage_lines(&v, &r, "Mine Nord").is_empty(), "two villages bear the name");
     }
 
     #[test]
     fn only_prices_far_from_the_usual_are_told() {
         let (_, r, p) = sim();
-        assert_eq!(price_lines(&p, &r), vec!["eau se paie en ce moment 50 % plus cher que d'habitude", "carburant se paie en ce moment 30 % moins cher que d'habitude"]);
+        assert_eq!(
+            price_lines(&p, &r),
+            vec![
+                "eau se paie en ce moment 50 % plus cher que d'habitude",
+                "carburant se paie en ce moment 30 % moins cher que d'habitude"
+            ]
+        );
     }
 
     #[test]
@@ -221,7 +275,10 @@ mod tests {
         ]});
         assert_eq!(
             mission_lines(&body),
-            ["une mission est ouverte : « Livrer de l'eau à Verdelune »", "une mission est ouverte : « \" Escorte \" »"]
+            [
+                "une mission est ouverte : « Livrer de l'eau à Verdelune »",
+                "une mission est ouverte : « \" Escorte \" »"
+            ]
         );
         assert!(mission_lines(&json!({})).is_empty());
     }
@@ -233,7 +290,12 @@ mod tests {
         let storm = json!({ "sample": { "temperature_k": 290.15, "visibility_m": 450.0, "wind_speed_m_s": 21.0, "precipitation_mm_h": 2.0 } });
         assert_eq!(
             weather_lines(&storm),
-            ["il fait environ 17 °C", "une tempête de poussière réduit la visibilité à 450 m", "le vent souffle fort (21 m/s)", "il pleut"]
+            [
+                "il fait environ 17 °C",
+                "une tempête de poussière réduit la visibilité à 450 m",
+                "le vent souffle fort (21 m/s)",
+                "il pleut"
+            ]
         );
         assert!(weather_lines(&json!({})).is_empty());
     }

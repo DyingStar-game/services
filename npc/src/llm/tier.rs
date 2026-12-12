@@ -58,6 +58,18 @@ impl ModelTier {
         }
     }
 
+    /// Lore passages and the characters they may take together, for a model of any size: an
+    /// undeclared size gets the medium budget.
+    pub fn lore_budget(tier: Option<Self>) -> (usize, usize) {
+        let t = tier.unwrap_or(Self::Medium);
+        (t.lore_passages(), t.lore_chars())
+    }
+
+    /// World facts shown to a model of any size; an undeclared size gets the large one's.
+    pub fn world_facts_for(tier: Option<Self>) -> usize {
+        tier.unwrap_or(Self::Large).world_facts()
+    }
+
     /// The least tokens it is let generate in a turn: room for a note and a reason.
     pub fn min_tokens(self) -> u32 {
         match self {

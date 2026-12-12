@@ -28,7 +28,8 @@ pub enum Access {
 /// `market`, `mission`, `weather`).
 pub type Grants = BTreeMap<String, Access>;
 
-pub const SERVICES: [&str; 7] = ["social", "economie", "inventory", "market", "mission", "weather", "universesimulator"];
+pub const SERVICES: [&str; 7] =
+    ["social", "economie", "inventory", "market", "mission", "weather", "universesimulator"];
 
 /// Every service, to act in: the cluster client's token.
 pub fn all() -> Grants {

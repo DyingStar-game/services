@@ -17,6 +17,7 @@ pub mod go_to_point;
 pub mod going_to_work;
 pub mod llm_turn;
 pub mod manual;
+pub mod pay_ledger;
 pub mod planned;
 pub mod reception_players;
 pub mod take_a_walk;

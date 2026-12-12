@@ -72,9 +72,19 @@ pub enum Rejection {
     UnknownTarget(String),
     UnknownPlace(String),
     EmptyText,
-    TextTooLong { len: usize, max: usize },
-    WaitOutOfRange { seconds: i64, min: u32, max: u32 },
-    AmountOutOfRange { amount: i64, max: u64 },
+    TextTooLong {
+        len: usize,
+        max: usize,
+    },
+    WaitOutOfRange {
+        seconds: i64,
+        min: u32,
+        max: u32,
+    },
+    AmountOutOfRange {
+        amount: i64,
+        max: u64,
+    },
     /// The reply speaks as a model, not as the character (`LLM_OUT_OF_CHARACTER`).
     OutOfCharacter,
 }

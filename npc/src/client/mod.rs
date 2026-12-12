@@ -16,7 +16,9 @@ pub mod manage;
 pub mod models;
 pub mod operator;
 pub mod overrides;
+pub mod politics;
 pub mod routine;
+pub mod service_http;
 pub mod store;
 pub mod tasks;
 pub mod unheard;
@@ -360,7 +362,8 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
         // The notables universesimulator asks bodies for: one NPC each, played on a definition built from them.
         if let Some(e) = embodiments.as_mut() {
             let mind = shared.minds.read().unwrap().contains_key("villager").then_some("villager");
-            let playing_now: HashSet<Uuid> = playing.iter().filter(|(_, p)| !p.0.is_finished()).map(|(id, _)| *id).collect();
+            let playing_now: HashSet<Uuid> =
+                playing.iter().filter(|(_, p)| !p.0.is_finished()).map(|(id, _)| *id).collect();
             all.extend(e.round(&mut m, &shared.store, &playing_now, mind).await);
         }
         let defs = Arc::new(all);
