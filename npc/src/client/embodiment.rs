@@ -135,37 +135,49 @@ impl UsimApi {
         Ok(res.json::<Items>().await.map_err(|e| NpcError::upstream("universesimulator", 0, e.to_string()))?.items)
     }
 
-    /// The political entity of a village (its commune in social).
-    async fn political_entity(&self, village: Uuid) -> Result<Uuid> {
+    async fn get_json(&self, path: &str) -> Result<serde_json::Value> {
         let res = self
             .http
-            .get(format!("{}/api/internal/villages/{village}", self.base))
+            .get(format!("{}{path}", self.base))
             .bearer_auth(self.token.bearer().await?)
             .send()
             .await
             .map_err(|e| NpcError::upstream("universesimulator", 0, e.to_string()))?;
         if !res.status().is_success() {
-            return Err(NpcError::upstream("universesimulator", res.status().as_u16(), format!("village {village} refused")));
+            return Err(NpcError::upstream("universesimulator", res.status().as_u16(), format!("{path} refused")));
         }
-        let v: serde_json::Value = res.json().await.map_err(|e| NpcError::upstream("universesimulator", 0, e.to_string()))?;
-        v.pointer("/village/politicalEntityId")
-            .and_then(|e| e.as_str())
-            .and_then(|e| e.parse().ok())
-            .ok_or_else(|| NpcError::upstream("universesimulator", 0, format!("village {village} has no political entity")))
+        res.json().await.map_err(|e| NpcError::upstream("universesimulator", 0, e.to_string()))
+    }
+
+    /// The political entity of a village (its commune in social) and the one of its federation (ARES, which names its mayors).
+    async fn political_entities(&self, village: Uuid) -> Result<(Uuid, Option<Uuid>)> {
+        let id = |v: &serde_json::Value, p: &str| v.pointer(p).and_then(|e| e.as_str()).and_then(|e| e.parse::<Uuid>().ok());
+        let v = self.get_json(&format!("/api/internal/villages/{village}")).await?;
+        let commune = id(&v, "/village/politicalEntityId")
+            .ok_or_else(|| NpcError::upstream("universesimulator", 0, format!("village {village} has no political entity")))?;
+        let federation = id(&v, "/village/federationId");
+        let sovereign = match federation {
+            // Not fatal: without it the mayor is still named, only the journal does not say by whom.
+            Some(f) => self.get_json("/api/internal/federations").await.ok().and_then(|l| {
+                l.get("items")?.as_array()?.iter().find(|x| id(x, "/id") == Some(f)).and_then(|x| id(x, "/politicalEntityId"))
+            }),
+            None => None,
+        };
+        Ok((commune, sovereign))
     }
 
     /// Makes `npc` a member of the village's entity, then its head if the office is vacant.
     /// `Ok` also when it already was so (a conflict).
     pub async fn appoint_head(&self, village: Uuid, npc: Uuid) -> Result<()> {
         let Some(social) = &self.social else { return Ok(()) };
-        let entity = self.political_entity(village).await?;
+        let (entity, sovereign) = self.political_entities(village).await?;
         let call = |req: reqwest::RequestBuilder| async move {
             let res = req.send().await.map_err(|e| NpcError::upstream("social", 0, e.to_string()))?;
             let status = res.status().as_u16();
             if settled(status) { Ok(()) } else { Err(NpcError::upstream("social", status, "politics refused")) }
         };
         call(self.http.put(format!("{social}/api/internal/players/{npc}/politics")).bearer_auth(self.token.bearer().await?).json(&json!({ "entityId": entity }))).await?;
-        call(self.http.post(format!("{social}/api/internal/politics/{entity}/appoint-head")).bearer_auth(self.token.bearer().await?).json(&json!({ "playerId": npc }))).await
+        call(self.http.post(format!("{social}/api/internal/politics/{entity}/appoint-head")).bearer_auth(self.token.bearer().await?).json(&appoint_body(npc, sovereign))).await
     }
 
     pub async fn put(&self, notable: Uuid, state: &str, npc: Option<Uuid>) -> Result<()> {
@@ -181,6 +193,14 @@ impl UsimApi {
             return Err(NpcError::upstream("universesimulator", res.status().as_u16(), format!("embodiment {notable} -> {state} refused")));
         }
         Ok(())
+    }
+}
+
+/// Body of `appoint-head`: `appointedBy` only when known (social refuses a null).
+fn appoint_body(npc: Uuid, sovereign: Option<Uuid>) -> serde_json::Value {
+    match sovereign {
+        Some(s) => json!({ "playerId": npc, "appointedBy": s }),
+        None => json!({ "playerId": npc }),
     }
 }
 
@@ -373,5 +393,12 @@ mod tests {
     fn a_conflict_counts_as_settled() {
         assert!(settled(200) && settled(204) && settled(409));
         assert!(!settled(403) && !settled(404) && !settled(500));
+    }
+
+    #[test]
+    fn the_appointing_power_is_sent_only_when_known() {
+        let (npc, ares) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        assert_eq!(appoint_body(npc, None), json!({ "playerId": npc }));
+        assert_eq!(appoint_body(npc, Some(ares)), json!({ "playerId": npc, "appointedBy": ares }));
     }
 }
