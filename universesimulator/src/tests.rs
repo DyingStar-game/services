@@ -892,7 +892,7 @@ async fn consumption_drains_the_most_stocked_warehouses(pool: PgPool) {
     let (st, fake) = setup(pool, 1_000_000).await;
     let water_id = catalog::find_resource(&st.pool, Some("water"), None).await.unwrap().unwrap().id;
     fake.set_quantity(Holder::warehouse(id(D3B)), "water", 100);
-    world::create_flow(&st.pool, &world::FlowInput { village_id: id(V3), resource_id: water_id, rate_per_hour: -2050.0, source: "population".into(), label: None }).await.unwrap();
+    world::create_flow(&st.pool, &world::FlowInput { village_id: id(V3), resource_id: water_id, rate_per_hour: -2050.0, per_thousand: false, source: "population".into(), label: None }).await.unwrap();
     let st = AppState { cfg: Arc::new(Config { sim_time_scale: 1.0, ..config() }), ..st };
     sqlx::query("UPDATE simulation_state SET last_tick_at = now() - interval '1 hour'").execute(&st.pool).await.unwrap();
     simulation::tick(&st, true).await.unwrap();

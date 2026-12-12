@@ -465,7 +465,9 @@ pub async fn import(st: &AppState, file: WorldFile) -> Result<ImportReport> {
             let flow = FlowInput {
                 village_id: item.uuid,
                 resource_id: resource(&f.resource)?.id,
-                rate_per_hour: scaled(f.rate_per_hour, f.per_thousand, population, file.economy_scale),
+                // Kept per thousand inhabitants: the tick multiplies by the village's population (it moves).
+                rate_per_hour: file.economy_scale * f.rate_per_hour,
+                per_thousand: f.per_thousand,
                 source: f.source.clone(),
                 label: f.label.clone(),
             };

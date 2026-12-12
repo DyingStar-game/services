@@ -1857,6 +1857,8 @@ components:
       - villageId
       - resourceId
       - ratePerHour
+      - storedRatePerHour
+      - perThousand
       - carry
       - source
       properties:
@@ -1868,7 +1870,13 @@ components:
           $ref: '#/components/schemas/Uuid'
         ratePerHour:
           type: number
-          description: 'Positive: production; negative: consumption (units per game hour)'
+          description: 'Positive: production; negative: consumption (units per game hour). Effective rate: for a per-thousand flow, the stored rate times the village population / 1000'
+        storedRatePerHour:
+          type: number
+          description: Rate as stored (for 1000 inhabitants when perThousand)
+        perThousand:
+          type: boolean
+          description: The stored rate is for 1000 inhabitants and follows the village population
         carry:
           type: number
         source:
@@ -1895,6 +1903,10 @@ components:
           $ref: '#/components/schemas/Uuid'
         ratePerHour:
           type: number
+        perThousand:
+          type: boolean
+          default: false
+          description: ratePerHour is for 1000 inhabitants and follows the village population
         source:
           type: string
           enum:
