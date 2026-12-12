@@ -223,6 +223,12 @@ ouvre le canal de gestion, lit la liste des PNJ de son jeton, puis :
   retient dans son SQLite lesquels sont à elle ;
 - avec des gabarits de rôles (`NPC_ROLES`), `NPC_POPULATION` dit combien de PNJ il garde
   pour les rôles (magasiniers, villageois) : le client du cluster ;
+- avec `NPC_USIM_URL` et `NPC_USIM_CLIENT_SECRET` (compte de service `NPC_USIM_CLIENT_ID`, `svc-npc-client` par
+  défaut ; jeton via `NPC_USIM_TOKEN_URL`), il lit les **notables** que universesimulator veut incarnés (les titulaires
+  d'un poste : maire, marchand) : un PNJ déclaré par notable, retenu dans le store sous `notable:<uuid>`, joué sur
+  une définition bâtie du caractère du notable (`client/embodiment.rs`), puis rendu à sa mort. Le PNJ garde son nom ;
+  le notable prend son visage (le simulateur met son `appearance_uuid` à l'id du PNJ). La gateway ne porte rien de
+  cela. Le village où Horizon a fait apparaître le PNJ n'est pas encore relevé (`arrivalVillageId` reste vide) ;
 - un PNJ qui n'est plus à son jeton (cédé, supprimé) est oublié ; seuls ceux que la
   gateway laisse jouer (interrupteur global, modération) entrent en jeu.
 

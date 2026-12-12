@@ -9,6 +9,7 @@ pub mod brain;
 pub mod connect;
 pub mod content;
 pub mod definition;
+pub mod embodiment;
 pub mod legacy;
 pub mod llm_settings;
 pub mod manage;
@@ -87,6 +88,8 @@ pub struct ClientConfig {
     pub population: u32,
     /// Its own API, for its owner (`client::api`); `None` = none.
     pub api: Option<api::ApiConfig>,
+    /// universesimulator, to embody the notables it asks for (`NPC_USIM_*`); `None` = no notable.
+    pub usim: Option<embodiment::UsimConfig>,
 }
 
 impl ClientConfig {
@@ -109,6 +112,7 @@ impl ClientConfig {
             models: PathBuf::new(),
             population: 0,
             api: None,
+            usim: None,
         }
     }
 }
@@ -330,6 +334,7 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
         tokio::spawn(api::serve(a, Arc::clone(&cfg), Arc::clone(&shared)));
     }
     let mut playing: HashMap<Uuid, Playing> = HashMap::new();
+    let mut embodiments = cfg.usim.as_ref().map(embodiment::Embodiments::new);
     let mut undefined: Vec<Uuid> = Vec::new();
     loop {
         // The studio changed the model: built again, and its NPCs taken back with it.
@@ -351,7 +356,14 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
             }
         };
         shared.board.unreachable.store(false, std::sync::atomic::Ordering::Relaxed);
-        let defs = Arc::new(current_definitions(&base, &shared).await);
+        let mut all = current_definitions(&base, &shared).await;
+        // The notables universesimulator asks bodies for: one NPC each, played on a definition built from them.
+        if let Some(e) = embodiments.as_mut() {
+            let mind = shared.minds.read().unwrap().contains_key("villager").then_some("villager");
+            let playing_now: HashSet<Uuid> = playing.iter().filter(|(_, p)| !p.0.is_finished()).map(|(id, _)| *id).collect();
+            all.extend(e.round(&mut m, &shared.store, &playing_now, mind).await);
+        }
+        let defs = Arc::new(all);
         *shared.board.defs.write().unwrap() = Arc::clone(&defs);
         if let Err(e) = keep_declared(&mut m, &shared, &defs, cfg.population).await {
             warn!(error = %e, "cannot keep its NPCs declared");
