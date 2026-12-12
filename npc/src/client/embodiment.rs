@@ -30,6 +30,9 @@ pub struct UsimConfig {
     pub token_url: String,
     pub client_id: String,
     pub client_secret: String,
+    /// The social service (`NPC_SOCIAL_URL`), to appoint a mayor to its village's political entity;
+    /// `None` = mayors are embodied but not appointed.
+    pub social_url: Option<String>,
 }
 
 /// An embodiment as universesimulator lists it.
@@ -104,6 +107,7 @@ pub struct UsimApi {
     http: reqwest::Client,
     base: String,
     token: ServiceToken,
+    social: Option<String>,
 }
 
 impl UsimApi {
@@ -113,6 +117,7 @@ impl UsimApi {
             token: ServiceToken::new(http.clone(), cfg.token_url.clone(), cfg.client_id.clone(), cfg.client_secret.clone()),
             http,
             base: cfg.url.trim_end_matches('/').to_string(),
+            social: cfg.social_url.as_ref().map(|u| u.trim_end_matches('/').to_string()).filter(|u| !u.is_empty()),
         }
     }
 
@@ -128,6 +133,39 @@ impl UsimApi {
             return Err(NpcError::upstream("universesimulator", res.status().as_u16(), "embodiments refused"));
         }
         Ok(res.json::<Items>().await.map_err(|e| NpcError::upstream("universesimulator", 0, e.to_string()))?.items)
+    }
+
+    /// The political entity of a village (its commune in social).
+    async fn political_entity(&self, village: Uuid) -> Result<Uuid> {
+        let res = self
+            .http
+            .get(format!("{}/api/internal/villages/{village}", self.base))
+            .bearer_auth(self.token.bearer().await?)
+            .send()
+            .await
+            .map_err(|e| NpcError::upstream("universesimulator", 0, e.to_string()))?;
+        if !res.status().is_success() {
+            return Err(NpcError::upstream("universesimulator", res.status().as_u16(), format!("village {village} refused")));
+        }
+        let v: serde_json::Value = res.json().await.map_err(|e| NpcError::upstream("universesimulator", 0, e.to_string()))?;
+        v.pointer("/village/politicalEntityId")
+            .and_then(|e| e.as_str())
+            .and_then(|e| e.parse().ok())
+            .ok_or_else(|| NpcError::upstream("universesimulator", 0, format!("village {village} has no political entity")))
+    }
+
+    /// Makes `npc` a member of the village's entity, then its head if the office is vacant.
+    /// `Ok` also when it already was so (a conflict).
+    pub async fn appoint_head(&self, village: Uuid, npc: Uuid) -> Result<()> {
+        let Some(social) = &self.social else { return Ok(()) };
+        let entity = self.political_entity(village).await?;
+        let call = |req: reqwest::RequestBuilder| async move {
+            let res = req.send().await.map_err(|e| NpcError::upstream("social", 0, e.to_string()))?;
+            let status = res.status().as_u16();
+            if settled(status) { Ok(()) } else { Err(NpcError::upstream("social", status, "politics refused")) }
+        };
+        call(self.http.put(format!("{social}/api/internal/players/{npc}/politics")).bearer_auth(self.token.bearer().await?).json(&json!({ "entityId": entity }))).await?;
+        call(self.http.post(format!("{social}/api/internal/politics/{entity}/appoint-head")).bearer_auth(self.token.bearer().await?).json(&json!({ "playerId": npc }))).await
     }
 
     pub async fn put(&self, notable: Uuid, state: &str, npc: Option<Uuid>) -> Result<()> {
@@ -146,15 +184,36 @@ impl UsimApi {
     }
 }
 
+/// Whether a call of the appointment went through: a conflict means it was already so.
+fn settled(status: u16) -> bool {
+    (200..300).contains(&status) || status == 409
+}
+
+/// Pure: the embodied mayors still to appoint, as `(notable, village, npc)`; `done`: notables already settled.
+pub fn mayors_to_appoint(wanted: &[Wanted], done: &HashSet<Uuid>) -> Vec<(Uuid, Uuid, Uuid)> {
+    wanted
+        .iter()
+        .filter(|w| w.post.as_deref() == Some("mayor") && w.state == "embodied" && !done.contains(&w.notable_id))
+        .filter_map(|w| Some((w.notable_id, w.village_id, w.npc_id?)))
+        .collect()
+}
+
+/// Pause before trying a failed appointment again.
+const APPOINT_RETRY: std::time::Duration = std::time::Duration::from_secs(300);
+
 /// Kept across rounds: what was last wanted, so an unreachable simulator does not unplay the NPCs.
 pub struct Embodiments {
     api: UsimApi,
     wanted: Vec<Wanted>,
+    /// Mayors settled (appointed, or the office was not vacant): not asked again.
+    appointed: HashSet<Uuid>,
+    /// Notable -> when an appointment that failed may be tried again.
+    retry_at: HashMap<Uuid, std::time::Instant>,
 }
 
 impl Embodiments {
     pub fn new(cfg: &UsimConfig) -> Self {
-        Self { api: UsimApi::new(cfg), wanted: Vec::new() }
+        Self { api: UsimApi::new(cfg), wanted: Vec::new(), appointed: HashSet::new(), retry_at: HashMap::new() }
     }
 
     /// One round, before the roster is taken: declares and releases through `m`, reports to universesimulator.
@@ -177,6 +236,7 @@ impl Embodiments {
                 warn!(?step, error = %e, "embodiment step failed; tried again at the next round");
             }
         }
+        self.appoint_mayors().await;
         // Played from what is linked now (a notable declared this round is played from the next one).
         let links: HashMap<Uuid, Uuid> = store
             .declared()
@@ -190,6 +250,27 @@ impl Embodiments {
             .filter(|w| w.state != "released")
             .filter_map(|w| definition_of(w, *links.get(&w.notable_id)?, mind).map_err(|e| warn!(notable = %w.notable_id, error = %e, "no definition for the notable")).ok())
             .collect()
+    }
+
+    /// An embodied mayor becomes the head of its village's political entity, when that office is vacant.
+    /// A head already in place (a player's, or this mayor's own) is never replaced.
+    async fn appoint_mayors(&mut self) {
+        let now = std::time::Instant::now();
+        for (notable, village, npc) in mayors_to_appoint(&self.wanted, &self.appointed) {
+            if self.retry_at.get(&notable).is_some_and(|t| *t > now) {
+                continue;
+            }
+            match self.api.appoint_head(village, npc).await {
+                Ok(()) => {
+                    info!(%notable, %village, %npc, "mayor settled in its village's political entity");
+                    self.appointed.insert(notable);
+                }
+                Err(e) => {
+                    warn!(%notable, %village, error = %e, "mayor not appointed; tried again later");
+                    self.retry_at.insert(notable, now + APPOINT_RETRY);
+                }
+            }
+        }
     }
 
     async fn apply(&self, step: &Step, m: &mut Manager, store: &Store) -> Result<()> {
@@ -272,5 +353,25 @@ mod tests {
         // A notable with no post or traits still gets a valid definition.
         let bare = Wanted { post: None, traits: json!({}), ..w(2, "arriving") };
         assert!(definition_of(&bare, npc, None).is_ok());
+    }
+
+    #[test]
+    fn only_an_embodied_mayor_not_yet_settled_is_appointed() {
+        let mut mayor = w(1, "embodied");
+        mayor.npc_id = Some(Uuid::from_u128(9));
+        let mut merchant = w(2, "embodied");
+        merchant.post = Some("merchant".into());
+        merchant.npc_id = Some(Uuid::from_u128(8));
+        let mut arriving = w(3, "arriving");
+        arriving.npc_id = Some(Uuid::from_u128(7));
+        let wanted = [mayor.clone(), merchant, arriving];
+        assert_eq!(mayors_to_appoint(&wanted, &HashSet::new()), vec![(mayor.notable_id, mayor.village_id, Uuid::from_u128(9))]);
+        assert!(mayors_to_appoint(&wanted, &set(&[1])).is_empty());
+    }
+
+    #[test]
+    fn a_conflict_counts_as_settled() {
+        assert!(settled(200) && settled(204) && settled(409));
+        assert!(!settled(403) && !settled(404) && !settled(500));
     }
 }

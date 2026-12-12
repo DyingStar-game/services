@@ -83,6 +83,7 @@ fn usim_config() -> Option<npc::client::embodiment::UsimConfig> {
         token_url: var("NPC_USIM_TOKEN_URL").unwrap_or_else(|| "http://keycloak:8080/realms/dyingstar/protocol/openid-connect/token".into()),
         client_id: var("NPC_USIM_CLIENT_ID").unwrap_or_else(|| "svc-npc-client".into()),
         client_secret,
+        social_url: var("NPC_SOCIAL_URL"),
     })
 }
 
