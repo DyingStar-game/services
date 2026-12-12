@@ -127,6 +127,13 @@ n'arrive qu'à une phrase sans passage trouvé, y compris une phrase française 
 Le bon moment pour l'activer partout est quand le client Godot enverra la langue du joueur : on ne traduira que si elle
 diffère de celle du lore.
 
+## Température (R4, mesuré le 12 décembre 2026)
+
+`qwen3-4b`, 64 cas, 3 passages : température 0,2 -> 167/192, 0,4 (défaut) -> 166/192, 0,7 -> 170/192 ; latence identique.
+Aucun effet mesurable sur ce banc (l'écart est dans le bruit) : le défaut 0,4 ne change pas. `EVAL_TEMPERATURE` rejoue le banc
+avec une autre valeur. Le résumé de mémoire garde aussi ce que le PNJ a lui-même affirmé ou promis, et une note « d'après »
+quelqu'un reste une parole rapportée (R22).
+
 ## Menu d'actions (R8, mesuré le 12 décembre 2026)
 
 `llm.menu: true` (défaut `false`) : le harnais énumère les actions faisables ce tour-ci (`src/llm/menu.rs` :

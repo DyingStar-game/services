@@ -334,6 +334,8 @@ mod tests {
         let cfg = LlmConfig {
             menu: std::env::var("EVAL_MENU").is_ok_and(|v| v == "1"),
             lore_translate: std::env::var("EVAL_TRANSLATE").is_ok_and(|v| v == "1"),
+            // `EVAL_TEMPERATURE`: the sampling temperature of the spoken turn (R4).
+            temperature: std::env::var("EVAL_TEMPERATURE").ok().and_then(|v| v.parse().ok()).unwrap_or(LlmConfig::default().temperature),
             ..LlmConfig::default()
         };
         let backend = crate::llm::OpenAiBackend::new(&settings).unwrap();
@@ -346,8 +348,9 @@ mod tests {
             results.push(r);
         }
         println!(
-            "\nmodèle « {} », menu {}, traduction du lore {}, lore {}\n{}",
+            "\nmodèle « {} », température {}, menu {}, traduction du lore {}, lore {}\n{}",
             cfg.effective_model(&settings),
+            cfg.temperature,
             if cfg.menu { "oui" } else { "non" },
             if cfg.lore_translate { "oui" } else { "non" },
             if with_lore { "oui" } else { "non" },
