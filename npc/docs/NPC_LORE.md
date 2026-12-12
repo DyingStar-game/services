@@ -87,3 +87,20 @@ situation, les souvenirs, le lore et la phrase du joueur sont dans le message ut
 garantit que le système ne change pas quand l'heure, le joueur ou la phrase changent, pour que le
 serveur réutilise son cache de début de prompt. La réutilisation effective du cache reste à mesurer sur
 le serveur utilisé.
+
+## Robustesse face aux joueurs (R14)
+
+- **Provenance des notes** : une note écrite pendant une conversation est relue « d'après <joueur> : … ».
+  La règle de la mémoire dit au modèle que c'est la parole du joueur, pas un fait, et de ne rien payer ni
+  promettre sur cette seule foi.
+- **Plafond de dons par joueur et par jour** : `llm.pay_per_player_day` (défaut `0` = `pay_max`, soit
+  un seul don maximal par joueur et par tranche de 24 h). `pay` n'est plus proposé au modèle une fois
+  le plafond atteint, et le montant accepté est borné par ce qui reste. S'ajoutent `pay_max` et la
+  pause d'une minute entre deux dons.
+- **Pas fait** : refuser un paiement dont la seule justification est la parole du bénéficiaire — c'est
+  le plafond et la provenance qui bornent l'abus, sans interpréter les phrases.
+
+## Journal des tours (R21)
+
+Chaque `llm_turn` de `npc_events` porte `prompt_version` (`harness::PROMPT_VERSION`, à changer avec les
+règles), `model`, `tier`, `lore_version` (empreinte du lore chargé) et `lore_ids` (passages donnés).

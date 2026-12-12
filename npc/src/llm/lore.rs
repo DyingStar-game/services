@@ -231,6 +231,20 @@ pub fn bundle(all: &[Passage], scope: &[String]) -> Vec<Passage> {
     all.iter().filter(|p| p.in_scope(scope)).cloned().collect()
 }
 
+/// A short fingerprint of the lore a client holds (FNV-1a over ids and texts, in id order), written
+/// in each turn's journal: two turns can be compared only if they were played on the same lore.
+pub fn version(all: &[Passage]) -> String {
+    let mut sorted: Vec<&Passage> = all.iter().filter(|p| p.shippable()).collect();
+    sorted.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for p in sorted {
+        for b in p.id.bytes().chain([0]).chain(p.text.bytes()).chain([1]) {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    format!("{h:016x}")
+}
+
 /// Where a character finds what it knows of the world. A trait, like `MemoryStore`, so the
 /// prompt can be tested without a disk.
 pub trait LoreStore: Send + Sync {
@@ -443,6 +457,21 @@ mod tests {
         assert_eq!(found[0].id, "ares");
         assert!(store.search("zzz inconnu", &scope(&["ares"]), 2).is_empty(), "nothing relevant: nothing given");
         assert!(store.search("minerai", &scope(&["ares"]), 0).is_empty());
+    }
+
+    #[test]
+    fn the_version_changes_with_the_lore_and_not_with_its_secrets_or_order() {
+        let all = all();
+        let v = version(&all);
+        let mut rev = all.clone();
+        rev.reverse();
+        assert_eq!(v, version(&rev));
+        let mut no_secret = all.clone();
+        no_secret.retain(Passage::shippable);
+        assert_eq!(v, version(&no_secret), "a secret is not part of what a client holds");
+        let mut edited = all;
+        edited[0].text.push('!');
+        assert_ne!(v, version(&edited));
     }
 
     #[test]

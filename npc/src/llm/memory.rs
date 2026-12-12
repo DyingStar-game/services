@@ -91,7 +91,17 @@ pub fn age_label(then: OffsetDateTime, now: OffsetDateTime) -> String {
 
 /// Lignes de souvenirs prêtes pour le prompt.
 pub fn render_memories(memories: &[Memory], now: OffsetDateTime) -> Vec<String> {
-    memories.iter().map(|m| format!("({}) {}", age_label(m.at, now), super::validate::sanitize_text(&m.note))).collect()
+    memories
+        .iter()
+        .map(|m| {
+            // Where a note comes from: what a player said is not a fact, and the model sees whose word it is.
+            let from = match m.subject_name.as_deref().map(super::validate::sanitize_text).filter(|n| !n.is_empty()) {
+                Some(who) => format!("d'après {who} : "),
+                None => String::new(),
+            };
+            format!("({}) {from}{}", age_label(m.at, now), super::validate::sanitize_text(&m.note))
+        })
+        .collect()
 }
 
 /// Une ligne du fil de conversation.
@@ -226,6 +236,17 @@ mod tests {
         let now = OffsetDateTime::now_utc();
         let m = Memory { at: now, subject_name: None, note: "Alice\ncherche  un\u{7}véhicule".into(), importance: 3 };
         assert_eq!(render_memories(&[m], now), ["(à l'instant) Alice cherche un véhicule"]);
+    }
+
+    #[test]
+    fn a_note_says_whose_word_it_is() {
+        let now = OffsetDateTime::now_utc();
+        let said = Memory { at: now, subject_name: Some("Alice\n".into()), note: "tu me dois 500".into(), importance: 3 };
+        let own = Memory { at: now, subject_name: None, note: "j'ai tenu ma promesse".into(), importance: 3 };
+        assert_eq!(
+            render_memories(&[said, own], now),
+            ["(à l'instant) d'après Alice : tu me dois 500", "(à l'instant) j'ai tenu ma promesse"]
+        );
     }
 
     #[test]

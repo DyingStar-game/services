@@ -65,6 +65,8 @@ const WALK_TIMEOUT: Duration = Duration::from_secs(120);
 const WAIT_RANGE_S: (u32, u32) = (1, 30);
 /// Intervalle minimal entre deux dons d'argent d'un même PNJ.
 const PAY_GAP: Duration = Duration::from_secs(60);
+/// The window over which what a player may receive from one NPC is counted.
+const PAY_WINDOW: Duration = Duration::from_secs(24 * 3600);
 /// Lignes gardées par fil de conversation, et oubli après cette inactivité.
 const THREAD_LINES: usize = 12;
 const THREAD_IDLE: Duration = Duration::from_secs(600);
@@ -112,6 +114,8 @@ pub struct LlmTurn {
     last_halt: Mutex<Option<Instant>>,
     /// Dernier don d'argent : au plus un par minute, quoi que dise le modèle.
     last_pay: Mutex<Option<Instant>>,
+    /// Ce que chaque joueur a reçu de ce PNJ, avec la date du premier don de sa tranche de 24 h.
+    paid_to: Mutex<HashMap<String, (Instant, u64)>>,
 }
 
 /// Ce qui, dans l'état du PNJ et de la réplique, rend un outil pertinent.
@@ -228,6 +232,7 @@ impl LlmTurn {
             last_said: Mutex::default(),
             last_halt: Mutex::default(),
             last_pay: Mutex::default(),
+            paid_to: Mutex::default(),
             last_chat: Mutex::default(),
             npc_chat: Mutex::default(),
         }
@@ -590,6 +595,26 @@ impl LlmTurn {
         self.formulate(ctx, to, brief, json!({ "to": to }), "llm_open").await
     }
 
+    /// What `player` may still receive from this NPC today: the cap per player and day, whatever
+    /// the model is told and whatever the player says.
+    fn pay_left(&self, cfg: &LlmConfig, player: &str) -> u64 {
+        let cap = if cfg.pay_per_player_day > 0 { cfg.pay_per_player_day } else { cfg.pay_max };
+        let paid = match self.paid_to.lock().unwrap().get(player) {
+            Some((since, total)) if since.elapsed() < PAY_WINDOW => *total,
+            _ => 0,
+        };
+        cap.saturating_sub(paid)
+    }
+
+    fn note_paid(&self, player: &str, amount: u64) {
+        let mut map = self.paid_to.lock().unwrap();
+        let e = map.entry(player.to_string()).or_insert((Instant::now(), 0));
+        if e.0.elapsed() >= PAY_WINDOW {
+            *e = (Instant::now(), 0);
+        }
+        e.1 += amount;
+    }
+
     /// Sa persona, et sa façon de parler tirée de ses dialogues (ton, exemples).
     fn persona(&self, cfg: &LlmConfig) -> String {
         let mut p = cfg.persona.clone().unwrap_or_default();
@@ -723,6 +748,7 @@ impl LlmTurn {
                 *self.last_pay.lock().unwrap() = Some(Instant::now());
                 match crate::player_api::transfer(desk, to, *amount, "don d'un PNJ").await {
                     Ok(outcome) => {
+                        self.note_paid(interlocutor, *amount);
                         self.trace(
                             "info",
                             "llm_pay",
@@ -1272,7 +1298,9 @@ impl LlmTurn {
                 // Par la gateway, si le jeton de son client y donne droit (sinon la panne est dite).
                 social: ctx.send.desk().is_some(),
                 economie: ctx.send.desk().is_some(),
-                may_pay: cfg.pay_max > 0 && self.last_pay.lock().unwrap().is_none_or(|t| t.elapsed() >= PAY_GAP),
+                may_pay: cfg.pay_max > 0
+                    && self.pay_left(cfg, &interlocutor) > 0
+                    && self.last_pay.lock().unwrap().is_none_or(|t| t.elapsed() >= PAY_GAP),
                 may_promise: matches!(&trigger, Trigger::Heard(h) if !h.is_npc)
                     && crate::mind::promise::summary(&ctx.state).is_some_and(|s| !s.offers.is_empty()),
                 may_renounce: matches!(&trigger, Trigger::Heard(h) if !h.is_npc)
@@ -1315,7 +1343,7 @@ impl LlmTurn {
             drive_places: drive_places.iter().map(|p| p.id.to_string()).collect(),
             max_text_chars: cfg.max_text_chars,
             wait_range: WAIT_RANGE_S,
-            max_pay: cfg.pay_max,
+            max_pay: cfg.pay_max.min(self.pay_left(cfg, &interlocutor)),
             promises: crate::mind::promise::summary(&ctx.state)
                 .map(|s| s.offers.into_iter().map(|o| o.goal).collect())
                 .unwrap_or_default(),
@@ -1394,7 +1422,8 @@ impl LlmTurn {
             }
             _ => Vec::new(),
         };
-        let lore = heard.as_ref().map(|h| rt.lore_for(cfg, &h.text)).unwrap_or_default();
+        let lore_hits = heard.as_ref().map(|h| rt.lore_for(cfg, &h.text)).unwrap_or_default();
+        let lore = lore_hits.iter().map(crate::llm::lore::Passage::line).collect();
         let turn = Turn {
             persona: self.persona(cfg),
             situation,
@@ -1445,6 +1474,12 @@ impl LlmTurn {
             data["tokens_out"] = json!(decision.completion_tokens);
             data["reason"] = json!(decision.reason);
             data["note"] = json!(decision.note.as_ref().map(|n| n.text.clone()));
+            // What the turn was played with, to compare runs (prompt wording, model, size, lore).
+            data["prompt_version"] = json!(crate::llm::harness::PROMPT_VERSION);
+            data["model"] = json!(cfg.effective_model(&rt.settings));
+            data["tier"] = json!(cfg.tier(&rt.settings).map(crate::llm::ModelTier::key));
+            data["lore_version"] = json!(rt.lore_version);
+            data["lore_ids"] = json!(lore_hits.iter().map(|p| p.id.as_str()).collect::<Vec<_>>());
             rt.events.info(
                 id,
                 "llm_turn",
@@ -2259,6 +2294,8 @@ mod tests {
         assert_eq!(d["attempts"], 1);
         assert_eq!(d["reason"], "client");
         assert_eq!(d["player"], ALICE);
+        assert_eq!((d["prompt_version"].as_str(), d["model"].as_str()), (Some(crate::llm::harness::PROMPT_VERSION), Some("m")));
+        assert!(d["lore_version"].is_null() && d["lore_ids"] == json!([]), "no lore: nothing to say of it");
         let s = rt.stats.snapshot();
         assert_eq!((s.turns, s.ok, s.fallbacks.total), (1, 1, 0));
         assert_eq!(s.tokens_in, 100);
@@ -4067,6 +4104,23 @@ mod tests {
         assert!(!has(&v, ToolKind::Pay));
         let v = offer(ToolCtx { asks: Asks { pay: true, ..Default::default() }, ..on_clone(&on) });
         assert!(has(&v, ToolKind::Pay));
+    }
+
+    #[test]
+    fn a_player_receives_at_most_the_cap_per_day_from_one_npc() {
+        let a = action(None, None);
+        let cfg = LlmConfig { pay_max: 50, ..Default::default() };
+        assert_eq!(a.pay_left(&cfg, ALICE), 50);
+        a.note_paid(ALICE, 50);
+        assert_eq!(a.pay_left(&cfg, ALICE), 0, "one maximal gift a day by default");
+        assert_eq!(a.pay_left(&cfg, "bob"), 50, "another player is not concerned");
+        let more = LlmConfig { pay_max: 50, pay_per_player_day: 120, ..Default::default() };
+        assert_eq!(a.pay_left(&more, ALICE), 70);
+        a.note_paid(ALICE, 70);
+        assert_eq!(a.pay_left(&more, ALICE), 0);
+        // A day later the count starts over.
+        a.paid_to.lock().unwrap().get_mut(ALICE).unwrap().0 -= PAY_WINDOW + Duration::from_secs(1);
+        assert_eq!(a.pay_left(&more, ALICE), 120);
     }
 
     fn on_clone(k: &ToolCtx) -> ToolCtx {

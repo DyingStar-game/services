@@ -49,19 +49,21 @@ pub struct LlmRuntime {
     pub stats: stats::LlmStats,
     /// What the characters may know of the world (`LLM_LORE_DIR`); `None` = no lore.
     pub lore: Option<std::sync::Arc<dyn lore::LoreStore>>,
+    /// Fingerprint of that lore, for the journal (`lore::version`).
+    pub lore_version: Option<String>,
 }
 
 impl LlmRuntime {
     /// The lore lines for what a character just heard: its own scope, the size of its model.
-    pub fn lore_for(&self, cfg: &LlmConfig, heard: &str) -> Vec<String> {
+    pub fn lore_for(&self, cfg: &LlmConfig, heard: &str) -> Vec<lore::Passage> {
         let Some(store) = &self.lore else { return Vec::new() };
         let n = cfg.tier(&self.settings).map_or(4, ModelTier::lore_passages);
-        store.search(heard, &cfg.knowledge, n).iter().map(lore::Passage::line).collect()
+        store.search(heard, &cfg.knowledge, n)
     }
 
     /// Give the characters a lore to draw from.
-    pub fn with_lore(mut self, lore: Option<std::sync::Arc<dyn lore::LoreStore>>) -> Self {
-        self.lore = lore;
+    pub fn with_lore(mut self, lore: Option<(std::sync::Arc<dyn lore::LoreStore>, String)>) -> Self {
+        (self.lore, self.lore_version) = lore.map_or((None, None), |(l, v)| (Some(l), Some(v)));
         self
     }
 
@@ -71,7 +73,7 @@ impl LlmRuntime {
         memory: Option<std::sync::Arc<dyn MemoryStore>>,
         events: crate::events::EventSink,
     ) -> Self {
-        Self { settings, backend, memory, events, stats: stats::LlmStats::default(), lore: None }
+        Self { settings, backend, memory, events, stats: stats::LlmStats::default(), lore: None, lore_version: None }
     }
 
     /// `None` quand le LLM est coupé ou que le backend est inutilisable (dans ce
@@ -118,13 +120,14 @@ impl LlmRuntime {
 
 /// The lore of `LLM_LORE_DIR`, if any. A broken page is said once and the characters go without:
 /// the lore is an addition, never a reason for a character to stop.
-fn load_lore(settings: &LlmSettings) -> Option<std::sync::Arc<dyn lore::LoreStore>> {
+fn load_lore(settings: &LlmSettings) -> Option<(std::sync::Arc<dyn lore::LoreStore>, String)> {
     let dir = settings.lore_dir.as_deref()?;
     match lore::load_dir(std::path::Path::new(dir)) {
         Ok(all) => {
+            let version = lore::version(&all);
             let store = lore::Bm25Lore::new(all);
-            tracing::info!(dir, passages = store.len(), "lore chargé");
-            Some(std::sync::Arc::new(store))
+            tracing::info!(dir, passages = store.len(), %version, "lore chargé");
+            Some((std::sync::Arc::new(store), version))
         }
         Err(e) => {
             tracing::warn!(dir, error = %e, "lore illisible : les PNJ n'ont que leur persona");
@@ -385,6 +388,11 @@ pub struct LlmConfig {
     #[serde(default)]
     pub pay_max: u64,
 
+    /// Ce qu'un même joueur peut recevoir de ce PNJ par tranche de 24 h. `0` (défaut) : `pay_max`,
+    /// soit un seul don maximal par joueur et par jour : la parole d'un joueur ne vide pas la bourse.
+    #[serde(default)]
+    pub pay_per_player_day: u64,
+
     /// Ce que ce PNJ connaît du monde : étiquettes et noms de rôles du lore (`config/lore/`).
     /// Vide : seul le lore `public` sans rôle lui est accessible.
     #[serde(default)]
@@ -432,6 +440,7 @@ impl Default for LlmConfig {
             gate_actions: true,
             persona: None,
             pay_max: 0,
+            pay_per_player_day: 0,
             knowledge: Vec::new(),
         }
     }
