@@ -115,7 +115,8 @@ pub struct PresenceItem {
 }
 
 /// The game server says where players are. Replaces the previous list.
-pub async fn put_presence(State(st): State<AppState>, Json(body): Json<PresenceBody>) -> Result<Json<Value>> {
+pub async fn put_presence(State(st): State<AppState>, Extension(c): Extension<Caller>, Json(body): Json<PresenceBody>) -> Result<Json<Value>> {
+    c.require_role(crate::auth::ROLE_WRITE)?;
     if body.villages.len() > 5000 || body.villages.iter().any(|v| v.players < 0) {
         return Err(AppError::BadRequest("at most 5000 villages, players >= 0".into()));
     }
@@ -144,7 +145,8 @@ pub struct EmbodimentBody {
     pub arrival_village_id: Option<Uuid>,
 }
 
-pub async fn put_embodiment(State(st): State<AppState>, axum::extract::Path(id): axum::extract::Path<Uuid>, Json(body): Json<EmbodimentBody>) -> Result<Json<db::Embodiment>> {
+pub async fn put_embodiment(State(st): State<AppState>, Extension(c): Extension<Caller>, axum::extract::Path(id): axum::extract::Path<Uuid>, Json(body): Json<EmbodimentBody>) -> Result<Json<db::Embodiment>> {
+    c.require_role(crate::auth::ROLE_WRITE)?;
     if !["requested", "arriving", "embodied", "released"].contains(&body.state.as_str()) {
         return Err(AppError::BadRequest("state must be requested, arriving, embodied or released".into()));
     }
