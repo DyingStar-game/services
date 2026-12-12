@@ -194,6 +194,10 @@ pub struct LlmSettings {
     /// Phrases qu'un personnage ne dit jamais (`LLM_OUT_OF_CHARACTER`, un fichier, une par ligne) :
     /// une réplique qui en contient une est refusée, le modèle a un nouvel essai, puis le PNJ se tait.
     pub out_of_character: Vec<String>,
+    /// Sel des alias de joueurs montrés au modèle (`LLM_ALIAS_SALT`) : à garder identique d'un
+    /// redémarrage à l'autre pour qu'un joueur garde le même alias ; propre à votre déploiement
+    /// pour qu'un fournisseur ne puisse pas recouper vos joueurs avec ceux d'un autre.
+    pub alias_salt: String,
     /// Nom de la planète dans le service `weather` (`LLM_WEATHER_BODY`, ex. `SandBox`) : sans lui,
     /// les PNJ ne parlent pas de la météo. Un seul mot (le relais refuse les espaces).
     pub weather_body: Option<String>,
@@ -279,6 +283,7 @@ impl Default for LlmSettings {
             daily_tokens_per_npc: 0,
             lore_dir: None,
             out_of_character: Vec::new(),
+            alias_salt: String::new(),
             weather_body: None,
         }
     }
@@ -308,6 +313,7 @@ impl LlmSettings {
                 .unwrap_or(d.max_concurrency),
             lore_dir: non_empty("LLM_LORE_DIR"),
             weather_body: non_empty("LLM_WEATHER_BODY"),
+            alias_salt: non_empty("LLM_ALIAS_SALT").unwrap_or_default(),
             out_of_character: non_empty("LLM_OUT_OF_CHARACTER")
                 .map(|p| validate::load_phrases(&p).unwrap_or_else(|e| panic!("LLM_OUT_OF_CHARACTER : {e}")))
                 .unwrap_or_default(),

@@ -21,7 +21,7 @@ pub struct Turn {
     /// Fiche de personnage (rôle + surcharge individuelle).
     pub persona: String,
     /// Résumé de la situation : lieu, heure, action en cours, joueurs proches
-    /// avec leur UUID (remplacés par J1, J2… avant l'envoi au modèle), etc. Texte de confiance, produit par le service.
+    /// avec leur UUID (remplacés par un alias stable avant l'envoi au modèle), etc. Texte de confiance, produit par le service.
     pub situation: String,
     /// Dernier message entendu : `(nom du joueur, texte)`. **Non fiable.**
     pub heard: Option<(String, String)>,
@@ -212,7 +212,7 @@ pub async fn decide(
     let mut ids = ctx.nearby_players.clone();
     ids.extend(ctx.default_target.clone());
     ids.extend(ctx.player_names.iter().map(|(u, _)| u.clone()));
-    let aliases = Aliases::new(&ids);
+    let aliases = Aliases::new(&settings.alias_salt, &ids);
     let mut req = ModelRequest {
         priority: if turn.heard.is_some() { super::gate::HIGH } else { super::gate::NORMAL },
         model: model.to_string(),
@@ -280,20 +280,42 @@ pub async fn decide(
     Err(LlmError::Rejected(last.expect("deux tentatives ont eu lieu")))
 }
 
-/// Short stand-ins for the players' real ids: the model only ever sees `J1`, `J2`…, so a stable
-/// player identifier never leaves the client (external provider, provider logs). The table lives
-/// for one turn; what the model writes is mapped back before validation.
+/// Stand-ins for the players' real ids: the model only ever sees `J` + a few hex digits of a
+/// salted hash of the id, so a stable player identifier never leaves the client (external
+/// provider, provider logs). The alias depends only on the player (and the salt), never on who
+/// else is near: a player who leaves and comes back keeps it, and a note or a history line that
+/// mentions it stays right. What the model writes is mapped back before validation.
 struct Aliases(Vec<(String, String)>);
 
+fn alias_digest(salt: &str, id: &str) -> u64 {
+    // FNV-1a: enough to tell players apart, not meant as cryptography.
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in salt.bytes().chain([0]).chain(id.bytes()) {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
 impl Aliases {
-    fn new(ids: &[String]) -> Self {
+    fn new(salt: &str, ids: &[String]) -> Self {
         let mut seen: Vec<&String> = Vec::new();
         for id in ids.iter().filter(|i| !i.is_empty()) {
             if !seen.contains(&id) {
                 seen.push(id);
             }
         }
-        Aliases(seen.into_iter().enumerate().map(|(i, id)| (id.clone(), format!("J{}", i + 1))).collect())
+        let mut out: Vec<(String, String)> = Vec::new();
+        for id in seen {
+            let d = alias_digest(salt, id);
+            // Four digits, more only if two players near each other collide.
+            let alias = (4..=16)
+                .map(|n| format!("J{:016x}", d)[..=n].to_string())
+                .find(|a| out.iter().all(|(_, o)| o != a))
+                .unwrap_or_else(|| format!("J{d:016x}"));
+            out.push((id.clone(), alias));
+        }
+        Aliases(out)
     }
 
     /// Real ids -> aliases, in text shown to the model.
@@ -363,14 +385,16 @@ mod tests {
 
     #[tokio::test]
     async fn the_model_never_sees_a_player_id_and_may_answer_with_the_alias() {
-        let b = FakeBackend::replying(&[r#"{"tool":"say","to":"J1","text":"Au fond."}"#]);
+        let alias = Aliases::new("", &[ALICE.into()]).0[0].1.clone();
+        let reply = format!(r#"{{"tool":"say","to":"{alias}","text":"Au fond."}}"#);
+        let b = FakeBackend::replying(&[reply.as_str()]);
         let d = run(&b).await.unwrap();
         assert_eq!(d.intent, Intent::Say { to: ALICE.into(), text: "Au fond.".into() });
         let seen = b.seen.lock().unwrap();
         for m in &seen[0].messages {
             assert!(!m.content.contains(ALICE), "UUID envoyé au modèle");
         }
-        assert!(seen[0].messages[1].content.contains("Alice (J1)"));
+        assert!(seen[0].messages[1].content.contains(&format!("Alice ({alias})")));
     }
 
     #[tokio::test]
@@ -961,16 +985,26 @@ mod alias_tests {
 
     #[test]
     fn hides_and_reveals() {
-        let a = Aliases::new(&["uuid-a".into(), "uuid-b".into(), "uuid-a".into()]);
-        assert_eq!(a.hide("Alice (uuid-a), Bob (uuid-b)"), "Alice (J1), Bob (J2)");
-        assert_eq!(a.reveal("{\"to\":\"J2\"}"), "{\"to\":\"uuid-b\"}");
+        let a = Aliases::new("", &["uuid-a".into(), "uuid-b".into(), "uuid-a".into()]);
+        let (ja, jb) = (a.0[0].1.clone(), a.0[1].1.clone());
+        assert_ne!(ja, jb);
+        assert_eq!(a.hide("Alice (uuid-a), Bob (uuid-b)"), format!("Alice ({ja}), Bob ({jb})"));
+        assert_eq!(a.reveal(&format!("{{\"to\":\"{jb}\"}}")), "{\"to\":\"uuid-b\"}");
+    }
+
+    #[test]
+    fn a_player_keeps_the_same_alias_whoever_is_near() {
+        let alone = Aliases::new("s", &["uuid-a".into()]);
+        let crowd = Aliases::new("s", &["uuid-z".into(), "uuid-a".into(), "uuid-y".into()]);
+        assert_eq!(alone.0[0].1, crowd.0[1].1);
+        let other_salt = Aliases::new("t", &["uuid-a".into()]);
+        assert_ne!(alone.0[0].1, other_salt.0[0].1);
     }
 
     #[test]
     fn reveal_only_whole_tokens_and_long_aliases_first() {
-        let ids: Vec<String> = (1..=10).map(|i| format!("id{i}")).collect();
-        let a = Aliases::new(&ids);
-        assert_eq!(a.reveal("J10 puis J1"), "id10 puis id1");
-        assert_eq!(a.reveal("MAJ1X"), "MAJ1X");
+        let a = Aliases(vec![("id-long".into(), "Jab12cd".into()), ("id-short".into(), "Jab12".into())]);
+        assert_eq!(a.reveal("Jab12cd puis Jab12"), "id-long puis id-short");
+        assert_eq!(a.reveal("MAJab12X Jab12x"), "MAJab12X Jab12x");
     }
 }

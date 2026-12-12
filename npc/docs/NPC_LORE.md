@@ -138,4 +138,6 @@ règles), `model`, `tier`, `lore_version` (empreinte du lore chargé) et `lore_i
 
 ## Identifiants de joueurs
 
-Le modèle ne voit jamais l'UUID d'un joueur : le prompt le remplace par `J1`, `J2`… (table valable pour un tour), et ce que le modèle écrit est remis en UUID avant validation. Un fournisseur externe ne reçoit donc aucun identifiant stable. Les noms d'affichage, eux, restent dans le prompt.
+Le modèle ne voit jamais l'UUID d'un joueur : le prompt le remplace par un alias (`J` + 4 chiffres hexadécimaux d'un hachage salé de l'UUID, davantage si deux joueurs proches se télescopent). L'alias ne dépend que du joueur : s'il part et revient, ou si d'autres arrivent, il garde le même, donc l'historique et les notes restent justes. Ce que le modèle écrit est remis en UUID avant validation. Un fournisseur externe ne reçoit donc aucun identifiant stable propre au jeu. Les noms d'affichage, eux, restent dans le prompt.
+
+`LLM_ALIAS_SALT` : sel du hachage. Gardez-le identique d'un redémarrage à l'autre (sinon les alias changent), et propre à votre déploiement (sinon deux déploiements donnent le même alias au même joueur).
