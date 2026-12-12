@@ -378,8 +378,12 @@ fonction pure `crowd_plan`), pour ne rien réécrire ensuite.
   relevé. Le compte de service `svc-npc-client`
   est déclaré dans `kubernetes` (branche `feat/npc-usim-client` : Keycloak dev et chart, câblage du chart `service-npc`,
   coupé tant que `clusterClient.usim.enabled` est faux) ; les écritures `presence` et `embodiments` de universesimulator
-  exigent désormais `usim:write`. Reste la nomination d'un maire dans `social` depuis le client : la route existe, mais
-  il manque le lien village → entité politique (à décider) pour savoir quelle entité nommer.
+  exigent désormais `usim:write`. Le maire incarné est nommé chef de l'entité politique de son village : le client lit
+  `GET /api/internal/villages/{id}` (champ `politicalEntityId`, le lien existait déjà côté simulateur), ajoute le PNJ
+  comme membre puis appelle `appoint-head` de `social` (`NPC_SOCIAL_URL`) ; un conflit (poste déjà tenu) vaut « réglé »,
+  jamais remplacé ; échec = nouvel essai 5 min plus tard. **Pas testé de bout en bout** (il faut un `social` réel et un
+  profil social du PNJ). Décision du 2026-12-12 pour le lien **carte du PNJ → village du simulateur** (pénuries et prix
+  comme faits du monde) : par le **nom**, refus si 0 ou 2 correspondances ; pas encore écrit.
 - 5 en partie : `CrowdPlan` pur + tests GUT (non lancés).
 - **Vérifié** : `cargo test` complet de universesimulator (141 tests) et de npc (655), vitest de social (55), contre un
   Postgres jetable dans le cluster k3d (namespace `usim-test`). **Non vérifié : les tests GUT** (Godot glibc, conteneur
