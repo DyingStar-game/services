@@ -45,6 +45,9 @@ impl Default for Factors {
 pub struct Outcome {
     pub births: i64,
     pub deaths: i64,
+    /// Deaths by stage (child, adult, elder), and the cohorts' sizes they were drawn from.
+    pub deaths_by_stage: [i64; 3],
+    pub before: [i64; 3],
     pub arrivals: i64,
     pub departures: i64,
 }
@@ -59,14 +62,19 @@ fn probability(rate: f64, years: f64) -> f64 {
 pub fn step(c: &mut Cohorts, s: &Settings, f: Factors, years: f64, rng: &mut Rng) -> Outcome {
     let mut out = Outcome::default();
     let famine = (1.0 - f.food).clamp(0.0, 1.0) * s.get("famine_death_rate");
-    for (count, rate) in [
+    out.before = [c.child, c.adult, c.elder];
+    for (stage, (count, rate)) in [
         (&mut c.child, s.get("death_rate_child")),
         (&mut c.adult, s.get("death_rate_adult")),
         (&mut c.elder, s.get("death_rate_elder")),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let died = rng.binomial(*count, probability(rate + famine, years));
         *count -= died;
         out.deaths += died;
+        out.deaths_by_stage[stage] = died;
     }
     let grown = rng.binomial(c.child, probability(1.0 / s.get("child_years").max(0.1), years));
     let aged = rng.binomial(c.adult, probability(1.0 / s.get("adult_years").max(0.1), years));

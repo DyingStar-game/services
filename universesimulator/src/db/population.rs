@@ -204,3 +204,175 @@ pub async fn history(pool: &PgPool, village: Option<Uuid>, limit: i64) -> Result
     .fetch_all(pool)
     .await?)
 }
+
+// ── Notables, funds, posts ───────────────────────────────────────────────────
+
+use crate::population::roster::{Person, Post, Roster};
+
+pub async fn load_rosters(pool: &PgPool) -> Result<HashMap<Uuid, Roster>> {
+    let mut out: HashMap<Uuid, Roster> = HashMap::new();
+    type PersonRow = (Uuid, Uuid, f64, Option<Uuid>, Option<Uuid>, i64, Option<f64>);
+    let people: Vec<PersonRow> = sqlx::query_as(
+        "SELECT id, village_id, born_years, parent_a, parent_b, wealth_share, (traits->>'character')::DOUBLE PRECISION
+         FROM notables WHERE died_years IS NULL ORDER BY created_at, id",
+    )
+    .fetch_all(pool)
+    .await?;
+    for (id, village, born_years, a, b, wealth, character) in people {
+        out.entry(village).or_default().people.push(Person {
+            id: id.as_u128(),
+            born_years,
+            died_years: None,
+            parents: [a.map(|u| u.as_u128()), b.map(|u| u.as_u128())],
+            wealth,
+            character: character.unwrap_or(0.5),
+            is_new: false,
+            dirty: false,
+        });
+    }
+    let funds: Vec<(Uuid, i64)> = sqlx::query_as("SELECT village_id, anonymous_share FROM village_funds").fetch_all(pool).await?;
+    for (village, share) in funds {
+        out.entry(village).or_default().anonymous_share = share;
+    }
+    let posts: Vec<(Uuid, String, Option<Uuid>, Option<f64>)> = sqlx::query_as("SELECT village_id, post, holder, vacant_since_years FROM village_posts").fetch_all(pool).await?;
+    for (village, name, holder, vacant) in posts {
+        out.entry(village).or_default().posts.push(Post { name, holder: holder.map(|u| u.as_u128()), vacant_since_years: vacant, dirty: false });
+    }
+    Ok(out)
+}
+
+/// Writes back what changed. Parents come before their children in `people`, so the foreign keys hold.
+pub async fn save_roster(pool: &PgPool, village: Uuid, r: &Roster) -> Result<()> {
+    for p in r.people.iter().filter(|p| p.dirty || p.is_new) {
+        if p.is_new {
+            sqlx::query(
+                "INSERT INTO notables (id, village_id, born_years, died_years, traits, parent_a, parent_b, wealth_share)
+                 VALUES ($1, $2, $3, $4, jsonb_build_object('character', $5::DOUBLE PRECISION), $6, $7, $8)
+                 ON CONFLICT (id) DO NOTHING",
+            )
+            .bind(Uuid::from_u128(p.id))
+            .bind(village)
+            .bind(p.born_years)
+            .bind(p.died_years)
+            .bind(p.character)
+            .bind(p.parents[0].map(Uuid::from_u128))
+            .bind(p.parents[1].map(Uuid::from_u128))
+            .bind(p.wealth)
+            .execute(pool)
+            .await?;
+        } else {
+            sqlx::query("UPDATE notables SET died_years = $2, wealth_share = $3 WHERE id = $1")
+                .bind(Uuid::from_u128(p.id))
+                .bind(p.died_years)
+                .bind(p.wealth)
+                .execute(pool)
+                .await?;
+        }
+    }
+    sqlx::query(
+        "INSERT INTO village_funds (village_id, anonymous_share, to_commune) VALUES ($1, $2, $3)
+         ON CONFLICT (village_id) DO UPDATE SET anonymous_share = $2, to_commune = village_funds.to_commune + $3, updated_at = now()",
+    )
+    .bind(village)
+    .bind(r.anonymous_share)
+    .bind(r.to_commune)
+    .execute(pool)
+    .await?;
+    for post in r.posts.iter().filter(|p| p.dirty) {
+        sqlx::query(
+            "INSERT INTO village_posts (village_id, post, holder, vacant_since_years) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (village_id, post) DO UPDATE SET holder = $3, vacant_since_years = $4",
+        )
+        .bind(village)
+        .bind(&post.name)
+        .bind(post.holder.map(Uuid::from_u128))
+        .bind(post.vacant_since_years)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct NotableRow {
+    pub id: Uuid,
+    pub village_id: Uuid,
+    pub born_years: f64,
+    pub died_years: Option<f64>,
+    pub appearance_uuid: Uuid,
+    pub traits: serde_json::Value,
+    pub parent_a: Option<Uuid>,
+    pub parent_b: Option<Uuid>,
+    pub wealth_share: i64,
+}
+
+pub async fn list_notables(pool: &PgPool, village: Option<Uuid>, alive_only: bool, limit: i64) -> Result<Vec<NotableRow>> {
+    Ok(sqlx::query_as(
+        "SELECT id, village_id, born_years, died_years, appearance_uuid, traits, parent_a, parent_b, wealth_share FROM notables
+         WHERE ($1::UUID IS NULL OR village_id = $1) AND (NOT $2 OR died_years IS NULL) ORDER BY born_years LIMIT $3",
+    )
+    .bind(village)
+    .bind(alive_only)
+    .bind(limit.clamp(1, 5000))
+    .fetch_all(pool)
+    .await?)
+}
+
+// ── Presence and public facts ────────────────────────────────────────────────
+
+/// Replaces the presence list: a village not listed has no player any more.
+pub async fn set_presence(pool: &PgPool, villages: &[(Uuid, i32)]) -> Result<usize> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("DELETE FROM village_presence").execute(&mut *tx).await?;
+    let mut saved = 0;
+    for (village, players) in villages {
+        // An unknown village id is skipped, not an error: the game may know a village the simulator does not.
+        saved += sqlx::query("INSERT INTO village_presence (village_id, players) SELECT id, $2 FROM villages WHERE id = $1 ON CONFLICT (village_id) DO UPDATE SET players = $2, seen_at = now()")
+            .bind(village)
+            .bind(*players)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected() as usize;
+    }
+    tx.commit().await?;
+    Ok(saved)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VillageFacts {
+    pub village_id: Uuid,
+    pub children: i64,
+    pub adults: i64,
+    pub elders: i64,
+    pub total: i64,
+    pub notables: i64,
+    /// Seed of the identities: the game draws the same crowd from it on every machine (`CrowdPlan.seed_of`).
+    pub identity_seed: String,
+    pub players_present: i32,
+    /// False while the engine is off: the figures are then the world file's population, not a living one.
+    pub live: bool,
+}
+
+pub async fn village_facts(pool: &PgPool, village: &crate::db::world::Village) -> Result<VillageFacts> {
+    let state = state(pool).await?;
+    let c = load_cohorts(pool).await?.remove(&village.id);
+    let notables: i64 = sqlx::query_scalar("SELECT count(*) FROM notables WHERE village_id = $1 AND died_years IS NULL").bind(village.id).fetch_one(pool).await?;
+    let players: Option<i32> = sqlx::query_scalar("SELECT players FROM village_presence WHERE village_id = $1 AND seen_at > now() - interval '5 minutes'").bind(village.id).fetch_optional(pool).await?;
+    let (live, c) = match c {
+        Some(c) => (state.enabled, c),
+        None => (false, Cohorts::initial(village.population, &crate::population::Settings::default())),
+    };
+    Ok(VillageFacts {
+        village_id: village.id,
+        children: c.child,
+        adults: c.adult,
+        elders: c.elder,
+        total: c.total(),
+        notables,
+        identity_seed: format!("{}:{}", state.seed, village.id),
+        players_present: players.unwrap_or(0),
+        live,
+    })
+}

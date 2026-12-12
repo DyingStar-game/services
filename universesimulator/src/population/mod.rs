@@ -8,6 +8,7 @@ pub mod clock;
 pub mod funds;
 pub mod migration;
 pub mod posts;
+pub mod roster;
 pub mod rng;
 pub mod settings;
 pub mod succession;

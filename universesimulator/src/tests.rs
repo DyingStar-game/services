@@ -1237,3 +1237,71 @@ async fn a_per_thousand_flow_follows_the_village_population(pool: PgPool) {
     let after = world::list_flows(&st.pool, Some(id(V2)), None).await.unwrap().into_iter().find(|f| f.id == flow.id).unwrap();
     assert!((after.rate_per_hour - 2.0 * flow.rate_per_hour).abs() < 1e-9, "the tick sees the new population");
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn the_engine_founds_notables_with_a_fund_and_posts(pool: PgPool) {
+    use crate::db::population as db;
+    let (st, _fake) = setup(pool, 1_000_000).await;
+    db::put_setting(&st.pool, "default", "", "notable_start_share", 0.1).await.unwrap();
+    db::put_setting(&st.pool, "default", "", "fund_start_per_capita", 2.0).await.unwrap();
+    db::put_setting(&st.pool, "default", "", "post_vacancy_years", 0.0).await.unwrap();
+    db::set_enabled(&st.pool, true).await.unwrap();
+    simulation::tick(&st, true).await.unwrap();
+    for _ in 0..3 {
+        sqlx::query("UPDATE population_state SET last_step_at = now() - interval '24 hours 10 minutes'").execute(&st.pool).await.unwrap();
+        let r = simulation::tick(&st, true).await.unwrap();
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+    }
+    let alive = db::list_notables(&st.pool, Some(id(V1)), true, 1000).await.unwrap();
+    let cohorts = db::load_cohorts(&st.pool).await.unwrap()[&id(V1)];
+    assert!(!alive.is_empty() && (alive.len() as i64) < cohorts.adult, "{} notables for {cohorts:?}", alive.len());
+    // The invariant of the fund: shares = what it held, nothing created (money moves, none enters in observation).
+    let (anonymous, commune): (i64, i64) = sqlx::query_as("SELECT anonymous_share, to_commune FROM village_funds WHERE village_id = $1").bind(id(V1)).fetch_one(&st.pool).await.unwrap();
+    let shares: i64 = alive.iter().map(|n| n.wealth_share).sum::<i64>() + anonymous + commune;
+    assert_eq!(shares, 2 * 500, "the start fund of the village, whatever happened to its notables");
+    let posts: Vec<(String, Option<Uuid>)> = sqlx::query_as("SELECT post, holder FROM village_posts WHERE village_id = $1 ORDER BY post").bind(id(V1)).fetch_all(&st.pool).await.unwrap();
+    assert_eq!(posts.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), vec!["mayor", "merchant"]);
+    assert!(posts.iter().all(|p| p.1.is_some_and(|h| alive.iter().any(|n| n.id == h))), "held by a living notable: {posts:?}");
+    // The API listing sees them.
+    assert_eq!(db::list_notables(&st.pool, None, true, 5000).await.unwrap().len() >= alive.len(), true);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn the_game_reads_the_facts_of_a_village_and_says_where_players_are(pool: PgPool) {
+    use crate::db::population as db;
+    let (st, _fake) = setup(pool, 1_000_000).await;
+    let player = [("x-player-id", "00000000-0000-0000-0000-000000000077")];
+    let path = format!("/api/villages/{}/population", id(V1));
+    // Engine off: the world file's population, flagged as not live.
+    let (status, res) = call(&st, "GET", &path, &player, None).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(res["live"], false);
+    assert_eq!(res["total"], 500);
+    assert_eq!(res["playersPresent"], 0);
+    // Unknown village.
+    let (status, _) = call(&st, "GET", &format!("/api/villages/{}/population", Uuid::from_u128(0xdead)), &player, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // The game server says where players are (a village the simulator does not know is skipped).
+    let body = json!({ "villages": [{ "villageId": id(V1), "players": 3 }, { "villageId": Uuid::from_u128(0xdead), "players": 1 }] });
+    let (status, res) = call(&st, "PUT", "/api/internal/population/presence", &[SERVICE], Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(res["saved"], 1);
+    let (_, res) = call(&st, "GET", &path, &player, None).await;
+    assert_eq!(res["playersPresent"], 3);
+    // The list is replaced, not merged.
+    call(&st, "PUT", "/api/internal/population/presence", &[SERVICE], Some(json!({ "villages": [] }))).await;
+    let (_, res) = call(&st, "GET", &path, &player, None).await;
+    assert_eq!(res["playersPresent"], 0);
+    let (status, _) = call(&st, "PUT", "/api/internal/population/presence", &[SERVICE], Some(json!({ "villages": [{ "villageId": id(V1), "players": -1 }] }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    // Once the engine runs the figures are live and the seed is stable.
+    db::set_enabled(&st.pool, true).await.unwrap();
+    simulation::tick(&st, true).await.unwrap();
+    sqlx::query("UPDATE population_state SET last_step_at = now() - interval '2 hours 5 minutes'").execute(&st.pool).await.unwrap();
+    simulation::tick(&st, true).await.unwrap();
+    let (_, a) = call(&st, "GET", &path, &player, None).await;
+    assert_eq!(a["live"], true);
+    assert!(a["notables"].as_i64().unwrap() >= 1);
+    let (_, b) = call(&st, "GET", &path, &player, None).await;
+    assert_eq!(a["identitySeed"], b["identitySeed"]);
+}

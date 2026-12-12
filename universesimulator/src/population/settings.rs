@@ -34,6 +34,15 @@ const DEFAULTS: &[(&str, f64)] = &[
     ("notable_start_share", 0.01),
     ("notable_inherit_probability", 1.0),
     ("notable_mutation", 0.0),
+    // Posts: 1 = the village has one; vacancy delay in years; weights of the draw
+    ("post_mayor", 1.0),
+    ("post_merchant", 1.0),
+    ("post_vacancy_years", 0.1),
+    ("post_weight_character", 1.0),
+    ("post_weight_seniority", 1.0),
+    ("post_weight_wealth", 1.0),
+    // Fund (the village's money), provisional start per inhabitant
+    ("fund_start_per_capita", 0.0),
     // Succession
     ("succession_heirs_share", 1.0),
     ("succession_commune_share", 0.0),

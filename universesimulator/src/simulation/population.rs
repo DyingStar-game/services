@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::TickReport;
 use crate::db::{catalog::Federation, population as db, world};
 use crate::error::Result;
-use crate::population::{clock, migration, rng::Rng, vital, Cohorts, Settings};
+use crate::population::{clock, migration, rng::Rng, roster::{Post, Roster}, vital, Cohorts, Settings};
 
 pub async fn run(st: &crate::state::AppState, federations: &[Federation], now: OffsetDateTime, report: &mut TickReport) -> Result<()> {
     let state = db::state(&st.pool).await?;
@@ -44,7 +44,28 @@ pub async fn run(st: &crate::state::AppState, federations: &[Federation], now: O
         })
         .collect();
     // Starting cohorts: once, from the population the world file gives; never rewritten from it afterwards.
+    let fresh: Vec<bool> = villages.iter().map(|v| !cohorts.contains_key(&v.id)).collect();
+    let mut rosters_db = db::load_rosters(&st.pool).await?;
     let mut current: Vec<Cohorts> = villages.iter().zip(&settings).map(|(v, s)| *cohorts.entry(v.id).or_insert_with(|| Cohorts::initial(v.population, s))).collect();
+    // Notables: founded with the village's first cohorts; the fund starts with its provisional share per head.
+    let mut rosters: Vec<Roster> = villages
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let mut r = rosters_db.remove(&v.id).unwrap_or_default();
+            if fresh[i] && r.people.is_empty() {
+                let mut rng = Rng::for_step(state.seed, v.id.as_u128(), u64::MAX);
+                r.people = Roster::found(current[i].adult, state.years, &settings[i], &mut rng);
+                r.anonymous_share = (settings[i].get("fund_start_per_capita") * v.population as f64).round() as i64;
+            }
+            for (name, key) in [("mayor", "post_mayor"), ("merchant", "post_merchant")] {
+                if settings[i].get(key) >= 1.0 && !r.posts.iter().any(|p| p.name == name) {
+                    r.posts.push(Post { name: name.into(), holder: None, vacant_since_years: Some(state.years), dirty: true });
+                }
+            }
+            r
+        })
+        .collect();
     let index: HashMap<Uuid, usize> = villages.iter().enumerate().map(|(i, v)| (v.id, i)).collect();
     let links: Vec<migration::Link> = edges
         .iter()
@@ -59,6 +80,8 @@ pub async fn run(st: &crate::state::AppState, federations: &[Federation], now: O
         for (i, v) in villages.iter().enumerate() {
             let mut rng = Rng::for_step(state.seed, v.id.as_u128(), step);
             let out = vital::step(&mut current[i], &settings[i], vital::Factors::default(), plan.years_per_step, &mut rng);
+            let mut roster_rng = Rng::for_step(state.seed ^ 0x5ca1_ab1e, v.id.as_u128(), step);
+            rosters[i].step(&out, current[i].adult, state.years + (n + 1) as f64 * plan.years_per_step, &settings[i], &mut roster_rng);
             flows[i].births += out.births;
             flows[i].deaths += out.deaths;
             flows[i].arrivals += out.arrivals;
@@ -86,6 +109,7 @@ pub async fn run(st: &crate::state::AppState, federations: &[Federation], now: O
     }
     for (i, v) in villages.iter().enumerate() {
         db::save_cohorts(&st.pool, v.id, &current[i]).await?;
+        db::save_roster(&st.pool, v.id, &rosters[i]).await?;
     }
     db::save_clock(&st.pool, state.years + plan.steps as f64 * plan.years_per_step, plan.new_last_step_at).await?;
     report.population_steps += plan.steps as usize;

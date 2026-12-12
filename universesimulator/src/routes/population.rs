@@ -82,3 +82,43 @@ pub struct HistoryQuery {
 pub async fn history(State(st): State<AppState>, Query(q): Query<HistoryQuery>) -> Result<Json<Value>> {
     Ok(Json(json!({ "items": db::history(&st.pool, q.village, q.limit.unwrap_or(500)).await? })))
 }
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotablesQuery {
+    pub village: Option<Uuid>,
+    pub alive: Option<bool>,
+    pub limit: Option<i64>,
+}
+
+pub async fn notables(State(st): State<AppState>, Query(q): Query<NotablesQuery>) -> Result<Json<Value>> {
+    Ok(Json(json!({ "items": db::list_notables(&st.pool, q.village, q.alive.unwrap_or(true), q.limit.unwrap_or(500)).await? })))
+}
+
+/// What the game reads to draw a village's crowd: the numbers and the seed, never a list of people.
+pub async fn village_facts(State(st): State<AppState>, axum::extract::Path(id): axum::extract::Path<Uuid>) -> Result<Json<db::VillageFacts>> {
+    let village = crate::db::world::get_village(&st.pool, id).await?.ok_or_else(|| AppError::NotFound(format!("village {id}")))?;
+    Ok(Json(db::village_facts(&st.pool, &village).await?))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PresenceBody {
+    pub villages: Vec<PresenceItem>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PresenceItem {
+    pub village_id: Uuid,
+    pub players: i32,
+}
+
+/// The game server says where players are. Replaces the previous list.
+pub async fn put_presence(State(st): State<AppState>, Json(body): Json<PresenceBody>) -> Result<Json<Value>> {
+    if body.villages.len() > 5000 || body.villages.iter().any(|v| v.players < 0) {
+        return Err(AppError::BadRequest("at most 5000 villages, players >= 0".into()));
+    }
+    let list: Vec<(Uuid, i32)> = body.villages.iter().map(|v| (v.village_id, v.players)).collect();
+    Ok(Json(json!({ "saved": db::set_presence(&st.pool, &list).await? })))
+}

@@ -1017,6 +1017,106 @@ paths:
           description: Cancelled
         '409':
           $ref: '#/components/responses/Error'
+  /api/villages/{id}/population:
+    get:
+      tags:
+      - Reads
+      operationId: getVillagePopulation
+      summary: What the game reads to draw a village's crowd (numbers and a seed, never a list of people)
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: Facts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VillageFacts'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/internal/population/presence:
+    put:
+      tags:
+      - Internal
+      operationId: putPopulationPresence
+      summary: The game server says in which villages players are (replaces the previous list; unknown villages are skipped)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - villages
+              properties:
+                villages:
+                  type: array
+                  maxItems: 5000
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required:
+                    - villageId
+                    - players
+                    properties:
+                      villageId:
+                        $ref: '#/components/schemas/Uuid'
+                      players:
+                        type: integer
+                        minimum: 0
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - saved
+                properties:
+                  saved:
+                    type: integer
+        '400':
+          $ref: '#/components/responses/Error'
+  /api/admin/population/notables:
+    get:
+      tags:
+      - Admin
+      operationId: listNotables
+      parameters:
+      - name: village
+        in: query
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      - name: alive
+        in: query
+        schema:
+          type: boolean
+          default: true
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          default: 500
+      responses:
+        '200':
+          description: Notables, oldest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Notable'
   /api/admin/population:
     get:
       tags:
@@ -2619,6 +2719,76 @@ components:
           enum:
           - live
           - dryrun
+    VillageFacts:
+      type: object
+      required:
+      - villageId
+      - children
+      - adults
+      - elders
+      - total
+      - notables
+      - identitySeed
+      - playersPresent
+      - live
+      properties:
+        villageId:
+          $ref: '#/components/schemas/Uuid'
+        children:
+          type: integer
+        adults:
+          type: integer
+        elders:
+          type: integer
+        total:
+          type: integer
+        notables:
+          type: integer
+        identitySeed:
+          type: string
+          description: The game draws the same crowd from it on every machine
+        playersPresent:
+          type: integer
+          description: Players the game server reported in the last 5 minutes
+        live:
+          type: boolean
+          description: False while the engine is off or has not reached the village; the figures are then the world file's
+    Notable:
+      type: object
+      required:
+      - id
+      - villageId
+      - bornYears
+      - appearanceUuid
+      - traits
+      - wealthShare
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        villageId:
+          $ref: '#/components/schemas/Uuid'
+        bornYears:
+          type: number
+          description: Demographic years of the engine's clock, negative when born before it started
+        diedYears:
+          type:
+          - number
+          - 'null'
+        appearanceUuid:
+          $ref: '#/components/schemas/Uuid'
+        traits:
+          type: object
+          additionalProperties: true
+        parentA:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        parentB:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        wealthShare:
+          type: integer
     PopulationState:
       type: object
       required:
