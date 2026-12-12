@@ -42,6 +42,7 @@ import {
   setPoliticalEntityParentAsSystem,
   transferPoliticalHead,
   appointNpcPoliticalHead,
+  revokeNpcPoliticalHead,
   updatePoliticalEntity,
 } from '../services/politics.service.js';
 import { getPresence, setPresence, setPresenceBatch } from '../services/presence.service.js';
@@ -93,6 +94,7 @@ import {
   standingBody,
   targetPlayerBody,
   appointHeadBody,
+  revokeHeadBody,
   upsertPlayerBody,
 } from './schemas.js';
 
@@ -470,7 +472,18 @@ internalRoutes.post(
   validate(politicalEntityIdParams, 'params'),
   validate(appointHeadBody),
   asyncHandler(async (req, res) => {
-    res.json(await appointNpcPoliticalHead(req.params.entityId, req.body.playerId, req.body.appointedBy));
+    res.json(await appointNpcPoliticalHead(req.params.entityId, req.body.playerId, req.body.appointedBy, req.body.replaceNpc));
+  }),
+);
+
+/** POST /politics/:entityId/revoke-head — Take the head office away from an NPC head (never a player). */
+internalRoutes.post(
+  '/politics/:entityId/revoke-head',
+  requireServiceRole(SERVICE_ROLES.politicsWrite),
+  validate(politicalEntityIdParams, 'params'),
+  validate(revokeHeadBody),
+  asyncHandler(async (req, res) => {
+    res.json(await revokeNpcPoliticalHead(req.params.entityId, req.body.playerId, req.body.revokedBy));
   }),
 );
 

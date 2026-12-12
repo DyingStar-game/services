@@ -2776,6 +2776,9 @@ paths:
                   type: string
                   format: uuid
                   description: Political entity in whose name the head is named (a federation); kept in the entity's activity.
+                replaceNpc:
+                  type: boolean
+                  description: A sitting NPC head gives way (never a player head, which answers 409). Naming the sitting head again changes nothing.
       responses:
         '200':
           description: Updated entity
@@ -3333,6 +3336,36 @@ paths:
       responses:
         '200':
           description: Updated entity
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PoliticalEntity' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ServiceForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/internal/politics/{entityId}/revoke-head:
+    post:
+      tags: [internal]
+      operationId: internalRevokePoliticalHead
+      summary: Take the head office away from an NPC head (died, lost the post); never a player
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/politicalEntityId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [playerId]
+              properties:
+                playerId: { type: string, format: uuid, description: The NPC expected to be the head; another head is a 409 }
+                revokedBy: { type: string, format: uuid, description: Political entity in whose name the head is revoked }
+      responses:
+        '200':
+          description: Updated entity, without a head
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PoliticalEntity' }

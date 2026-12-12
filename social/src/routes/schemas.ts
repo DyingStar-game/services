@@ -59,7 +59,14 @@ export const requestIdParams = z.object({ id: z.coerce.number().int().positive()
 export const targetPlayerBody = z.object({ playerId: uuidSchema });
 
 /** `appointedBy`: the political entity in whose name the head is named (a federation, a sovereign power). */
-export const appointHeadBody = targetPlayerBody.extend({ appointedBy: uuidSchema.optional() });
+export const appointHeadBody = targetPlayerBody.extend({
+  appointedBy: uuidSchema.optional(),
+  /** A sitting NPC head gives way (never a player head). */
+  replaceNpc: z.boolean().optional(),
+});
+
+/** `revokedBy`: the political entity in whose name the head is revoked. */
+export const revokeHeadBody = targetPlayerBody.extend({ revokedBy: uuidSchema.optional() });
 
 /**
  * `?limit=&offset=` for list endpoints; the response is the envelope

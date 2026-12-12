@@ -811,21 +811,40 @@ export async function addNpcPoliticalMember(
 }
 
 /**
- * Gives a vacant head office to an NPC member (game server via the internal API): the village chooses a new
+ * Gives the head office to an NPC member (game server via the internal API): the village chooses a new
  * head after the old one died, which `transferPoliticalHead` cannot do since it needs the sitting head.
+ * A sovereign power that names its heads (ARES) may also replace an NPC head: with `replaceNpc`, a sitting
+ * NPC head gives way, a player head never does (409). Naming the sitting head again changes nothing.
  * @param entityId - Entity id.
  * @param playerId - NPC profile id, already a member of the entity.
+ * @param appointedBy - Entity in whose name the head is named, kept in the activity.
+ * @param replaceNpc - Replace a sitting NPC head.
  * @returns Updated entity.
  */
-export async function appointNpcPoliticalHead(entityId: string, playerId: string, appointedBy?: string): Promise<PoliticalEntity> {
+export async function appointNpcPoliticalHead(
+  entityId: string,
+  playerId: string,
+  appointedBy?: string,
+  replaceNpc = false,
+): Promise<PoliticalEntity> {
   const entity = await requirePoliticalEntity(entityId);
   if (appointedBy) await requirePoliticalEntity(appointedBy);
-  if (entity.headId) throw conflict(t('conflict.head_not_vacant'));
+  if (entity.headId === playerId) return entity;
+  if (entity.headId && !(replaceNpc && (await isNpc(entity.headId)))) throw conflict(t('conflict.head_not_vacant'));
   await requireProfile(playerId);
   if (!(await isNpc(playerId))) throw new HttpError(400, 'NOT_AN_NPC', t('npc.add_only'));
   await requireMemberRow(entityId, playerId);
-  const headOffice = (await listPoliticalOffices(entityId)).find((o) => o.isHead)!;
+  const offices = await listPoliticalOffices(entityId);
+  const headOffice = offices.find((o) => o.isHead)!;
+  const fallback = offices.find((o) => !o.isHead) ?? offices.find((o) => o.isDefault)!;
+  const previous = entity.headId;
   const updated = await db.transaction(async (tx) => {
+    if (previous) {
+      await tx
+        .update(politicalMembers)
+        .set({ officeId: fallback.id })
+        .where(and(eq(politicalMembers.entityId, entityId), eq(politicalMembers.playerId, previous)));
+    }
     await tx
       .update(politicalMembers)
       .set({ officeId: headOffice.id })
@@ -833,14 +852,77 @@ export async function appointNpcPoliticalHead(entityId: string, playerId: string
     const [e] = await tx
       .update(politicalEntities)
       .set({ headId: playerId, updatedAt: new Date() })
-      .where(and(eq(politicalEntities.id, entityId), isNull(politicalEntities.headId)))
+      .where(
+        and(
+          eq(politicalEntities.id, entityId),
+          previous ? eq(politicalEntities.headId, previous) : isNull(politicalEntities.headId),
+        ),
+      )
       .returning();
     if (!e) throw conflict(t('conflict.head_not_vacant'));
-    await recordPoliticalActivity(entityId, null, 'head_appointed', { playerId, ...(appointedBy ? { appointedBy } : {}) }, tx);
+    if (previous) {
+      await recordPoliticalActivity(
+        entityId,
+        null,
+        'head_revoked',
+        { playerId: previous, ...(appointedBy ? { appointedBy } : {}) },
+        tx,
+      );
+    }
+    await recordPoliticalActivity(
+      entityId,
+      null,
+      'head_appointed',
+      { playerId, ...(appointedBy ? { appointedBy } : {}) },
+      tx,
+    );
     return e;
   });
   await recordActivity(playerId, 'political_head_received', { entityId });
   return updated;
+}
+
+/**
+ * Takes the head office away from an NPC head (game server via the internal API): the head died or lost
+ * the post. A player head is never revoked this way. The office goes back to the entity's usual one and the
+ * member stays a member.
+ * @param entityId - Entity id.
+ * @param playerId - The NPC expected to be the head; another head (or none) is a conflict, so a late call
+ *   cannot remove its successor.
+ * @param revokedBy - Entity in whose name the head is revoked, kept in the activity.
+ * @returns Updated entity, without a head.
+ */
+export async function revokeNpcPoliticalHead(
+  entityId: string,
+  playerId: string,
+  revokedBy?: string,
+): Promise<PoliticalEntity> {
+  const entity = await requirePoliticalEntity(entityId);
+  if (revokedBy) await requirePoliticalEntity(revokedBy);
+  if (entity.headId !== playerId) throw conflict(t('conflict.not_the_head'));
+  if (!(await isNpc(playerId))) throw new HttpError(400, 'NOT_AN_NPC', t('npc.add_only'));
+  const offices = await listPoliticalOffices(entityId);
+  const fallback = offices.find((o) => !o.isHead) ?? offices.find((o) => o.isDefault)!;
+  return db.transaction(async (tx) => {
+    await tx
+      .update(politicalMembers)
+      .set({ officeId: fallback.id })
+      .where(and(eq(politicalMembers.entityId, entityId), eq(politicalMembers.playerId, playerId)));
+    const [e] = await tx
+      .update(politicalEntities)
+      .set({ headId: null, updatedAt: new Date() })
+      .where(and(eq(politicalEntities.id, entityId), eq(politicalEntities.headId, playerId)))
+      .returning();
+    if (!e) throw conflict(t('conflict.not_the_head'));
+    await recordPoliticalActivity(
+      entityId,
+      null,
+      'head_revoked',
+      { playerId, ...(revokedBy ? { revokedBy } : {}) },
+      tx,
+    );
+    return e;
+  });
 }
 
 /**

@@ -79,6 +79,42 @@ describe('POST /api/internal/politics/:entityId/appoint-head', () => {
     expect(JSON.stringify(appointed)).toContain(ares.id);
   });
 
+  it('lets a sovereign power replace an NPC head, never a player head, and is idempotent for the sitting head', async () => {
+    const commune = await createPoliticalEntity(null, { type: 'commune', name: 'Village test 4' });
+    const add = (id: string) => call(`/api/internal/players/${id}/politics`, 'PUT', { entityId: commune.id });
+    await add(NPC);
+    await add(OTHER_NPC);
+    const path = `/api/internal/politics/${commune.id}/appoint-head`;
+    expect((await call(path, 'POST', { playerId: NPC })).status).toBe(200);
+    expect((await call(path, 'POST', { playerId: NPC })).body.headId).toBe(NPC); // already the head
+    expect((await call(path, 'POST', { playerId: OTHER_NPC })).status).toBe(409); // not without replaceNpc
+    const swapped = await call(path, 'POST', { playerId: OTHER_NPC, replaceNpc: true });
+    expect(swapped.status).toBe(200);
+    expect(swapped.body.headId).toBe(OTHER_NPC);
+
+    const ruled = await createPoliticalEntity(PLAYER, { type: 'commune', name: 'Ville de joueur' });
+    await call(`/api/internal/players/${NPC}/politics`, 'PUT', { entityId: ruled.id });
+    expect((await call(`/api/internal/politics/${ruled.id}/appoint-head`, 'POST', { playerId: NPC, replaceNpc: true })).status).toBe(409);
+  });
+
+  it('revokes an NPC head only, and only the one named', async () => {
+    const commune = await createPoliticalEntity(null, { type: 'commune', name: 'Village test 5' });
+    await call(`/api/internal/players/${NPC}/politics`, 'PUT', { entityId: commune.id });
+    await call(`/api/internal/politics/${commune.id}/appoint-head`, 'POST', { playerId: NPC });
+    const path = `/api/internal/politics/${commune.id}/revoke-head`;
+    expect((await call(path, 'POST', { playerId: OTHER_NPC })).status).toBe(409); // not the head: a late call
+    const ok = await call(path, 'POST', { playerId: NPC });
+    expect(ok.status).toBe(200);
+    expect(ok.body.headId).toBeNull();
+    expect((await call(path, 'POST', { playerId: NPC })).status).toBe(409); // already vacant
+    // The head office can be given again afterwards.
+    expect((await call(`/api/internal/politics/${commune.id}/appoint-head`, 'POST', { playerId: NPC })).status).toBe(200);
+
+    const ruled = await createPoliticalEntity(PLAYER, { type: 'commune', name: 'Ville de joueur 2' });
+    expect((await call(`/api/internal/politics/${ruled.id}/revoke-head`, 'POST', { playerId: PLAYER })).status).toBe(400);
+    expect((await call(path, 'POST', { playerId: NPC }, 'social:profile:read')).status).toBe(403);
+  });
+
   it('refuses a player, a non-member, an unknown entity and a missing role', async () => {
     const commune = await createPoliticalEntity(null, { type: 'commune', name: 'Village test 2' });
     const path = `/api/internal/politics/${commune.id}/appoint-head`;
