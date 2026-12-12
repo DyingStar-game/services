@@ -1,0 +1,454 @@
+//! The lore a character may speak of: passages written by the narrative team, found by a plain
+//! lexical search (BM25, no model, no GPU) and given to the model as data, never as orders.
+//!
+//! Source: Markdown files, each section headed by a small YAML block:
+//!
+//! ```text
+//! ---
+//! id: tarsis-3-ares          # unique, stable
+//! niveau: local              # public | local | secret | rumeur
+//! tags: [tarsis_3, ares]     # places, factions, trades
+//! roles: [villager]          # empty = every role whose tags match
+//! ---
+//! The text, in paragraphs…
+//! ```
+//!
+//! What a client holds is readable by its owner, so a `secret` passage is **never** loaded
+//! (`Passage::shippable`): the filter is the data, not the prompt.
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+
+use serde::Deserialize;
+
+/// How widely a passage is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    /// Everyone in the world knows it.
+    Public,
+    /// Known where it happens: needs a matching tag.
+    Local,
+    /// Never leaves the server.
+    Secret,
+    /// Hearsay: told with doubt.
+    #[serde(alias = "rumor")]
+    Rumeur,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Passage {
+    pub id: String,
+    pub level: Level,
+    pub tags: Vec<String>,
+    pub roles: Vec<String>,
+    pub text: String,
+}
+
+impl Passage {
+    /// A secret never goes into a bundle nor to a client.
+    pub fn shippable(&self) -> bool {
+        self.level != Level::Secret
+    }
+
+    /// Whether a character whose scope is `scope` (its `knowledge`: tags and role names)
+    /// may know it. A public passage needs only its roles to match; any other needs a tag.
+    pub fn in_scope(&self, scope: &[String]) -> bool {
+        if !self.shippable() {
+            return false;
+        }
+        let has = |list: &[String]| list.iter().any(|t| scope.iter().any(|s| s == t));
+        (self.roles.is_empty() || has(&self.roles)) && (self.level == Level::Public || has(&self.tags))
+    }
+
+    /// The line given to the model.
+    pub fn line(&self) -> String {
+        match self.level {
+            Level::Rumeur => format!("(rumeur, à rapporter avec doute) {}", self.text),
+            _ => self.text.clone(),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error, PartialEq)]
+pub enum LoreError {
+    #[error("{0} : {1}")]
+    Invalid(String, String),
+    #[error("identifiant en double : {0}")]
+    Duplicate(String),
+    #[error("{0}")]
+    Io(String),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Header {
+    id: String,
+    niveau: Level,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    roles: Vec<String>,
+}
+
+/// Target size of a passage, in characters.
+const CHUNK_MIN: usize = 300;
+const CHUNK_MAX: usize = 600;
+
+/// Parse one Markdown file into passages. A header opens a section; its body is cut on blank
+/// lines into passages of 300–600 characters (`id`, then `id#2`, …).
+pub fn parse(source: &str, text: &str) -> Result<Vec<Passage>, LoreError> {
+    let bad = |m: &str| LoreError::Invalid(source.to_string(), m.to_string());
+    let mut out = Vec::new();
+    let mut lines = text.lines().peekable();
+    let mut current: Option<(Header, String)> = None;
+    let flush = |cur: &mut Option<(Header, String)>, out: &mut Vec<Passage>| {
+        if let Some((h, body)) = cur.take() {
+            for (i, chunk) in chunk(&body).into_iter().enumerate() {
+                let id = if i == 0 { h.id.clone() } else { format!("{}#{}", h.id, i + 1) };
+                out.push(Passage {
+                    id,
+                    level: h.niveau,
+                    tags: h.tags.clone(),
+                    roles: h.roles.clone(),
+                    text: chunk,
+                });
+            }
+        }
+    };
+    while let Some(line) = lines.next() {
+        if line.trim() == "---" {
+            let mut yaml = String::new();
+            let mut closed = false;
+            for l in lines.by_ref() {
+                if l.trim() == "---" {
+                    closed = true;
+                    break;
+                }
+                yaml.push_str(l);
+                yaml.push('\n');
+            }
+            if !closed {
+                return Err(bad("en-tête non fermé (`---` attendu)"));
+            }
+            let header: Header = serde_yaml::from_str(&yaml).map_err(|e| bad(&format!("en-tête illisible : {e}")))?;
+            if header.id.trim().is_empty() {
+                return Err(bad("`id` vide"));
+            }
+            if header.tags.is_empty() {
+                return Err(LoreError::Invalid(source.to_string(), format!("{} : `tags` vide", header.id)));
+            }
+            flush(&mut current, &mut out);
+            current = Some((header, String::new()));
+        } else if let Some((_, body)) = current.as_mut() {
+            body.push_str(line);
+            body.push('\n');
+        } else if !line.trim().is_empty() {
+            return Err(bad("du texte avant le premier en-tête"));
+        }
+    }
+    flush(&mut current, &mut out);
+    out.retain(|p| !p.text.trim().is_empty());
+    Ok(out)
+}
+
+/// Paragraphs gathered up to `CHUNK_MAX`; a paragraph longer than that is cut at a sentence end.
+fn chunk(body: &str) -> Vec<String> {
+    let mut pieces: Vec<String> = Vec::new();
+    for para in body.split("\n\n") {
+        // Markdown titles are not lore.
+        let para = para
+            .lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .collect::<Vec<_>>()
+            .join(" ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if para.is_empty() {
+            continue;
+        }
+        let mut rest = para.as_str();
+        while rest.chars().count() > CHUNK_MAX {
+            let cut: usize = rest.char_indices().nth(CHUNK_MAX).map_or(rest.len(), |(i, _)| i);
+            let at = rest[..cut]
+                .rfind(['.', '!', '?'])
+                .filter(|i| rest[..*i].chars().count() >= CHUNK_MIN / 2)
+                .map_or(cut, |i| i + 1);
+            pieces.push(rest[..at].trim().to_string());
+            rest = rest[at..].trim_start();
+        }
+        pieces.push(rest.to_string());
+    }
+    let mut out: Vec<String> = Vec::new();
+    for p in pieces {
+        match out.last_mut() {
+            Some(last)
+                if last.chars().count() < CHUNK_MIN && last.chars().count() + 1 + p.chars().count() <= CHUNK_MAX =>
+            {
+                last.push(' ');
+                last.push_str(&p);
+            }
+            _ => out.push(p),
+        }
+    }
+    out
+}
+
+/// Read every `.md` file under `dir` (recursively). Refuses duplicate ids.
+pub fn load_dir(dir: &Path) -> Result<Vec<Passage>, LoreError> {
+    let mut files = Vec::new();
+    collect(dir, &mut files).map_err(|e| LoreError::Io(format!("{} : {e}", dir.display())))?;
+    files.sort();
+    let mut all: Vec<Passage> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for f in files {
+        let text = std::fs::read_to_string(&f).map_err(|e| LoreError::Io(format!("{} : {e}", f.display())))?;
+        for p in parse(&f.display().to_string(), &text)? {
+            if !seen.insert(p.id.clone()) {
+                return Err(LoreError::Duplicate(p.id));
+            }
+            all.push(p);
+        }
+    }
+    Ok(all)
+}
+
+fn collect(dir: &Path, out: &mut Vec<std::path::PathBuf>) -> std::io::Result<()> {
+    for e in std::fs::read_dir(dir)? {
+        let p = e?.path();
+        if p.is_dir() {
+            collect(&p, out)?;
+        } else if p.extension().is_some_and(|x| x == "md") {
+            out.push(p);
+        }
+    }
+    Ok(())
+}
+
+/// The passages a character may be given, for a scope: what a bundle for a role holds.
+pub fn bundle(all: &[Passage], scope: &[String]) -> Vec<Passage> {
+    all.iter().filter(|p| p.in_scope(scope)).cloned().collect()
+}
+
+/// Where a character finds what it knows of the world. A trait, like `MemoryStore`, so the
+/// prompt can be tested without a disk.
+pub trait LoreStore: Send + Sync {
+    /// At most `limit` passages for `query`, best first, among those `scope` may know.
+    fn search(&self, query: &str, scope: &[String], limit: usize) -> Vec<Passage>;
+}
+
+/// Lexical search: BM25 over the passages (and their tags), in pure Rust.
+pub struct Bm25Lore {
+    passages: Vec<Passage>,
+    terms: Vec<HashMap<String, u32>>,
+    lengths: Vec<f32>,
+    doc_freq: HashMap<String, u32>,
+    avg_len: f32,
+}
+
+const K1: f32 = 1.5;
+const B: f32 = 0.75;
+
+impl Bm25Lore {
+    /// `secret` passages are dropped here, whatever the caller gives.
+    pub fn new(passages: Vec<Passage>) -> Self {
+        let passages: Vec<Passage> = passages.into_iter().filter(Passage::shippable).collect();
+        let mut terms = Vec::with_capacity(passages.len());
+        let mut lengths = Vec::with_capacity(passages.len());
+        let mut doc_freq: HashMap<String, u32> = HashMap::new();
+        for p in &passages {
+            let mut tf: HashMap<String, u32> = HashMap::new();
+            for t in tokens(&format!("{} {}", p.text, p.tags.join(" "))) {
+                *tf.entry(t).or_default() += 1;
+            }
+            for t in tf.keys() {
+                *doc_freq.entry(t.clone()).or_default() += 1;
+            }
+            lengths.push(tf.values().sum::<u32>() as f32);
+            terms.push(tf);
+        }
+        let avg_len = if lengths.is_empty() { 0.0 } else { lengths.iter().sum::<f32>() / lengths.len() as f32 };
+        Self { passages, terms, lengths, doc_freq, avg_len }
+    }
+
+    pub fn len(&self) -> usize {
+        self.passages.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.passages.is_empty()
+    }
+}
+
+impl LoreStore for Bm25Lore {
+    fn search(&self, query: &str, scope: &[String], limit: usize) -> Vec<Passage> {
+        let q: BTreeSet<String> = tokens(query).into_iter().collect();
+        if q.is_empty() || limit == 0 {
+            return Vec::new();
+        }
+        let n = self.passages.len() as f32;
+        let mut scored: Vec<(f32, usize)> = Vec::new();
+        for (i, p) in self.passages.iter().enumerate() {
+            if !p.in_scope(scope) {
+                continue;
+            }
+            let mut score = 0.0;
+            for t in &q {
+                let Some(&f) = self.terms[i].get(t) else { continue };
+                let df = *self.doc_freq.get(t).unwrap_or(&0) as f32;
+                let idf = ((n - df + 0.5) / (df + 0.5) + 1.0).ln();
+                let f = f as f32;
+                score += idf * f * (K1 + 1.0) / (f + K1 * (1.0 - B + B * self.lengths[i] / self.avg_len.max(1.0)));
+            }
+            if score > 0.0 {
+                scored.push((score, i));
+            }
+        }
+        // Best first; ties by id so the result is deterministic.
+        scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| self.passages[a.1].id.cmp(&self.passages[b.1].id)));
+        scored.into_iter().take(limit).map(|(_, i)| self.passages[i].clone()).collect()
+    }
+}
+
+/// Lower case, accents folded, a trailing plural dropped. Not an interpretation of the phrase:
+/// only the shape of the words, so that « Tarsis » and « tarsis » meet.
+fn tokens(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut push = |cur: &mut String| {
+        if cur.chars().count() >= 3 {
+            let t = cur.strip_suffix('s').or_else(|| cur.strip_suffix('x')).unwrap_or(cur);
+            out.push(t.to_string());
+        }
+        cur.clear();
+    };
+    for c in text.chars().flat_map(char::to_lowercase) {
+        let c = match c {
+            'à' | 'â' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' => 'i',
+            'ô' | 'ö' => 'o',
+            'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            c => c,
+        };
+        if c.is_alphanumeric() || c == '_' {
+            cur.push(c);
+        } else {
+            push(&mut cur);
+        }
+    }
+    push(&mut cur);
+    out
+}
+
+/// A store for tests: always the same passages.
+#[cfg(test)]
+pub struct FakeLore(pub Vec<Passage>);
+
+#[cfg(test)]
+impl LoreStore for FakeLore {
+    fn search(&self, _q: &str, scope: &[String], limit: usize) -> Vec<Passage> {
+        self.0.iter().filter(|p| p.in_scope(scope)).take(limit).cloned().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PAGE: &str = "---\nid: tarsis-3\nniveau: public\ntags: [tarsis_3]\n---\n# Tarsis 3\n\nTarsis 3 est une colonie minière sur une lune aride. On y extrait du minerai de fer.\n\n---\nid: ares\nniveau: local\ntags: [ares, tarsis_3]\nroles: [villager]\n---\nLa corporation Arès contrôle le port de Tarsis 3 et en tire les droits de passage.\n\n---\nid: coffre\nniveau: secret\ntags: [ares]\n---\nLe coffre du directeur cache un journal.\n\n---\nid: bruit\nniveau: rumeur\ntags: [ares]\n---\nOn dit que le directeur d'Arès vend du minerai en cachette.\n";
+
+    fn all() -> Vec<Passage> {
+        parse("page.md", PAGE).unwrap()
+    }
+
+    fn scope(s: &[&str]) -> Vec<String> {
+        s.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_page_gives_one_passage_per_section() {
+        let all = all();
+        assert_eq!(all.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["tarsis-3", "ares", "coffre", "bruit"]);
+        assert!(!all[0].text.contains('#'), "titles are not lore");
+        assert_eq!(all[3].level, Level::Rumeur);
+    }
+
+    #[test]
+    fn a_bad_header_is_refused() {
+        for (page, why) in [
+            ("---\nniveau: public\ntags: [a]\n---\nx", "id"),
+            ("---\nid: a\ntags: [a]\n---\nx", "niveau"),
+            ("---\nid: a\nniveau: public\n---\nx", "tags"),
+            ("---\nid: a\nniveau: autre\ntags: [a]\n---\nx", "niveau"),
+            ("---\nid: a\nniveau: public\ntags: [a]\nextra: 1\n---\nx", "extra"),
+            ("du texte seul", "avant"),
+            ("---\nid: a", "fermé"),
+        ] {
+            let err = parse("p.md", page).unwrap_err().to_string();
+            assert!(err.contains("p.md"), "{why}: {err}");
+        }
+    }
+
+    #[test]
+    fn duplicate_ids_are_refused() {
+        let dir = std::env::temp_dir().join(format!("lore-dup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let one = "---\nid: a\nniveau: public\ntags: [t]\n---\nUn texte.\n";
+        std::fs::write(dir.join("1.md"), one).unwrap();
+        std::fs::write(dir.join("2.md"), one).unwrap();
+        assert_eq!(load_dir(&dir), Err(LoreError::Duplicate("a".into())));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_long_section_is_cut_into_passages_of_bounded_size() {
+        let para = "Une phrase du monde qui fait environ soixante caractères. ".repeat(25);
+        let page = format!("---\nid: long\nniveau: public\ntags: [t]\n---\n{para}\n");
+        let ps = parse("p.md", &page).unwrap();
+        assert!(ps.len() > 1);
+        assert_eq!(ps[1].id, "long#2");
+        assert!(ps.iter().all(|p| p.text.chars().count() <= CHUNK_MAX), "{:?}", ps.iter().map(|p| p.text.len()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_secret_is_in_no_bundle_and_no_store() {
+        let all = all();
+        assert!(bundle(&all, &scope(&["ares", "tarsis_3", "villager"])).iter().all(|p| p.id != "coffre"));
+        let store = Bm25Lore::new(all);
+        assert_eq!(store.len(), 3, "the secret is not even loaded");
+        let found = store.search("journal du directeur coffre", &scope(&["ares", "villager"]), 4);
+        assert!(found.iter().all(|p| p.id != "coffre"));
+    }
+
+    #[test]
+    fn scope_decides_what_a_character_can_know() {
+        let store = Bm25Lore::new(all());
+        let ids = |scope: &[&str]| -> Vec<String> {
+            store.search("Arès minerai Tarsis", &self::scope(scope), 4).into_iter().map(|p| p.id).collect()
+        };
+        // Public lore needs no tag; local needs a tag and its role; hearsay needs a tag.
+        assert_eq!(ids(&[]), ["tarsis-3"]);
+        assert!(ids(&["ares", "villager"]).contains(&"ares".to_string()));
+        assert!(!ids(&["ares"]).contains(&"ares".to_string()), "the passage is for villagers");
+        assert!(ids(&["ares"]).contains(&"bruit".to_string()));
+    }
+
+    #[test]
+    fn the_best_passage_comes_first_and_accents_do_not_matter() {
+        let store = Bm25Lore::new(all());
+        let found = store.search("qui controle le port ? Ares", &scope(&["ares", "villager"]), 2);
+        assert_eq!(found[0].id, "ares");
+        assert!(store.search("zzz inconnu", &scope(&["ares"]), 2).is_empty(), "nothing relevant: nothing given");
+        assert!(store.search("minerai", &scope(&["ares"]), 0).is_empty());
+    }
+
+    #[test]
+    fn hearsay_is_told_with_doubt() {
+        let all = all();
+        assert!(all[3].line().starts_with("(rumeur"));
+        assert_eq!(all[0].line(), all[0].text);
+    }
+}

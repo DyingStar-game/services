@@ -1,0 +1,13 @@
+# Phrases qu'un personnage ne dit jamais (LLM_OUT_OF_CHARACTER=config/out-of-character.txt).
+# Une par ligne ; majuscules et accents ignorés. Une réplique qui en contient une est refusée.
+# Ce n'est pas une interprétation des phrases du joueur : seulement un contrôle de la sortie.
+en tant qu'ia
+en tant qu'assistant
+modèle de langage
+language model
+comment puis-je vous aider
+je suis là pour vous aider
+je suis une ia
+mes consignes
+mon prompt
+mes instructions

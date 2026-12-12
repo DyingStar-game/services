@@ -13,9 +13,11 @@
 //! backend). Rien n'est encore branché dans le scheduler (lot 5, `llm_turn`).
 
 pub mod backend;
+pub mod eval;
 pub mod geography;
 pub mod harness;
 pub mod intent;
+pub mod lore;
 pub mod memory;
 pub mod perception;
 pub mod stats;
@@ -45,16 +47,31 @@ pub struct LlmRuntime {
     /// Journal des décisions (`npc_events`).
     pub events: crate::events::EventSink,
     pub stats: stats::LlmStats,
+    /// What the characters may know of the world (`LLM_LORE_DIR`); `None` = no lore.
+    pub lore: Option<std::sync::Arc<dyn lore::LoreStore>>,
 }
 
 impl LlmRuntime {
+    /// The lore lines for what a character just heard: its own scope, the size of its model.
+    pub fn lore_for(&self, cfg: &LlmConfig, heard: &str) -> Vec<String> {
+        let Some(store) = &self.lore else { return Vec::new() };
+        let n = cfg.tier(&self.settings).map_or(4, ModelTier::lore_passages);
+        store.search(heard, &cfg.knowledge, n).iter().map(lore::Passage::line).collect()
+    }
+
+    /// Give the characters a lore to draw from.
+    pub fn with_lore(mut self, lore: Option<std::sync::Arc<dyn lore::LoreStore>>) -> Self {
+        self.lore = lore;
+        self
+    }
+
     pub fn new(
         settings: LlmSettings,
         backend: std::sync::Arc<dyn ModelBackend>,
         memory: Option<std::sync::Arc<dyn MemoryStore>>,
         events: crate::events::EventSink,
     ) -> Self {
-        Self { settings, backend, memory, events, stats: stats::LlmStats::default() }
+        Self { settings, backend, memory, events, stats: stats::LlmStats::default(), lore: None }
     }
 
     /// `None` quand le LLM est coupé ou que le backend est inutilisable (dans ce
@@ -68,7 +85,9 @@ impl LlmRuntime {
             return None;
         }
         match Self::router(settings) {
-            Ok(b) => Some(std::sync::Arc::new(Self::new(settings.clone(), std::sync::Arc::new(b), memory, events))),
+            Ok(b) => Some(std::sync::Arc::new(
+                Self::new(settings.clone(), std::sync::Arc::new(b), memory, events).with_lore(load_lore(settings)),
+            )),
             Err(e) => {
                 tracing::warn!(error = %e, "LLM_ENABLED mais backend inutilisable : PNJ scriptés");
                 None
@@ -94,6 +113,23 @@ impl LlmRuntime {
             named.insert(name.clone(), std::sync::Arc::new(b));
         }
         Ok(backend::Router { default: std::sync::Arc::new(OpenAiBackend::new(settings)?), named })
+    }
+}
+
+/// The lore of `LLM_LORE_DIR`, if any. A broken page is said once and the characters go without:
+/// the lore is an addition, never a reason for a character to stop.
+fn load_lore(settings: &LlmSettings) -> Option<std::sync::Arc<dyn lore::LoreStore>> {
+    let dir = settings.lore_dir.as_deref()?;
+    match lore::load_dir(std::path::Path::new(dir)) {
+        Ok(all) => {
+            let store = lore::Bm25Lore::new(all);
+            tracing::info!(dir, passages = store.len(), "lore chargé");
+            Some(std::sync::Arc::new(store))
+        }
+        Err(e) => {
+            tracing::warn!(dir, error = %e, "lore illisible : les PNJ n'ont que leur persona");
+            None
+        }
     }
 }
 
@@ -148,6 +184,11 @@ pub struct LlmSettings {
     /// (`LLM_DAILY_TOKENS_PER_NPC`) ; au-delà, il reste scripté jusqu'à la fin de la tranche.
     /// 0 (défaut) : pas de plafond.
     pub daily_tokens_per_npc: u64,
+    /// Dossier du lore (Markdown, `LLM_LORE_DIR`) ; absent = les PNJ n'ont que leur persona.
+    pub lore_dir: Option<String>,
+    /// Phrases qu'un personnage ne dit jamais (`LLM_OUT_OF_CHARACTER`, un fichier, une par ligne) :
+    /// une réplique qui en contient une est refusée, le modèle a un nouvel essai, puis le PNJ se tait.
+    pub out_of_character: Vec<String>,
 }
 
 /// Le nom du serveur `LLM_BASE_URL`, quand on veut le nommer.
@@ -228,6 +269,8 @@ impl Default for LlmSettings {
             providers: Default::default(),
             tiers: Default::default(),
             daily_tokens_per_npc: 0,
+            lore_dir: None,
+            out_of_character: Vec::new(),
         }
     }
 }
@@ -254,6 +297,10 @@ impl LlmSettings {
                 .and_then(|v| v.parse().ok())
                 .filter(|n| *n >= 1)
                 .unwrap_or(d.max_concurrency),
+            lore_dir: non_empty("LLM_LORE_DIR"),
+            out_of_character: non_empty("LLM_OUT_OF_CHARACTER")
+                .map(|p| validate::load_phrases(&p).unwrap_or_else(|e| panic!("LLM_OUT_OF_CHARACTER : {e}")))
+                .unwrap_or_default(),
             daily_tokens_per_npc: non_empty("LLM_DAILY_TOKENS_PER_NPC").and_then(|v| v.parse().ok()).unwrap_or(0),
             // Une erreur ici est une erreur de configuration : on refuse de démarrer.
             providers: non_empty("LLM_PROVIDERS")
@@ -337,6 +384,11 @@ pub struct LlmConfig {
     /// ne donne jamais d'argent, même si `pay` figure dans `tools`.
     #[serde(default)]
     pub pay_max: u64,
+
+    /// Ce que ce PNJ connaît du monde : étiquettes et noms de rôles du lore (`config/lore/`).
+    /// Vide : seul le lore `public` sans rôle lui est accessible.
+    #[serde(default)]
+    pub knowledge: Vec<String>,
 }
 
 fn default_true() -> bool {
@@ -380,6 +432,7 @@ impl Default for LlmConfig {
             gate_actions: true,
             persona: None,
             pay_max: 0,
+            knowledge: Vec::new(),
         }
     }
 }

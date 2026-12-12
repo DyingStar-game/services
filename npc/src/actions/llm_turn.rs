@@ -630,6 +630,7 @@ impl LlmTurn {
             heard: None,
             history: self.threads.history(interlocutor, Instant::now()),
             memories: Vec::new(),
+            lore: Vec::new(),
         };
         let vctx = ValidationContext {
             allowed_tools: vec![ToolKind::Say],
@@ -1393,12 +1394,14 @@ impl LlmTurn {
             }
             _ => Vec::new(),
         };
+        let lore = heard.as_ref().map(|h| rt.lore_for(cfg, &h.text)).unwrap_or_default();
         let turn = Turn {
             persona: self.persona(cfg),
             situation,
             heard: heard.map(|h| (h.name.unwrap_or_else(|| "inconnu".into()), h.text)),
             history,
             memories,
+            lore,
         };
 
         let trigger_data = json!({

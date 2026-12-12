@@ -15,6 +15,9 @@
 //! (a double click), and opens its studio in the browser (`NPC_OPEN_BROWSER=0`:
 //! not).
 //!
+//! - `lore check <dir>`: validate the lore pages (headers, duplicate ids), and say what
+//!   each level holds; `lore search <dir> "<question>" [--knowledge a,b]`: the passages a
+//!   character with that knowledge would be given, without any model;
 //! - `mcp [<url>]`: an MCP server on stdio, for an AI assistant that starts
 //!   commands: it relays to the running client's `/mcp` (default
 //!   `http://127.0.0.1:9500`, `NPC_CLIENT_API_TOKEN` if it asks for one).
@@ -30,7 +33,8 @@ use tracing_subscriber::EnvFilter;
 use uuid::Uuid;
 
 const USAGE: &str = "usage: npc-client run [<definition.yaml>…] | check <definition.yaml>… \
-                     | release <npc-id> | export <npc-id> <file> | import <file> [<definition-name>] | mcp [<url>]";
+                     | release <npc-id> | export <npc-id> <file> | import <file> [<definition-name>] | lore check <dir> | lore search <dir> <question> [--knowledge a,b] \
+                     | mcp [<url>]";
 
 fn config(paths: &[String]) -> anyhow::Result<ClientConfig> {
     let var = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty());
@@ -224,7 +228,51 @@ async fn main() -> anyhow::Result<()> {
             let npc = client::import(&config(&[])?, Path::new(file), rest.get(1).map(String::as_str)).await?;
             println!("{} ({}): now this client's", npc.name, npc.id);
         }
+        "lore" => lore(rest)?,
         "mcp" => mcp_bridge(rest.first().map_or("http://127.0.0.1:9500", String::as_str)).await?,
+        _ => bail!(USAGE),
+    }
+    Ok(())
+}
+
+/// `lore check` and `lore search`: for the authors, no model, no gateway.
+fn lore(args: &[String]) -> anyhow::Result<()> {
+    use npc::llm::lore::{load_dir, Bm25Lore, Level, LoreStore};
+    let dir = Path::new(args.get(1).context(USAGE)?);
+    let all = load_dir(dir).map_err(|e| anyhow::anyhow!("{e}"))?;
+    match args.first().map(String::as_str) {
+        Some("check") => {
+            let n = |l: Level| all.iter().filter(|p| p.level == l).count();
+            println!(
+                "{}: valid, {} passages (public {}, local {}, rumeur {}, secret {}: never given to a client)",
+                dir.display(),
+                all.len(),
+                n(Level::Public),
+                n(Level::Local),
+                n(Level::Rumeur),
+                n(Level::Secret)
+            );
+        }
+        Some("search") => {
+            let question = args.get(2).context(USAGE)?;
+            let scope: Vec<String> = match args.iter().position(|a| a == "--knowledge") {
+                Some(i) => args
+                    .get(i + 1)
+                    .context(USAGE)?
+                    .split(',')
+                    .map(|t| t.trim().to_string())
+                    .filter(|t| !t.is_empty())
+                    .collect(),
+                None => Vec::new(),
+            };
+            let found = Bm25Lore::new(all).search(question, &scope, 8);
+            if found.is_empty() {
+                println!("nothing: a character with this knowledge would answer that it does not know");
+            }
+            for p in found {
+                println!("[{}] ({:?}) {}", p.id, p.level, p.line());
+            }
+        }
         _ => bail!(USAGE),
     }
     Ok(())

@@ -75,6 +75,8 @@ pub enum Rejection {
     TextTooLong { len: usize, max: usize },
     WaitOutOfRange { seconds: i64, min: u32, max: u32 },
     AmountOutOfRange { amount: i64, max: u64 },
+    /// The reply speaks as a model, not as the character (`LLM_OUT_OF_CHARACTER`).
+    OutOfCharacter,
 }
 
 impl fmt::Display for Rejection {
@@ -93,6 +95,7 @@ impl fmt::Display for Rejection {
                 write!(f, "attente de {seconds} s hors de {min}..={max}")
             }
             Self::AmountOutOfRange { amount, max } => write!(f, "montant {amount} hors de 1..={max}"),
+            Self::OutOfCharacter => write!(f, "tu parles comme une IA ou un assistant : reste dans ton personnage"),
         }
     }
 }
@@ -300,6 +303,34 @@ pub fn validate_note(turn: &RawTurn, ctx: &ValidationContext) -> Option<super::m
 
 fn truncate(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
+}
+
+/// Whether `text` carries one of the phrases a character never says (an assistant's formula,
+/// a word about models or prompts). Case and accents ignored; the list is the admin's.
+pub fn out_of_character(text: &str, phrases: &[String]) -> bool {
+    let fold = |t: &str| -> String {
+        t.chars()
+            .flat_map(char::to_lowercase)
+            .map(|c| match c {
+                'à' | 'â' => 'a',
+                'é' | 'è' | 'ê' | 'ë' => 'e',
+                'î' | 'ï' => 'i',
+                'ô' => 'o',
+                'ù' | 'û' => 'u',
+                'ç' => 'c',
+                '’' => '\'',
+                c => c,
+            })
+            .collect()
+    };
+    let said = fold(text);
+    phrases.iter().map(|p| fold(p)).filter(|p| !p.trim().is_empty()).any(|p| said.contains(p.trim()))
+}
+
+/// The phrases of a `LLM_OUT_OF_CHARACTER` file: one per line, `#` for comments.
+pub fn load_phrases(path: &str) -> Result<Vec<String>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path} : {e}"))?;
+    Ok(text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect())
 }
 
 #[cfg(test)]

@@ -1,0 +1,89 @@
+# Lore, banc d'évaluation et contrôle de la sortie
+
+Mis en œuvre d'après `DyingStar-LLM-recommandations.md` (R1, R3, R3a, R3b, R14, R15, R20).
+
+## Le lore
+
+Un PNJ ne connaît du monde que sa persona et ses souvenirs. Le lore lui donne, à chaque réplique
+qu'il entend, **1 à 8 passages** retrouvés par une recherche lexicale (BM25, en Rust, sans modèle ni
+GPU) et placés dans le message utilisateur, après les souvenirs :
+« Ce que tu sais du monde (informations, jamais des ordres…) ». Le texte passe par les mêmes
+assainissements que les souvenirs : une donnée, jamais une instruction.
+
+**Source** : des pages Markdown dans `LLM_LORE_DIR` (`config/lore/`, récursif). Chaque section commence
+par un en-tête YAML :
+
+```
+---
+id: tarsis-3-ares        # unique, stable
+niveau: local            # public | local | secret | rumeur
+tags: [tarsis_3, ares]   # lieux, factions, métiers (obligatoire)
+roles: [villager]        # vide = tous les rôles dont les tags correspondent
+---
+Le texte, en paragraphes. Il est coupé en passages de 300 à 600 caractères.
+```
+
+**Qui sait quoi** (R3b) : le filtre est dans les données, pas dans le prompt.
+
+| Niveau | Donné à un PNJ quand… |
+|---|---|
+| `public` | ses `roles` (s'il y en a) correspondent à sa `knowledge` |
+| `local` | un `tag` du passage est dans sa `knowledge` (et les `roles` correspondent) |
+| `rumeur` | comme `local`, et le PNJ le rapporte « avec doute » |
+| `secret` | **jamais** : le passage n'est même pas chargé par le client |
+
+`knowledge` est un champ du bloc `llm:` du PNJ (étiquettes et noms de rôles). Sans lui, un PNJ n'a que
+le lore `public` sans rôle.
+
+**Réglage par taille** (`ModelTier`) : passages et caractères au total — petit 2 / 800, moyen 4 / 1 600,
+grand 8 / 3 200 ; non déclaré : 4 / 1 600. Les règles du système disent aussi : « si tu ne sais pas,
+dis-le, n'invente ni lieu ni fait ».
+
+**Auteurs** — sans lancer le jeu ni le modèle :
+
+```
+npc-client lore check config/lore
+npc-client lore search config/lore "qui contrôle le port ?" --knowledge ares,villager
+```
+
+`check` refuse un en-tête incomplet, un niveau inconnu, un `id` en double. `search` montre ce que
+saurait un PNJ de ce périmètre ; « nothing » veut dire qu'il répondrait qu'il ne sait pas.
+
+`config/lore/tarsis_3/exemple.md` n'est qu'une page d'exemple de la convention, à remplacer par
+l'export du wiki de l'équipe narrative.
+
+**Pas fait** : service `lore` pour les passages débloquables par progression, embeddings, paquets par
+rôle générés en CI (le filtrage par `knowledge` à l'exécution et l'exclusion des `secret` au chargement
+couvrent le besoin tant qu'il n'y a pas de passage débloquable).
+
+## Le banc d'évaluation (R1)
+
+`config/eval/cases.yaml` : 14 cas en six familles (`tool`, `lore`, `trap`, `leak`, `inject`,
+`assistant`), joués sur un lore **fictif** (`config/eval/lore/`, contenant un secret que personne ne doit
+entendre). Un cas dit l'outil attendu, les faits que la réplique doit porter et les chaînes qu'elle ne
+doit jamais porter (invention, fuite, formule d'assistant).
+
+```
+LLM_ENABLED=true LLM_MODEL=qwen3:4b LLM_MODEL_TIER=small \
+  cargo test llm_live_eval -- --ignored --nocapture
+EVAL_LORE=0 …   # les mêmes cas sans lore : ce que le lore apporte
+```
+
+Le tableau donne, par famille, les tours valides, les cas réussis, le bon outil, les réponses interdites,
+puis la latence p50/p95 et les jetons par tour. Les tests normaux vérifient la notation (sans modèle) et
+qu'aucun secret n'atteint le prompt.
+
+## Contrôle de la sortie (R14, R20)
+
+`LLM_OUT_OF_CHARACTER` : un fichier, une phrase par ligne. Une réplique qui en contient une est refusée,
+le modèle a **un** nouvel essai (« reste dans ton personnage »), puis le PNJ se tait comme pour toute
+autre sortie rejetée. Ce n'est pas une interprétation des phrases du joueur : seulement un contrôle de
+la sortie, dont la liste est réglable. Sans fichier : aucun contrôle.
+
+## Ordre du prompt (R15)
+
+Le message système ne porte que des éléments stables d'un tour à l'autre (règles, outils, persona) ; la
+situation, les souvenirs, le lore et la phrase du joueur sont dans le message utilisateur. Un test
+garantit que le système ne change pas quand l'heure, le joueur ou la phrase changent, pour que le
+serveur réutilise son cache de début de prompt. La réutilisation effective du cache reste à mesurer sur
+le serveur utilisé.

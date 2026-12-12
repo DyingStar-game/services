@@ -595,6 +595,7 @@ async fn talk_to_character(State(api): State<Api>, Json(b): Json<TalkBody>) -> R
         heard: Some(("Vous".into(), text.to_string())),
         history,
         memories: Vec::new(),
+        lore: Vec::new(),
     };
     let ctx = ValidationContext {
         allowed_tools: vec![ToolKind::Say, ToolKind::NoOp],
