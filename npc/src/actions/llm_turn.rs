@@ -116,6 +116,8 @@ pub struct LlmTurn {
     last_pay: Mutex<Option<Instant>>,
     /// Ce que chaque joueur a reçu de ce PNJ, avec la date du premier don de sa tranche de 24 h.
     paid_to: Mutex<HashMap<String, (Instant, u64)>>,
+    /// What is going on around, read from the services a few minutes ago.
+    world: crate::llm::world::Cache,
 }
 
 /// Ce qui, dans l'état du PNJ et de la réplique, rend un outil pertinent.
@@ -233,6 +235,7 @@ impl LlmTurn {
             last_halt: Mutex::default(),
             last_pay: Mutex::default(),
             paid_to: Mutex::default(),
+            world: Default::default(),
             last_chat: Mutex::default(),
             npc_chat: Mutex::default(),
         }
@@ -656,6 +659,7 @@ impl LlmTurn {
             history: self.threads.history(interlocutor, Instant::now()),
             memories: Vec::new(),
             lore: Vec::new(),
+            world: Vec::new(),
         };
         let vctx = ValidationContext {
             allowed_tools: vec![ToolKind::Say],
@@ -1431,6 +1435,17 @@ impl LlmTurn {
             history,
             memories,
             lore,
+            world: match ctx.send.desk() {
+                Some(desk) if cfg.world_facts => match self.world.fresh() {
+                    Some(f) => f,
+                    None => {
+                        let f = crate::llm::world::fetch(desk).await;
+                        self.world.set(f.clone());
+                        f
+                    }
+                },
+                _ => Vec::new(),
+            },
         };
 
         let trigger_data = json!({

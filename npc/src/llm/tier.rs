@@ -49,6 +49,15 @@ impl ModelTier {
         }
     }
 
+    /// World facts it is shown.
+    pub fn world_facts(self) -> usize {
+        match self {
+            Self::Small => 2,
+            Self::Medium => 4,
+            Self::Large => 5,
+        }
+    }
+
     /// The least tokens it is let generate in a turn: room for a note and a reason.
     pub fn min_tokens(self) -> u32 {
         match self {

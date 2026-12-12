@@ -25,6 +25,7 @@ pub mod summary;
 pub mod tier;
 pub mod tools;
 pub mod validate;
+pub mod world;
 
 use std::{env, time::Duration};
 
@@ -397,6 +398,11 @@ pub struct LlmConfig {
     /// Vide : seul le lore `public` sans rôle lui est accessible.
     #[serde(default)]
     pub knowledge: Vec<String>,
+
+    /// Le PNJ connaît ce qui se passe autour de lui (missions ouvertes), lu des services du jeu
+    /// par le relais de la gateway et gardé 5 minutes. `false` : il n'en parle pas.
+    #[serde(default = "default_true")]
+    pub world_facts: bool,
 }
 
 fn default_true() -> bool {
@@ -442,6 +448,7 @@ impl Default for LlmConfig {
             pay_max: 0,
             pay_per_player_day: 0,
             knowledge: Vec::new(),
+            world_facts: true,
         }
     }
 }

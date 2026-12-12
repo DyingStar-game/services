@@ -343,6 +343,7 @@ fn router(state: Api) -> Router {
             .route("/api/npcs/{id}/export", post(export))
             .route("/api/npcs/{id}/memories", get(memories).delete(forget_all))
             .route("/api/npcs/{id}/memories/{memory_id}", axum::routing::delete(forget))
+            .route("/api/players/{player}/memories", axum::routing::delete(forget_player))
             .route("/api/npcs/{id}/unheard", get(unheard).delete(forget_unheard))
             .route("/api/npcs/{id}/unheard/{key}", axum::routing::delete(forget_one_unheard))
             .route("/api/import", post(import))
@@ -596,6 +597,7 @@ async fn talk_to_character(State(api): State<Api>, Json(b): Json<TalkBody>) -> R
         history,
         memories: Vec::new(),
         lore: Vec::new(),
+        world: Vec::new(),
     };
     let ctx = ValidationContext {
         allowed_tools: vec![ToolKind::Say, ToolKind::NoOp],
@@ -1130,6 +1132,11 @@ async fn forget(State(api): State<Api>, Path((id, memory_id)): Path<(Uuid, Strin
 async fn forget_all(State(api): State<Api>, Path(id): Path<Uuid>) -> Result<Json<Value>> {
     mine(&api, id)?;
     Ok(Json(json!({ "forgotten": api.shared.store.forget(id, None).await? })))
+}
+
+/// A player asks to be forgotten: every note every NPC of this client keeps about them goes.
+async fn forget_player(State(api): State<Api>, Path(player): Path<String>) -> Result<Json<Value>> {
+    Ok(Json(json!({ "forgotten": api.shared.store.forget_player(player.trim()).await? })))
 }
 
 /// What players said that none of its dialogues took, the most said first.

@@ -104,3 +104,15 @@ le serveur utilisé.
 
 Chaque `llm_turn` de `npc_events` porte `prompt_version` (`harness::PROMPT_VERSION`, à changer avec les
 règles), `model`, `tier`, `lore_version` (empreinte du lore chargé) et `lore_ids` (passages donnés).
+
+## Faits du monde (R16) et droit à l'oubli (R23)
+
+- **Ce qui se passe ici** : un bloc de 2 à 5 faits (selon la taille du modèle) après la situation, lu
+  du service `mission` par le relais de la gateway avec le compte du PNJ (missions ouvertes), gardé
+  5 minutes. `llm.world_facts: false` le coupe pour un PNJ. Même assainissement que le lore : des
+  données, jamais des ordres. Sans relais joignable, le bloc est absent.
+  **Pas fait** : météo (`weather`), pénuries et prix (`universesimulator`) — ces deux services ne sont pas
+  dans le relais de la gateway, et il faut d'abord savoir où est le PNJ (coordonnées, village).
+- **Oubli** : `DELETE /api/players/{id}/memories` sur l'API du client efface tout ce que tous les PNJ de
+  ce client gardent sur ce joueur (notes et résumés), et dit combien. Les souvenirs restent sur la machine
+  du propriétaire du client : à dire dans la documentation destinée aux joueurs.

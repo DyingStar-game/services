@@ -355,6 +355,13 @@ impl Store {
         Ok(q.execute(&self.pool).await.map_err(db_err)?.rows_affected())
     }
 
+    /// Everything every NPC of this client keeps about one player (their notes and the summaries
+    /// of them): the right to be forgotten. How many notes went.
+    pub async fn forget_player(&self, player: &str) -> Result<u64> {
+        let r = sqlx::query("DELETE FROM memories WHERE subject = $1").bind(player).execute(&self.pool).await;
+        Ok(r.map_err(db_err)?.rows_affected())
+    }
+
     pub async fn assignment(&self, npc: Uuid) -> Result<Option<Assignment>> {
         let row = sqlx::query("SELECT * FROM assignments WHERE npc_id = $1")
             .bind(npc.to_string())
@@ -771,6 +778,24 @@ impl MemoryStore for Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn everything_about_a_player_can_be_forgotten_across_npcs() {
+        let m = Store::in_memory().await.unwrap();
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        for npc in [a, b] {
+            for who in ["alice", "bob"] {
+                let note = MemoryNote { text: format!("{who} est passé"), importance: 2 };
+                m.remember(npc, Some((who, Some(who))), &note).await.unwrap();
+            }
+        }
+        m.remember(a, None, &MemoryNote { text: "il pleut".into(), importance: 1 }).await.unwrap();
+        assert_eq!(m.forget_player("alice").await.unwrap(), 2);
+        assert_eq!(m.forget_player("alice").await.unwrap(), 0);
+        assert!(m.recall(a, Some("alice"), 10).await.unwrap().iter().all(|n| !n.note.contains("alice")));
+        assert_eq!(m.recall(b, Some("bob"), 10).await.unwrap().len(), 1, "others are kept");
+        assert_eq!(m.recall(a, Some("bob"), 10).await.unwrap().len(), 2, "bob's and the weather");
+    }
 
     #[tokio::test]
     async fn each_npc_has_its_own_notes_which_can_be_listed_and_forgotten() {
