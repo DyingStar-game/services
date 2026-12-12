@@ -8,6 +8,7 @@
 //! caller's (`actions::llm_turn`).
 
 pub mod classify;
+pub mod translate;
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -19,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{NpcError, Result};
 
 pub const FORMAT_VERSION: u32 = 1;
-pub const MAX_BYTES: usize = 128 * 1024;
+pub const MAX_BYTES: usize = 512 * 1024;
 const MAX_LINE: usize = 400;
 const MAX_BRIEF: usize = 1000;
 /// A conversation left this long is over.
@@ -36,6 +37,13 @@ pub struct DialogueFile {
     /// How the NPC speaks, for the model, in and out of this tree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<Style>,
+    /// Names and words kept as they are when the dialogue is translated (places, corporations).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub glossary: Vec<String>,
+    /// The same tree in other languages, translated by the studio and read by the author
+    /// (`translate.rs`), by language (`en`, `español`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub translations: BTreeMap<String, translate::Translation>,
     /// What opens it.
     pub start: Start,
     pub nodes: BTreeMap<String, NodeDef>,

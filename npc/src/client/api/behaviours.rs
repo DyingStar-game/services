@@ -14,6 +14,7 @@ pub(super) fn studio(_: Api) -> Router<Api> {
         .route("/api/content/{kind}/{name}/restore", post(content_restore))
         .route("/api/content/{kind}/{name}/export", get(content_export))
         .route("/api/dialogues/try", post(dialogue_try))
+        .route("/api/dialogues/translate", post(dialogue_translate))
         .route("/api/minds/try", post(mind_try))
         .route("/api/minds/catalog", get(mind_catalog))
         .route("/api/definitions/catalog", get(definition_catalog))
@@ -503,4 +504,46 @@ pub(super) async fn definition_catalog(State(api): State<Api>) -> Json<Value> {
         // Each grid letter's activity id: the studio words it (`activity.<id>`).
         "scheduleLetters": { "T": "work", ".": "off" },
     }))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TranslateBody {
+    /// The dialogue as it is on the screen, with the translations it already has.
+    dialogue: crate::dialogue::DialogueFile,
+    /// The language to translate into (`en`, `English`, `español`).
+    language: String,
+}
+
+/// Translate a dialogue into a language, cold: what is missing or stale of it, as a draft for the author to
+/// read. Nothing is kept: the studio puts the answer in the file and saves it like any edit; it is played
+/// only once marked `reviewed`.
+pub(super) async fn dialogue_translate(State(api): State<Api>, Json(b): Json<TranslateBody>) -> Result<Json<Value>> {
+    let mut settings = api.shared.board.llm.read().unwrap().clone();
+    // A translation takes as long as it takes (minutes for a large tree): nobody is waiting in game.
+    settings.timeout = settings.timeout.max(std::time::Duration::from_secs(300));
+    let Some(runtime) = crate::llm::LlmRuntime::from_settings(&settings, None, crate::events::EventSink::log()) else {
+        return Err(NpcError::Conflict("no language model is on: turn one on in Settings".into()));
+    };
+    if settings.default_model.is_empty() {
+        return Err(NpcError::Conflict("no model named: name one in Settings".into()));
+    }
+    let late = crate::dialogue::translate::stale(&b.dialogue, b.language.trim()).len();
+    let started = std::time::Instant::now();
+    let tr = crate::dialogue::translate::translate(
+        runtime.backend.as_ref(),
+        &settings.default_model,
+        None,
+        settings.timeout,
+        &b.dialogue,
+        &b.language,
+    )
+    .await?;
+    Ok(Json(json!({
+        "language": b.language.trim(),
+        "translation": tr,
+        "translated": late,
+        "model": settings.default_model,
+        "latencyMs": started.elapsed().as_millis() as u64,
+    })))
 }

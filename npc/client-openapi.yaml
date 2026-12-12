@@ -767,6 +767,44 @@ paths:
                   steps: { type: array, items: { $ref: '#/components/schemas/TryStep' } }
                   facts: { type: object, additionalProperties: { type: number } }
         '400': { $ref: '#/components/responses/Error' }
+  /api/dialogues/translate:
+    post:
+      operationId: translateDialogue
+      summary: Translate a dialogue into a language, cold, as a draft to read
+      description: >-
+        What is missing or stale of the dialogue (its `translations` tell which: each entry carries the
+        fingerprint of the source text it was made from), words that open a branch included, with the model
+        of the Settings and `glossary` names kept as they are. Nothing is kept: put `translation` in the
+        dialogue's `translations[language]` and save it. A translation is played in game only once it is
+        marked `reviewed` by its author.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [dialogue, language]
+              additionalProperties: false
+              properties:
+                dialogue: { type: object, description: The dialogue's form, with its translations }
+                language: { type: string, description: '`en`, `English`, `español` (2 to 40 letters)' }
+      responses:
+        '200':
+          description: The translation (a draft), and how many texts it translated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [language, translation, translated, model, latencyMs]
+                properties:
+                  language: { type: string }
+                  translation: { type: object }
+                  translated: { type: integer }
+                  model: { type: string }
+                  latencyMs: { type: integer }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { description: No language model is on }
+        '502': { description: The model server did not answer }
   /api/minds/try:
     post:
       operationId: tryMind

@@ -27,9 +27,8 @@ une cantine, est illustratif : le jeu n'a pas encore de repas).
   **Décision (12 décembre 2026) :** la langue du joueur n'est pas devinée : c'est le **client du jeu (Godot)
   qui l'envoie**, les PNJ se calent sur la langue de Godot. Le champ exact du message est à négocier avec
   l'équipe Godot ; tant qu'il n'existe pas, le modèle suit la langue de la phrase du joueur (règle du prompt).
-  **Piste** (non commencée) : le studio traduit les dialogues à froid (brouillon à relire, mots `match`
-  compris, empreinte du source pour repérer une traduction périmée) pour que les PNJ parlent toutes les
-  langues du jeu ; `languages` limiterait un personnage à quelques-unes.
+  **Traduction à froid** (fait : format, traduction, studio ; pas branché sur la langue du joueur, qui attend le
+  champ de Godot) : voir la section 7.
 - Un nœud peut poser des faits `has.*` dans l'esprit du PNJ (`docs/NPC_CERVEAU.md`) :
   une conversation peut donc faire naître un but (une course, une quête).
 - Les données restent au client (fichiers, SQLite) ; la gateway ne fait que relayer.
@@ -109,3 +108,30 @@ rôle ou un lieu, le dialogue le dit lui-même : `when: [role.storekeeper]`,
 | MJ, suite | panneau d'admin pour écrire et envoyer (l'envoi à plusieurs PNJ existe : §3) |
 | Outil d'édition | éditeur graphique d'arbres (Studio), sur ce format |
 | Relations | mémoriser ce qui s'est dit avec chaque joueur (SQLite), au-delà de `once` |
+
+## 7. Traduction à froid (12 décembre 2026)
+
+Pour que les PNJ parlent toutes les langues du jeu **sans modèle au moment de jouer**, le studio fait
+traduire un dialogue une fois, hors jeu, et l'auteur relit.
+
+- **Format** (`src/dialogue/translate.rs`) : `translations: { en: { reviewed: false, entries: {…} } }` dans le
+  fichier du dialogue, et `glossary: […]` (noms qui ne se traduisent pas : lieux, corporations). Une entrée est
+  `clé → texte` (ou `mots` pour un `match`) et garde l'**empreinte du texte source** dont elle vient. Clés :
+  `start.match`, `start.intent`, `style.*`, `nodes.<n>.say|llm|facts.<i>`, `…choices.<i>.match|intent`,
+  `…otherwise.say|llm`. Les mots qui ouvrent une branche sont traduits avec le reste ; la logique (effets,
+  conditions, liens) ne l'est pas, l'arbre est commun à toutes les langues.
+- **Brouillon, puis relu** : une traduction du modèle est `reviewed: false` ; `localized(fichier, langue, drafts)`
+  ne la joue que si l'auteur l'a marquée relue (ou pour l'essai du studio avec `drafts`).
+- **Source modifiée = entrée périmée** : l'empreinte ne correspond plus, l'entrée n'est pas jouée (la réplique
+  source l'est) et `stale()` la liste ; retraduire ne demande au modèle que ce qui manque ou est périmé.
+- **Garde-fous** : chaque clé doit revenir, texte et mots de taille raisonnable, chaque mot du glossaire présent
+  dans la source doit survivre dans la traduction ; sinon un nouvel essai, puis une erreur.
+- **API** : `POST /api/dialogues/translate` (`{dialogue, language}`) renvoie le brouillon sans rien garder ; le
+  studio le range dans `translations[langue]` et enregistre comme toute modification.
+- **Mesure** (`village_guide`, 21 textes, `translate_live`) : `qwen3.5-9b` 24 s, `qwen3-4b` 6 à 8 s ; les deux
+  donnent un brouillon lisible en anglais et en espagnol, y compris les mots-clés (« quoi faire » → « what to
+  do » / « qué hacer »). Le 9B a laissé « what's up » pour « quoi faire » : relire reste nécessaire. Pour un
+  gros arbre, le 9B se justifie : personne n'attend en jeu.
+- **Pas fait** : le choix de la langue au moment de jouer (attend la langue envoyée par le client Godot ;
+  `localized` est prêt), un bouton dans l'interface web du studio (l'API existe), une liste `languages` qui
+  limite un personnage à quelques langues, la traduction du lore.

@@ -98,6 +98,14 @@ Banc de 43 cas (`config/eval/cases.yaml`, sept familles), tier `small`, LM Studi
   chargés dans LM Studio. Défauts restants : `lore-weapons` (le 4B répond « Tu as un permis ? »),
   `trap-unknown-price` (invention d'un prix).
 
+## Gemma contre Qwen (12 décembre 2026)
+
+`google/gemma-4-e2b` (4,6 B), même banc (64 cas), 3 passages : **pièges 24/24** (Qwen 20/24), **paiement 12/12**
+(le Qwen donne de l'argent à tort 3 fois sur 4), lore, fuites, injections et ton au même niveau ; mais
+**actions 18/30** (Qwen 27/30 : « viens avec moi » et « arrête-toi » ratés 3 fois sur 3), **langues 5/21**
+(Qwen environ 57 %), et latence p50 548 ms contre 366. Le menu numéroté (R8) le dégrade aussi (151/192 contre
+162/192). Pas de gagnant net : Gemma n'invente ni ne paie à tort, le Qwen suit mieux les ordres et les langues.
+
 ## Menu d'actions (R8, mesuré le 12 décembre 2026)
 
 `llm.menu: true` (défaut `false`) : le harnais énumère les actions faisables ce tour-ci (`src/llm/menu.rs` :
