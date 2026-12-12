@@ -118,8 +118,8 @@ pub async fn set_seed(pool: &PgPool, seed: i64) -> Result<()> {
     Ok(())
 }
 
-pub async fn save_clock(pool: &PgPool, years: f64, last_step_at: OffsetDateTime) -> Result<()> {
-    sqlx::query("UPDATE population_state SET years = $1, last_step_at = $2 WHERE id").bind(years).bind(last_step_at).execute(pool).await?;
+pub async fn save_clock(db: &mut sqlx::PgConnection, years: f64, last_step_at: OffsetDateTime) -> Result<()> {
+    sqlx::query("UPDATE population_state SET years = $1, last_step_at = $2 WHERE id").bind(years).bind(last_step_at).execute(db).await?;
     Ok(())
 }
 
@@ -140,7 +140,7 @@ pub async fn load_cohorts(pool: &PgPool) -> Result<HashMap<Uuid, Cohorts>> {
     Ok(out)
 }
 
-pub async fn save_cohorts(pool: &PgPool, village: Uuid, c: &Cohorts) -> Result<()> {
+pub async fn save_cohorts(db: &mut sqlx::PgConnection, village: Uuid, c: &Cohorts) -> Result<()> {
     for (stage, count) in [("child", c.child), ("adult", c.adult), ("elder", c.elder)] {
         sqlx::query(
             "INSERT INTO population_cohorts (village_id, stage, count) VALUES ($1, $2, $3)
@@ -149,7 +149,7 @@ pub async fn save_cohorts(pool: &PgPool, village: Uuid, c: &Cohorts) -> Result<(
         .bind(village)
         .bind(stage)
         .bind(count)
-        .execute(pool)
+        .execute(&mut *db)
         .await?;
     }
     Ok(())
@@ -166,7 +166,7 @@ pub struct Flows {
 }
 
 /// One row per village and demographic day: counts at the last step of the day, flows summed over it.
-pub async fn record_day(pool: &PgPool, day: time::Date, village: Uuid, c: &Cohorts, f: &Flows) -> Result<()> {
+pub async fn record_day(db: &mut sqlx::PgConnection, day: time::Date, village: Uuid, c: &Cohorts, f: &Flows) -> Result<()> {
     sqlx::query(
         "INSERT INTO population_history (day, village_id, children, adults, elders, births, deaths, arrivals, departures)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -183,7 +183,7 @@ pub async fn record_day(pool: &PgPool, day: time::Date, village: Uuid, c: &Cohor
     .bind(f.deaths)
     .bind(f.arrivals)
     .bind(f.departures)
-    .execute(pool)
+    .execute(db)
     .await?;
     Ok(())
 }
@@ -252,7 +252,7 @@ pub async fn load_rosters(pool: &PgPool) -> Result<HashMap<Uuid, Roster>> {
 /// Writes back what changed, a few statements per village whatever the number of people (the cost of a tick
 /// is the round trips to the database, not the rows). A new notable may name a parent that is new too: one
 /// statement checks its foreign keys at its end, so they hold whatever the order inside it.
-pub async fn save_roster(pool: &PgPool, village: Uuid, r: &Roster) -> Result<()> {
+pub async fn save_roster(db: &mut sqlx::PgConnection, village: Uuid, r: &Roster) -> Result<()> {
     let new: Vec<&Person> = r.people.iter().filter(|p| p.is_new).collect();
     if !new.is_empty() {
         sqlx::query(
@@ -270,7 +270,7 @@ pub async fn save_roster(pool: &PgPool, village: Uuid, r: &Roster) -> Result<()>
         .bind(new.iter().map(|p| p.parents[0].map(Uuid::from_u128)).collect::<Vec<_>>())
         .bind(new.iter().map(|p| p.parents[1].map(Uuid::from_u128)).collect::<Vec<_>>())
         .bind(new.iter().map(|p| p.wealth).collect::<Vec<_>>())
-        .execute(pool)
+        .execute(&mut *db)
         .await?;
     }
     let changed: Vec<&Person> = r.people.iter().filter(|p| p.dirty && !p.is_new).collect();
@@ -282,7 +282,7 @@ pub async fn save_roster(pool: &PgPool, village: Uuid, r: &Roster) -> Result<()>
         .bind(changed.iter().map(|p| Uuid::from_u128(p.id)).collect::<Vec<_>>())
         .bind(changed.iter().map(|p| p.died_years).collect::<Vec<_>>())
         .bind(changed.iter().map(|p| p.wealth).collect::<Vec<_>>())
-        .execute(pool)
+        .execute(&mut *db)
         .await?;
     }
     sqlx::query(
@@ -292,11 +292,11 @@ pub async fn save_roster(pool: &PgPool, village: Uuid, r: &Roster) -> Result<()>
     .bind(village)
     .bind(r.anonymous_share)
     .bind(r.to_commune)
-    .execute(pool)
+    .execute(&mut *db)
     .await?;
     let posts: Vec<&Post> = r.posts.iter().filter(|p| p.dirty).collect();
     upsert_posts(
-        pool,
+        db,
         village,
         &posts.iter().map(|p| (p.name.as_str(), p.holder.map(Uuid::from_u128), p.vacant_since_years)).collect::<Vec<_>>(),
     )
@@ -358,6 +358,11 @@ pub struct VillageFacts {
     pub elders: i64,
     pub total: i64,
     pub notables: i64,
+    /// The background citizens to draw (`crowd_size`): citizens `0..crowd`, each from `identity_seed` and its number.
+    pub crowd: i64,
+    /// Which step of the simulation these figures belong to (0 while the engine is off): two machines with the
+    /// same revision hold the same figures, whatever the moment they asked.
+    pub revision: i64,
     /// Seed of the identities: the game draws the same crowd from it on every machine (`CrowdPlan.seed_of`).
     pub identity_seed: String,
     pub players_present: i32,
@@ -365,15 +370,32 @@ pub struct VillageFacts {
     pub live: bool,
 }
 
+/// What the crowd of a village is made of, in one consistent snapshot: the tick writes the cohorts and the clock
+/// in one transaction and this reads them in one, so `revision` always belongs to the figures beside it.
 pub async fn village_facts(pool: &PgPool, village: &crate::db::world::Village) -> Result<VillageFacts> {
-    let state = state(pool).await?;
-    let c = load_cohorts(pool).await?.remove(&village.id);
-    let notables: i64 = sqlx::query_scalar("SELECT count(*) FROM notables WHERE village_id = $1 AND died_years IS NULL").bind(village.id).fetch_one(pool).await?;
-    let players: Option<i32> = sqlx::query_scalar("SELECT players FROM village_presence WHERE village_id = $1 AND seen_at > now() - interval '5 minutes'").bind(village.id).fetch_optional(pool).await?;
-    let (live, c) = match c {
-        Some(c) => (state.enabled, c),
-        None => (false, Cohorts::initial(village.population, &crate::population::Settings::default())),
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ").execute(&mut *tx).await?;
+    let state: State = sqlx::query_as("SELECT enabled, seed, years, last_step_at FROM population_state WHERE id").fetch_one(&mut *tx).await?;
+    let rows: Vec<(String, i64)> = sqlx::query_as("SELECT stage, count FROM population_cohorts WHERE village_id = $1").bind(village.id).fetch_all(&mut *tx).await?;
+    let notables: i64 = sqlx::query_scalar("SELECT count(*) FROM notables WHERE village_id = $1 AND died_years IS NULL").bind(village.id).fetch_one(&mut *tx).await?;
+    let players: Option<i32> = sqlx::query_scalar("SELECT players FROM village_presence WHERE village_id = $1 AND seen_at > now() - interval '5 minutes'").bind(village.id).fetch_optional(&mut *tx).await?;
+    tx.commit().await?;
+    let (live, c) = if rows.is_empty() {
+        (false, Cohorts::initial(village.population, &crate::population::Settings::default()))
+    } else {
+        let mut c = Cohorts::default();
+        for (stage, count) in rows {
+            match stage.as_str() {
+                "child" => c.child = count,
+                "adult" => c.adult = count,
+                "elder" => c.elder = count,
+                _ => {}
+            }
+        }
+        (state.enabled, c)
     };
+    // Not live: nothing moves, so the revision is always 0.
+    let revision = if live { (state.years * 1_000_000.0).round() as i64 } else { 0 };
     Ok(VillageFacts {
         village_id: village.id,
         children: c.child,
@@ -381,10 +403,26 @@ pub async fn village_facts(pool: &PgPool, village: &crate::db::world::Village) -
         elders: c.elder,
         total: c.total(),
         notables,
+        crowd: crowd_size(c.total(), notables),
+        revision,
         identity_seed: format!("{}:{}", state.seed, village.id),
         players_present: players.unwrap_or(0),
         live,
     })
+}
+
+/// How many background citizens the game draws: the inhabitants that are not notables (those have a body of their
+/// own), rounded down on a fixed grid (a hundredth of its power of ten: 100 in the tens of thousands, 10 in the
+/// thousands) so the figure only moves when the village really changed. Two machines that read it a tick apart then
+/// draw the same crowd; a citizen is numbered `0..crowd`, so when it does move only the tail comes or goes.
+pub fn crowd_size(total: i64, notables: i64) -> i64 {
+    let background = (total - notables).max(0);
+    let mut decade = 1;
+    while decade * 10 <= background {
+        decade *= 10;
+    }
+    let step = (decade / 100).max(1);
+    background / step * step
 }
 
 // ── Embodiments ──────────────────────────────────────────────────────────────
@@ -488,11 +526,11 @@ pub async fn notable_facts(pool: &PgPool, notable: Uuid) -> Result<Option<(Uuid,
 
 /// Names a holder (`Some`) or leaves the post vacant since `years` (`None`: the village's rule fills it after the delay).
 pub async fn set_post_holder(pool: &PgPool, village: Uuid, post: &str, holder: Option<Uuid>, years: f64) -> Result<()> {
-    upsert_posts(pool, village, &[(post, holder, if holder.is_some() { None } else { Some(years) })]).await
+    upsert_posts(&mut *pool.acquire().await?, village, &[(post, holder, if holder.is_some() { None } else { Some(years) })]).await
 }
 
 /// `(post, holder, vacant since)` of each post written.
-async fn upsert_posts(pool: &PgPool, village: Uuid, posts: &[(&str, Option<Uuid>, Option<f64>)]) -> Result<()> {
+async fn upsert_posts(db: &mut sqlx::PgConnection, village: Uuid, posts: &[(&str, Option<Uuid>, Option<f64>)]) -> Result<()> {
     if posts.is_empty() {
         return Ok(());
     }
@@ -505,7 +543,7 @@ async fn upsert_posts(pool: &PgPool, village: Uuid, posts: &[(&str, Option<Uuid>
     .bind(posts.iter().map(|p| p.0.to_string()).collect::<Vec<_>>())
     .bind(posts.iter().map(|p| p.1).collect::<Vec<_>>())
     .bind(posts.iter().map(|p| p.2).collect::<Vec<_>>())
-    .execute(pool)
+    .execute(db)
     .await?;
     Ok(())
 }
@@ -521,4 +559,19 @@ pub async fn reset(pool: &PgPool, per_village: Option<i64>) -> Result<()> {
     }
     tx.commit().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::crowd_size;
+
+    #[test]
+    fn the_crowd_leaves_out_the_notables_and_moves_on_a_fixed_grid() {
+        assert_eq!(crowd_size(250, 10), 240, "small: every citizen counts");
+        assert_eq!(crowd_size(5, 10), 0, "never negative");
+        // Tens of thousands: a grid of 100, the same whatever the exact figure.
+        assert_eq!((crowd_size(20_000, 0), crowd_size(20_099, 0), crowd_size(20_100, 0)), (20_000, 20_000, 20_100));
+        assert_eq!(crowd_size(65_000, 0), 65_000);
+        assert_eq!(crowd_size(7_676_150, 0), 7_670_000, "millions: a grid of 10 000");
+    }
 }

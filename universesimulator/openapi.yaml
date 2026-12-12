@@ -2924,6 +2924,8 @@ components:
       - elders
       - total
       - notables
+      - crowd
+      - revision
       - identitySeed
       - playersPresent
       - live
@@ -2940,6 +2942,12 @@ components:
           type: integer
         notables:
           type: integer
+        crowd:
+          type: integer
+          description: Background citizens to draw, numbered 0..crowd (the inhabitants that are not notables, on a fixed grid so the figure only moves when the village really changed)
+        revision:
+          type: integer
+          description: The simulation step these figures belong to (0 while not live). The same revision means the same figures for everyone; the figures and the revision are read in one snapshot
         identitySeed:
           type: string
           description: The game draws the same crowd from it on every machine

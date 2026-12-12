@@ -1387,6 +1387,7 @@ async fn the_game_reads_the_facts_of_a_village_and_says_where_players_are(pool: 
     assert_eq!(res["live"], false);
     assert_eq!(res["total"], 500);
     assert_eq!(res["playersPresent"], 0);
+    assert_eq!((res["revision"].as_i64(), res["crowd"].as_i64()), (Some(0), Some(500)), "not live: nothing moves, the revision stays 0");
     // Unknown village.
     let (status, _) = call(&st, "GET", &format!("/api/villages/{}/population", Uuid::from_u128(0xdead)), &player, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -1413,6 +1414,16 @@ async fn the_game_reads_the_facts_of_a_village_and_says_where_players_are(pool: 
     assert!(a["notables"].as_i64().unwrap() >= 1);
     let (_, b) = call(&st, "GET", &path, &player, None).await;
     assert_eq!(a["identitySeed"], b["identitySeed"]);
+    // Two machines that ask the same moment hold the very same figures, and the figures name their step.
+    assert_eq!(a, b);
+    assert!(a["revision"].as_i64().unwrap() > 0);
+    assert_eq!(a["crowd"].as_i64().unwrap(), crate::db::population::crowd_size(a["total"].as_i64().unwrap(), a["notables"].as_i64().unwrap()));
+    // The next tick moves the revision, not the identity seed.
+    sqlx::query("UPDATE population_state SET last_step_at = now() - interval '1 hour 5 minutes'").execute(&st.pool).await.unwrap();
+    simulation::tick(&st, true).await.unwrap();
+    let (_, c) = call(&st, "GET", &path, &player, None).await;
+    assert!(c["revision"].as_i64().unwrap() > a["revision"].as_i64().unwrap());
+    assert_eq!(c["identitySeed"], a["identitySeed"]);
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -1423,7 +1434,7 @@ async fn the_living_population_drives_per_thousand_flows_only_when_coupled(pool:
     let water_id = catalog::find_resource(&st.pool, Some("water"), None).await.unwrap().unwrap().id;
     let flow = world::create_flow(&st.pool, &world::FlowInput { village_id: id(V2), resource_id: water_id, rate_per_hour: -10.0, per_thousand: true, source: "manual".into(), label: None }).await.unwrap();
     let world_pop = world::get_village(&st.pool, id(V2)).await.unwrap().unwrap().population as f64;
-    db::save_cohorts(&st.pool, id(V2), &Cohorts { child: 100, adult: 300, elder: 100 }).await.unwrap();
+    db::save_cohorts(&mut st.pool.acquire().await.unwrap(), id(V2), &Cohorts { child: 100, adult: 300, elder: 100 }).await.unwrap();
     let rate = |st: &AppState| {
         let pool = st.pool.clone();
         async move { world::list_flows(&pool, Some(id(V2)), None).await.unwrap().into_iter().find(|f| f.id == flow.id).unwrap().rate_per_hour }
@@ -1431,7 +1442,7 @@ async fn the_living_population_drives_per_thousand_flows_only_when_coupled(pool:
     assert!((rate(&st).await - (-10.0 * world_pop / 1000.0)).abs() < 1e-9, "cohorts exist but the coupling is off");
     db::put_setting(&st.pool, "default", "", "couple_economy", 1.0).await.unwrap();
     assert!((rate(&st).await - (-5.0)).abs() < 1e-9, "500 living people");
-    db::save_cohorts(&st.pool, id(V2), &Cohorts { child: 200, adult: 600, elder: 200 }).await.unwrap();
+    db::save_cohorts(&mut st.pool.acquire().await.unwrap(), id(V2), &Cohorts { child: 200, adult: 600, elder: 200 }).await.unwrap();
     assert!((rate(&st).await - (-10.0)).abs() < 1e-9, "follows the population");
     db::put_setting(&st.pool, "default", "", "couple_economy", 0.0).await.unwrap();
     assert!((rate(&st).await - (-10.0 * world_pop / 1000.0)).abs() < 1e-9, "switched off again");

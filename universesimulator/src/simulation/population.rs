@@ -22,7 +22,7 @@ pub async fn run(st: &crate::state::AppState, federations: &[Federation], now: O
     let plan = clock::plan(state.last_step_at, now, &global);
     if plan.steps == 0 {
         if state.last_step_at.is_none() {
-            db::save_clock(&st.pool, state.years, plan.new_last_step_at).await?;
+            db::save_clock(&mut *st.pool.acquire().await?, state.years, plan.new_last_step_at).await?;
         }
         return Ok(());
     }
@@ -68,6 +68,8 @@ pub async fn run(st: &crate::state::AppState, federations: &[Federation], now: O
     let day_of = |step: u64| (state.years + (step - first_step + 1) as f64 * plan.years_per_step).floor() as i64;
     let mut last_day = day_of(first_step);
 
+    // Everything this tick writes is one transaction: a reader sees the cohorts and the clock of the same step.
+    let mut tx = st.pool.begin().await?;
     for n in 0..plan.steps {
         let step = first_step + n;
         for (i, v) in villages.iter().enumerate() {
@@ -94,17 +96,18 @@ pub async fn run(st: &crate::state::AppState, federations: &[Federation], now: O
         if day != last_day || n + 1 == plan.steps {
             let date = (now.date()).saturating_sub(time::Duration::days((plan.steps - 1 - n) as i64 / 24));
             for (i, v) in villages.iter().enumerate() {
-                db::record_day(&st.pool, date, v.id, &current[i], &flows[i]).await?;
+                db::record_day(&mut tx, date, v.id, &current[i], &flows[i]).await?;
                 flows[i] = db::Flows::default();
             }
             last_day = day;
         }
     }
     for (i, v) in villages.iter().enumerate() {
-        db::save_cohorts(&st.pool, v.id, &current[i]).await?;
-        db::save_roster(&st.pool, v.id, &rosters[i]).await?;
+        db::save_cohorts(&mut tx, v.id, &current[i]).await?;
+        db::save_roster(&mut tx, v.id, &rosters[i]).await?;
     }
-    db::save_clock(&st.pool, state.years + plan.steps as f64 * plan.years_per_step, plan.new_last_step_at).await?;
+    db::save_clock(&mut tx, state.years + plan.steps as f64 * plan.years_per_step, plan.new_last_step_at).await?;
+    tx.commit().await?;
     report.population_steps += plan.steps as usize;
     report.population_total = current.iter().map(Cohorts::total).sum();
     Ok(())
