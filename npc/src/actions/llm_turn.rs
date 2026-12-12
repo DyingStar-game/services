@@ -118,6 +118,8 @@ pub struct LlmTurn {
     paid_to: Mutex<HashMap<String, (Instant, u64)>>,
     /// What is going on around, read from the services a few minutes ago.
     world: crate::llm::world::Cache,
+    /// Which waiting line comes next.
+    busy: std::sync::atomic::AtomicUsize,
 }
 
 /// Ce qui, dans l'état du PNJ et de la réplique, rend un outil pertinent.
@@ -236,6 +238,7 @@ impl LlmTurn {
             last_pay: Mutex::default(),
             paid_to: Mutex::default(),
             world: Default::default(),
+            busy: Default::default(),
             last_chat: Mutex::default(),
             npc_chat: Mutex::default(),
         }
@@ -618,12 +621,31 @@ impl LlmTurn {
         e.1 += amount;
     }
 
+    /// The model cannot answer a player who spoke: one of his waiting lines, never silence.
+    async fn wait_line(&self, ctx: &ActionContext, cfg: &LlmConfig, to: &str, was_spoken_to: bool) -> Result<()> {
+        if !was_spoken_to || cfg.busy_lines.is_empty() {
+            return Ok(());
+        }
+        let i = self.busy.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % cfg.busy_lines.len();
+        let line = crate::llm::validate::sanitize_text(&cfg.busy_lines[i]);
+        self.trace("info", "llm_busy", line.clone(), json!({ "to": to }));
+        self.speak(ctx, to, line).await
+    }
+
     /// Sa persona, et sa façon de parler tirée de ses dialogues (ton, exemples).
     fn persona(&self, cfg: &LlmConfig) -> String {
         let mut p = cfg.persona.clone().unwrap_or_default();
         if let Some(style) = self.dialogues.lock().unwrap().style() {
             p.push('\n');
             p.push_str(&style);
+        }
+        // His voice, shown by example: a small model copies what it is shown.
+        let quote = |l: &[String]| l.iter().take(3).map(|x| format!("« {} »", crate::llm::validate::sanitize_text(x))).collect::<Vec<_>>().join(" ; ");
+        if !cfg.examples.is_empty() {
+            p.push_str(&format!("\nTa façon de parler, par exemple : {}.", quote(&cfg.examples)));
+        }
+        if !cfg.counter_examples.is_empty() {
+            p.push_str(&format!("\nTu ne dis jamais des choses comme : {}.", quote(&cfg.counter_examples)));
         }
         p
     }
@@ -1454,6 +1476,7 @@ impl LlmTurn {
             "heard": heard_text,
         });
         if over_budget(rt, npc_id, &ctx.npc_name) {
+            self.wait_line(ctx, cfg, &interlocutor, heard_text.is_some()).await?;
             return Ok(TurnResult::default());
         }
         let started = Instant::now();
@@ -1470,6 +1493,7 @@ impl LlmTurn {
                     rt.events.warn(id, "llm_fallback", e.to_string(), Some(data));
                 }
                 warn!(npc = %ctx.npc_name, kind = error_kind(&e), error = %e, "tour LLM abandonné, repli scripté");
+                self.wait_line(ctx, cfg, &interlocutor, heard_text.is_some()).await?;
                 return Ok(TurnResult::default());
             }
         };
@@ -2336,6 +2360,30 @@ mod tests {
         assert_eq!((d["error"].as_str(), d["trigger"].as_str()), (Some("timeout"), Some("newcomer")));
         let s = rt.stats.snapshot();
         assert_eq!((s.turns, s.fallbacks.timeout, s.fallback_rate), (1, 1, 1.0));
+    }
+
+    #[tokio::test]
+    async fn a_player_who_spoke_gets_a_waiting_line_when_the_model_fails_never_silence() {
+        let run = |busy: Value, heard: bool| async move {
+            let fake = Arc::new(FakeBackend::new(vec![Err(LlmError::Timeout)]).with_oracle());
+            let rt = Arc::new(LlmRuntime::new(
+                LlmSettings { enabled: true, default_model: "m".into(), ..Default::default() },
+                fake,
+                None,
+                EventSink::log(),
+            ));
+            let a = action(Some(json!({ "busy_lines": busy })), Some(rt));
+            let w = world_with_alice(1002.0);
+            if heard {
+                say(&w, ALICE, "Tu as des boulons ?");
+            }
+            let (mut c, mut out) = ctx(w);
+            a.run(&mut c).await.unwrap();
+            out.try_recv().ok().map(|m| m["data"]["text"].clone())
+        };
+        assert_eq!(run(json!(["Un instant, j'ai la tête ailleurs."]), true).await, Some(json!("Un instant, j'ai la tête ailleurs.")));
+        assert_eq!(run(json!([]), true).await, None, "no line: he stays quiet as before");
+        assert_eq!(run(json!(["Un instant."]), false).await, None, "nobody spoke: nothing to answer");
     }
 
     #[tokio::test]
@@ -4119,6 +4167,22 @@ mod tests {
         assert!(!has(&v, ToolKind::Pay));
         let v = offer(ToolCtx { asks: Asks { pay: true, ..Default::default() }, ..on_clone(&on) });
         assert!(has(&v, ToolKind::Pay));
+    }
+
+    #[test]
+    fn the_persona_shows_how_the_character_talks_and_how_he_never_does() {
+        let a = action(None, None);
+        let cfg = LlmConfig {
+            persona: Some("Karl, magasinier.".into()),
+            examples: vec!["Hm. Au fond.".into(), "Tu paies ou tu pars.".into()],
+            counter_examples: vec!["Bien sûr ! Comment puis-je vous aider ?".into()],
+            ..Default::default()
+        };
+        let p = a.persona(&cfg);
+        assert!(p.starts_with("Karl, magasinier."));
+        assert!(p.contains("par exemple : « Hm. Au fond. » ; « Tu paies ou tu pars. »"), "{p}");
+        assert!(p.contains("Tu ne dis jamais des choses comme : « Bien sûr ! Comment puis-je vous aider ? »"), "{p}");
+        assert_eq!(a.persona(&LlmConfig { persona: Some("Karl.".into()), ..Default::default() }), "Karl.");
     }
 
     #[test]

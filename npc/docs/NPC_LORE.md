@@ -116,3 +116,15 @@ règles), `model`, `tier`, `lore_version` (empreinte du lore chargé) et `lore_i
 - **Oubli** : `DELETE /api/players/{id}/memories` sur l'API du client efface tout ce que tous les PNJ de
   ce client gardent sur ce joueur (notes et résumés), et dit combien. Les souvenirs restent sur la machine
   du propriétaire du client : à dire dans la documentation destinée aux joueurs.
+
+## Ton, langue et attente (R19, R20, R17)
+
+- **Voix** : `llm.examples` (2 ou 3 répliques que le personnage dirait) et `llm.counter_examples`
+  (1 ou 2 qu'il ne dirait jamais, ex. « Bien sûr ! Comment puis-je vous aider ? ») sont ajoutés à sa
+  persona. Le contenu est à écrire par l'équipe narrative, personnage par personnage.
+- **Langue** : les règles disent de répondre dans la langue du joueur s'il en parle une autre.
+- **Jamais le silence** : `llm.busy_lines` sont dites, une après l'autre, à un joueur qui vient de parler
+  quand le modèle ne peut pas répondre (panne, délai, budget du jour dépensé). Vide : le PNJ se tait
+  comme avant. **Pas fait** : file de priorité entre les PNJ d'un client (le backend met déjà les appels
+  en file, `LLM_MAX_CONCURRENCY`, sans ordre de priorité) et menu d'options numérotées pour les petits
+  modèles (R8) : les deux demandent de mesurer sur un vrai modèle avant de s'engager.

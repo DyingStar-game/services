@@ -403,6 +403,19 @@ pub struct LlmConfig {
     /// par le relais de la gateway et gardé 5 minutes. `false` : il n'en parle pas.
     #[serde(default = "default_true")]
     pub world_facts: bool,
+
+    /// Quelques répliques que ce personnage dirait (2 ou 3) : un petit modèle copie un exemple.
+    #[serde(default)]
+    pub examples: Vec<String>,
+
+    /// Des répliques qu'il ne dirait jamais (1 ou 2), typiquement une formule d'assistant.
+    #[serde(default)]
+    pub counter_examples: Vec<String>,
+
+    /// Ce qu'il dit quand le modèle ne peut pas répondre (panne, délai, budget du jour dépensé) à un
+    /// joueur qui lui a parlé : jamais le silence. Une réplique après l'autre ; vide : il se tait.
+    #[serde(default)]
+    pub busy_lines: Vec<String>,
 }
 
 fn default_true() -> bool {
@@ -449,6 +462,9 @@ impl Default for LlmConfig {
             pay_per_player_day: 0,
             knowledge: Vec::new(),
             world_facts: true,
+            examples: Vec::new(),
+            counter_examples: Vec::new(),
+            busy_lines: Vec::new(),
         }
     }
 }
