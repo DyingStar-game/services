@@ -375,8 +375,11 @@ fonction pure `crowd_plan`), pour ne rien réécrire ensuite.
   client NPC (`client/embodiment.rs` : déclare un PNJ par notable, le joue, le rend à la mort ; 4 tests purs).
   Le notable prend le visage du PNJ (`appearance_uuid` := id du PNJ à l'incarnation) : l'acte `set_appearance` de la
   gateway existe mais ne sert pas. **Pas testé de bout en bout** (gateway + Horizon) ; le village d'arrivée n'est pas
-  relevé. Reste : le compte de service `svc-npc-client` et ses droits dans `kubernetes` (Keycloak, dev et chart), et
-  la nomination d'un maire dans `social` depuis le client (route prête, pas appelée).
+  relevé. Le compte de service `svc-npc-client`
+  est déclaré dans `kubernetes` (branche `feat/npc-usim-client` : Keycloak dev et chart, câblage du chart `service-npc`,
+  coupé tant que `clusterClient.usim.enabled` est faux) ; les écritures `presence` et `embodiments` de universesimulator
+  exigent désormais `usim:write`. Reste la nomination d'un maire dans `social` depuis le client : la route existe, mais
+  il manque le lien village → entité politique (à décider) pour savoir quelle entité nommer.
 - 5 en partie : `CrowdPlan` pur + tests GUT (non lancés).
 - **Vérifié** : `cargo test` complet de universesimulator (141 tests) et de npc (655), vitest de social (55), contre un
   Postgres jetable dans le cluster k3d (namespace `usim-test`). **Non vérifié : les tests GUT** (Godot glibc, conteneur
