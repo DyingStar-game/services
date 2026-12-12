@@ -565,8 +565,9 @@ impl LlmConfig {
 
     /// The line of the persona that fixes his language, when he has only one: an exception to the
     /// rule « answer in the player's language » (a foreigner, an alien, a villager with his dialect).
-    pub fn language_line(&self) -> Option<String> {
-        let lang = validate::sanitize_text(self.language.as_deref()?);
+    /// `written`: the language its dialogues are written in; its own `llm.language` comes first.
+    pub fn language_line(&self, written: Option<&str>) -> Option<String> {
+        let lang = validate::sanitize_text(self.language.as_deref().or(written)?);
         (!lang.trim().is_empty()).then(|| {
             format!(
                 "Exception à la règle de langue : tu ne parles que {lang}. Tu réponds toujours en {lang}, \
@@ -675,12 +676,14 @@ mod tests {
 
     #[test]
     fn a_character_with_one_language_says_so_and_the_others_follow_the_player() {
-        assert_eq!(LlmConfig::default().language_line(), None, "default: the player's language is answered");
+        assert_eq!(LlmConfig::default().language_line(None), None, "default: the player's language is answered");
+        let written = LlmConfig::default().language_line(Some("français")).unwrap();
+        assert!(written.contains("tu ne parles que français"), "the language of his dialogues binds him: {written}");
         let c: LlmConfig = serde_yaml::from_str("language: la langue des mineurs").unwrap();
-        let line = c.language_line().unwrap();
-        assert!(line.contains("tu ne parles que la langue des mineurs") && line.contains("Exception"), "{line}");
+        let line = c.language_line(Some("français")).unwrap();
+        assert!(line.contains("tu ne parles que la langue des mineurs") && line.contains("Exception"), "his own comes first: {line}");
         let blank = LlmConfig { language: Some("  ".into()), ..Default::default() };
-        assert_eq!(blank.language_line(), None);
+        assert_eq!(blank.language_line(None), None);
     }
 
     #[test]

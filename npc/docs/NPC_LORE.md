@@ -134,7 +134,8 @@ seule parole du joueur ne le justifie pas). `qwen3-4b`, tier `small`, 3 passages
   invente (un « Verdeluneischen Handelskammer », une « fontaine »). Pistes : traduire la phrase du joueur en
   requête (un appel de plus) ou des plongements multilingues (`text-embedding-nomic-embed-text` est dans LM
   Studio) ; non fait.
-- **Personnage qui ne parle qu'une langue** : `llm.language` (ex. `la langue des mineurs`, `français`) ajoute à
+- **Personnage qui ne parle qu'une langue** : `llm.language`, ou à défaut `style.language` de ses dialogues
+  écrits (`NPC_DIALOGUES.md` : le LLM comble les trous des dialogues, il parle donc leur langue), ajoute à
   sa persona une exception à la règle précédente. Le PNJ répond alors dans cette langue même si le joueur
   parle autrement : l'anglais passe, mais face à de l'espagnol le 4B recopie parfois la phrase du joueur
   (2 cas, 1 réussi). Ne pas compter dessus pour un personnage qui doit rester imperméable à une langue.

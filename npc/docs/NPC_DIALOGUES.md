@@ -19,6 +19,11 @@ une cantine, est illustratif : le jeu n'a pas encore de repas).
   perd si l'admin coupe le modèle en pleine conversation.
 - Le **style** d'un dialogue (ton, exemples d'échanges) nourrit le modèle **en tout
   temps**, dans l'arbre et en dehors : c'est la façon de parler du PNJ.
+- La **langue** du PNJ vient de ses dialogues : `style.language` (ex. `français`, `la langue des mineurs`).
+  Les mots qui ouvrent un arbre (`match`) sont de cette langue, et le modèle qui comble les trous entre
+  les arbres la parle aussi, quelle que soit celle du joueur (exception à la règle « répondre dans la
+  langue du joueur », `LlmConfig::language_line`). `llm.language` du personnage, s'il est donné, passe
+  avant. Sans langue déclarée, il répond dans celle du joueur. Aucun dialogue livré n'en déclare une.
 - Un nœud peut poser des faits `has.*` dans l'esprit du PNJ (`docs/NPC_CERVEAU.md`) :
   une conversation peut donc faire naître un but (une course, une quête).
 - Les données restent au client (fichiers, SQLite) ; la gateway ne fait que relayer.

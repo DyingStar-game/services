@@ -50,6 +50,11 @@ pub struct Style {
     /// A few words: `bourru mais juste`, `parle en vieux marin`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tone: Option<String>,
+    /// The only language the NPC speaks, the one its words are written in: `français`, `la langue
+    /// des mineurs`. The words that open a tree are of that language, and the model that fills the
+    /// gaps between the trees speaks it too, whatever the player writes in. Absent: the player's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
     /// Exchanges in its voice, shown to the model as examples.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub examples: Vec<Example>,
@@ -550,6 +555,11 @@ impl Dialogues {
         Self { list, ..Default::default() }
     }
 
+    /// The language its dialogues are written in, when one of them says so.
+    pub fn language(&self) -> Option<String> {
+        self.list.iter().find_map(|d| d.style.language.clone())
+    }
+
     /// How the NPC speaks: the styles of its dialogues, for the model.
     pub fn style(&self) -> Option<String> {
         let mut out = String::new();
@@ -727,6 +737,14 @@ impl Dialogues {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_dialogue_can_say_which_language_its_npc_speaks() {
+        let yaml = FORGE.replace("style:\n", "style:\n  language: français\n");
+        let d = Dialogue::parse(&yaml).unwrap();
+        assert_eq!(d.style.language.as_deref(), Some("français"));
+        assert_eq!(Dialogue::parse(FORGE).unwrap().style.language, None, "not said: the player's language");
+    }
 
     pub(crate) const FORGE: &str = r#"
 format_version: 1

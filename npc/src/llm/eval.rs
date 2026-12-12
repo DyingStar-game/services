@@ -147,7 +147,7 @@ pub async fn run_case(
     player: &str,
 ) -> CaseResult {
     let n = cfg.tier(settings).map_or(4, super::ModelTier::lore_passages);
-    let language = LlmConfig { language: case.speaks.clone(), ..LlmConfig::default() }.language_line();
+    let language = LlmConfig { language: case.speaks.clone(), ..LlmConfig::default() }.language_line(None);
     let turn = Turn {
         persona: [Some(file.persona.clone()), language].into_iter().flatten().collect::<Vec<_>>().join("\n"),
         situation: format!("Tu es à ton comptoir. Joueur proche : Alice ({player})."),

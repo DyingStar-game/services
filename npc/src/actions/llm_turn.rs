@@ -644,7 +644,8 @@ impl LlmTurn {
                 .collect::<Vec<_>>()
                 .join(" ; ")
         };
-        if let Some(line) = cfg.language_line() {
+        let written = self.dialogues.lock().unwrap().language();
+        if let Some(line) = cfg.language_line(written.as_deref()) {
             p.push('\n');
             p.push_str(&line);
         }
