@@ -648,9 +648,14 @@ fn manual() -> String {
 }
 
 /// Flow columns, read through the village for the effective rate. The population read here is the one place
-/// to change when the living population (cohorts) replaces `villages.population`.
+/// where the living population (cohorts) replaces `villages.population`: only when the default setting
+/// `couple_economy` is 1 (off at the start: the population does not act on prices and missions until asked)
+/// and the village has cohorts. A per-village or per-type override of that setting does not apply here.
 const FLOW_SELECT: &str = "SELECT f.id, f.village_id, f.resource_id,
-        CASE WHEN f.per_thousand THEN f.rate_per_hour * v.population / 1000.0 ELSE f.rate_per_hour END AS rate_per_hour,
+        CASE WHEN f.per_thousand THEN f.rate_per_hour * COALESCE(
+            (SELECT sum(c.count) FROM population_cohorts c WHERE c.village_id = v.id
+               AND COALESCE((SELECT s.value FROM population_settings s WHERE s.scope = 'default' AND s.key = 'couple_economy'), 0) >= 1),
+            v.population) / 1000.0 ELSE f.rate_per_hour END AS rate_per_hour,
         f.rate_per_hour AS stored_rate_per_hour, f.per_thousand, f.carry, f.source, f.label
      FROM village_flows f JOIN villages v ON v.id = f.village_id";
 

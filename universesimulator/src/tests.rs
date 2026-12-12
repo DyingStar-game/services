@@ -1305,3 +1305,25 @@ async fn the_game_reads_the_facts_of_a_village_and_says_where_players_are(pool: 
     let (_, b) = call(&st, "GET", &path, &player, None).await;
     assert_eq!(a["identitySeed"], b["identitySeed"]);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn the_living_population_drives_per_thousand_flows_only_when_coupled(pool: PgPool) {
+    use crate::db::population as db;
+    use crate::population::Cohorts;
+    let (st, _fake) = setup(pool, 1_000_000).await;
+    let water_id = catalog::find_resource(&st.pool, Some("water"), None).await.unwrap().unwrap().id;
+    let flow = world::create_flow(&st.pool, &world::FlowInput { village_id: id(V2), resource_id: water_id, rate_per_hour: -10.0, per_thousand: true, source: "manual".into(), label: None }).await.unwrap();
+    let world_pop = world::get_village(&st.pool, id(V2)).await.unwrap().unwrap().population as f64;
+    db::save_cohorts(&st.pool, id(V2), &Cohorts { child: 100, adult: 300, elder: 100 }).await.unwrap();
+    let rate = |st: &AppState| {
+        let pool = st.pool.clone();
+        async move { world::list_flows(&pool, Some(id(V2)), None).await.unwrap().into_iter().find(|f| f.id == flow.id).unwrap().rate_per_hour }
+    };
+    assert!((rate(&st).await - (-10.0 * world_pop / 1000.0)).abs() < 1e-9, "cohorts exist but the coupling is off");
+    db::put_setting(&st.pool, "default", "", "couple_economy", 1.0).await.unwrap();
+    assert!((rate(&st).await - (-5.0)).abs() < 1e-9, "500 living people");
+    db::save_cohorts(&st.pool, id(V2), &Cohorts { child: 200, adult: 600, elder: 200 }).await.unwrap();
+    assert!((rate(&st).await - (-10.0)).abs() < 1e-9, "follows the population");
+    db::put_setting(&st.pool, "default", "", "couple_economy", 0.0).await.unwrap();
+    assert!((rate(&st).await - (-10.0 * world_pop / 1000.0)).abs() < 1e-9, "switched off again");
+}
