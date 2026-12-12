@@ -1353,6 +1353,7 @@ async fn post_holders_are_asked_for_in_a_body_and_the_move_is_followed(pool: PgP
     let (_, res) = call(&st, "PUT", &path, &[SERVICE], Some(json!({ "state": "embodied", "arrivalVillageId": id(V2) }))).await;
     assert_eq!((res["state"].as_str(), res["npcId"].as_str().map(str::to_string)), (Some("embodied"), Some(npc.to_string())));
     assert_eq!(res["arrivalVillageId"], json!(id(V2)), "the village Horizon chose, noted after the arrival");
+    assert_eq!(res["appearanceUuid"], json!(npc), "the notable takes the face of the NPC that embodies it");
     let (status, _) = call(&st, "PUT", &path, &[SERVICE], Some(json!({ "state": "nonsense" }))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = call(&st, "PUT", &format!("/api/internal/population/embodiments/{}", Uuid::from_u128(1)), &[SERVICE], Some(json!({ "state": "arriving" }))).await;

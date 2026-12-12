@@ -443,5 +443,14 @@ pub async fn set_embodiment(pool: &PgPool, notable: Uuid, to: &str, npc: Option<
     .bind(arrival_village)
     .execute(pool)
     .await?;
+    // The notable takes the face of the NPC that embodies it: the game draws an NPC's look from its own id
+    // (`CharacterAppearance.from_uuid`) and the crowd draws a notable's from `appearance_uuid`, so the one
+    // becomes the other at the first embodiment (nobody saw the notable before, as for its name).
+    if to == "embodied" {
+        sqlx::query("UPDATE notables n SET appearance_uuid = e.npc_id FROM population_embodiments e WHERE e.notable_id = n.id AND n.id = $1 AND e.npc_id IS NOT NULL")
+            .bind(notable)
+            .execute(pool)
+            .await?;
+    }
     Ok(embodiments(pool, None).await?.into_iter().find(|e| e.notable_id == notable))
 }
