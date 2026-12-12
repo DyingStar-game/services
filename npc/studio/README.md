@@ -26,6 +26,8 @@ reprendre, formulaires guidés, messages en langage courant, réglages avancés 
   langue comme relue : seulement alors elle est jouée. Un texte dont la source a changé est « à retraduire ».
 - **Voir le prompt envoyé** (essai « Parler au personnage ») : le message système et le message utilisateur que
   son modèle recevrait pour la phrase en cours, avec le lore trouvé et la version du prompt ; rien n'est envoyé.
+- **Mesurer la vitesse** (Réglages) : deux courtes requêtes avec le modèle en place (`POST /api/settings/llm/speed`), le
+  temps d'une réplique, les jetons par seconde et un verdict en mots de conversation (fluide / correct / trop lent).
 - Partout : versions (comparer, rétablir), l'adresse suit l'écran
   (`#/characters/maija_walter`), quitter sans enregistrer demande d'abord.
 

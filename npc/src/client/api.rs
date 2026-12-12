@@ -336,6 +336,7 @@ fn router(state: Api) -> Router {
             .route("/api/settings/connection", post(remember_connection))
             .route("/api/settings/llm", get(llm_get).put(llm_put))
             .route("/api/settings/llm/test", post(llm_test))
+            .route("/api/settings/llm/speed", post(llm_speed))
             .route("/api/definitions", get(definitions))
             .route("/api/npcs", get(list).post(declare))
             .route("/api/npcs/{id}", get(one).delete(release))
@@ -425,6 +426,66 @@ async fn llm_test(State(api): State<Api>, Json(b): Json<LlmTest>) -> Result<Json
         Ok(models) => Ok(Json(json!({ "ok": true, "models": models }))),
         Err(e) => Ok(Json(json!({ "ok": false, "error": e.to_string() }))),
     }
+}
+
+/// How fast the model in force answers, measured with the replies the NPCs ask of it (R25): two short requests,
+/// the first one wakes the model (it may have to load), the second is the measure. The verdict is in the
+/// terms of a conversation: how long a player waits for a line.
+async fn llm_speed(State(api): State<Api>) -> Result<Json<Value>> {
+    use crate::llm::{backend::ChatMessage, ModelRequest};
+    let mut settings = api.shared.board.llm.read().unwrap().clone();
+    settings.timeout = settings.timeout.max(std::time::Duration::from_secs(120));
+    let Some(runtime) = crate::llm::LlmRuntime::from_settings(&settings, None, crate::events::EventSink::log()) else {
+        return Err(NpcError::Conflict("no language model is on: turn one on in Settings".into()));
+    };
+    let model = settings.default_model.clone();
+    if model.is_empty() {
+        return Err(NpcError::Conflict("no model named: name one in Settings".into()));
+    }
+    let req = ModelRequest {
+        priority: crate::llm::gate::HIGH,
+        model: model.clone(),
+        provider: None,
+        messages: vec![
+            ChatMessage::system("Tu es un villageois bourru. Réponds par un objet JSON {\"text\": \"…\"}, une phrase courte."),
+            ChatMessage::user("Un joueur te dit : « Bonjour, tu vends quoi ici ? ». Réponds-lui."),
+        ],
+        max_tokens: 60,
+        temperature: 0.2,
+        reasoning_effort: Some("none".into()),
+        schema: json!({
+            "type": "object",
+            "properties": { "text": { "type": "string" } },
+            "required": ["text"],
+            "additionalProperties": false,
+        }),
+    };
+    let run = || async {
+        tokio::time::timeout(settings.timeout, runtime.backend.complete(&req))
+            .await
+            .map_err(|_| NpcError::upstream("model", 504, "the model took too long".to_string()))?
+            .map_err(|e| NpcError::upstream("model", 502, e.to_string()))
+    };
+    let first = run().await?;
+    let out = run().await?;
+    let ms = out.latency.as_millis() as u64;
+    let tokens = out.completion_tokens.unwrap_or(0);
+    let per_second = (tokens > 0 && ms > 0).then(|| (f64::from(tokens) * 1000.0 / ms as f64 * 10.0).round() / 10.0);
+    // What a player waits for a line: under 0.7 s it is a conversation, under 2 s it is bearable.
+    let verdict = match ms {
+        0..=700 => "fast",
+        701..=2000 => "ok",
+        _ => "slow",
+    };
+    Ok(Json(json!({
+        "model": model,
+        "latencyMs": ms,
+        "firstCallMs": first.latency.as_millis() as u64,
+        "tokens": tokens,
+        "tokensPerSecond": per_second,
+        "repliesPerMinute": 60_000 / ms.max(1),
+        "verdict": verdict,
+    })))
 }
 
 /// Constant time, so the token does not leak through timing.
@@ -1422,12 +1483,18 @@ mod tests {
         assert_eq!(v["say"], "Des boulons ? Au fond du dépôt.");
         assert!(talk_to_character(State(api.clone()), Json(body("  "))).await.is_err(), "an empty line is not sent");
         // The preview shows what that talk sent, with no call to the model.
-        let Json(p) = character_prompt(State(api), Json(body("Où sont les boulons ?"))).await.unwrap();
+        let Json(p) = character_prompt(State(api.clone()), Json(body("Où sont les boulons ?"))).await.unwrap();
         assert!(p["system"].as_str().unwrap().contains("Guide du village"), "its persona is in the system message");
         assert!(p["system"].as_str().unwrap().contains("say :"), "its tools too");
         assert!(p["user"].as_str().unwrap().contains("Où sont les boulons ?"), "what the player says is in the user message");
         assert_eq!(p["promptVersion"], crate::llm::harness::PROMPT_VERSION);
         assert_eq!(p["menu"], false);
+        // The speed of the model in force: measured twice, the second call counts.
+        let Json(sp) = llm_speed(State(api)).await.unwrap();
+        assert_eq!(sp["model"], "m");
+        assert!(sp["latencyMs"].as_u64().is_some() && sp["firstCallMs"].as_u64().is_some());
+        assert_eq!(sp["verdict"], "fast", "a local fake answers at once");
+        assert!(sp["repliesPerMinute"].as_u64().unwrap() > 0);
     }
 
     #[tokio::test]

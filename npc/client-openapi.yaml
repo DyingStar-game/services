@@ -348,6 +348,32 @@ paths:
                           required: [level, message]
                           properties: { level: { type: string }, message: { type: string } }
                   windowMinutes: { type: integer }
+  /api/settings/llm/speed:
+    post:
+      operationId: speedLlm
+      summary: How fast the model in force answers a line of an NPC
+      description: >-
+        Two short requests with the model and server of the settings in force: the first wakes the model (it may
+        load), the second is the measure. `verdict`: `fast` (a line in 0.7 s or less), `ok` (2 s or less), `slow`.
+        `repliesPerMinute` is what one conversation can ask of it; the NPCs share the server (`LLM_MAX_CONCURRENCY`).
+      responses:
+        '200':
+          description: The measure
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [model, latencyMs, firstCallMs, tokens, repliesPerMinute, verdict]
+                properties:
+                  model: { type: string }
+                  latencyMs: { type: integer }
+                  firstCallMs: { type: integer }
+                  tokens: { type: integer }
+                  tokensPerSecond: { type: [number, 'null'] }
+                  repliesPerMinute: { type: integer }
+                  verdict: { type: string, enum: [fast, ok, slow] }
+        '409': { description: No language model is on }
+        '502': { description: The model server did not answer }
   /api/settings/llm:
     get:
       operationId: getLlmSettings

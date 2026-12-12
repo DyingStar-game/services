@@ -163,6 +163,23 @@ function LanguageModel() {
     }
   };
 
+  const speed = async () => {
+    setBusy(true);
+    setMessage({ text: t('settings.speedRunning') });
+    try {
+      const r = await api.speedLlm();
+      const a = { model: r.model, ms: r.latencyMs, perMinute: r.repliesPerMinute, tps: r.tokensPerSecond ?? '?' };
+      setMessage({
+        text: r.verdict === 'fast' ? t('settings.speed.fast', a) : r.verdict === 'ok' ? t('settings.speed.ok', a) : t('settings.speed.slow', a),
+        bad: r.verdict === 'slow',
+      });
+    } catch (e) {
+      setMessage({ text: explain(e), bad: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const save = async () => {
     setBusy(true);
     try {
@@ -249,6 +266,9 @@ function LanguageModel() {
         <div className="row-buttons">
           <button type="button" disabled={busy} onClick={() => void test()}>
             {t('settings.test')}
+          </button>
+          <button type="button" disabled={busy} onClick={() => void speed()}>
+            {t('settings.measureSpeed')}
           </button>
         </div>
         <details>

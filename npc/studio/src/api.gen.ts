@@ -189,6 +189,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/llm/speed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * How fast the model in force answers a line of an NPC
+         * @description Two short requests with the model and server of the settings in force: the first wakes the model (it may load), the second is the measure. `verdict`: `fast` (a line in 0.7 s or less), `ok` (2 s or less), `slow`. `repliesPerMinute` is what one conversation can ask of it; the NPCs share the server (`LLM_MAX_CONCURRENCY`).
+         */
+        post: operations["speedLlm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings/llm": {
         parameters: {
             query?: never;
@@ -1900,6 +1920,49 @@ export interface operations {
                         windowMinutes: number;
                     };
                 };
+            };
+        };
+    };
+    speedLlm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The measure */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        model: string;
+                        latencyMs: number;
+                        firstCallMs: number;
+                        tokens: number;
+                        tokensPerSecond?: number | null;
+                        repliesPerMinute: number;
+                        /** @enum {string} */
+                        verdict: "fast" | "ok" | "slow";
+                    };
+                };
+            };
+            /** @description No language model is on */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The model server did not answer */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

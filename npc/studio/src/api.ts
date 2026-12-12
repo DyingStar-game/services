@@ -111,6 +111,7 @@ export const api = {
   renameCharacter: (key: string, name: string) => call<Reply<'renameCharacter'>>('POST', `/api/characters/${enc(key)}/rename`, { name }),
   talk: (form: unknown, text: string, history: [string, string][]) =>
     call<Reply<'talkToCharacter'>>('POST', '/api/characters/talk', { form, text, history }),
+  speedLlm: () => call<Reply<'speedLlm'>>('POST', '/api/settings/llm/speed', {}),
   characterPrompt: (form: unknown, text: string, history: [string, string][]) =>
     call<Reply<'characterPrompt'>>('POST', '/api/characters/prompt', { form, text, history }),
   suggestPersona: (b: Body<'suggestPersona'>) => call<Reply<'suggestPersona'>>('POST', '/api/characters/persona', b),
