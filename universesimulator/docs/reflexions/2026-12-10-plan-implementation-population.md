@@ -371,9 +371,12 @@ fonction pure `crowd_plan`), pour ne rien réécrire ensuite.
 - 3 fait : `GET /villages/{id}/population` (nombres et graine), `PUT /internal/population/presence`.
 - 7 en partie : `couple_economy` fait suivre les flux pour mille à la population vivante (réglage par défaut seulement).
   Reste : seuils (`policies`), caisses réelles côté economie, nourriture.
-- 8 en partie : API d'incarnation côté simulateur, acte `set_appearance` de la gateway NPC, route sociale pour
-  pourvoir une tête vacante. Reste : le module du client du cluster (lit les incarnations, déclare les PNJ, associe
-  après l'arrivée), le compte de service et ses droits (`kubernetes`).
+- 8 en partie : API d'incarnation côté simulateur, route sociale pour pourvoir une tête vacante, et le module du
+  client NPC (`client/embodiment.rs` : déclare un PNJ par notable, le joue, le rend à la mort ; 4 tests purs).
+  Le notable prend le visage du PNJ (`appearance_uuid` := id du PNJ à l'incarnation) : l'acte `set_appearance` de la
+  gateway existe mais ne sert pas. **Pas testé de bout en bout** (gateway + Horizon) ; le village d'arrivée n'est pas
+  relevé. Reste : le compte de service `svc-npc-client` et ses droits dans `kubernetes` (Keycloak, dev et chart), et
+  la nomination d'un maire dans `social` depuis le client (route prête, pas appelée).
 - 5 en partie : `CrowdPlan` pur + tests GUT (non lancés).
 - **Vérifié** : `cargo test` complet de universesimulator (141 tests) et de npc (655), vitest de social (55), contre un
   Postgres jetable dans le cluster k3d (namespace `usim-test`). **Non vérifié : les tests GUT** (Godot glibc, conteneur
