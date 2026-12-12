@@ -52,7 +52,7 @@ session Horizon, donc **notable ≠ PNJ**.
 - **Métiers = postes (décidé le 2026-12-12)** : un métier se **nomme** ou se **tire** comme si les villageois le
   choisissaient, selon `post_<métier>_filling` (0 tirage, 1 nomination). Registre des postes : `mayor`, `merchant`,
   `storekeeper` (le magasinier, seul métier que le jeu a vraiment) ; un nouveau métier réel s'ajoute dans
-  `population::settings::POSTS` avec ses deux réglages. `storekeeper` : aucun par défaut (`post_storekeeper` = 0), un village
+  `population::posts::KINDS` avec ses deux réglages. `storekeeper` : aucun par défaut (`post_storekeeper` = 0), un village
   ou un type de village l'active. **À la main** : `PUT /api/admin/villages/{id}/posts/{poste}` (`notableId`, ou `null`
   pour vacant) et `GET /api/admin/population/posts`. Plusieurs titulaires : `post_<métier>` est un **nombre** de postes (`post_storekeeper` = 5 donne
   `storekeeper`, `storekeeper_2` … `storekeeper_5`, jusqu'à 50) ; un même notable ne tient jamais deux postes du même

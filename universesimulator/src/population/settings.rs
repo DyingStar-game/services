@@ -4,27 +4,6 @@
 
 use std::collections::HashMap;
 
-/// The posts a village may have (a trade is a post): `post_<name>` says whether it has one, `post_<name>_filling`
-/// how it is filled. A trade only real gameplay has (the storekeeper of a depot) goes here, with its two keys below.
-pub const POSTS: &[&str] = &["mayor", "merchant", "storekeeper"];
-
-/// The post's kind, without its slot number: `storekeeper_3` -> `storekeeper`. A trade with several holders
-/// (`post_storekeeper` = 5) has one post per slot: `storekeeper`, `storekeeper_2`, ... `storekeeper_5`.
-pub fn post_base(name: &str) -> &str {
-    match name.rsplit_once('_') {
-        Some((base, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => base,
-        _ => name,
-    }
-}
-
-/// Name of the `slot`-th post (from 1) of a kind.
-pub fn slot_name(base: &str, slot: usize) -> String {
-    if slot <= 1 { base.to_string() } else { format!("{base}_{slot}") }
-}
-
-/// Most slots a kind of post may have.
-pub const MAX_SLOTS: usize = 50;
-
 /// Known keys with their provisional values. The database only stores what was changed.
 const DEFAULTS: &[(&str, f64)] = &[
     // Time
@@ -140,19 +119,4 @@ mod tests {
         assert_eq!(s.get("notable_inherit_probability"), 1.0);
     }
 
-    #[test]
-    fn every_post_has_its_count_and_its_filling_setting() {
-        for p in POSTS {
-            assert!(Settings::is_known(&format!("post_{p}")) && Settings::is_known(&format!("post_{p}_filling")), "{p}");
-        }
-    }
-
-    #[test]
-    fn slots_are_named_and_read_back() {
-        assert_eq!(slot_name("storekeeper", 1), "storekeeper");
-        assert_eq!(slot_name("storekeeper", 3), "storekeeper_3");
-        assert_eq!(post_base("storekeeper_3"), "storekeeper");
-        assert_eq!(post_base("storekeeper"), "storekeeper");
-        assert_eq!(post_base("a_b"), "a_b");
-    }
 }

@@ -1,9 +1,6 @@
-#![allow(dead_code)] // Pure rules, wired to the tick with the notables tables (next step).
 //! Succession of a notable's wealth (rules validated 2026-12-10): one parent is enough to be a notable, the
 //! estate is split equally among the living heirs, the share of a dead heir is redistributed, an estate with
 //! no heir goes to the commune. A post is **not** inherited (see `posts`).
-
-use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NotableId(pub u128);
@@ -52,16 +49,6 @@ pub fn distribute(dead: &Notable, all: &[Notable], anonymous_children: i64, heir
     }
     estate.to_anonymous = each * anonymous_children.max(0) + left;
     estate
-}
-
-/// Applies an estate to the wealth map and returns what left the village (to the commune).
-pub fn apply(wealth: &mut HashMap<NotableId, i64>, anonymous: &mut i64, dead: NotableId, estate: &Estate) -> i64 {
-    wealth.remove(&dead);
-    for (id, amount) in &estate.to_heirs {
-        *wealth.entry(*id).or_insert(0) += amount;
-    }
-    *anonymous += estate.to_anonymous;
-    estate.to_commune
 }
 
 /// Whether a newborn is a notable: a parent that is one passes the status with `inherit_probability`.
@@ -120,17 +107,6 @@ mod tests {
         assert_eq!((e.to_commune, e.to_heirs[0].1, total(&e)), (25, 75, 100));
         let e = distribute(&all[0], &all, 0, 0.5, 0.0);
         assert_eq!((e.to_commune, e.to_heirs[0].1, total(&e)), (50, 50, 100));
-    }
-
-    #[test]
-    fn applying_moves_money_without_creating_any() {
-        let all = vec![n(1, false, None, 100), n(2, true, Some(1), 10)];
-        let mut w: HashMap<_, _> = all.iter().map(|x| (x.id, x.wealth)).collect();
-        let mut anon = 5;
-        let before: i64 = w.values().sum::<i64>() + anon;
-        let e = distribute(&all[0], &all, 2, 1.0, 0.1);
-        let commune = apply(&mut w, &mut anon, NotableId(1), &e);
-        assert_eq!(w.values().sum::<i64>() + anon + commune, before);
     }
 
     #[test]

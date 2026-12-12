@@ -19,6 +19,15 @@ pub struct SettingLayers {
     pub by_village: HashMap<Uuid, HashMap<String, f64>>,
 }
 
+impl SettingLayers {
+    /// The settings of one village: default, then its type, then its own.
+    pub fn for_village(&self, id: Uuid, village_type: Option<&str>) -> crate::population::Settings {
+        let empty = HashMap::new();
+        let ty = village_type.and_then(|t| self.by_type.get(t)).unwrap_or(&empty);
+        crate::population::Settings::layered(&[&self.default, ty, self.by_village.get(&id).unwrap_or(&empty)])
+    }
+}
+
 pub async fn load_settings(pool: &PgPool) -> Result<SettingLayers> {
     let rows: Vec<(String, String, String, f64)> = sqlx::query_as("SELECT scope, scope_key, key, value FROM population_settings").fetch_all(pool).await?;
     let mut out = SettingLayers::default();
@@ -234,9 +243,8 @@ pub async fn load_rosters(pool: &PgPool) -> Result<HashMap<Uuid, Roster>> {
     for (village, share) in funds {
         out.entry(village).or_default().anonymous_share = share;
     }
-    let posts: Vec<(Uuid, String, Option<Uuid>, Option<f64>)> = sqlx::query_as("SELECT village_id, post, holder, vacant_since_years FROM village_posts").fetch_all(pool).await?;
-    for (village, name, holder, vacant) in posts {
-        out.entry(village).or_default().posts.push(Post { name, holder: holder.map(|u| u.as_u128()), vacant_since_years: vacant, dirty: false });
+    for p in list_posts(pool, None).await? {
+        out.entry(p.village_id).or_default().posts.push(Post { name: p.post, holder: p.holder.map(|u| u.as_u128()), vacant_since_years: p.vacant_since_years, dirty: false });
     }
     Ok(out)
 }
@@ -279,16 +287,7 @@ pub async fn save_roster(pool: &PgPool, village: Uuid, r: &Roster) -> Result<()>
     .execute(pool)
     .await?;
     for post in r.posts.iter().filter(|p| p.dirty) {
-        sqlx::query(
-            "INSERT INTO village_posts (village_id, post, holder, vacant_since_years) VALUES ($1, $2, $3, $4)
-             ON CONFLICT (village_id, post) DO UPDATE SET holder = $3, vacant_since_years = $4",
-        )
-        .bind(village)
-        .bind(&post.name)
-        .bind(post.holder.map(Uuid::from_u128))
-        .bind(post.vacant_since_years)
-        .execute(pool)
-        .await?;
+        upsert_post(pool, village, &post.name, post.holder.map(Uuid::from_u128), post.vacant_since_years).await?;
     }
     Ok(())
 }
@@ -478,6 +477,10 @@ pub async fn notable_facts(pool: &PgPool, notable: Uuid) -> Result<Option<(Uuid,
 
 /// Names a holder (`Some`) or leaves the post vacant since `years` (`None`: the village's rule fills it after the delay).
 pub async fn set_post_holder(pool: &PgPool, village: Uuid, post: &str, holder: Option<Uuid>, years: f64) -> Result<()> {
+    upsert_post(pool, village, post, holder, if holder.is_some() { None } else { Some(years) }).await
+}
+
+async fn upsert_post(pool: &PgPool, village: Uuid, post: &str, holder: Option<Uuid>, vacant_since_years: Option<f64>) -> Result<()> {
     sqlx::query(
         "INSERT INTO village_posts (village_id, post, holder, vacant_since_years) VALUES ($1, $2, $3, $4)
          ON CONFLICT (village_id, post) DO UPDATE SET holder = $3, vacant_since_years = $4",
@@ -485,7 +488,7 @@ pub async fn set_post_holder(pool: &PgPool, village: Uuid, post: &str, holder: O
     .bind(village)
     .bind(post)
     .bind(holder)
-    .bind(if holder.is_some() { None } else { Some(years) })
+    .bind(vacant_since_years)
     .execute(pool)
     .await?;
     Ok(())

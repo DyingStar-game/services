@@ -1,8 +1,63 @@
-#![allow(dead_code)] // Pure rules, wired to the tick with the notables tables (next step).
-//! Posts (mayor, merchant...). A post is not inherited: when its holder dies it stays vacant for a delay, then
-//! the village picks a new one by a weighted draw among its adult notables. The weights are settings.
+//! Posts (mayor, merchant, a trade...). A post is not inherited: when its holder dies it stays vacant for a delay,
+//! then it is filled among the village's adult notables, by a draw or by the sovereign power's appointment
+//! (`post_<kind>_filling`), or by hand. A kind may have several posts (`post_<kind>` = how many), one holder each.
 
-use super::rng::Rng;
+use super::{rng::Rng, Settings};
+
+/// The kinds of post a village may have (a trade is a post). A trade the game really has (the storekeeper of a
+/// depot) goes here, with its two settings `post_<kind>` and `post_<kind>_filling`.
+pub const KINDS: &[&str] = &["mayor", "merchant", "storekeeper"];
+
+/// Most posts of one kind in a village.
+pub const MAX_SLOTS: usize = 50;
+
+/// The kind of a post, without its slot number: `storekeeper_3` -> `storekeeper`. A kind with several posts
+/// (`post_storekeeper` = 5) has `storekeeper`, `storekeeper_2`, ... `storekeeper_5`.
+pub fn kind_of(name: &str) -> &str {
+    match name.rsplit_once('_') {
+        Some((kind, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => kind,
+        _ => name,
+    }
+}
+
+/// Name of the `slot`-th post (from 1) of a kind.
+pub fn slot_name(kind: &str, slot: usize) -> String {
+    if slot <= 1 { kind.to_string() } else { format!("{kind}_{slot}") }
+}
+
+/// A post name a village may have: a known kind, and a slot written the one way (`storekeeper`, `storekeeper_2`).
+pub fn is_post(name: &str) -> bool {
+    let kind = kind_of(name);
+    let slot = name.strip_prefix(kind).and_then(|r| r.strip_prefix('_')).map_or(Some(1), |n| n.parse().ok());
+    KINDS.contains(&kind) && slot.is_some_and(|n| (1..=MAX_SLOTS).contains(&n) && slot_name(kind, n) == name)
+}
+
+/// The posts a village with these settings has.
+pub fn slots(s: &Settings) -> impl Iterator<Item = String> + '_ {
+    KINDS.iter().flat_map(move |&kind| {
+        let count = (s.get(&format!("post_{kind}")).round().max(0.0) as usize).min(MAX_SLOTS);
+        (1..=count).map(move |slot| slot_name(kind, slot))
+    })
+}
+
+/// How a post of this name is filled.
+pub fn filling(s: &Settings, post: &str) -> Filling {
+    let key = format!("post_{}_filling", kind_of(post));
+    if Settings::is_known(&key) { Filling::from_setting(s.get(&key)) } else { Filling::Draw }
+}
+
+pub fn weights(s: &Settings) -> Weights {
+    Weights { character: s.get("post_weight_character"), seniority: s.get("post_weight_seniority"), wealth: s.get("post_weight_wealth") }
+}
+
+/// The holder a filling gives, among the candidates.
+pub fn choose(how: Filling, candidates: &[Candidate], w: Weights, rng: &mut Rng) -> Option<u128> {
+    match how {
+        Filling::Appointment => appoint(candidates, w),
+        // An election is not written yet: the village draws until it is.
+        Filling::Draw | Filling::Election => pick(candidates, w, rng),
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct Candidate {
@@ -137,5 +192,31 @@ mod tests {
         assert_eq!(Filling::from_setting(0.0), Filling::Draw);
         assert_eq!(Filling::from_setting(1.0), Filling::Appointment);
         assert_eq!(Filling::from_setting(2.0), Filling::Election);
+    }
+
+    #[test]
+    fn slots_are_named_and_read_back() {
+        assert_eq!(slot_name("storekeeper", 1), "storekeeper");
+        assert_eq!(slot_name("storekeeper", 3), "storekeeper_3");
+        assert_eq!(kind_of("storekeeper_3"), "storekeeper");
+        assert_eq!(kind_of("storekeeper"), "storekeeper");
+        assert_eq!(kind_of("a_b"), "a_b");
+        for ok in ["mayor", "storekeeper", "storekeeper_2", "storekeeper_50"] {
+            assert!(is_post(ok), "{ok}");
+        }
+        for bad in ["pirate", "storekeeper_1", "storekeeper_0", "storekeeper_x", "storekeeper_02", "storekeeper_51", "mayor_999x"] {
+            assert!(!is_post(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn every_kind_has_its_count_and_its_filling_setting() {
+        for k in KINDS {
+            assert!(Settings::is_known(&format!("post_{k}")) && Settings::is_known(&format!("post_{k}_filling")), "{k}");
+        }
+        let s = Settings::layered(&[&[("post_storekeeper".to_string(), 3.0)].into()]);
+        assert_eq!(slots(&s).collect::<Vec<_>>(), ["mayor", "merchant", "storekeeper", "storekeeper_2", "storekeeper_3"]);
+        assert_eq!(filling(&s, "mayor"), Filling::Appointment);
+        assert_eq!(filling(&s, "storekeeper_2"), Filling::Draw);
     }
 }

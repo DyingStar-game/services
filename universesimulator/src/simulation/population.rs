@@ -35,14 +35,7 @@ pub async fn run(st: &crate::state::AppState, federations: &[Federation], now: O
         villages.extend(world::active_villages(&st.pool, fed.id).await?);
         edges.extend(world::route_edges(&st.pool, fed.id).await?);
     }
-    let settings: Vec<Settings> = villages
-        .iter()
-        .map(|v| {
-            let empty = HashMap::new();
-            let ty = v.village_type.as_ref().and_then(|t| layers.by_type.get(t)).unwrap_or(&empty);
-            Settings::layered(&[&layers.default, ty, layers.by_village.get(&v.id).unwrap_or(&empty)])
-        })
-        .collect();
+    let settings: Vec<Settings> = villages.iter().map(|v| layers.for_village(v.id, v.village_type.as_deref())).collect();
     // Starting cohorts: once, from the population the world file gives; never rewritten from it afterwards.
     let fresh: Vec<bool> = villages.iter().map(|v| !cohorts.contains_key(&v.id)).collect();
     let mut rosters_db = db::load_rosters(&st.pool).await?;
@@ -58,13 +51,9 @@ pub async fn run(st: &crate::state::AppState, federations: &[Federation], now: O
                 r.people = Roster::found(current[i].adult, state.years, &settings[i], &mut rng);
                 r.anonymous_share = (settings[i].get("fund_start_per_capita") * v.population as f64).round() as i64;
             }
-            for &kind in crate::population::settings::POSTS {
-                let count = (settings[i].get(&format!("post_{kind}")).round().max(0.0) as usize).min(crate::population::settings::MAX_SLOTS);
-                for slot in 1..=count {
-                    let name = crate::population::settings::slot_name(kind, slot);
-                    if !r.posts.iter().any(|p| p.name == name) {
-                        r.posts.push(Post { name, holder: None, vacant_since_years: Some(state.years), dirty: true });
-                    }
+            for name in crate::population::posts::slots(&settings[i]) {
+                if !r.posts.iter().any(|p| p.name == name) {
+                    r.posts.push(Post { name, holder: None, vacant_since_years: Some(state.years), dirty: true });
                 }
             }
             r

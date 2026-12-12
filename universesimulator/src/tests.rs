@@ -1263,7 +1263,7 @@ async fn the_engine_founds_notables_with_a_fund_and_posts(pool: PgPool) {
     assert_eq!(posts.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), vec!["mayor", "merchant"]);
     assert!(posts.iter().all(|p| p.1.is_some_and(|h| alive.iter().any(|n| n.id == h))), "held by a living notable: {posts:?}");
     // The API listing sees them.
-    assert_eq!(db::list_notables(&st.pool, None, true, 5000).await.unwrap().len() >= alive.len(), true);
+    assert!(db::list_notables(&st.pool, None, true, 5000).await.unwrap().len() >= alive.len());
 }
 
 #[sqlx::test(migrations = "./migrations")]

@@ -1,4 +1,4 @@
-#![allow(dead_code)] // Pure rules, wired to the tick with the notables tables (next step).
+#![allow(dead_code)] // The real village funds (phase 6, with food): rules written and tested, not wired yet.
 //! One real fund per village; an inhabitant's wealth is a **share** of it. The invariant is checked at each
 //! step: the shares (notables + anonymous) add up to the fund's balance. A gap is a visible error, not a drift.
 

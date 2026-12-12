@@ -638,7 +638,7 @@ mod initial_stock_tests {
     fn a_fresh_world_starts_just_under_the_threshold() {
         let policy = PolicyFile { resource: "ingot.gold".into(), min_threshold: 40, target_level: 120, per_thousand: true };
         let below = CapacityFile { resource: "ingot.gold".into(), capacity: Some(5000), initial_stock: 0, initial_below_threshold: Some(0.9) };
-        assert_eq!(initial_stock_of(&below, &[policy.clone()], 2000, 1.0), 72, "90 % of 80 (40 per thousand, 2 000 people)");
+        assert_eq!(initial_stock_of(&below, std::slice::from_ref(&policy), 2000, 1.0), 72, "90 % of 80 (40 per thousand, 2 000 people)");
         let fixed = CapacityFile { initial_below_threshold: None, initial_stock: 15, ..below.clone() };
         assert_eq!(initial_stock_of(&fixed, &[policy], 2000, 1.0), 15, "no share: the fixed stock");
         assert_eq!(initial_stock_of(&below, &[], 2000, 1.0), 0, "no policy for it: the fixed stock (0)");

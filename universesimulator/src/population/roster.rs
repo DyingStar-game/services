@@ -5,9 +5,8 @@
 //! Notables are a subset of the cohorts, tracked one by one; their stage comes from their age. The cohorts stay
 //! the truth for totals: a notable count above its cohort's is clamped, never the other way round.
 
-use std::collections::HashMap;
 
-use super::posts::{self, Candidate, Filling, Weights};
+use super::posts::{self, Candidate};
 use super::rng::Rng;
 use super::succession::{self, Notable, NotableId};
 use super::{vital::Outcome, Settings};
@@ -112,7 +111,7 @@ impl Roster {
             while dying > 0 {
                 let pick = (rng.unit() * pool.len() as f64) as usize % pool.len();
                 let i = pool.swap_remove(pick);
-                self.die(i, now);
+                self.die(i, now, s);
                 dying -= 1;
             }
         }
@@ -146,18 +145,14 @@ impl Roster {
         self.fill_posts(now, s, rng);
     }
 
-    fn die(&mut self, i: usize, now: f64) {
+    fn die(&mut self, i: usize, now: f64, s: &Settings) {
         let dead = self.people[i].clone();
         let all: Vec<Notable> = self
             .alive()
             .map(|p| Notable { id: NotableId(p.id), alive: true, parents: [p.parents[0].map(NotableId), p.parents[1].map(NotableId)], wealth: p.wealth })
             .collect();
         let me = Notable { id: NotableId(dead.id), alive: false, parents: [None, None], wealth: dead.wealth };
-        let estate = succession::distribute(&me, &all, 0, 1.0, 0.0);
-        let mut wealth: HashMap<NotableId, i64> = HashMap::new();
-        for (id, amount) in &estate.to_heirs {
-            wealth.insert(*id, *amount);
-        }
+        let estate = succession::distribute(&me, &all, 0, s.get("succession_heirs_share"), s.get("succession_commune_share"));
         self.to_commune += estate.to_commune;
         self.anonymous_share += estate.to_anonymous;
         for (id, amount) in estate.to_heirs {
@@ -179,29 +174,22 @@ impl Roster {
     }
 
     fn fill_posts(&mut self, now: f64, s: &Settings, rng: &mut Rng) {
-        let w = Weights { character: s.get("post_weight_character"), seniority: s.get("post_weight_seniority"), wealth: s.get("post_weight_wealth") };
+        let w = posts::weights(s);
         let delay = s.get("post_vacancy_years");
         let candidates: Vec<Candidate> = self
             .alive()
             .map(|p| Candidate { id: p.id, adult: stage_at(now - p.born_years, s) == Stage::Adult, character: p.character, seniority_years: (now - p.born_years - s.get("child_years")).max(0.0), wealth: p.wealth })
             .collect();
-        // Who holds a slot of which kind: the same notable does not fill two slots of one trade.
-        let mut held: Vec<(String, u128)> = self.posts.iter().filter_map(|p| Some((super::settings::post_base(&p.name).to_string(), p.holder?))).collect();
+        // Who holds a post of which kind: the same notable does not hold two posts of one trade.
+        let mut held: Vec<(String, u128)> = self.posts.iter().filter_map(|p| Some((posts::kind_of(&p.name).to_string(), p.holder?))).collect();
         for post in self.posts.iter_mut().filter(|x| x.holder.is_none()) {
-            let base = super::settings::post_base(&post.name).to_string();
-            let candidates: Vec<Candidate> = candidates.iter().filter(|c| !held.contains(&(base.clone(), c.id))).copied().collect();
+            let kind = posts::kind_of(&post.name).to_string();
             let since = *post.vacant_since_years.get_or_insert(now);
             if posts::due(since, now, delay) {
-                let key = format!("post_{base}_filling");
-                let filling = if Settings::is_known(&key) { Filling::from_setting(s.get(&key)) } else { Filling::Draw };
-                let chosen = match filling {
-                    Filling::Appointment => posts::appoint(&candidates, w),
-                    // An election is not written yet: the village draws until it is.
-                    Filling::Draw | Filling::Election => posts::pick(&candidates, w, rng),
-                };
-                if let Some(id) = chosen {
+                let free: Vec<Candidate> = candidates.iter().filter(|c| !held.contains(&(kind.clone(), c.id))).copied().collect();
+                if let Some(id) = posts::choose(posts::filling(s, &post.name), &free, w, rng) {
                     post.holder = Some(id);
-                    held.push((base, id));
+                    held.push((kind, id));
                     post.vacant_since_years = None;
                 }
             }
@@ -289,7 +277,7 @@ mod tests {
         r.fill_posts(0.1, &s, &mut rng);
         let first = r.posts[0].holder.expect("filled after the delay");
         let i = r.people.iter().position(|p| p.id == first).unwrap();
-        r.die(i, 0.2);
+        r.die(i, 0.2, &s);
         assert_eq!(r.posts[0].holder, None, "not inherited");
         r.fill_posts(0.3, &s, &mut rng);
         let next = r.posts[0].holder.expect("a new one is chosen");
@@ -300,7 +288,7 @@ mod tests {
     fn a_trade_with_several_slots_never_gives_two_of_them_to_one_notable() {
         let s = settings(&[("post_vacancy_years", 0.0), ("notable_start_share", 0.2)]);
         let mut rng = Rng::new(3);
-        let slot = |n: usize| Post { name: super::super::settings::slot_name("storekeeper", n), holder: None, vacant_since_years: Some(0.0), dirty: false };
+        let slot = |n: usize| Post { name: posts::slot_name("storekeeper", n), holder: None, vacant_since_years: Some(0.0), dirty: false };
         let mut r = Roster { people: Roster::found(200, 0.0, &s, &mut rng), posts: (1..=5).map(slot).collect(), ..Default::default() };
         r.fill_posts(0.5, &s, &mut rng);
         let mut holders: Vec<u128> = r.posts.iter().filter_map(|p| p.holder).collect();
