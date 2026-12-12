@@ -193,6 +193,9 @@ pub struct LlmSettings {
     /// Phrases qu'un personnage ne dit jamais (`LLM_OUT_OF_CHARACTER`, un fichier, une par ligne) :
     /// une réplique qui en contient une est refusée, le modèle a un nouvel essai, puis le PNJ se tait.
     pub out_of_character: Vec<String>,
+    /// Nom de la planète dans le service `weather` (`LLM_WEATHER_BODY`, ex. `SandBox`) : sans lui,
+    /// les PNJ ne parlent pas de la météo. Un seul mot (le relais refuse les espaces).
+    pub weather_body: Option<String>,
 }
 
 /// Le nom du serveur `LLM_BASE_URL`, quand on veut le nommer.
@@ -275,6 +278,7 @@ impl Default for LlmSettings {
             daily_tokens_per_npc: 0,
             lore_dir: None,
             out_of_character: Vec::new(),
+            weather_body: None,
         }
     }
 }
@@ -302,6 +306,7 @@ impl LlmSettings {
                 .filter(|n| *n >= 1)
                 .unwrap_or(d.max_concurrency),
             lore_dir: non_empty("LLM_LORE_DIR"),
+            weather_body: non_empty("LLM_WEATHER_BODY"),
             out_of_character: non_empty("LLM_OUT_OF_CHARACTER")
                 .map(|p| validate::load_phrases(&p).unwrap_or_else(|e| panic!("LLM_OUT_OF_CHARACTER : {e}")))
                 .unwrap_or_default(),

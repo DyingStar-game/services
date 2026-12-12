@@ -111,8 +111,13 @@ règles), `model`, `tier`, `lore_version` (empreinte du lore chargé) et `lore_i
   du service `mission` par le relais de la gateway avec le compte du PNJ (missions ouvertes), gardé
   5 minutes. `llm.world_facts: false` le coupe pour un PNJ. Même assainissement que le lore : des
   données, jamais des ordres. Sans relais joignable, le bloc est absent.
-  **Pas fait** : météo (`weather`), pénuries et prix (`universesimulator`) — ces deux services ne sont pas
-  dans le relais de la gateway, et il faut d'abord savoir où est le PNJ (coordonnées, village).
+- **Météo** : `weather` est relayé par la gateway (`GET /api/v1/{planète}/point` seulement, `WEATHER_URL`).
+  Avec `LLM_WEATHER_BODY` (nom de la planète dans le service, un seul mot), le client lit la météo à la
+  position du PNJ et ajoute des faits : température, tempête de poussière sous 2 000 m de visibilité,
+  vent fort dès 12 m/s, pluie. Hypothèses à vérifier en jeu : la longitude du repère de la carte est celle
+  du service ; un jeton de gateway créé avant cette version n'a pas le droit `weather` (il faut le
+  rééditer). **Pas fait** : la réaction physique à un événement (se mettre à l'abri), qui passe par le
+  déplacement côté Godot ; pénuries et prix (`universesimulator`), pas encore relayé.
 - **Oubli** : `DELETE /api/players/{id}/memories` sur l'API du client efface tout ce que tous les PNJ de
   ce client gardent sur ce joueur (notes et résumés), et dit combien. Les souvenirs restent sur la machine
   du propriétaire du client : à dire dans la documentation destinée aux joueurs.

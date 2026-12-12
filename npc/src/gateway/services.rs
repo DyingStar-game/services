@@ -25,10 +25,10 @@ pub enum Access {
 }
 
 /// What a token grants, by service (`social`, `economie`, `inventory`,
-/// `market`, `mission`).
+/// `market`, `mission`, `weather`).
 pub type Grants = BTreeMap<String, Access>;
 
-pub const SERVICES: [&str; 5] = ["social", "economie", "inventory", "market", "mission"];
+pub const SERVICES: [&str; 6] = ["social", "economie", "inventory", "market", "mission", "weather"];
 
 /// Every service, to act in: the cluster client's token.
 pub fn all() -> Grants {
@@ -80,6 +80,8 @@ const ROUTES: &[(&str, &str, &str, bool)] = &[
     ("market", "GET", "/api/market/catalog", false),
     ("mission", "GET", "/api/missions", false),
     ("mission", "GET", "/api/me/missions", false),
+    // The weather where it stands: a pure function of the body, the place and the time.
+    ("weather", "GET", "/api/v1/{}/point", false),
 ];
 
 fn segment_ok(s: &str) -> bool {
@@ -168,6 +170,13 @@ mod tests {
             query: Default::default(),
             body: None,
         }
+    }
+
+    #[test]
+    fn the_weather_is_read_at_a_point_and_nothing_else() {
+        assert_eq!(route(&call("weather", "GET", "/api/v1/SandBox/point"), &all()), Ok(false));
+        assert!(route(&call("weather", "GET", "/api/v1/SandBox/fields"), &all()).is_err());
+        assert!(route(&call("weather", "POST", "/api/v1/SandBox/point"), &all()).is_err());
     }
 
     #[test]

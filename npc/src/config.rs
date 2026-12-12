@@ -57,6 +57,7 @@ pub struct Config {
     pub inventory_url: String,
     pub market_url: String,
     pub mission_url: String,
+    pub weather_url: String,
 
     /// Days of NPC events kept in the database.
     pub events_retention_days: u32,
@@ -170,6 +171,7 @@ impl Config {
         let economie_url = env::var("ECONOMIE_URL").unwrap_or_default().trim_end_matches('/').to_string();
         let url = |n: &str| env::var(n).unwrap_or_default().trim_end_matches('/').to_string();
         let (inventory_url, market_url, mission_url) = (url("INVENTORY_URL"), url("MARKET_URL"), url("MISSION_URL"));
+        let weather_url = url("WEATHER_URL");
 
         let events_retention_days =
             env::var("NPC_EVENTS_RETENTION_DAYS").ok().and_then(|v| v.parse().ok()).unwrap_or(7);
@@ -217,6 +219,7 @@ impl Config {
             inventory_url,
             market_url,
             mission_url,
+            weather_url,
             events_retention_days,
             resources_dynamic_http,
             planet_internal_name,

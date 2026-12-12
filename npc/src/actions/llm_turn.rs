@@ -1461,7 +1461,13 @@ impl LlmTurn {
                 Some(desk) if cfg.world_facts => match self.world.fresh() {
                     Some(f) => f,
                     None => {
-                        let f = crate::llm::world::fetch(desk).await;
+                        let here = rt.settings.weather_body.as_deref().zip(
+                            crate::world_data::WorldData::shared().and_then(|wd| {
+                                crate::actions::driving::my_planet_position(&ctx.world, wd.radius_m())
+                                    .map(crate::world_data::geo::unit_to_lonlat)
+                            }),
+                        );
+                        let f = crate::llm::world::fetch(desk, here).await;
                         self.world.set(f.clone());
                         f
                     }

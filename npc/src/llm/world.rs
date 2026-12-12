@@ -30,15 +30,47 @@ pub fn mission_lines(body: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The weather of a `/api/v1/{body}/point` answer, as lines: only what a person standing there
+/// would notice (the thresholds are physical: a gale, a storm that hides the horizon, rain).
+pub fn weather_lines(body: &Value) -> Vec<String> {
+    let Some(s) = body.get("sample") else { return Vec::new() };
+    let n = |k: &str| s.get(k).and_then(Value::as_f64);
+    let mut out = Vec::new();
+    if let Some(k) = n("temperature_k") {
+        out.push(format!("il fait environ {:.0} °C", k - 273.15));
+    }
+    if n("visibility_m").is_some_and(|v| v < 2_000.0) {
+        out.push(format!("une tempête de poussière réduit la visibilité à {:.0} m", n("visibility_m").unwrap_or(0.0)));
+    }
+    if n("wind_speed_m_s").is_some_and(|w| w >= 12.0) {
+        out.push(format!("le vent souffle fort ({:.0} m/s)", n("wind_speed_m_s").unwrap_or(0.0)));
+    }
+    if n("precipitation_mm_h").is_some_and(|p| p >= 0.1) {
+        out.push("il pleut".into());
+    }
+    out
+}
+
 /// Ask the services; what one does not answer is simply absent.
-pub async fn fetch(desk: &Desk) -> Vec<String> {
+/// `weather`: the body's name in the weather service and where the character stands (lon, lat),
+/// when both are known.
+pub async fn fetch(desk: &Desk, weather: Option<(&str, (f64, f64))>) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some((body, (lon, lat))) = weather {
+        let mut call = get("weather", &format!("/api/v1/{body}/point"));
+        call.query.insert("lon".into(), format!("{lon:.4}"));
+        call.query.insert("lat".into(), format!("{lat:.4}"));
+        if let Ok((200, b)) = desk.ask(call).await {
+            out.extend(weather_lines(&b));
+        }
+    }
     let mut call = get("mission", "/api/missions");
     call.query.insert("status".into(), "available".into());
     call.query.insert("limit".into(), MAX_FACTS.to_string());
-    match desk.ask(call).await {
-        Ok((200, body)) => mission_lines(&body),
-        _ => Vec::new(),
+    if let Ok((200, body)) = desk.ask(call).await {
+        out.extend(mission_lines(&body));
     }
+    out
 }
 
 /// The facts of one character, with the moment they were read.
@@ -74,6 +106,18 @@ mod tests {
             ["une mission est ouverte : « Livrer de l'eau à Verdelune »", "une mission est ouverte : « \" Escorte \" »"]
         );
         assert!(mission_lines(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn the_weather_says_only_what_a_person_there_would_notice() {
+        let calm = json!({ "sample": { "temperature_k": 263.15, "visibility_m": 1e9, "wind_speed_m_s": 3.0, "precipitation_mm_h": 0.0 } });
+        assert_eq!(weather_lines(&calm), ["il fait environ -10 °C"]);
+        let storm = json!({ "sample": { "temperature_k": 290.15, "visibility_m": 450.0, "wind_speed_m_s": 21.0, "precipitation_mm_h": 2.0 } });
+        assert_eq!(
+            weather_lines(&storm),
+            ["il fait environ 17 °C", "une tempête de poussière réduit la visibilité à 450 m", "le vent souffle fort (21 m/s)", "il pleut"]
+        );
+        assert!(weather_lines(&json!({})).is_empty());
     }
 
     #[test]
