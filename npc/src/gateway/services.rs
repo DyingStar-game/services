@@ -28,7 +28,7 @@ pub enum Access {
 /// `market`, `mission`, `weather`).
 pub type Grants = BTreeMap<String, Access>;
 
-pub const SERVICES: [&str; 6] = ["social", "economie", "inventory", "market", "mission", "weather"];
+pub const SERVICES: [&str; 7] = ["social", "economie", "inventory", "market", "mission", "weather", "universesimulator"];
 
 /// Every service, to act in: the cluster client's token.
 pub fn all() -> Grants {
@@ -82,6 +82,10 @@ const ROUTES: &[(&str, &str, &str, bool)] = &[
     ("mission", "GET", "/api/me/missions", false),
     // The weather where it stands: a pure function of the body, the place and the time.
     ("weather", "GET", "/api/v1/{}/point", false),
+    // The village's state (shortages), the names of resources and their price: as a player reads them.
+    ("universesimulator", "GET", "/api/villages", false),
+    ("universesimulator", "GET", "/api/resources", false),
+    ("universesimulator", "GET", "/api/prices", false),
 ];
 
 fn segment_ok(s: &str) -> bool {
@@ -170,6 +174,13 @@ mod tests {
             query: Default::default(),
             body: None,
         }
+    }
+
+    #[test]
+    fn the_simulator_is_only_read() {
+        assert_eq!(route(&call("universesimulator", "GET", "/api/villages"), &all()), Ok(false));
+        assert!(route(&call("universesimulator", "PUT", "/api/internal/population/presence"), &all()).is_err());
+        assert!(route(&call("universesimulator", "GET", "/api/admin/dashboard"), &all()).is_err());
     }
 
     #[test]

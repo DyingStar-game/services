@@ -117,7 +117,15 @@ règles), `model`, `tier`, `lore_version` (empreinte du lore chargé) et `lore_i
   vent fort dès 12 m/s, pluie. Hypothèses à vérifier en jeu : la longitude du repère de la carte est celle
   du service ; un jeton de gateway créé avant cette version n'a pas le droit `weather` (il faut le
   rééditer). **Pas fait** : la réaction physique à un événement (se mettre à l'abri), qui passe par le
-  déplacement côté Godot ; pénuries et prix (`universesimulator`), pas encore relayé.
+  déplacement côté Godot.
+- **Pénuries et prix** : `universesimulator` est relayé en lecture seule (`GET /api/villages`, `/api/resources`,
+  `/api/prices`, `UNIVERSESIMULATOR_URL`). Le village du PNJ est celui dont le cercle contient sa position ; il est
+  retrouvé chez le simulateur **par son nom** (ou son code), sans tenir compte de la casse. Zéro ou deux
+  correspondances : aucun fait de pénurie (mieux vaut rien que le mauvais village). Faits : « le village manque
+  d'eau » (stock sous le minimum de la politique du village ; « n'a plus » à zéro), au plus 3 ; et les 2 prix les
+  plus éloignés de l'ordinaire (25 % de plus ou 20 % de moins que le prix de base), qui valent pour la fédération,
+  pas pour le village. À vérifier : le jeton d'un PNJ doit être accepté par le simulateur (audience), et un jeton de
+  gateway créé avant cette version n'a pas le droit `universesimulator`.
 - **Oubli** : `DELETE /api/players/{id}/memories` sur l'API du client efface tout ce que tous les PNJ de
   ce client gardent sur ce joueur (notes et résumés), et dit combien. Les souvenirs restent sur la machine
   du propriétaire du client : à dire dans la documentation destinée aux joueurs.

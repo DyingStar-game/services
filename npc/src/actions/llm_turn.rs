@@ -1467,7 +1467,11 @@ impl LlmTurn {
                                     .map(crate::world_data::geo::unit_to_lonlat)
                             }),
                         );
-                        let f = crate::llm::world::fetch(desk, here).await;
+                        let village = crate::world_data::WorldData::shared().and_then(|wd| {
+                            let pos = crate::actions::driving::my_planet_position(&ctx.world, wd.radius_m())?;
+                            wd.villages.containing(pos).map(|v| v.name.clone())
+                        });
+                        let f = crate::llm::world::fetch(desk, here, village.as_deref()).await;
                         self.world.set(f.clone());
                         f
                     }
