@@ -29,7 +29,7 @@ import { recordCorporationActivity } from './corporationActivity.service.js';
 import { notifyPlayer } from './notifications.service.js';
 import { requirePoliticalEntity } from './politics.service.js';
 import { getPresenceMap } from './presence.service.js';
-import { isNpc, requireProfile } from './profiles.service.js';
+import { requireNpc, requireProfile } from './profiles.service.js';
 
 /** Corporation fields editable by members with `manage_corporation`. */
 export interface CorporationPatch {
@@ -609,7 +609,7 @@ export async function addCorporationMember(corporationId: string, playerId: stri
 export async function addNpcCorporationMember(corporationId: string, playerId: string, rankId?: number): Promise<CorporationMember> {
   const corporation = await requireCorporation(corporationId);
   await requireProfile(playerId);
-  if (!(await isNpc(playerId))) throw new HttpError(400, 'NOT_AN_NPC', t('npc.add_only'));
+  await requireNpc(playerId, 'npc.add_only');
   if (await getCorporationMembership(corporationId, playerId)) {
     throw conflict(t('conflict.npc_corp_member'));
   }
@@ -654,7 +654,7 @@ export async function addNpcCorporationMember(corporationId: string, playerId: s
 export async function removeNpcCorporationMember(corporationId: string, playerId: string): Promise<void> {
   await requireCorporation(corporationId);
   await requireProfile(playerId);
-  if (!(await isNpc(playerId))) throw new HttpError(400, 'NOT_AN_NPC', t('npc.remove_only'));
+  await requireNpc(playerId, 'npc.remove_only');
   await requireMemberRow(corporationId, playerId);
   const deleted = await db
     .delete(corporationMembers)

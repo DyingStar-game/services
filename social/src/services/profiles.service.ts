@@ -75,6 +75,15 @@ export async function isNpc(playerId: string): Promise<boolean> {
 }
 
 /**
+ * Rejects the call when the target profile is not an NPC (the game server acts only for its NPCs).
+ * @param playerId - Profile id.
+ * @param message - i18n key of the refusal (`npc.add_only`, `npc.remove_only`).
+ */
+export async function requireNpc(playerId: string, message: 'npc.add_only' | 'npc.remove_only'): Promise<void> {
+  if (!(await isNpc(playerId))) throw new HttpError(400, 'NOT_AN_NPC', t(message));
+}
+
+/**
  * Rejects the call when the target profile is an NPC.
  * @param playerId - Profile id.
  */

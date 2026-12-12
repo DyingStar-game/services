@@ -28,7 +28,30 @@ import { page, type Page } from '../lib/pagination.js';
 import { recordActivity } from './activity.service.js';
 import { recordPoliticalActivity } from './politicalActivity.service.js';
 import { getPresenceMap } from './presence.service.js';
-import { isNpc, requireProfile } from './profiles.service.js';
+import { isNpc, requireNpc, requireProfile } from './profiles.service.js';
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** The head office of an entity, and the one a head who leaves it falls back to. */
+async function headOffices(entityId: string): Promise<{ head: PoliticalOffice; fallback: PoliticalOffice }> {
+  const offices = await listPoliticalOffices(entityId);
+  return {
+    head: offices.find((o) => o.isHead)!,
+    fallback: offices.find((o) => !o.isHead) ?? offices.find((o) => o.isDefault)!,
+  };
+}
+
+async function setMemberOffice(tx: Tx, entityId: string, playerId: string, officeId: number): Promise<void> {
+  await tx
+    .update(politicalMembers)
+    .set({ officeId })
+    .where(and(eq(politicalMembers.entityId, entityId), eq(politicalMembers.playerId, playerId)));
+}
+
+/** `{ [key]: entityId }` when an acting entity (a sovereign power) is named, for the activity's details. */
+function actingEntity(key: 'appointedBy' | 'revokedBy', entityId?: string): Record<string, string> {
+  return entityId ? { [key]: entityId } : {};
+}
 
 /** Political entity fields editable by members with `manage_entity`. */
 export interface PoliticalEntityPatch {
@@ -787,7 +810,7 @@ export async function addNpcPoliticalMember(
 ): Promise<PoliticalMember> {
   await requirePoliticalEntity(entityId);
   await requireProfile(playerId);
-  if (!(await isNpc(playerId))) throw new HttpError(400, 'NOT_AN_NPC', t('npc.add_only'));
+  await requireNpc(playerId, 'npc.add_only');
   if (await getPoliticalMembership(entityId, playerId)) {
     throw conflict(t('conflict.npc_politics_member'));
   }
@@ -832,23 +855,14 @@ export async function appointNpcPoliticalHead(
   if (entity.headId === playerId) return entity;
   if (entity.headId && !(replaceNpc && (await isNpc(entity.headId)))) throw conflict(t('conflict.head_not_vacant'));
   await requireProfile(playerId);
-  if (!(await isNpc(playerId))) throw new HttpError(400, 'NOT_AN_NPC', t('npc.add_only'));
+  await requireNpc(playerId, 'npc.add_only');
   await requireMemberRow(entityId, playerId);
-  const offices = await listPoliticalOffices(entityId);
-  const headOffice = offices.find((o) => o.isHead)!;
-  const fallback = offices.find((o) => !o.isHead) ?? offices.find((o) => o.isDefault)!;
+  const offices = await headOffices(entityId);
   const previous = entity.headId;
+  const by = actingEntity('appointedBy', appointedBy);
   const updated = await db.transaction(async (tx) => {
-    if (previous) {
-      await tx
-        .update(politicalMembers)
-        .set({ officeId: fallback.id })
-        .where(and(eq(politicalMembers.entityId, entityId), eq(politicalMembers.playerId, previous)));
-    }
-    await tx
-      .update(politicalMembers)
-      .set({ officeId: headOffice.id })
-      .where(and(eq(politicalMembers.entityId, entityId), eq(politicalMembers.playerId, playerId)));
+    if (previous) await setMemberOffice(tx, entityId, previous, offices.fallback.id);
+    await setMemberOffice(tx, entityId, playerId, offices.head.id);
     const [e] = await tx
       .update(politicalEntities)
       .set({ headId: playerId, updatedAt: new Date() })
@@ -860,22 +874,8 @@ export async function appointNpcPoliticalHead(
       )
       .returning();
     if (!e) throw conflict(t('conflict.head_not_vacant'));
-    if (previous) {
-      await recordPoliticalActivity(
-        entityId,
-        null,
-        'head_revoked',
-        { playerId: previous, ...(appointedBy ? { appointedBy } : {}) },
-        tx,
-      );
-    }
-    await recordPoliticalActivity(
-      entityId,
-      null,
-      'head_appointed',
-      { playerId, ...(appointedBy ? { appointedBy } : {}) },
-      tx,
-    );
+    if (previous) await recordPoliticalActivity(entityId, null, 'head_revoked', { playerId: previous, ...by }, tx);
+    await recordPoliticalActivity(entityId, null, 'head_appointed', { playerId, ...by }, tx);
     return e;
   });
   await recordActivity(playerId, 'political_head_received', { entityId });
@@ -900,14 +900,10 @@ export async function revokeNpcPoliticalHead(
   const entity = await requirePoliticalEntity(entityId);
   if (revokedBy) await requirePoliticalEntity(revokedBy);
   if (entity.headId !== playerId) throw conflict(t('conflict.not_the_head'));
-  if (!(await isNpc(playerId))) throw new HttpError(400, 'NOT_AN_NPC', t('npc.add_only'));
-  const offices = await listPoliticalOffices(entityId);
-  const fallback = offices.find((o) => !o.isHead) ?? offices.find((o) => o.isDefault)!;
+  await requireNpc(playerId, 'npc.add_only');
+  const { fallback } = await headOffices(entityId);
   return db.transaction(async (tx) => {
-    await tx
-      .update(politicalMembers)
-      .set({ officeId: fallback.id })
-      .where(and(eq(politicalMembers.entityId, entityId), eq(politicalMembers.playerId, playerId)));
+    await setMemberOffice(tx, entityId, playerId, fallback.id);
     const [e] = await tx
       .update(politicalEntities)
       .set({ headId: null, updatedAt: new Date() })
@@ -918,7 +914,7 @@ export async function revokeNpcPoliticalHead(
       entityId,
       null,
       'head_revoked',
-      { playerId, ...(revokedBy ? { revokedBy } : {}) },
+      { playerId, ...actingEntity('revokedBy', revokedBy) },
       tx,
     );
     return e;
@@ -933,7 +929,7 @@ export async function revokeNpcPoliticalHead(
 export async function removeNpcPoliticalMember(entityId: string, playerId: string): Promise<void> {
   const entity = await requirePoliticalEntity(entityId);
   await requireProfile(playerId);
-  if (!(await isNpc(playerId))) throw new HttpError(400, 'NOT_AN_NPC', t('npc.remove_only'));
+  await requireNpc(playerId, 'npc.remove_only');
   if (playerId === entity.headId) throw forbidden(t('forbidden.transfer_head_office_first'));
   await requireMemberRow(entityId, playerId);
   const deleted = await db
@@ -1022,18 +1018,10 @@ export async function transferPoliticalHead(
   if (entity.headId !== actorId) throw forbidden(t('forbidden.head_only_transfer'));
   if (playerId === actorId) throw new HttpError(400, 'INVALID_TARGET', t('target.already_head'));
   await requireMemberRow(entityId, playerId);
-  const offices = await listPoliticalOffices(entityId);
-  const headOffice = offices.find((o) => o.isHead)!;
-  const fallback = offices.find((o) => !o.isHead) ?? offices.find((o) => o.isDefault)!;
+  const offices = await headOffices(entityId);
   const updated = await db.transaction(async (tx) => {
-    await tx
-      .update(politicalMembers)
-      .set({ officeId: headOffice.id })
-      .where(and(eq(politicalMembers.entityId, entityId), eq(politicalMembers.playerId, playerId)));
-    await tx
-      .update(politicalMembers)
-      .set({ officeId: fallback.id })
-      .where(and(eq(politicalMembers.entityId, entityId), eq(politicalMembers.playerId, actorId)));
+    await setMemberOffice(tx, entityId, playerId, offices.head.id);
+    await setMemberOffice(tx, entityId, actorId, offices.fallback.id);
     const [e] = await tx
       .update(politicalEntities)
       .set({ headId: playerId, updatedAt: new Date() })
