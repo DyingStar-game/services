@@ -94,6 +94,8 @@ pub fn build(st: AppState) -> Router {
         .route("/population/settings", get(population::list_settings).put(population::put_setting))
         .route("/population/history", get(population::history))
         .route("/population/notables", get(population::notables))
+        .route("/population/posts", get(population::posts))
+        .route("/villages/{id}/posts/{post}", put(population::put_post))
         // Simulation
         .route("/simulation", get(admin::simulation_state))
         .route("/simulation/tick", post(admin::force_tick))

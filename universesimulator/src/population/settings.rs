@@ -4,6 +4,10 @@
 
 use std::collections::HashMap;
 
+/// The posts a village may have (a trade is a post): `post_<name>` says whether it has one, `post_<name>_filling`
+/// how it is filled. A trade only real gameplay has (the storekeeper of a depot) goes here, with its two keys below.
+pub const POSTS: &[&str] = &["mayor", "merchant", "storekeeper"];
+
 /// Known keys with their provisional values. The database only stores what was changed.
 const DEFAULTS: &[(&str, f64)] = &[
     // Time
@@ -42,6 +46,9 @@ const DEFAULTS: &[(&str, f64)] = &[
     // (ARES: the best score, no chance), 2 = election (not written yet: drawn as 0 until it is)
     ("post_mayor_filling", 1.0),
     ("post_merchant_filling", 0.0),
+    // A trade: none unless a village (or a type of village) asks for one; the villagers "choose" it by default
+    ("post_storekeeper", 0.0),
+    ("post_storekeeper_filling", 0.0),
     ("post_weight_character", 1.0),
     ("post_weight_seniority", 1.0),
     ("post_weight_wealth", 1.0),
@@ -114,5 +121,12 @@ mod tests {
         assert_eq!(s.get("famine_death_rate"), 0.0);
         assert_eq!(s.get("couple_economy"), 0.0);
         assert_eq!(s.get("notable_inherit_probability"), 1.0);
+    }
+
+    #[test]
+    fn every_post_has_its_count_and_its_filling_setting() {
+        for p in POSTS {
+            assert!(Settings::is_known(&format!("post_{p}")) && Settings::is_known(&format!("post_{p}_filling")), "{p}");
+        }
     }
 }

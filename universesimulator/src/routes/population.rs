@@ -1,7 +1,7 @@
 //! Population engine admin API: settings (live), the clock and the daily history. Reads need a
 //! moderation role, writes need `admin`.
 
-use axum::{extract::{Query, State}, http::StatusCode, Extension, Json};
+use axum::{extract::{Path, Query, State}, http::StatusCode, Extension, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -151,4 +151,45 @@ pub async fn put_embodiment(State(st): State<AppState>, Extension(c): Extension<
         return Err(AppError::BadRequest("state must be requested, arriving, embodied or released".into()));
     }
     Ok(Json(db::set_embodiment(&st.pool, id, &body.state, body.npc_id, body.arrival_village_id).await?.ok_or_else(|| AppError::NotFound(format!("embodiment {id}")))?))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostsQuery {
+    pub village: Option<Uuid>,
+}
+
+pub async fn posts(State(st): State<AppState>, Query(q): Query<PostsQuery>) -> Result<Json<Value>> {
+    Ok(Json(json!({ "items": db::list_posts(&st.pool, q.village).await? })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PostBody {
+    /// The notable to name; `null` leaves the post vacant (the village's rule fills it after the delay).
+    pub notable_id: Option<Uuid>,
+}
+
+/// Names a village's post-holder by hand, whatever the post's filling rule (a trade is given, not only drawn).
+pub async fn put_post(State(st): State<AppState>, Extension(c): Extension<Caller>, Path((village, post)): Path<(Uuid, String)>, Json(body): Json<PostBody>) -> Result<Json<Value>> {
+    c.require_admin()?;
+    if !crate::population::settings::POSTS.contains(&post.as_str()) {
+        return Err(AppError::BadRequest(format!("unknown post {post}")));
+    }
+    let v = crate::db::world::get_village(&st.pool, village).await?.ok_or_else(|| AppError::NotFound(format!("village {village}")))?;
+    let years = db::state(&st.pool).await?.years;
+    if let Some(n) = body.notable_id {
+        let (home, born, died) = db::notable_facts(&st.pool, n).await?.ok_or_else(|| AppError::NotFound(format!("notable {n}")))?;
+        if home != village || died.is_some() {
+            return Err(AppError::BadRequest("the notable must be alive and live in this village".into()));
+        }
+        let layers = db::load_settings(&st.pool).await?;
+        let empty = Default::default();
+        let s = Settings::layered(&[&layers.default, v.village_type.as_ref().and_then(|t| layers.by_type.get(t)).unwrap_or(&empty), layers.by_village.get(&village).unwrap_or(&empty)]);
+        if years - born < s.get("child_years") {
+            return Err(AppError::BadRequest("a child cannot hold a post".into()));
+        }
+    }
+    db::set_post_holder(&st.pool, village, &post, body.notable_id, years).await?;
+    Ok(Json(json!({ "items": db::list_posts(&st.pool, Some(village)).await? })))
 }

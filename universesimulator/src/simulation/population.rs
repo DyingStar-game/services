@@ -58,8 +58,9 @@ pub async fn run(st: &crate::state::AppState, federations: &[Federation], now: O
                 r.people = Roster::found(current[i].adult, state.years, &settings[i], &mut rng);
                 r.anonymous_share = (settings[i].get("fund_start_per_capita") * v.population as f64).round() as i64;
             }
-            for (name, key) in [("mayor", "post_mayor"), ("merchant", "post_merchant")] {
-                if settings[i].get(key) >= 1.0 && !r.posts.iter().any(|p| p.name == name) {
+            for &name in crate::population::settings::POSTS {
+                let key = format!("post_{name}");
+                if settings[i].get(&key) >= 1.0 && !r.posts.iter().any(|p| p.name == name) {
                     r.posts.push(Post { name: name.into(), holder: None, vacant_since_years: Some(state.years), dirty: true });
                 }
             }

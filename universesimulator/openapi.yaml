@@ -1188,6 +1188,69 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/Notable'
+  /api/admin/population/posts:
+    get:
+      tags:
+      - Admin
+      operationId: listPosts
+      summary: Posts (mayor, merchant, storekeeper...) of the villages and who holds them
+      parameters:
+      - name: village
+        in: query
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: Posts
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        villageId: { $ref: '#/components/schemas/Uuid' }
+                        post: { type: string }
+                        holder: { type: string, format: uuid, nullable: true }
+                        vacantSinceYears: { type: number, nullable: true }
+  /api/admin/villages/{id}/posts/{post}:
+    put:
+      tags:
+      - Admin
+      operationId: putPostHolder
+      summary: Name the holder of a post by hand (admin), whatever its filling rule; null leaves it vacant
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      - name: post
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [notableId]
+              properties:
+                notableId: { type: string, format: uuid, nullable: true }
+      responses:
+        '200':
+          description: The village's posts after the change
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
   /api/admin/population:
     get:
       tags:

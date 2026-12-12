@@ -1267,6 +1267,38 @@ async fn the_engine_founds_notables_with_a_fund_and_posts(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "./migrations")]
+async fn an_admin_names_the_holder_of_a_post_by_hand(pool: PgPool) {
+    use crate::db::population as db;
+    let (st, _fake) = setup(pool, 1_000_000).await;
+    let admin = [("x-player-id", "00000000-0000-0000-0000-0000000000ad"), ("x-player-roles", "admin")];
+    db::put_setting(&st.pool, "default", "", "notable_start_share", 0.1).await.unwrap();
+    db::put_setting(&st.pool, "default", "", "post_storekeeper", 1.0).await.unwrap();
+    db::put_setting(&st.pool, "default", "", "post_vacancy_years", 1000.0).await.unwrap();
+    db::set_enabled(&st.pool, true).await.unwrap();
+    simulation::tick(&st, true).await.unwrap();
+    for _ in 0..3 {
+        sqlx::query("UPDATE population_state SET last_step_at = now() - interval '24 hours 10 minutes'").execute(&st.pool).await.unwrap();
+        simulation::tick(&st, true).await.unwrap();
+    }
+    let alive = db::list_notables(&st.pool, Some(id(V1)), true, 1000).await.unwrap();
+    let years = db::state(&st.pool).await.unwrap().years;
+    let n = alive.iter().find(|a| years - a.born_years >= 15.0).expect("an adult notable").id;
+    let path = format!("/api/admin/villages/{}/posts/storekeeper", id(V1));
+    // The delay is long: the village's own rule fills nothing, only the hand does.
+    let (status, body) = call(&st, "PUT", &path, &admin, Some(json!({ "notableId": n }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let posts = db::list_posts(&st.pool, Some(id(V1))).await.unwrap();
+    assert_eq!(posts.iter().find(|p| p.post == "storekeeper").unwrap().holder, Some(n));
+    // Unknown post, notable of another village, no admin: refused.
+    assert_eq!(call(&st, "PUT", &format!("/api/admin/villages/{}/posts/pirate", id(V1)), &admin, Some(json!({ "notableId": n }))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(call(&st, "PUT", &format!("/api/admin/villages/{}/posts/storekeeper", id(V2)), &admin, Some(json!({ "notableId": n }))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(call(&st, "PUT", &path, &[("x-player-id", "00000000-0000-0000-0000-000000000077")], Some(json!({ "notableId": n }))).await.0, StatusCode::FORBIDDEN);
+    // Leaving it vacant.
+    assert_eq!(call(&st, "PUT", &path, &admin, Some(json!({ "notableId": null }))).await.0, StatusCode::OK);
+    assert_eq!(db::list_posts(&st.pool, Some(id(V1))).await.unwrap().iter().find(|p| p.post == "storekeeper").unwrap().holder, None);
+}
+
+#[sqlx::test(migrations = "./migrations")]
 async fn the_game_reads_the_facts_of_a_village_and_says_where_players_are(pool: PgPool) {
     use crate::db::population as db;
     let (st, _fake) = setup(pool, 1_000_000).await;

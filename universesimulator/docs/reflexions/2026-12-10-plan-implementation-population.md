@@ -49,6 +49,15 @@ session Horizon, donc **notable ≠ PNJ**.
   petit identifiant), 2 = élection (**pas écrite**, tirée comme 0 en attendant). Par défaut : maire = 1, marchand = 0 ;
   réglable par type de village ou par village. Dans `social`, la nomination garde « au nom de » l'entité fédérale
   (`appointedBy`, journal politique).
+- **Métiers = postes (décidé le 2026-12-12)** : un métier se **nomme** ou se **tire** comme si les villageois le
+  choisissaient, selon `post_<métier>_filling` (0 tirage, 1 nomination). Registre des postes : `mayor`, `merchant`,
+  `storekeeper` (le magasinier, seul métier que le jeu a vraiment) ; un nouveau métier réel s'ajoute dans
+  `population::settings::POSTS` avec ses deux réglages. `storekeeper` : aucun par défaut (`post_storekeeper` = 0), un village
+  ou un type de village l'active. **À la main** : `PUT /api/admin/villages/{id}/posts/{poste}` (`notableId`, ou `null`
+  pour vacant) et `GET /api/admin/population/posts`. Limites : un seul titulaire par poste (un métier à plusieurs
+  postes, comme les 5 magasiniers, n'est pas encore là) ; le notable d'un métier n'est pas encore relié au
+  gabarit de rôle du client (`roles.yaml`), il joue le gabarit générique ; une nomination à la main pendant un pas de
+  simulation peut être écrasée par ce pas (fenêtre de quelques secondes).
 - **Choix du titulaire d'un poste** : poste vacant pendant un délai réglable, puis tirage au hasard pondéré par
   un score (caractère, ancienneté, patrimoine ; poids réglables) parmi les notables adultes du village.
 - **La nourriture arrive prochainement** dans le jeu : le facteur nourriture est prévu dès le départ,

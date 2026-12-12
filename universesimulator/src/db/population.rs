@@ -454,3 +454,39 @@ pub async fn set_embodiment(pool: &PgPool, notable: Uuid, to: &str, npc: Option<
     }
     Ok(embodiments(pool, None).await?.into_iter().find(|e| e.notable_id == notable))
 }
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct PostRow {
+    pub village_id: Uuid,
+    pub post: String,
+    pub holder: Option<Uuid>,
+    pub vacant_since_years: Option<f64>,
+}
+
+pub async fn list_posts(pool: &PgPool, village: Option<Uuid>) -> Result<Vec<PostRow>> {
+    Ok(sqlx::query_as("SELECT village_id, post, holder, vacant_since_years FROM village_posts WHERE ($1::UUID IS NULL OR village_id = $1) ORDER BY village_id, post")
+        .bind(village)
+        .fetch_all(pool)
+        .await?)
+}
+
+/// `(village, born_years, died_years)` of a notable.
+pub async fn notable_facts(pool: &PgPool, notable: Uuid) -> Result<Option<(Uuid, f64, Option<f64>)>> {
+    Ok(sqlx::query_as("SELECT village_id, born_years, died_years FROM notables WHERE id = $1").bind(notable).fetch_optional(pool).await?)
+}
+
+/// Names a holder (`Some`) or leaves the post vacant since `years` (`None`: the village's rule fills it after the delay).
+pub async fn set_post_holder(pool: &PgPool, village: Uuid, post: &str, holder: Option<Uuid>, years: f64) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO village_posts (village_id, post, holder, vacant_since_years) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (village_id, post) DO UPDATE SET holder = $3, vacant_since_years = $4",
+    )
+    .bind(village)
+    .bind(post)
+    .bind(holder)
+    .bind(if holder.is_some() { None } else { Some(years) })
+    .execute(pool)
+    .await?;
+    Ok(())
+}
