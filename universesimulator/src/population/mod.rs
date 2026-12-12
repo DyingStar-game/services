@@ -5,9 +5,12 @@
 //! change shape when places do.
 
 pub mod clock;
+pub mod funds;
 pub mod migration;
+pub mod posts;
 pub mod rng;
 pub mod settings;
+pub mod succession;
 pub mod vital;
 
 pub use settings::Settings;

@@ -4,7 +4,7 @@
 pub struct Rng(u64);
 
 impl Rng {
-    #[cfg(test)]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn new(seed: u64) -> Self {
         Self(seed)
     }
