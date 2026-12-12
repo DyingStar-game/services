@@ -48,6 +48,7 @@ un joueur ne peut pas se transformer en bot.
 | `npc_face_position` | `uuid`, `position` | Oriente le corps vers un point | oui | `depot_*`, `drive_to_factory.rs` |
 | `npc_arrived_ack` | `uuid` | Acquitte l'arrivée (`npc_arrived` remis à `false`) | oui | `going_to_work.rs`, `go_to_place.rs`, `manual.rs` |
 | `claim_reception` / `release_reception` | `uuid` du dépôt | Prise / rendu du comptoir (atomique côté serveur) | oui | `depot_reception_coordinator.rs` |
+| `set_appearance` | `appearance` (base64url, `CharacterAppearance.encode()`) | Prend un aspect (un notable de universesimulator qu'on incarne) ; la gateway ne borne que la forme (alphabet base64url, 2 048 caractères), le jeu valide et réplique | oui (`Act::SetAppearance`) | — |
 | `update_property` | ex. `head`, `head_yaw` | Propriété du PNJ (tête…) | à vérifier | `depot_store_*` |
 | `action` | `target_uuid` | Interaction (prendre, poser, utiliser) avec un objet ciblé ; prise si libre et atteignable | à vérifier | `depot_store_item.rs`, `depot_store_reception_to_temp_area.rs`, `manual.rs` |
 | `enter_vehicle` | `target_uuid`, `seat` | Monte dans un véhicule à un siège | à vérifier | `drive_to_factory.rs` |
