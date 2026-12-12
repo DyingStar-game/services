@@ -78,6 +78,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/characters/prompt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The prompt a character would be sent for what a player says now (the studio's preview)
+         * @description The same turn as `/api/characters/talk`, with the character as it is on the screen, but nothing is sent to the model: the system and the user message as they would be (persona, tools, lore found, size of its model, menu of actions when asked). The lore is searched, which asks the model for a translation only when the character has `lore_translate`.
+         */
+        post: operations["characterPrompt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/characters/persona": {
         parameters: {
             query?: never;
@@ -1611,6 +1631,53 @@ export interface operations {
             };
             /** @description The model server did not answer */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    characterPrompt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    form: {
+                        [key: string]: unknown;
+                    };
+                    text: string;
+                    history?: string[][];
+                };
+            };
+        };
+        responses: {
+            /** @description The messages that would be sent */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        system: string;
+                        user: string;
+                        model: string;
+                        /** @description The declared size of the model, if any */
+                        tier?: string | null;
+                        menu: boolean;
+                        promptVersion: string;
+                        /** @description Passages of lore found for the phrase */
+                        lore: number;
+                    };
+                };
+            };
+            /** @description No voice */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -24,6 +24,8 @@ reprendre, formulaires guidés, messages en langage courant, réglages avancés 
 - **Traductions** (onglet d'un dialogue) : le modèle des Réglages traduit le dialogue hors jeu, mots-clés compris
   (`POST /api/dialogues/translate`) ; l'auteur relit chaque texte en face de sa source, le corrige, puis marque la
   langue comme relue : seulement alors elle est jouée. Un texte dont la source a changé est « à retraduire ».
+- **Voir le prompt envoyé** (essai « Parler au personnage ») : le message système et le message utilisateur que
+  son modèle recevrait pour la phrase en cours, avec le lore trouvé et la version du prompt ; rien n'est envoyé.
 - Partout : versions (comparer, rétablir), l'adresse suit l'écran
   (`#/characters/maija_walter`), quitter sans enregistrer demande d'abord.
 

@@ -331,6 +331,7 @@ fn router(state: Api) -> Router {
             .route("/api/names/suggest", get(suggest_name))
             .route("/api/characters/{key}/rename", post(rename_character))
             .route("/api/characters/talk", post(talk_to_character))
+            .route("/api/characters/prompt", post(character_prompt))
             .route("/api/characters/persona", post(suggest_persona))
             .route("/api/settings/connection", post(remember_connection))
             .route("/api/settings/llm", get(llm_get).put(llm_put))
@@ -558,23 +559,22 @@ struct TalkBody {
     history: Vec<(String, String)>,
 }
 
-/// Talk to a character without it being in game: its model answers a line as it
-/// would to a player (its persona, its voice), asked from the studio. The form is the one
-/// on screen, so a change is tried before it is saved. Nothing is kept anywhere.
-async fn talk_to_character(State(api): State<Api>, Json(b): Json<TalkBody>) -> Result<Json<Value>> {
-    use crate::llm::{HistoryLine, Intent, ToolKind, Turn, ValidationContext};
+/// The turn a studio try-out plays (shared by the talk and by the prompt preview): the character as it is on
+/// screen, a player in front of it saying `text`. Always the `say` tool, whatever it may be given in game.
+fn studio_turn(
+    api: &Api,
+    b: &TalkBody,
+) -> Result<(crate::llm::LlmConfig, crate::llm::Turn, crate::llm::ValidationContext)> {
+    use crate::llm::{HistoryLine, ToolKind, Turn, ValidationContext};
+    let _ = api;
     let text = b.text.trim();
     if text.is_empty() || text.chars().count() > 300 {
         return Err(NpcError::BadRequest("text: 1 to 300 characters".into()));
     }
     let yaml = serde_yaml::to_string(&b.form)?;
     let def = Definition::parse_as(&yaml, "talk")?;
-    let Some(cfg) = def.llm.clone() else {
+    let Some(mut cfg) = def.llm.clone() else {
         return Err(NpcError::BadRequest("this character has no voice (no `llm`)".into()));
-    };
-    let settings = api.shared.board.llm.read().unwrap().clone();
-    let Some(runtime) = crate::llm::LlmRuntime::from_settings(&settings, None, crate::events::EventSink::log()) else {
-        return Err(NpcError::Conflict("no language model is on: turn one on in Settings".into()));
     };
     let history = b
         .history
@@ -605,9 +605,20 @@ async fn talk_to_character(State(api): State<Api>, Json(b): Json<TalkBody>) -> R
         max_text_chars: cfg.max_text_chars,
         ..Default::default()
     };
-    // Always the say tool, whatever the character may be given in game.
-    let mut cfg = cfg;
     cfg.tools = vec!["say".into(), "no_op".into()];
+    Ok((cfg, turn, ctx))
+}
+
+/// Talk to a character without it being in game: its model answers a line as it
+/// would to a player (its persona, its voice), asked from the studio. The form is the one
+/// on screen, so a change is tried before it is saved. Nothing is kept anywhere.
+async fn talk_to_character(State(api): State<Api>, Json(b): Json<TalkBody>) -> Result<Json<Value>> {
+    use crate::llm::Intent;
+    let (cfg, turn, ctx) = studio_turn(&api, &b)?;
+    let settings = api.shared.board.llm.read().unwrap().clone();
+    let Some(runtime) = crate::llm::LlmRuntime::from_settings(&settings, None, crate::events::EventSink::log()) else {
+        return Err(NpcError::Conflict("no language model is on: turn one on in Settings".into()));
+    };
     let d = crate::llm::decide(runtime.backend.as_ref(), &runtime.settings, &cfg, &turn, &ctx)
         .await
         .map_err(|e| NpcError::upstream("model", 502, e.to_string()))?;
@@ -618,6 +629,32 @@ async fn talk_to_character(State(api): State<Api>, Json(b): Json<TalkBody>) -> R
     Ok(Json(
         json!({ "say": said, "model": cfg.effective_model(&runtime.settings), "latencyMs": d.latency.as_millis() as u64 }),
     ))
+}
+
+/// The prompt a character would be sent for what a player says now, as it is on screen: what the studio shows an
+/// author to understand an answer (its persona, its tools, the lore found, the size of its model). No model is called
+/// for the preview, except the one that translates a phrase when the character asks for it.
+async fn character_prompt(State(api): State<Api>, Json(b): Json<TalkBody>) -> Result<Json<Value>> {
+    let (cfg, mut turn, ctx) = studio_turn(&api, &b)?;
+    let settings = api.shared.board.llm.read().unwrap().clone();
+    if let Some(runtime) = crate::llm::LlmRuntime::from_settings(&settings, None, crate::events::EventSink::log()) {
+        if let Some((_, text)) = &turn.heard {
+            turn.lore = runtime.lore_for(&cfg, text).await.iter().map(crate::llm::lore::Passage::line).collect();
+        }
+    }
+    let tier = cfg.tier(&settings);
+    let menu = Some(crate::llm::menu::options(&ctx)).filter(|o| cfg.menu_on(&settings) && !o.is_empty());
+    let messages = crate::llm::harness::build_messages(&turn, &ctx, tier, menu.as_deref());
+    let part = |role: &str| messages.iter().find(|m| m.role == role).map(|m| m.content.clone()).unwrap_or_default();
+    Ok(Json(json!({
+        "system": part("system"),
+        "user": part("user"),
+        "model": cfg.effective_model(&settings),
+        "tier": tier,
+        "menu": menu.is_some(),
+        "promptVersion": crate::llm::harness::PROMPT_VERSION,
+        "lore": turn.lore.len(),
+    })))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1383,7 +1420,14 @@ mod tests {
             crate::llm::LlmSettings { enabled: true, base_url: base, default_model: "m".into(), ..Default::default() };
         let Json(v) = talk_to_character(State(api.clone()), Json(body("Où sont les boulons ?"))).await.unwrap();
         assert_eq!(v["say"], "Des boulons ? Au fond du dépôt.");
-        assert!(talk_to_character(State(api), Json(body("  "))).await.is_err(), "an empty line is not sent");
+        assert!(talk_to_character(State(api.clone()), Json(body("  "))).await.is_err(), "an empty line is not sent");
+        // The preview shows what that talk sent, with no call to the model.
+        let Json(p) = character_prompt(State(api), Json(body("Où sont les boulons ?"))).await.unwrap();
+        assert!(p["system"].as_str().unwrap().contains("Guide du village"), "its persona is in the system message");
+        assert!(p["system"].as_str().unwrap().contains("say :"), "its tools too");
+        assert!(p["user"].as_str().unwrap().contains("Où sont les boulons ?"), "what the player says is in the user message");
+        assert_eq!(p["promptVersion"], crate::llm::harness::PROMPT_VERSION);
+        assert_eq!(p["menu"], false);
     }
 
     #[tokio::test]

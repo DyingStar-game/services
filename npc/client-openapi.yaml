@@ -119,6 +119,46 @@ paths:
         '400': { description: No voice, or a line not 1 to 300 characters }
         '409': { description: No language model is on }
         '502': { description: The model server did not answer }
+  /api/characters/prompt:
+    post:
+      operationId: characterPrompt
+      summary: The prompt a character would be sent for what a player says now (the studio's preview)
+      description: >-
+        The same turn as `/api/characters/talk`, with the character as it is on the screen, but nothing is sent to
+        the model: the system and the user message as they would be (persona, tools, lore found, size of its
+        model, menu of actions when asked). The lore is searched, which asks the model for a translation only when the
+        character has `lore_translate`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [form, text]
+              properties:
+                form: { type: object, additionalProperties: true }
+                text: { type: string, maxLength: 300 }
+                history:
+                  type: array
+                  items: { type: array, minItems: 2, maxItems: 2, items: { type: string } }
+      responses:
+        '200':
+          description: The messages that would be sent
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [system, user, model, menu, promptVersion, lore]
+                properties:
+                  system: { type: string }
+                  user: { type: string }
+                  model: { type: string }
+                  tier: { type: [string, 'null'], description: 'The declared size of the model, if any' }
+                  menu: { type: boolean }
+                  promptVersion: { type: string }
+                  lore: { type: integer, description: Passages of lore found for the phrase }
+        '400': { description: No voice, or a line not 1 to 300 characters }
   /api/characters/persona:
     post:
       operationId: suggestPersona

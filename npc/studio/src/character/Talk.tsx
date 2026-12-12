@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { api } from '../api';
+import { api, type CharacterPrompt } from '../api';
 import type { DefinitionForm } from '../definition/model';
 import { explain } from '../labels';
 import { t } from '../i18n';
@@ -16,6 +16,7 @@ export function Talk({ d }: { d: DefinitionForm }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [prompt, setPrompt] = useState<CharacterPrompt | null>(null);
   const [meta, setMeta] = useState<{ model: string; ms: number } | null>(null);
   const end = useRef<HTMLDivElement>(null);
 
@@ -38,6 +39,16 @@ export function Talk({ d }: { d: DefinitionForm }) {
     } finally {
       setBusy(false);
       requestAnimationFrame(() => end.current?.scrollIntoView?.({ block: 'nearest' }));
+    }
+  };
+
+  const showPrompt = async () => {
+    setError(null);
+    try {
+      const lastPlayer = [...lines].reverse().find((l) => l.who === 'player')?.text ?? text.trim();
+      setPrompt(await api.characterPrompt(d, lastPlayer || t('talk.promptSample'), lines.map((l) => [l.who, l.text] as [string, string])));
+    } catch (e) {
+      setError(explain(e));
     }
   };
 
@@ -75,6 +86,20 @@ export function Talk({ d }: { d: DefinitionForm }) {
         </button>
       </form>
       {meta && <p className="muted small">{t('talk.answered', { model: meta.model, ms: meta.ms })}</p>}
+      <p>
+        <button type="button" onClick={() => void showPrompt()}>
+          {t('talk.showPrompt')}
+        </button>
+      </p>
+      {prompt && (
+        <div className="prompt-preview">
+          <p className="muted small">{t('talk.promptHint', { model: prompt.model, version: prompt.promptVersion, lore: prompt.lore })}</p>
+          <h3>{t('talk.promptSystem')}</h3>
+          <pre>{prompt.system}</pre>
+          <h3>{t('talk.promptUser')}</h3>
+          <pre>{prompt.user}</pre>
+        </div>
+      )}
     </section>
   );
 }

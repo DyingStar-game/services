@@ -1000,7 +1000,9 @@ Ce que le dépôt contient et ce que le banc (`config/eval/`, 64 cas) a mesuré.
 | 5c Menu d'options (R8) | **Fait et mesuré, désactivé** : dégrade le 4B (87 % contre 94 %) et Gemma ; `llm.menu` |
 | 5f Robustesse (R14) | **Partielle** : cas d'injection et de paiement au banc ; le 4B donne de l'argent sur la seule parole du joueur (25 %), Gemma jamais ; correctif structurel à faire |
 | 5g Ton (R20) | Déjà là (avant cette série), cas « assistant » au banc : 100 % |
-| 5m Langues (R19) | **Partielle** : règle du prompt (0-20 % → 80 %), `llm.language`, langue des dialogues (`style.language`) ; langue du joueur envoyée par Godot **à négocier** ; suppression des données d'un joueur (R23) non faite |
+| 5m Langues (R19) | **Partielle** : règle du prompt (0-20 % → 80 %), `llm.language`, langue des dialogues (`style.language`) ; langue du joueur envoyée par Godot **à négocier** ; lore multilingue (`llm.lore_translate`, 12/21 → 21/21 sur les cas de langue) |
+| R23 Données des joueurs | **Déjà fait** : `DELETE /api/players/{player}/memories` oublie un joueur chez tous les PNJ du client ; reste la durée de conservation (décision du projet) |
+| R24 Outillage du studio | **Partielle** : conversation d'essai (déjà là), **aperçu du prompt envoyé** (fait : `POST /api/characters/prompt`, bouton « Voir le prompt envoyé »), rejouer le banc depuis le studio (non fait) |
 | (ajout) Traduction à froid des dialogues | **Fait** : format, API, onglet du studio ; choix de la langue en jeu en attente de Godot |
 | 3-0, 3a, 3a-bis, 4c | Non faits : attendent le lore réel de l'équipe narrative |
 | 5b, 5b-bis, 5d, 5e, 5i à 5l, 5n à 5s, 6, 7 | Non faits ou hors de ma portée : voir « Questions ouvertes » (§9) |

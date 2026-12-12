@@ -27,6 +27,7 @@ export type Bench = Schemas['Bench'];
 export type MindCatalog = Schemas['MindCatalog'];
 export type DefinitionCatalog = Schemas['DefinitionCatalog'];
 export type TryStep = Schemas['TryStep'];
+export type CharacterPrompt = Reply<'characterPrompt'>;
 export type DialogueTranslations = Reply<'dialogueTranslations'>;
 export type Task = Schemas['Task'];
 export type NewTask = Schemas['NewTask'];
@@ -110,6 +111,8 @@ export const api = {
   renameCharacter: (key: string, name: string) => call<Reply<'renameCharacter'>>('POST', `/api/characters/${enc(key)}/rename`, { name }),
   talk: (form: unknown, text: string, history: [string, string][]) =>
     call<Reply<'talkToCharacter'>>('POST', '/api/characters/talk', { form, text, history }),
+  characterPrompt: (form: unknown, text: string, history: [string, string][]) =>
+    call<Reply<'characterPrompt'>>('POST', '/api/characters/prompt', { form, text, history }),
   suggestPersona: (b: Body<'suggestPersona'>) => call<Reply<'suggestPersona'>>('POST', '/api/characters/persona', b),
   suggestName: () => call<Reply<'suggestName'>>('GET', '/api/names/suggest'),
   checkName: (name: string) => call<Reply<'checkName'>>('GET', `/api/names/check?name=${enc(name)}`),

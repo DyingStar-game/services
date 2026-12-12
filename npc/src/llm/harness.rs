@@ -105,7 +105,7 @@ fn defang(text: &str) -> String {
     text.replace("<<", "« ").replace(">>", " »")
 }
 
-fn build_messages(
+pub fn build_messages(
     turn: &Turn,
     ctx: &ValidationContext,
     tier: Option<ModelTier>,
