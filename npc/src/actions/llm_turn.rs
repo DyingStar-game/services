@@ -1453,7 +1453,10 @@ impl LlmTurn {
             }
             _ => Vec::new(),
         };
-        let lore_hits = heard.as_ref().map(|h| rt.lore_for(cfg, &h.text)).unwrap_or_default();
+        let lore_hits = match heard.as_ref() {
+            Some(h) => rt.lore_for(cfg, &h.text).await,
+            None => Vec::new(),
+        };
         let lore = lore_hits.iter().map(crate::llm::lore::Passage::line).collect();
         let turn = Turn {
             persona: self.persona(cfg),

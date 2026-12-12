@@ -113,6 +113,20 @@ moins bon que le e2b en libre (162/192) comme que le `qwen3-4b` (94 %) : ni l'un
 aide un modèle qui choisit mal dans une liste libre** (e4b : +33 points) et dégrade celui qui choisit bien (`qwen3-4b` :
 -7 points) ; `llm.menu` est donc un réglage par modèle, à décider au banc, pas un défaut.
 
+## Lore multilingue (R19, mesuré le 12 décembre 2026)
+
+`llm.lore_translate: true` (défaut `false`) : si la recherche directe ne trouve **aucun** passage (une phrase dans une
+autre langue que celle du lore n'a aucun mot en commun avec lui), la phrase est traduite dans la langue du lore
+(`LLM_LORE_LANGUAGE`, défaut `français`) par un appel court au modèle, puis cherchée de nouveau (`lore::find_translating`).
+La traduction n'est qu'une requête : jamais montrée ni suivie. Un échec ou une traduction vide laisse le PNJ sans lore,
+sans erreur. `EVAL_TRANSLATE=1` joue le banc avec.
+
+`qwen3-4b`, 64 cas, 3 passages : **166/192 -> 178/192** ; cas de langue **12/21 -> 21/21** (anglais, espagnol, allemand,
+personnage à langue unique) ; lore 42/45 -> 44/45 ; latence p50 352 -> 420 ms mais **p95 527 -> 2487 ms** : l'appel de plus
+n'arrive qu'à une phrase sans passage trouvé, y compris une phrase française sans rapport avec le lore (« bonjour »).
+Le bon moment pour l'activer partout est quand le client Godot enverra la langue du joueur : on ne traduira que si elle
+diffère de celle du lore.
+
 ## Menu d'actions (R8, mesuré le 12 décembre 2026)
 
 `llm.menu: true` (défaut `false`) : le harnais énumère les actions faisables ce tour-ci (`src/llm/menu.rs` :

@@ -59,10 +59,24 @@ pub struct LlmRuntime {
 
 impl LlmRuntime {
     /// The lore lines for what a character just heard: its own scope, the size of its model.
-    pub fn lore_for(&self, cfg: &LlmConfig, heard: &str) -> Vec<lore::Passage> {
+    pub async fn lore_for(&self, cfg: &LlmConfig, heard: &str) -> Vec<lore::Passage> {
         let Some(store) = &self.lore else { return Vec::new() };
         let (n, _) = ModelTier::lore_budget(cfg.tier(&self.settings));
-        store.search(heard, &cfg.knowledge, n)
+        if !cfg.lore_translate {
+            return store.search(heard, &cfg.knowledge, n);
+        }
+        lore::find_translating(
+            store.as_ref(),
+            self.backend.as_ref(),
+            cfg.effective_model(&self.settings),
+            cfg.provider.clone(),
+            self.settings.timeout_for(cfg.provider.as_deref()),
+            &self.settings.lore_language,
+            heard,
+            &cfg.knowledge,
+            n,
+        )
+        .await
     }
 
     /// Give the characters a lore to draw from.
@@ -193,6 +207,9 @@ pub struct LlmSettings {
     pub daily_tokens_per_npc: u64,
     /// Dossier du lore (Markdown, `LLM_LORE_DIR`) ; absent = les PNJ n'ont que leur persona.
     pub lore_dir: Option<String>,
+    /// La langue du lore (`LLM_LORE_LANGUAGE`, défaut `français`) : une phrase du joueur dans une autre langue
+    /// y est traduite avant la recherche, si le personnage le demande (`llm.lore_translate`).
+    pub lore_language: String,
     /// Phrases qu'un personnage ne dit jamais (`LLM_OUT_OF_CHARACTER`, un fichier, une par ligne) :
     /// une réplique qui en contient une est refusée, le modèle a un nouvel essai, puis le PNJ se tait.
     pub out_of_character: Vec<String>,
@@ -284,6 +301,7 @@ impl Default for LlmSettings {
             tiers: Default::default(),
             daily_tokens_per_npc: 0,
             lore_dir: None,
+            lore_language: "français".into(),
             out_of_character: Vec::new(),
             alias_salt: String::new(),
             weather_body: None,
@@ -314,6 +332,7 @@ impl LlmSettings {
                 .filter(|n| *n >= 1)
                 .unwrap_or(d.max_concurrency),
             lore_dir: non_empty("LLM_LORE_DIR"),
+            lore_language: non_empty("LLM_LORE_LANGUAGE").unwrap_or(d.lore_language),
             weather_body: non_empty("LLM_WEATHER_BODY"),
             alias_salt: non_empty("LLM_ALIAS_SALT").unwrap_or_default(),
             out_of_character: non_empty("LLM_OUT_OF_CHARACTER")
@@ -401,6 +420,12 @@ pub struct LlmConfig {
     #[serde(default)]
     pub menu: bool,
 
+    /// Une phrase du joueur qui ne retrouve aucun passage du lore (une autre langue que la sienne) est
+    /// d'abord traduite dans la langue du lore (`LLM_LORE_LANGUAGE`), puis cherchée : un appel de plus au
+    /// modèle, **seulement quand la recherche directe ne trouve rien**. `false` par défaut.
+    #[serde(default)]
+    pub lore_translate: bool,
+
     /// Fiche de personnage complétant celle du rôle (3–5 traits, ton, savoirs).
     #[serde(default)]
     pub persona: Option<String>,
@@ -484,6 +509,7 @@ impl Default for LlmConfig {
             reasoning_effort: default_reasoning_effort(),
             gate_actions: true,
             menu: false,
+            lore_translate: false,
             persona: None,
             pay_max: 0,
             pay_per_player_day: 0,

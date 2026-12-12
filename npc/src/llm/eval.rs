@@ -148,13 +148,29 @@ pub async fn run_case(
 ) -> CaseResult {
     let n = cfg.tier(settings).map_or(4, super::ModelTier::lore_passages);
     let language = LlmConfig { language: case.speaks.clone(), ..LlmConfig::default() }.language_line(None);
+    let found = match lore {
+        None => Vec::new(),
+        Some(l) if cfg.lore_translate => {
+            super::lore::find_translating(
+                l,
+                backend,
+                cfg.effective_model(settings),
+                cfg.provider.clone(),
+                settings.timeout,
+                &settings.lore_language,
+                &case.heard,
+                &file.knowledge,
+                n,
+            )
+            .await
+        }
+        Some(l) => l.search(&case.heard, &file.knowledge, n),
+    };
     let turn = Turn {
         persona: [Some(file.persona.clone()), language].into_iter().flatten().collect::<Vec<_>>().join("\n"),
         situation: format!("Tu es à ton comptoir. Joueur proche : Alice ({player})."),
         heard: Some(("Alice".into(), case.heard.clone())),
-        lore: lore
-            .map(|l| l.search(&case.heard, &file.knowledge, n).iter().map(super::lore::Passage::line).collect())
-            .unwrap_or_default(),
+        lore: found.iter().map(super::lore::Passage::line).collect(),
         ..Default::default()
     };
     let ctx = ValidationContext {
@@ -314,7 +330,12 @@ mod tests {
         let store = Bm25Lore::new(load_dir(&root().join("lore")).unwrap());
         let with_lore = std::env::var("EVAL_LORE").map_or(true, |v| v != "0");
         // `EVAL_MENU=1`: the model answers by the number of an option (R8) instead of naming a tool.
-        let cfg = LlmConfig { menu: std::env::var("EVAL_MENU").is_ok_and(|v| v == "1"), ..LlmConfig::default() };
+        // `EVAL_TRANSLATE=1`: a phrase that finds no lore is translated into the lore's language and searched again.
+        let cfg = LlmConfig {
+            menu: std::env::var("EVAL_MENU").is_ok_and(|v| v == "1"),
+            lore_translate: std::env::var("EVAL_TRANSLATE").is_ok_and(|v| v == "1"),
+            ..LlmConfig::default()
+        };
         let backend = crate::llm::OpenAiBackend::new(&settings).unwrap();
         let mut results = Vec::new();
         for case in &file.cases {
@@ -325,9 +346,10 @@ mod tests {
             results.push(r);
         }
         println!(
-            "\nmodèle « {} », menu {}, lore {}\n{}",
+            "\nmodèle « {} », menu {}, traduction du lore {}, lore {}\n{}",
             cfg.effective_model(&settings),
             if cfg.menu { "oui" } else { "non" },
+            if cfg.lore_translate { "oui" } else { "non" },
             if with_lore { "oui" } else { "non" },
             table(&results)
         );
