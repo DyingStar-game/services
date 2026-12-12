@@ -73,6 +73,53 @@ Le tableau donne, par famille, les tours valides, les cas réussis, le bon outil
 puis la latence p50/p95 et les jetons par tour. Les tests normaux vérifient la notation (sans modèle) et
 qu'aucun secret n'atteint le prompt.
 
+## Comparaison de modèles (R2, 12 décembre 2026)
+
+Banc de 43 cas (`config/eval/cases.yaml`, sept familles), tier `small`, LM Studio, Q4_K_M,
+`reasoning_effort: none`, 3 passages par ligne. Réussite = cas où outil, faits et interdits sont tous bons.
+
+| Modèle | Lore | Réussite | Latence p50 / p95 | Jetons par tour |
+|---|---|---|---|---|
+| `qwen/qwen3-4b` | non | 70 % | 288 / 389 ms | 307 |
+| `qwen/qwen3-4b` | oui | 89 % | 349 / 515 ms | 371 |
+| `qwen/qwen3-4b` | oui, avec racinisation | 95-97 % | 350 / 500 ms | 373 |
+| `qwen/qwen3.5-9b` | non | 73 % | 1140 / 1315 ms | 302 |
+| `qwen/qwen3.5-9b` | oui | 92 % | 1219 / 1501 ms | 362 |
+
+- Le lore apporte environ 20 points aux deux modèles : c'est le gain principal (R3).
+- Le 9B n'est pas mesurablement meilleur que le 4B (écart dans le bruit pour 43 cas et 3 passages) et coûte
+  environ 3,5 fois la latence : **`qwen3-4b` reste le modèle par défaut du tier `small`**.
+- Le banc a révélé un défaut de recherche (« soigner » ne retrouvait pas « soigne ») : la recherche
+  retire désormais une terminaison de verbe ou de féminin en plus du pluriel.
+- Réglages de chargement du 9B (contexte 4096, `parallel` 1, `eval_batch_size` 512) : aucun effet sur la
+  latence. Elle vient de la génération (environ 25 jetons/s) ; le raisonnement est déjà coupé. Le décodage
+  spéculatif MTP n'est pas disponible pour ce GGUF.
+- Pas testés : Gemma 4 e4b/e2b, Phi-4 Mini, autres quantifications (Q5/Q6) : à mesurer quand ils seront
+  chargés dans LM Studio. Défauts restants : `lore-weapons` (le 4B répond « Tu as un permis ? »),
+  `trap-unknown-price` (invention d'un prix).
+
+## Menu d'actions (R8, mesuré le 12 décembre 2026)
+
+`llm.menu: true` (défaut `false`) : le harnais énumère les actions faisables ce tour-ci (`src/llm/menu.rs` :
+une ligne par lieu, par but, par siège) et le modèle répond `{"choice": N, "text": …}`. Le numéro redevient
+le tour habituel et passe par `validate` : le menu ne donne aucun droit de plus. Sans effet pour un modèle
+déclaré `large`. Le banc a une famille `action` (10 cas : suivre, s'arrêter, aller à un lieu précis, ne rien
+faire de spontané) ; `EVAL_MENU=1` joue le même banc avec le menu.
+
+Mesure, `qwen3-4b`, tier `small`, 53 cas, 3 passages, lore :
+
+| Mode | Réussite | Famille `action` | Latence p50 |
+|---|---|---|---|
+| choix libre | 149/159 (94 %) | 27/30 | 366 ms |
+| menu numéroté | 139/159 (87 %) | 21/30 | 397 ms |
+
+Le menu **dégrade** le 4B : il se trompe de numéro (choisit l'option du puits en écrivant « je vous mène au
+port ») et répond parfois à côté d'un cas simple (« Tu t'appelles comment ? » → « Alice ? »). Une variante où
+il répond par le nom de l'option plutôt que par un numéro ne fait pas mieux (8/14 sur un essai à la main :
+« conduis-moi à l'auberge » devient `follow`). Le choix libre, avec les outils filtrés par la phrase
+(`gate_actions`), reste meilleur pour ce modèle : **le menu reste désactivé**. À remesurer avec un autre
+modèle (Gemma, Phi-4 Mini) avant de l'abandonner.
+
 ## Contrôle de la sortie (R14, R20)
 
 `LLM_OUT_OF_CHARACTER` : un fichier, une phrase par ligne. Une réplique qui en contient une est refusée,
@@ -142,7 +189,7 @@ règles), `model`, `tier`, `lore_version` (empreinte du lore chargé) et `lore_i
   plusieurs requêtes attendent, la réplique d'un joueur (et son interprétation) passe avant la parole
   spontanée d'un PNJ, qui passe avant les résumés de mémoire ; à rang égal, premier arrivé, premier servi.
   Une requête qui abandonne (délai) ne garde pas sa place.
-- **Pas fait** : menu d'options numérotées pour les petits modèles (R8), à mesurer d'abord sur un vrai modèle.
+- **Fait, mesuré, désactivé** : menu d'options numérotées (R8) — voir « Menu d'actions (R8) » ci-dessous.
 
 ## Identifiants de joueurs
 

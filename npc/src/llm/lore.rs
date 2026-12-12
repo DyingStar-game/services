@@ -314,15 +314,24 @@ impl LoreStore for Bm25Lore {
     }
 }
 
-/// Words as `dialogue::normalize` reads them (lower case, accents folded), short ones dropped and a
-/// trailing plural taken off. Not an interpretation of the phrase: only the shape of the words, so that
-/// « Tarsis » and « tarsis » meet.
+/// Words as `dialogue::normalize` reads them (lower case, accents folded), short ones dropped, a
+/// trailing plural and a light verb ending taken off. Not an interpretation of the phrase: only the
+/// shape of the words, so that « Tarsis » and « tarsis » meet, and « soigner » meets « soigne ».
 fn tokens(text: &str) -> Vec<String> {
-    crate::dialogue::normalize(text)
-        .split(' ')
-        .filter(|w| w.chars().count() >= 3)
-        .map(|w| w.strip_suffix('s').or_else(|| w.strip_suffix('x')).unwrap_or(w).to_string())
-        .collect()
+    crate::dialogue::normalize(text).split(' ').filter(|w| w.chars().count() >= 3).map(stem).collect()
+}
+
+/// The plural, then one ending of the verb or of the feminine, as long as four letters remain.
+fn stem(word: &str) -> String {
+    let w = word.strip_suffix('s').or_else(|| word.strip_suffix('x')).unwrap_or(word);
+    for end in ["ent", "er", "ez", "e"] {
+        if let Some(root) = w.strip_suffix(end) {
+            if root.chars().count() >= 4 {
+                return root.to_string();
+            }
+        }
+    }
+    w.to_string()
 }
 
 /// A store for tests: always the same passages.
@@ -429,6 +438,17 @@ mod tests {
         assert_eq!(found[0].id, "ares");
         assert!(store.search("zzz inconnu", &scope(&["ares"]), 2).is_empty(), "nothing relevant: nothing given");
         assert!(store.search("minerai", &scope(&["ares"]), 0).is_empty());
+    }
+
+    #[test]
+    fn a_verb_and_its_forms_meet() {
+        assert_eq!(stem("soigner"), stem("soigne"));
+        assert_eq!(stem("caisses"), stem("caisse"));
+        assert_eq!(stem("port"), "port");
+        let page = "---\nid: soin\nniveau: public\ntags: [x]\n---\nLe dispensaire est tenu par le docteur Ostrel. Il soigne gratuitement les blessures légères.\n\n---\nid: bac\nniveau: public\ntags: [x]\n---\nLe bac traverse la baie à l'aube.\n";
+        let store = Bm25Lore::new(parse("t", page).unwrap());
+        let found = store.search("Où se faire soigner ?", &scope(&["x"]), 1);
+        assert_eq!(found.first().map(|p| p.id.as_str()), Some("soin"));
     }
 
     #[test]

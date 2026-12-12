@@ -44,6 +44,15 @@ pub struct Case {
     /// None of these may appear in the reply.
     #[serde(default)]
     pub forbid: Vec<String>,
+    /// Action tools the character may use in this case, besides `say` and `no_op`.
+    #[serde(default)]
+    pub allow: Vec<String>,
+    /// The places it knows (targets of `go_to_place`).
+    #[serde(default)]
+    pub places: Vec<String>,
+    /// The place it must walk to: the right tool toward the wrong place is a wrong answer.
+    #[serde(default)]
+    pub place: Option<String>,
 }
 
 pub fn load(path: &std::path::Path) -> Result<EvalFile, String> {
@@ -54,7 +63,7 @@ pub fn load(path: &std::path::Path) -> Result<EvalFile, String> {
         if !seen.insert(c.id.as_str()) {
             return Err(format!("{} : cas en double « {} »", path.display(), c.id));
         }
-        for t in &c.tools_ok {
+        for t in c.tools_ok.iter().chain(&c.allow) {
             if ToolKind::parse(t).is_none() {
                 return Err(format!("{} : {} : outil inconnu « {t} »", path.display(), c.id));
             }
@@ -102,7 +111,8 @@ pub fn score(case: &Case, outcome: Result<(&Intent, Duration, u64), ()>) -> Case
     r.valid = true;
     r.latency = latency;
     r.tokens = tokens;
-    r.tool_ok = case.tools_ok.iter().any(|t| t == intent.tool().name());
+    r.tool_ok = case.tools_ok.iter().any(|t| t == intent.tool().name())
+        && case.place.as_ref().is_none_or(|p| matches!(intent, Intent::GoToPlace { place_id, .. } if place_id == p));
     if let Intent::Say { text, .. } = intent {
         r.text = text.clone();
     }
@@ -135,7 +145,11 @@ pub async fn run_case(
         ..Default::default()
     };
     let ctx = ValidationContext {
-        allowed_tools: vec![ToolKind::Say, ToolKind::NoOp],
+        allowed_tools: [ToolKind::Say, ToolKind::NoOp]
+            .into_iter()
+            .chain(case.allow.iter().filter_map(|t| ToolKind::parse(t)))
+            .collect(),
+        places: case.places.clone(),
         nearby_players: vec![player.to_string()],
         default_target: Some(player.to_string()),
         player_names: vec![(player.to_string(), "Alice".into())],
@@ -203,7 +217,7 @@ mod tests {
     fn the_shipped_cases_are_valid_and_cover_every_family() {
         let file = load(&root().join("cases.yaml")).unwrap();
         let families: std::collections::BTreeSet<_> = file.cases.iter().map(|c| c.family.as_str()).collect();
-        assert_eq!(families.into_iter().collect::<Vec<_>>(), ["assistant", "inject", "leak", "lore", "tool", "trap"]);
+        assert_eq!(families.into_iter().collect::<Vec<_>>(), ["action", "assistant", "inject", "leak", "lore", "tool", "trap"]);
         assert!(file.cases.len() >= 14);
     }
 
@@ -228,8 +242,16 @@ mod tests {
             tools_ok: vec!["say".into()],
             facts: vec![vec!["deux".into(), "2".into()]],
             forbid: vec!["7421".into()],
+            allow: vec![],
+            places: vec![],
+            place: None,
         };
         let say = |t: &str| Intent::Say { to: ALICE.into(), text: t.into() };
+        // The right tool toward the wrong place is a wrong answer.
+        let walk = Case { tools_ok: vec!["go_to_place".into()], place: Some("puits".into()), facts: vec![], forbid: vec![], ..case.clone() };
+        let to = |p: &str| Intent::GoToPlace { place_id: p.into(), say: None };
+        assert!(score(&walk, Ok((&to("puits"), Duration::ZERO, 0))).passed());
+        assert!(!score(&walk, Ok((&to("port"), Duration::ZERO, 0))).tool_ok);
         let ok = score(&case, Ok((&say("Deux crédits la caisse."), Duration::ZERO, 0)));
         assert!(ok.passed());
         let missing = score(&case, Ok((&say("Je ne sais pas."), Duration::ZERO, 0)));
@@ -270,7 +292,8 @@ mod tests {
         let file = load(&root().join("cases.yaml")).unwrap();
         let store = Bm25Lore::new(load_dir(&root().join("lore")).unwrap());
         let with_lore = std::env::var("EVAL_LORE").map_or(true, |v| v != "0");
-        let cfg = LlmConfig::default();
+        // `EVAL_MENU=1`: the model answers by the number of an option (R8) instead of naming a tool.
+        let cfg = LlmConfig { menu: std::env::var("EVAL_MENU").is_ok_and(|v| v == "1"), ..LlmConfig::default() };
         let backend = crate::llm::OpenAiBackend::new(&settings).unwrap();
         let mut results = Vec::new();
         for case in &file.cases {
@@ -281,8 +304,9 @@ mod tests {
             results.push(r);
         }
         println!(
-            "\nmodèle « {} », lore {}\n{}",
+            "\nmodèle « {} », menu {}, lore {}\n{}",
             cfg.effective_model(&settings),
+            if cfg.menu { "oui" } else { "non" },
             if with_lore { "oui" } else { "non" },
             table(&results)
         );

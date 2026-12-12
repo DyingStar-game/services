@@ -20,6 +20,7 @@ pub mod geography;
 pub mod harness;
 pub mod intent;
 pub mod lore;
+pub mod menu;
 pub mod memory;
 pub mod perception;
 pub mod stats;
@@ -393,6 +394,13 @@ pub struct LlmConfig {
     #[serde(default = "default_true")]
     pub gate_actions: bool,
 
+    /// R8 : le modèle ne choisit plus un outil dans une liste libre mais un **numéro** dans le menu
+    /// des actions faisables ce tour-ci (`llm/menu.rs`). Pour les petits modèles ; sans effet sur un
+    /// grand (taille déclarée `large`), qui garde le choix libre. `false` par défaut : à activer là
+    /// où le banc montre un gain.
+    #[serde(default)]
+    pub menu: bool,
+
     /// Fiche de personnage complétant celle du rôle (3–5 traits, ton, savoirs).
     #[serde(default)]
     pub persona: Option<String>,
@@ -470,6 +478,7 @@ impl Default for LlmConfig {
             max_text_chars: default_max_text_chars(),
             reasoning_effort: default_reasoning_effort(),
             gate_actions: true,
+            menu: false,
             persona: None,
             pay_max: 0,
             pay_per_player_day: 0,
@@ -546,6 +555,12 @@ impl LlmConfig {
     /// The size of the model this character speaks with, as declared.
     pub fn tier(&self, settings: &LlmSettings) -> Option<ModelTier> {
         settings.tier_of(self.effective_model(settings))
+    }
+
+    /// Whether the model answers by a number in the menu of possible actions (R8): asked by the
+    /// character, and never for a model declared large.
+    pub fn menu_on(&self, settings: &LlmSettings) -> bool {
+        self.menu && self.tier(settings) != Some(ModelTier::Large)
     }
 
     /// Whether the action tools wait for the phrase to ask them: the size of the model decides
