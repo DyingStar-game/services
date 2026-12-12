@@ -672,6 +672,7 @@ async fn suggest_persona(State(api): State<Api>, Json(b): Json<PersonaBody>) -> 
         user.push_str(&format!("\nIts current sheet, to improve and keep what is good in: {current}"));
     }
     let req = ModelRequest {
+        priority: crate::llm::gate::HIGH,
         model,
         provider: None,
         messages: vec![ChatMessage::system(system), ChatMessage::user(user)],

@@ -182,6 +182,7 @@ pub async fn interpret(
         return Err(LlmError::Config("aucun modèle (LLM_MODEL ou llm.model)".into()));
     }
     let req = ModelRequest {
+        priority: super::gate::HIGH,
         model: model.to_string(),
         provider: cfg.provider.clone(),
         messages: messages(text, s),

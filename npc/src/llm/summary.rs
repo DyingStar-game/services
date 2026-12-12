@@ -44,6 +44,7 @@ pub async fn summarize(
     let list: String = notes.iter().map(|n| format!("- {}\n", clean(n))).collect();
     let user = format!("Personne : {}\nNotes, entre <<NOTES>> et <<FIN>> :\n<<NOTES>>\n{list}<<FIN>>", clean(who));
     let req = ModelRequest {
+        priority: super::gate::LOW,
         model: model.to_string(),
         provider: cfg.provider.clone(),
         messages: vec![ChatMessage::system(SYSTEM), ChatMessage::user(user)],

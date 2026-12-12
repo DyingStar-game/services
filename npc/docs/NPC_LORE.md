@@ -130,6 +130,8 @@ règles), `model`, `tier`, `lore_version` (empreinte du lore chargé) et `lore_i
 - **Langue** : les règles disent de répondre dans la langue du joueur s'il en parle une autre.
 - **Jamais le silence** : `llm.busy_lines` sont dites, une après l'autre, à un joueur qui vient de parler
   quand le modèle ne peut pas répondre (panne, délai, budget du jour dépensé). Vide : le PNJ se tait
-  comme avant. **Pas fait** : file de priorité entre les PNJ d'un client (le backend met déjà les appels
-  en file, `LLM_MAX_CONCURRENCY`, sans ordre de priorité) et menu d'options numérotées pour les petits
-  modèles (R8) : les deux demandent de mesurer sur un vrai modèle avant de s'engager.
+  comme avant. - **File de priorité** (`llm/gate.rs`) : devant le serveur de modèle (`LLM_MAX_CONCURRENCY` places), quand
+  plusieurs requêtes attendent, la réplique d'un joueur (et son interprétation) passe avant la parole
+  spontanée d'un PNJ, qui passe avant les résumés de mémoire ; à rang égal, premier arrivé, premier servi.
+  Une requête qui abandonne (délai) ne garde pas sa place.
+- **Pas fait** : menu d'options numérotées pour les petits modèles (R8), à mesurer d'abord sur un vrai modèle.

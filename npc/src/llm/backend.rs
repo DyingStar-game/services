@@ -41,6 +41,8 @@ pub struct ModelRequest {
     pub reasoning_effort: Option<String>,
     /// Schéma JSON imposé à la sortie (décodage contraint).
     pub schema: Value,
+    /// Who waits for it (`gate::HIGH`, `NORMAL`, `LOW`): the order of the queue in front of the model.
+    pub priority: u8,
 }
 
 /// La réponse brute du modèle (à valider, jamais à croire).
@@ -63,7 +65,7 @@ pub struct OpenAiBackend {
     url: String,
     api_key: Option<String>,
     /// File d'attente : au plus `LLM_MAX_CONCURRENCY` requêtes en vol vers le serveur de modèle.
-    gate: tokio::sync::Semaphore,
+    gate: super::gate::Gate,
 }
 
 impl OpenAiBackend {
@@ -87,7 +89,7 @@ impl OpenAiBackend {
             client,
             url: format!("{}/chat/completions", base_url.trim_end_matches('/')),
             api_key,
-            gate: tokio::sync::Semaphore::new(max_concurrency.max(1)),
+            gate: super::gate::Gate::new(max_concurrency),
         })
     }
 
@@ -162,7 +164,7 @@ struct Usage {
 impl ModelBackend for OpenAiBackend {
     async fn complete(&self, req: &ModelRequest) -> Result<ModelOutput, LlmError> {
         // Le permis se rend aussi quand l'appelant abandonne (délai) : la file ne se bloque pas.
-        let _slot = self.gate.acquire().await.map_err(|_| LlmError::Disabled)?;
+        let _slot = self.gate.acquire(req.priority).await;
         let started = Instant::now();
         let mut http = self.client.post(&self.url).json(&Self::body(req));
         if let Some(key) = &self.api_key {
@@ -442,6 +444,7 @@ mod tests {
 
     fn request() -> ModelRequest {
         ModelRequest {
+            priority: crate::llm::gate::NORMAL,
             model: "qwen2.5:3b".into(),
             provider: None,
             messages: vec![ChatMessage::system("sys"), ChatMessage::user("usr")],

@@ -210,6 +210,7 @@ pub async fn decide(
 
     let tier = cfg.tier(settings);
     let mut req = ModelRequest {
+        priority: if turn.heard.is_some() { super::gate::HIGH } else { super::gate::NORMAL },
         model: model.to_string(),
         provider: cfg.provider.clone(),
         messages: build_messages(turn, ctx, tier),

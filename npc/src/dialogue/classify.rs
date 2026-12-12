@@ -43,6 +43,7 @@ pub async fn classify(
         clean(text)
     );
     let req = ModelRequest {
+        priority: crate::llm::gate::HIGH,
         model: model.to_string(),
         provider: cfg.provider.clone(),
         messages: vec![ChatMessage::system(SYSTEM), ChatMessage::user(user)],

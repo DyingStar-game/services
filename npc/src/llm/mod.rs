@@ -14,6 +14,7 @@
 
 pub mod backend;
 pub mod eval;
+pub mod gate;
 pub mod geography;
 pub mod harness;
 pub mod intent;
@@ -570,6 +571,7 @@ mod tests {
                 .into(),
         };
         let req = |p: Option<&str>| ModelRequest {
+            priority: gate::NORMAL,
             model: "m".into(),
             provider: p.map(str::to_string),
             messages: vec![ChatMessage::user("x")],
