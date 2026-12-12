@@ -24,7 +24,11 @@ pub async fn run(st: &crate::state::AppState, federations: &[Federation], now: O
         if state.last_step_at.is_none() {
             db::save_clock(&mut *st.pool.acquire().await?, state.years, plan.new_last_step_at).await?;
         }
-        return Ok(());
+        // No step is due, but a village the engine has not founded yet (new, or started over at a test tier) is
+        // founded now: it must not wait up to an hour to have inhabitants.
+        if !db::has_unfounded_village(&st.pool).await? {
+            return Ok(());
+        }
     }
 
     let mut cohorts = db::load_cohorts(&st.pool).await?;

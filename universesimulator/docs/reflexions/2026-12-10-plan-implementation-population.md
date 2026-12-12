@@ -80,6 +80,13 @@ session Horizon, donc **notable ≠ PNJ**.
   à chaque tick, 3 s pour fonder 1 285 notables ; les écritures sont maintenant groupées (quelques requêtes par
   village), le tick ne dépend plus du nombre de notables (≈ 170 ms sur 3 villages de test, dont l'essentiel n'est
   pas la population). Le côté Godot (la foule affichée) se mesure sur l'hôte, palier par palier avec la même route.
+- **Tests sur M0001 (2026-12-12)** : M0001 est un village minier de 250 habitants (rayon 1 000 m), bâti depuis le layout
+  `ares_village_mining.tscn` (13 habs, dépôt, garage, téléporteur, distributeur). Palier sur lui seul :
+  `POST /api/admin/population/reset { "villageId": "<uuid de M0001>", "perVillage": 5000, "confirm": true }` (les autres
+  villages gardent cohortes, notables et horloge) ; le village est refondé au tick suivant, sans attendre l'heure (un
+  village non fondé l'est tout de suite). Côté Godot : `VillageCrowd` dessine `crowd_size` capsules (au plus
+  `max_drawn`, 300 par défaut) sur les lieux du layout (`CrowdPlaces`), le coût est écrit dans le journal toutes les
+  5 s (`[VillageCrowd] M0001: N drawn of M, moved in X us`).
 - **Choix du titulaire d'un poste** : poste vacant pendant un délai réglable, puis tirage au hasard pondéré par
   un score (caractère, ancienneté, patrimoine ; poids réglables) parmi les notables adultes du village.
 - **La nourriture arrive prochainement** dans le jeu : le facteur nourriture est prévu dès le départ,

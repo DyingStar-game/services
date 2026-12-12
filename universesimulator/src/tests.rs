@@ -1332,6 +1332,19 @@ async fn a_test_tier_starts_the_population_over_at_a_size_per_village(pool: PgPo
     assert_eq!(db::state(&st.pool).await.unwrap().years, 0.0);
     let sizes: Vec<i64> = sqlx::query_scalar("SELECT DISTINCT population FROM villages").fetch_all(&st.pool).await.unwrap();
     assert_eq!(sizes, vec![2000]);
+    // One village alone: the others keep theirs.
+    simulation::tick(&st, true).await.unwrap();
+    let before = db::load_cohorts(&st.pool).await.unwrap();
+    let (status, _) = call(&st, "POST", "/api/admin/population/reset", &admin, Some(json!({ "perVillage": 300, "villageId": id(V1), "confirm": true }))).await;
+    assert_eq!(status, StatusCode::OK);
+    let after = db::load_cohorts(&st.pool).await.unwrap();
+    assert!(!after.contains_key(&id(V1)), "that village starts over");
+    assert_eq!(after.get(&id(V2)), before.get(&id(V2)), "the others are untouched");
+    assert_eq!(call(&st, "POST", "/api/admin/population/reset", &admin, Some(json!({ "villageId": Uuid::from_u128(0xdead), "confirm": true }))).await.0, StatusCode::NOT_FOUND);
+    simulation::tick(&st, true).await.unwrap();
+    assert_eq!(db::load_cohorts(&st.pool).await.unwrap()[&id(V1)].total(), 300, "refounded at its own size");
+    // Everything again: the engine founds its cohorts from the size.
+    call(&st, "POST", "/api/admin/population/reset", &admin, Some(json!({ "perVillage": 2000, "confirm": true }))).await;
     // And the engine founds its cohorts again from that size.
     simulation::tick(&st, true).await.unwrap();
     let cohorts = db::load_cohorts(&st.pool).await.unwrap();

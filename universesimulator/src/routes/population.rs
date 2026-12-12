@@ -197,6 +197,8 @@ pub async fn put_post(State(st): State<AppState>, Extension(c): Extension<Caller
 pub struct ResetBody {
     /// Inhabitants given to every village before the start; absent: the villages keep theirs.
     pub per_village: Option<i64>,
+    /// Only this village starts over (the others keep their cohorts, notables and clock); absent: all of them.
+    pub village_id: Option<Uuid>,
     /// Starting over loses the cohorts, the notables and what they own: it must be said.
     pub confirm: bool,
 }
@@ -210,6 +212,9 @@ pub async fn reset(State(st): State<AppState>, Extension(c): Extension<Caller>, 
     if body.per_village.is_some_and(|n| !(1..=10_000_000).contains(&n)) {
         return Err(AppError::BadRequest("perVillage must be between 1 and 10 000 000".into()));
     }
-    db::reset(&st.pool, body.per_village).await?;
+    if let Some(v) = body.village_id {
+        crate::db::world::get_village(&st.pool, v).await?.ok_or_else(|| AppError::NotFound(format!("village {v}")))?;
+    }
+    db::reset(&st.pool, body.per_village, body.village_id).await?;
     Ok(Json(json!({ "state": db::state(&st.pool).await? })))
 }

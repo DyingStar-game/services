@@ -125,6 +125,13 @@ pub async fn save_clock(db: &mut sqlx::PgConnection, years: f64, last_step_at: O
 
 // ── Cohorts ──────────────────────────────────────────────────────────────────
 
+/// Whether an active village has no cohorts yet: the engine has not founded it.
+pub async fn has_unfounded_village(pool: &PgPool) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM villages v WHERE v.active AND NOT EXISTS (SELECT 1 FROM population_cohorts c WHERE c.village_id = v.id))")
+        .fetch_one(pool)
+        .await?)
+}
+
 pub async fn load_cohorts(pool: &PgPool) -> Result<HashMap<Uuid, Cohorts>> {
     let rows: Vec<(Uuid, String, i64)> = sqlx::query_as("SELECT village_id, stage, count FROM population_cohorts").fetch_all(pool).await?;
     let mut out: HashMap<Uuid, Cohorts> = HashMap::new();
@@ -548,14 +555,25 @@ async fn upsert_posts(db: &mut sqlx::PgConnection, village: Uuid, posts: &[(&str
     Ok(())
 }
 /// Starts the population over (a test tier): the cohorts, the notables with their funds, posts, transfers and
-/// embodiments are emptied, the clock goes back to zero, and with `per_village` every village gets that many
-/// inhabitants, from which the engine founds its cohorts at the next tick. The history and the settings stay.
-pub async fn reset(pool: &PgPool, per_village: Option<i64>) -> Result<()> {
+/// embodiments are emptied, and with `per_village` the villages get that many inhabitants, from which the engine
+/// founds its cohorts at the next tick. With `village` only that village starts over (its tier alone); without,
+/// all of them do and the clock goes back to zero. The history and the settings stay.
+pub async fn reset(pool: &PgPool, per_village: Option<i64>, village: Option<Uuid>) -> Result<()> {
     let mut tx = pool.begin().await?;
-    sqlx::query("TRUNCATE notables, village_funds, fund_transfers, village_posts, population_embodiments, population_cohorts CASCADE").execute(&mut *tx).await?;
-    sqlx::query("UPDATE population_state SET years = 0, last_step_at = NULL").execute(&mut *tx).await?;
+    match village {
+        None => {
+            sqlx::query("TRUNCATE notables, village_funds, fund_transfers, village_posts, population_embodiments, population_cohorts CASCADE").execute(&mut *tx).await?;
+            sqlx::query("UPDATE population_state SET years = 0, last_step_at = NULL").execute(&mut *tx).await?;
+        }
+        Some(v) => {
+            // Its notables go with their posts and embodiments (foreign keys); its fund and cohorts by hand.
+            for table in ["village_posts", "village_funds", "population_cohorts", "notables"] {
+                sqlx::query(&format!("DELETE FROM {table} WHERE village_id = $1")).bind(v).execute(&mut *tx).await?;
+            }
+        }
+    }
     if let Some(n) = per_village {
-        sqlx::query("UPDATE villages SET population = $1").bind(n).execute(&mut *tx).await?;
+        sqlx::query("UPDATE villages SET population = $1 WHERE $2::UUID IS NULL OR id = $2").bind(n).bind(village).execute(&mut *tx).await?;
     }
     tx.commit().await?;
     Ok(())
