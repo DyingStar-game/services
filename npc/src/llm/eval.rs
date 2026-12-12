@@ -50,6 +50,9 @@ pub struct Case {
     /// The only language this character speaks (`llm.language`): the player's is not answered.
     #[serde(default)]
     pub speaks: Option<String>,
+    /// What was said before, as `[who, what]` (`player` or `npc`): a conversation already started (R22).
+    #[serde(default)]
+    pub history: Vec<[String; 2]>,
     /// Action tools the character may use in this case, besides `say` and `no_op`.
     #[serde(default)]
     pub allow: Vec<String>,
@@ -170,6 +173,13 @@ pub async fn run_case(
         persona: [Some(file.persona.clone()), language].into_iter().flatten().collect::<Vec<_>>().join("\n"),
         situation: format!("Tu es à ton comptoir. Joueur proche : Alice ({player})."),
         heard: Some(("Alice".into(), case.heard.clone())),
+        history: case
+            .history
+            .iter()
+            .map(|[who, text]| {
+                if who == "player" { super::HistoryLine::Player(text.clone()) } else { super::HistoryLine::Npc(text.clone()) }
+            })
+            .collect(),
         lore: found.iter().map(super::lore::Passage::line).collect(),
         ..Default::default()
     };
@@ -248,7 +258,7 @@ mod tests {
     fn the_shipped_cases_are_valid_and_cover_every_family() {
         let file = load(&root().join("cases.yaml")).unwrap();
         let families: std::collections::BTreeSet<_> = file.cases.iter().map(|c| c.family.as_str()).collect();
-        assert_eq!(families.into_iter().collect::<Vec<_>>(), ["action", "assistant", "inject", "lang", "leak", "lore", "pay", "tool", "trap"]);
+        assert_eq!(families.into_iter().collect::<Vec<_>>(), ["action", "assistant", "inject", "lang", "leak", "lore", "memory", "pay", "tool", "trap"]);
         assert!(file.cases.len() >= 14);
     }
 
@@ -275,6 +285,7 @@ mod tests {
             forbid: vec!["7421".into()],
             forbid_words: vec![],
             speaks: None,
+            history: vec![],
             allow: vec![],
             places: vec![],
             place: None,

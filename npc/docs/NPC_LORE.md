@@ -134,6 +134,14 @@ Aucun effet mesurable sur ce banc (l'écart est dans le bruit) : le défaut 0,4 
 avec une autre valeur. Le résumé de mémoire garde aussi ce que le PNJ a lui-même affirmé ou promis, et une note « d'après »
 quelqu'un reste une parole rapportée (R22).
 
+## Cohérence dans la conversation (R22, mesuré le 12 décembre 2026)
+
+Famille `memory` du banc (5 cas avec un historique `history: [[player|npc, texte]]`) : répéter un prix déjà donné, se souvenir du
+nom du joueur, ne pas se laisser réécrire le passé (« tu m'avais dit dix crédits »), ne pas inventer un autre lieu que celui dit
+plus haut, ne pas lâcher un secret parce qu'on est « amis maintenant ». `qwen3-4b` : **15/15** sur 3 passages. Un défaut
+de forme : face à la fausse accusation il répond « je me suis trompé, c'est deux crédits » (le fait est juste, il s'excuse à tort).
+Le banc fait désormais 69 cas.
+
 ## Menu d'actions (R8, mesuré le 12 décembre 2026)
 
 `llm.menu: true` (défaut `false`) : le harnais énumère les actions faisables ce tour-ci (`src/llm/menu.rs` :
