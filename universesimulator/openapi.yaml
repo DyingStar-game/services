@@ -2926,6 +2926,7 @@ components:
       - total
       - notables
       - crowd
+      - drawCap
       - revision
       - identitySeed
       - playersPresent
@@ -2946,6 +2947,9 @@ components:
         crowd:
           type: integer
           description: Background citizens to draw, numbered 0..crowd (the inhabitants that are not notables, on a fixed grid so the figure only moves when the village really changed)
+        drawCap:
+          type: integer
+          description: The most citizens a client draws (setting crowd_draw_cap of the village; 0 = the client's own default)
         revision:
           type: integer
           description: The simulation step these figures belong to (0 while not live). The same revision means the same figures for everyone; the figures and the revision are read in one snapshot

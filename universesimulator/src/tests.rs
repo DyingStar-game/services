@@ -1401,6 +1401,11 @@ async fn the_game_reads_the_facts_of_a_village_and_says_where_players_are(pool: 
     assert_eq!(res["total"], 500);
     assert_eq!(res["playersPresent"], 0);
     assert_eq!((res["revision"].as_i64(), res["crowd"].as_i64()), (Some(0), Some(500)), "not live: nothing moves, the revision stays 0");
+    assert_eq!(res["drawCap"], 300, "the display budget, by default");
+    db::put_setting(&st.pool, "village", &id(V1).to_string(), "crowd_draw_cap", 900.0).await.unwrap();
+    let (_, res) = call(&st, "GET", &path, &player, None).await;
+    assert_eq!(res["drawCap"], 900, "set for one village, it is read by the game");
+    db::delete_setting(&st.pool, "village", &id(V1).to_string(), "crowd_draw_cap").await.unwrap();
     // Unknown village.
     let (status, _) = call(&st, "GET", &format!("/api/villages/{}/population", Uuid::from_u128(0xdead)), &player, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);

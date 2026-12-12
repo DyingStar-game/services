@@ -367,6 +367,8 @@ pub struct VillageFacts {
     pub notables: i64,
     /// The background citizens to draw (`crowd_size`): citizens `0..crowd`, each from `identity_seed` and its number.
     pub crowd: i64,
+    /// The most citizens a client draws (`crowd_draw_cap` of the village's settings): the budget of a display.
+    pub draw_cap: i64,
     /// Which step of the simulation these figures belong to (0 while the engine is off): two machines with the
     /// same revision hold the same figures, whatever the moment they asked.
     pub revision: i64,
@@ -411,6 +413,7 @@ pub async fn village_facts(pool: &PgPool, village: &crate::db::world::Village) -
         total: c.total(),
         notables,
         crowd: crowd_size(c.total(), notables),
+        draw_cap: load_settings(pool).await?.for_village(village.id, village.village_type.as_deref()).get("crowd_draw_cap").round().max(0.0) as i64,
         revision,
         identity_seed: format!("{}:{}", state.seed, village.id),
         players_present: players.unwrap_or(0),

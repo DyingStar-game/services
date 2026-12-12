@@ -53,6 +53,9 @@ const DEFAULTS: &[(&str, f64)] = &[
     // Succession
     ("succession_heirs_share", 1.0),
     ("succession_commune_share", 0.0),
+    // The most background citizens a client draws in a village (a display budget, set here so that a test tier needs
+    // no option on any machine): 0 = the client's own default
+    ("crowd_draw_cap", 300.0),
     // Couplage: the population acts on the economy (0 = no)
     ("couple_economy", 0.0),
 ];

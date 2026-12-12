@@ -87,6 +87,10 @@ session Horizon, donc **notable ≠ PNJ**.
   village non fondé l'est tout de suite). Côté Godot : `VillageCrowd` dessine `crowd_size` capsules (au plus
   `max_drawn`, 300 par défaut) sur les lieux du layout (`CrowdPlaces`), le coût est écrit dans le journal toutes les
   5 s (`[VillageCrowd] M0001: N drawn of M, moved in X us`).
+- **Budget d'affichage par le simulateur (2026-12-12)** : `crowd_draw_cap` (réglage par défaut / type / village, 300 par défaut)
+  est le nombre maximal de citoyens qu'un client dessine ; il part dans les faits du village (`drawCap`), le serveur Godot le
+  réplique avec la foule (propriété `crowd_cap`) : aucun paramètre à passer à un client lancé par le panneau de dev.
+  `PUT /api/admin/population/settings { scope: "village", scopeKey: "<uuid>", key: "crowd_draw_cap", value: 900 }`.
 - **Choix du titulaire d'un poste** : poste vacant pendant un délai réglable, puis tirage au hasard pondéré par
   un score (caractère, ancienneté, patrimoine ; poids réglables) parmi les notables adultes du village.
 - **La nourriture arrive prochainement** dans le jeu : le facteur nourriture est prévu dès le départ,
