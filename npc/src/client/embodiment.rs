@@ -180,6 +180,27 @@ impl UsimApi {
         call(self.http.post(format!("{social}/api/internal/politics/{entity}/appoint-head")).bearer_auth(self.token.bearer().await?).json(&appoint_body(npc, sovereign))).await
     }
 
+    /// Takes the head office from `npc` in its village's entity (it died, or lost the post). `Ok` also when it
+    /// was not the head any more (a conflict): a late call never removes a successor.
+    pub async fn revoke_head(&self, village: Uuid, npc: Uuid) -> Result<()> {
+        let Some(social) = &self.social else { return Ok(()) };
+        let (entity, sovereign) = self.political_entities(village).await?;
+        let mut body = json!({ "playerId": npc });
+        if let Some(s) = sovereign {
+            body["revokedBy"] = json!(s);
+        }
+        let res = self
+            .http
+            .post(format!("{social}/api/internal/politics/{entity}/revoke-head"))
+            .bearer_auth(self.token.bearer().await?)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| NpcError::upstream("social", 0, e.to_string()))?;
+        let status = res.status().as_u16();
+        if settled(status) { Ok(()) } else { Err(NpcError::upstream("social", status, "revocation refused")) }
+    }
+
     pub async fn put(&self, notable: Uuid, state: &str, npc: Option<Uuid>) -> Result<()> {
         let res = self
             .http
@@ -198,9 +219,10 @@ impl UsimApi {
 
 /// Body of `appoint-head`: `appointedBy` only when known (social refuses a null).
 fn appoint_body(npc: Uuid, sovereign: Option<Uuid>) -> serde_json::Value {
+    // `replaceNpc`: the sovereign power names its mayor, a sitting NPC head gives way (a player's never does).
     match sovereign {
-        Some(s) => json!({ "playerId": npc, "appointedBy": s }),
-        None => json!({ "playerId": npc }),
+        Some(s) => json!({ "playerId": npc, "appointedBy": s, "replaceNpc": true }),
+        None => json!({ "playerId": npc, "replaceNpc": true }),
     }
 }
 
@@ -218,6 +240,15 @@ pub fn mayors_to_appoint(wanted: &[Wanted], done: &HashSet<Uuid>) -> Vec<(Uuid, 
         .collect()
 }
 
+/// Pure: the mayors we named who are not mayors any more, as `(notable, village, npc)`.
+pub fn mayors_to_revoke(wanted: &[Wanted], appointed: &HashMap<Uuid, (Uuid, Uuid)>) -> Vec<(Uuid, Uuid, Uuid)> {
+    appointed
+        .iter()
+        .filter(|(notable, _)| !wanted.iter().any(|w| w.notable_id == **notable && w.post.as_deref() == Some("mayor") && w.state != "released"))
+        .map(|(notable, (village, npc))| (*notable, *village, *npc))
+        .collect()
+}
+
 /// Pause before trying a failed appointment again.
 const APPOINT_RETRY: std::time::Duration = std::time::Duration::from_secs(300);
 
@@ -225,15 +256,15 @@ const APPOINT_RETRY: std::time::Duration = std::time::Duration::from_secs(300);
 pub struct Embodiments {
     api: UsimApi,
     wanted: Vec<Wanted>,
-    /// Mayors settled (appointed, or the office was not vacant): not asked again.
-    appointed: HashSet<Uuid>,
+    /// Mayors settled, with their village and NPC: not asked again, and revoked when they stop being the mayor.
+    appointed: HashMap<Uuid, (Uuid, Uuid)>,
     /// Notable -> when an appointment that failed may be tried again.
     retry_at: HashMap<Uuid, std::time::Instant>,
 }
 
 impl Embodiments {
     pub fn new(cfg: &UsimConfig) -> Self {
-        Self { api: UsimApi::new(cfg), wanted: Vec::new(), appointed: HashSet::new(), retry_at: HashMap::new() }
+        Self { api: UsimApi::new(cfg), wanted: Vec::new(), appointed: HashMap::new(), retry_at: HashMap::new() }
     }
 
     /// One round, before the roster is taken: declares and releases through `m`, reports to universesimulator.
@@ -256,6 +287,7 @@ impl Embodiments {
                 warn!(?step, error = %e, "embodiment step failed; tried again at the next round");
             }
         }
+        self.revoke_old_mayors().await;
         self.appoint_mayors().await;
         // Played from what is linked now (a notable declared this round is played from the next one).
         let links: HashMap<Uuid, Uuid> = store
@@ -272,18 +304,32 @@ impl Embodiments {
             .collect()
     }
 
+    /// A mayor that is not the mayor any more (the post was given to another, left vacant, or the notable is gone)
+    /// loses the head office, in the name of the power that named it.
+    async fn revoke_old_mayors(&mut self) {
+        for (notable, village, npc) in mayors_to_revoke(&self.wanted, &self.appointed) {
+            match self.api.revoke_head(village, npc).await {
+                Ok(()) => {
+                    info!(%notable, %village, %npc, "mayor no longer in office: head office taken back");
+                    self.appointed.remove(&notable);
+                }
+                Err(e) => warn!(%notable, %village, error = %e, "mayor not revoked; tried again at the next round"),
+            }
+        }
+    }
+
     /// An embodied mayor becomes the head of its village's political entity, when that office is vacant.
     /// A head already in place (a player's, or this mayor's own) is never replaced.
     async fn appoint_mayors(&mut self) {
         let now = std::time::Instant::now();
-        for (notable, village, npc) in mayors_to_appoint(&self.wanted, &self.appointed) {
+        for (notable, village, npc) in mayors_to_appoint(&self.wanted, &self.appointed.keys().copied().collect()) {
             if self.retry_at.get(&notable).is_some_and(|t| *t > now) {
                 continue;
             }
             match self.api.appoint_head(village, npc).await {
                 Ok(()) => {
                     info!(%notable, %village, %npc, "mayor settled in its village's political entity");
-                    self.appointed.insert(notable);
+                    self.appointed.insert(notable, (village, npc));
                 }
                 Err(e) => {
                     warn!(%notable, %village, error = %e, "mayor not appointed; tried again later");
@@ -306,6 +352,12 @@ impl Embodiments {
             Step::ReportArriving { notable, npc } => self.api.put(*notable, "arriving", Some(*npc)).await,
             Step::ReportEmbodied { notable, npc } => self.api.put(*notable, "embodied", Some(*npc)).await,
             Step::Release { notable, npc } => {
+                // A released notable that was the head leaves the office vacant (nothing if it was not).
+                if let Some(w) = self.wanted.iter().find(|w| w.notable_id == *notable) {
+                    if let Err(e) = self.api.revoke_head(w.village_id, *npc).await {
+                        warn!(%notable, error = %e, "head office not taken back from a released notable");
+                    }
+                }
                 m.release(*npc).await?;
                 m.npcs.retain(|n| n.id != *npc);
                 store.drop_npc(*npc).await?;
@@ -390,6 +442,21 @@ mod tests {
     }
 
     #[test]
+    fn a_mayor_who_lost_the_post_or_is_gone_is_revoked_and_the_current_one_is_not() {
+        let (village, npc) = (Uuid::from_u128(0xa), Uuid::from_u128(9));
+        let appointed: HashMap<Uuid, (Uuid, Uuid)> = [(Uuid::from_u128(1), (village, npc))].into();
+        let mayor = w(1, "embodied");
+        assert!(mayors_to_revoke(std::slice::from_ref(&mayor), &appointed).is_empty(), "still the mayor");
+        let mut lost = mayor.clone();
+        lost.post = None;
+        assert_eq!(mayors_to_revoke(&[lost], &appointed).len(), 1, "the post went to another or is vacant");
+        let mut released = mayor;
+        released.state = "released".into();
+        assert_eq!(mayors_to_revoke(&[released], &appointed).len(), 1);
+        assert_eq!(mayors_to_revoke(&[], &appointed).len(), 1, "no longer listed");
+    }
+
+    #[test]
     fn a_conflict_counts_as_settled() {
         assert!(settled(200) && settled(204) && settled(409));
         assert!(!settled(403) && !settled(404) && !settled(500));
@@ -398,7 +465,7 @@ mod tests {
     #[test]
     fn the_appointing_power_is_sent_only_when_known() {
         let (npc, ares) = (Uuid::from_u128(1), Uuid::from_u128(2));
-        assert_eq!(appoint_body(npc, None), json!({ "playerId": npc }));
-        assert_eq!(appoint_body(npc, Some(ares)), json!({ "playerId": npc, "appointedBy": ares }));
+        assert_eq!(appoint_body(npc, None), json!({ "playerId": npc, "replaceNpc": true }));
+        assert_eq!(appoint_body(npc, Some(ares)), json!({ "playerId": npc, "appointedBy": ares, "replaceNpc": true }));
     }
 }
