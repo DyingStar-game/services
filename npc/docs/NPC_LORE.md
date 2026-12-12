@@ -135,3 +135,7 @@ règles), `model`, `tier`, `lore_version` (empreinte du lore chargé) et `lore_i
   spontanée d'un PNJ, qui passe avant les résumés de mémoire ; à rang égal, premier arrivé, premier servi.
   Une requête qui abandonne (délai) ne garde pas sa place.
 - **Pas fait** : menu d'options numérotées pour les petits modèles (R8), à mesurer d'abord sur un vrai modèle.
+
+## Identifiants de joueurs
+
+Le modèle ne voit jamais l'UUID d'un joueur : le prompt le remplace par `J1`, `J2`… (table valable pour un tour), et ce que le modèle écrit est remis en UUID avant validation. Un fournisseur externe ne reçoit donc aucun identifiant stable. Les noms d'affichage, eux, restent dans le prompt.

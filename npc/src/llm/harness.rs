@@ -21,7 +21,7 @@ pub struct Turn {
     /// Fiche de personnage (rôle + surcharge individuelle).
     pub persona: String,
     /// Résumé de la situation : lieu, heure, action en cours, joueurs proches
-    /// avec leur UUID, etc. Texte de confiance, produit par le service.
+    /// avec leur UUID (remplacés par J1, J2… avant l'envoi au modèle), etc. Texte de confiance, produit par le service.
     pub situation: String,
     /// Dernier message entendu : `(nom du joueur, texte)`. **Non fiable.**
     pub heard: Option<(String, String)>,
@@ -209,11 +209,21 @@ pub async fn decide(
     }
 
     let tier = cfg.tier(settings);
+    let mut ids = ctx.nearby_players.clone();
+    ids.extend(ctx.default_target.clone());
+    ids.extend(ctx.player_names.iter().map(|(u, _)| u.clone()));
+    let aliases = Aliases::new(&ids);
     let mut req = ModelRequest {
         priority: if turn.heard.is_some() { super::gate::HIGH } else { super::gate::NORMAL },
         model: model.to_string(),
         provider: cfg.provider.clone(),
-        messages: build_messages(turn, ctx, tier),
+        messages: build_messages(turn, ctx, tier)
+            .into_iter()
+            .map(|mut m| {
+                m.content = aliases.hide(&m.content);
+                m
+            })
+            .collect(),
         max_tokens: cfg.tokens_for(settings),
         temperature: cfg.temperature,
         reasoning_effort: cfg.reasoning_effort.clone(),
@@ -234,7 +244,8 @@ pub async fn decide(
         };
         debug!(attempt, latency_ms = out.latency.as_millis() as u64, "sortie du modèle reçue");
 
-        let verdict = parse_turn(&out.content)
+        let content = aliases.reveal(&out.content);
+        let verdict = parse_turn(&content)
             .map_err(Rejection::Unparsable)
             .and_then(|raw| validate(&raw, ctx).map(|intent| (intent, validate_note(&raw, ctx), raw.reason)))
             .and_then(|ok| match &ok.0 {
@@ -267,6 +278,51 @@ pub async fn decide(
         }
     }
     Err(LlmError::Rejected(last.expect("deux tentatives ont eu lieu")))
+}
+
+/// Short stand-ins for the players' real ids: the model only ever sees `J1`, `J2`…, so a stable
+/// player identifier never leaves the client (external provider, provider logs). The table lives
+/// for one turn; what the model writes is mapped back before validation.
+struct Aliases(Vec<(String, String)>);
+
+impl Aliases {
+    fn new(ids: &[String]) -> Self {
+        let mut seen: Vec<&String> = Vec::new();
+        for id in ids.iter().filter(|i| !i.is_empty()) {
+            if !seen.contains(&id) {
+                seen.push(id);
+            }
+        }
+        Aliases(seen.into_iter().enumerate().map(|(i, id)| (id.clone(), format!("J{}", i + 1))).collect())
+    }
+
+    /// Real ids -> aliases, in text shown to the model.
+    fn hide(&self, text: &str) -> String {
+        self.0.iter().fold(text.to_string(), |t, (id, alias)| t.replace(id.as_str(), alias))
+    }
+
+    /// Aliases -> real ids, in what the model wrote. Longest alias first (`J10` before `J1`);
+    /// only whole tokens are replaced, so a word that merely contains `J1` is left alone.
+    fn reveal(&self, text: &str) -> String {
+        let mut order: Vec<&(String, String)> = self.0.iter().collect();
+        order.sort_by_key(|(_, a)| std::cmp::Reverse(a.len()));
+        let mut out = text.to_string();
+        for (id, alias) in order {
+            let mut res = String::with_capacity(out.len());
+            let mut rest = out.as_str();
+            while let Some(i) = rest.find(alias.as_str()) {
+                let before = rest[..i].chars().next_back();
+                let after = rest[i + alias.len()..].chars().next();
+                let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+                res.push_str(&rest[..i]);
+                res.push_str(if word(before) || word(after) { alias } else { id });
+                rest = &rest[i + alias.len()..];
+            }
+            res.push_str(rest);
+            out = res;
+        }
+        out
+    }
 }
 
 fn truncate(s: &str, max: usize) -> String {
@@ -303,6 +359,18 @@ mod tests {
 
     async fn run(backend: &FakeBackend) -> Result<Decision, LlmError> {
         decide(backend, &settings(), &LlmConfig::default(), &turn(), &ctx()).await
+    }
+
+    #[tokio::test]
+    async fn the_model_never_sees_a_player_id_and_may_answer_with_the_alias() {
+        let b = FakeBackend::replying(&[r#"{"tool":"say","to":"J1","text":"Au fond."}"#]);
+        let d = run(&b).await.unwrap();
+        assert_eq!(d.intent, Intent::Say { to: ALICE.into(), text: "Au fond.".into() });
+        let seen = b.seen.lock().unwrap();
+        for m in &seen[0].messages {
+            assert!(!m.content.contains(ALICE), "UUID envoyé au modèle");
+        }
+        assert!(seen[0].messages[1].content.contains("Alice (J1)"));
     }
 
     #[tokio::test]
@@ -884,5 +952,25 @@ mod live {
             let r = decide(&backend, &settings, &cfg, &turn, &ctx).await;
             println!("→ {:?}", r.map(|d| d.intent));
         }
+    }
+}
+
+#[cfg(test)]
+mod alias_tests {
+    use super::*;
+
+    #[test]
+    fn hides_and_reveals() {
+        let a = Aliases::new(&["uuid-a".into(), "uuid-b".into(), "uuid-a".into()]);
+        assert_eq!(a.hide("Alice (uuid-a), Bob (uuid-b)"), "Alice (J1), Bob (J2)");
+        assert_eq!(a.reveal("{\"to\":\"J2\"}"), "{\"to\":\"uuid-b\"}");
+    }
+
+    #[test]
+    fn reveal_only_whole_tokens_and_long_aliases_first() {
+        let ids: Vec<String> = (1..=10).map(|i| format!("id{i}")).collect();
+        let a = Aliases::new(&ids);
+        assert_eq!(a.reveal("J10 puis J1"), "id10 puis id1");
+        assert_eq!(a.reveal("MAJ1X"), "MAJ1X");
     }
 }
