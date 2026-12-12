@@ -43,6 +43,12 @@ session Horizon, donc **notable ≠ PNJ**.
 - **Politique réservée aux PNJ au départ.** Elle s'ouvrira aux joueurs un jour, pas au début. L'API sociale
   laisse un joueur créer une entité politique : c'est **volontaire, on n'y touche pas** ; il suffit que le jeu
   ne le propose pas.
+- **Nomination ou tirage selon le poste (décidé le 2026-12-12)** : le lore d'ARES est proche d'une dictature, le
+  pouvoir **nomme** ses maires, il ne les fait pas élire. Réglage `post_<poste>_filling` : 0 = le village tire au sort
+  (pondéré), 1 = le pouvoir souverain **nomme** le notable adulte de meilleur score (sans hasard ; à égalité, le plus
+  petit identifiant), 2 = élection (**pas écrite**, tirée comme 0 en attendant). Par défaut : maire = 1, marchand = 0 ;
+  réglable par type de village ou par village. Dans `social`, la nomination garde « au nom de » l'entité fédérale
+  (`appointedBy`, journal politique).
 - **Choix du titulaire d'un poste** : poste vacant pendant un délai réglable, puis tirage au hasard pondéré par
   un score (caractère, ancienneté, patrimoine ; poids réglables) parmi les notables adultes du village.
 - **La nourriture arrive prochainement** dans le jeu : le facteur nourriture est prévu dès le départ,

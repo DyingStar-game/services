@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use super::posts::{self, Candidate, Weights};
+use super::posts::{self, Candidate, Filling, Weights};
 use super::rng::Rng;
 use super::succession::{self, Notable, NotableId};
 use super::{vital::Outcome, Settings};
@@ -188,7 +188,14 @@ impl Roster {
         for post in self.posts.iter_mut().filter(|x| x.holder.is_none()) {
             let since = *post.vacant_since_years.get_or_insert(now);
             if posts::due(since, now, delay) {
-                if let Some(id) = posts::pick(&candidates, w, rng) {
+                let key = format!("post_{}_filling", post.name);
+                let filling = if Settings::is_known(&key) { Filling::from_setting(s.get(&key)) } else { Filling::Draw };
+                let chosen = match filling {
+                    Filling::Appointment => posts::appoint(&candidates, w),
+                    // An election is not written yet: the village draws until it is.
+                    Filling::Draw | Filling::Election => posts::pick(&candidates, w, rng),
+                };
+                if let Some(id) = chosen {
                     post.holder = Some(id);
                     post.vacant_since_years = None;
                 }

@@ -38,6 +38,10 @@ const DEFAULTS: &[(&str, f64)] = &[
     ("post_mayor", 1.0),
     ("post_merchant", 1.0),
     ("post_vacancy_years", 0.1),
+    // How a vacant post is filled: 0 = the village draws (weighted), 1 = the sovereign power appoints
+    // (ARES: the best score, no chance), 2 = election (not written yet: drawn as 0 until it is)
+    ("post_mayor_filling", 1.0),
+    ("post_merchant_filling", 0.0),
     ("post_weight_character", 1.0),
     ("post_weight_seniority", 1.0),
     ("post_weight_wealth", 1.0),

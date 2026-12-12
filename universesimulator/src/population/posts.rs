@@ -32,19 +32,46 @@ pub fn due(vacant_since_years: f64, now_years: f64, delay_years: f64) -> bool {
     now_years - vacant_since_years >= delay_years
 }
 
-/// Weighted draw among the adult candidates; `None` if there is none (the post stays vacant).
-pub fn pick(candidates: &[Candidate], w: Weights, rng: &mut Rng) -> Option<u128> {
+/// How a vacant post is filled (`post_<name>_filling`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Filling {
+    /// The village draws among its notables, the score only tilts the chance.
+    Draw,
+    /// The sovereign power names the best-scored adult notable: no chance.
+    Appointment,
+    /// A vote of the villagers: not written yet, drawn like `Draw` until it is.
+    Election,
+}
+
+impl Filling {
+    pub fn from_setting(v: f64) -> Self {
+        match v.round() as i64 {
+            1 => Self::Appointment,
+            2 => Self::Election,
+            _ => Self::Draw,
+        }
+    }
+}
+
+fn scored(candidates: &[Candidate], w: Weights) -> Vec<(u128, f64)> {
     let max_wealth = candidates.iter().map(|c| c.wealth).max().unwrap_or(0).max(1) as f64;
     let max_seniority = candidates.iter().map(|c| c.seniority_years).fold(0.0, f64::max).max(1e-9);
-    let scored: Vec<(u128, f64)> = candidates
+    candidates
         .iter()
         .filter(|c| c.adult)
-        .map(|c| {
-            let score = w.character * c.character.clamp(0.0, 1.0) + w.seniority * (c.seniority_years / max_seniority) + w.wealth * (c.wealth.max(0) as f64 / max_wealth);
-            // A small floor so that every adult notable has a chance, whatever the weights.
-            (c.id, score.max(0.0) + 0.01)
-        })
-        .collect();
+        .map(|c| (c.id, w.character * c.character.clamp(0.0, 1.0) + w.seniority * (c.seniority_years / max_seniority) + w.wealth * (c.wealth.max(0) as f64 / max_wealth)))
+        .collect()
+}
+
+/// The best-scored adult candidate; on a tie, the lowest id (so the choice is the same on every run).
+pub fn appoint(candidates: &[Candidate], w: Weights) -> Option<u128> {
+    scored(candidates, w).into_iter().max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0))).map(|s| s.0)
+}
+
+/// Weighted draw among the adult candidates; `None` if there is none (the post stays vacant).
+pub fn pick(candidates: &[Candidate], w: Weights, rng: &mut Rng) -> Option<u128> {
+    // A small floor so that every adult notable has a chance, whatever the weights.
+    let scored: Vec<(u128, f64)> = scored(candidates, w).into_iter().map(|(id, score)| (id, score.max(0.0) + 0.01)).collect();
     let total: f64 = scored.iter().map(|s| s.1).sum();
     if scored.is_empty() {
         return None;
@@ -94,5 +121,21 @@ mod tests {
         let flat = Weights { character: 0.0, seniority: 0.0, wealth: 0.0 };
         let wins = (0..2000).filter(|s| pick(&cs, flat, &mut Rng::new(*s)) == Some(1)).count();
         assert!((800..1200).contains(&wins), "{wins}");
+    }
+
+    #[test]
+    fn an_appointment_takes_the_best_score_and_is_the_same_every_time() {
+        let cs = [c(1, true, 0.2, 10), c(2, true, 0.9, 10), c(3, false, 1.0, 1000), c(4, true, 0.9, 10)];
+        for _ in 0..5 {
+            assert_eq!(appoint(&cs, Weights { character: 1.0, seniority: 0.0, wealth: 0.0 }), Some(2), "tie: lowest id; a child is never named");
+        }
+        assert_eq!(appoint(&[c(1, false, 1.0, 1)], Weights::default()), None);
+    }
+
+    #[test]
+    fn the_filling_comes_from_the_setting() {
+        assert_eq!(Filling::from_setting(0.0), Filling::Draw);
+        assert_eq!(Filling::from_setting(1.0), Filling::Appointment);
+        assert_eq!(Filling::from_setting(2.0), Filling::Election);
     }
 }
