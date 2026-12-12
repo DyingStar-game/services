@@ -59,6 +59,14 @@ session Horizon, donc **notable ≠ PNJ**.
   métier ; la nomination à la main vise un poste par son nom (`storekeeper_3`). Limites : le notable d'un métier n'est pas encore relié au
   gabarit de rôle du client (`roles.yaml`), il joue le gabarit générique ; une nomination à la main pendant un pas de
   simulation peut être écrasée par ce pas (fenêtre de quelques secondes).
+- **Révocation (décidé le 2026-12-12)** : ARES peut **révoquer** un maire. Côté simulateur, c'est la route admin des postes
+  (nommer un autre notable, ou `null` = vacant). Côté `social`, `appoint-head` accepte `replaceNpc` (un chef PNJ en place
+  cède, un chef **joueur** jamais : 409) et `POST /politics/{id}/revoke-head` retire la tête à un PNJ (le chef attendu
+  doit être celui en place, pour qu'un appel tardif n'ôte pas son successeur ; jamais un joueur). Le client nomme avec
+  `replaceNpc`, reprend la tête à un maire qui n'a plus le poste (autre titulaire, vacant, mort) et le journal
+  politique garde `appointedBy` / `revokedBy` (l'entité d'ARES).
+- **Élections (décidé le 2026-12-12)** : possibles un jour, **hors ARES et Sandbox**, pour les villages et villes de
+  joueurs ; **pas au début du jeu**. Le mode 2 de `post_<poste>_filling` reste réservé et tiré au sort en attendant.
 - **Choix du titulaire d'un poste** : poste vacant pendant un délai réglable, puis tirage au hasard pondéré par
   un score (caractère, ancienneté, patrimoine ; poids réglables) parmi les notables adultes du village.
 - **La nourriture arrive prochainement** dans le jeu : le facteur nourriture est prévu dès le départ,
