@@ -1293,6 +1293,11 @@ async fn an_admin_names_the_holder_of_a_post_by_hand(pool: PgPool) {
     assert_eq!(call(&st, "PUT", &format!("/api/admin/villages/{}/posts/pirate", id(V1)), &admin, Some(json!({ "notableId": n }))).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(call(&st, "PUT", &format!("/api/admin/villages/{}/posts/storekeeper", id(V2)), &admin, Some(json!({ "notableId": n }))).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(call(&st, "PUT", &path, &[("x-player-id", "00000000-0000-0000-0000-000000000077")], Some(json!({ "notableId": n }))).await.0, StatusCode::FORBIDDEN);
+    // Another slot of the same trade: named separately; a slot number that does not exist is refused.
+    assert_eq!(call(&st, "PUT", &format!("/api/admin/villages/{}/posts/storekeeper_2", id(V1)), &admin, Some(json!({ "notableId": n }))).await.0, StatusCode::OK);
+    for bad in ["storekeeper_1", "storekeeper_0", "storekeeper_x", "mayor_999x"] {
+        assert_eq!(call(&st, "PUT", &format!("/api/admin/villages/{}/posts/{bad}", id(V1)), &admin, Some(json!({ "notableId": n }))).await.0, StatusCode::BAD_REQUEST, "{bad}");
+    }
     // Leaving it vacant.
     assert_eq!(call(&st, "PUT", &path, &admin, Some(json!({ "notableId": null }))).await.0, StatusCode::OK);
     assert_eq!(db::list_posts(&st.pool, Some(id(V1))).await.unwrap().iter().find(|p| p.post == "storekeeper").unwrap().holder, None);

@@ -185,10 +185,14 @@ impl Roster {
             .alive()
             .map(|p| Candidate { id: p.id, adult: stage_at(now - p.born_years, s) == Stage::Adult, character: p.character, seniority_years: (now - p.born_years - s.get("child_years")).max(0.0), wealth: p.wealth })
             .collect();
+        // Who holds a slot of which kind: the same notable does not fill two slots of one trade.
+        let mut held: Vec<(String, u128)> = self.posts.iter().filter_map(|p| Some((super::settings::post_base(&p.name).to_string(), p.holder?))).collect();
         for post in self.posts.iter_mut().filter(|x| x.holder.is_none()) {
+            let base = super::settings::post_base(&post.name).to_string();
+            let candidates: Vec<Candidate> = candidates.iter().filter(|c| !held.contains(&(base.clone(), c.id))).copied().collect();
             let since = *post.vacant_since_years.get_or_insert(now);
             if posts::due(since, now, delay) {
-                let key = format!("post_{}_filling", post.name);
+                let key = format!("post_{base}_filling");
                 let filling = if Settings::is_known(&key) { Filling::from_setting(s.get(&key)) } else { Filling::Draw };
                 let chosen = match filling {
                     Filling::Appointment => posts::appoint(&candidates, w),
@@ -197,6 +201,7 @@ impl Roster {
                 };
                 if let Some(id) = chosen {
                     post.holder = Some(id);
+                    held.push((base, id));
                     post.vacant_since_years = None;
                 }
             }
@@ -289,5 +294,19 @@ mod tests {
         r.fill_posts(0.3, &s, &mut rng);
         let next = r.posts[0].holder.expect("a new one is chosen");
         assert_ne!(next, first);
+    }
+
+    #[test]
+    fn a_trade_with_several_slots_never_gives_two_of_them_to_one_notable() {
+        let s = settings(&[("post_vacancy_years", 0.0), ("notable_start_share", 0.2)]);
+        let mut rng = Rng::new(3);
+        let slot = |n: usize| Post { name: super::super::settings::slot_name("storekeeper", n), holder: None, vacant_since_years: Some(0.0), dirty: false };
+        let mut r = Roster { people: Roster::found(200, 0.0, &s, &mut rng), posts: (1..=5).map(slot).collect(), ..Default::default() };
+        r.fill_posts(0.5, &s, &mut rng);
+        let mut holders: Vec<u128> = r.posts.iter().filter_map(|p| p.holder).collect();
+        assert_eq!(holders.len(), 5, "five slots, five holders");
+        holders.sort();
+        holders.dedup();
+        assert_eq!(holders.len(), 5, "all different");
     }
 }

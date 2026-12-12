@@ -54,8 +54,9 @@ session Horizon, donc **notable ≠ PNJ**.
   `storekeeper` (le magasinier, seul métier que le jeu a vraiment) ; un nouveau métier réel s'ajoute dans
   `population::settings::POSTS` avec ses deux réglages. `storekeeper` : aucun par défaut (`post_storekeeper` = 0), un village
   ou un type de village l'active. **À la main** : `PUT /api/admin/villages/{id}/posts/{poste}` (`notableId`, ou `null`
-  pour vacant) et `GET /api/admin/population/posts`. Limites : un seul titulaire par poste (un métier à plusieurs
-  postes, comme les 5 magasiniers, n'est pas encore là) ; le notable d'un métier n'est pas encore relié au
+  pour vacant) et `GET /api/admin/population/posts`. Plusieurs titulaires : `post_<métier>` est un **nombre** de postes (`post_storekeeper` = 5 donne
+  `storekeeper`, `storekeeper_2` … `storekeeper_5`, jusqu'à 50) ; un même notable ne tient jamais deux postes du même
+  métier ; la nomination à la main vise un poste par son nom (`storekeeper_3`). Limites : le notable d'un métier n'est pas encore relié au
   gabarit de rôle du client (`roles.yaml`), il joue le gabarit générique ; une nomination à la main pendant un pas de
   simulation peut être écrasée par ce pas (fenêtre de quelques secondes).
 - **Choix du titulaire d'un poste** : poste vacant pendant un délai réglable, puis tirage au hasard pondéré par

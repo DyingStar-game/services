@@ -173,7 +173,8 @@ pub struct PostBody {
 /// Names a village's post-holder by hand, whatever the post's filling rule (a trade is given, not only drawn).
 pub async fn put_post(State(st): State<AppState>, Extension(c): Extension<Caller>, Path((village, post)): Path<(Uuid, String)>, Json(body): Json<PostBody>) -> Result<Json<Value>> {
     c.require_admin()?;
-    if !crate::population::settings::POSTS.contains(&post.as_str()) {
+    let slots_ok = post == crate::population::settings::slot_name(crate::population::settings::post_base(&post), post.rsplit_once('_').and_then(|(_, n)| n.parse().ok()).unwrap_or(1));
+    if !slots_ok || !crate::population::settings::POSTS.contains(&crate::population::settings::post_base(&post)) {
         return Err(AppError::BadRequest(format!("unknown post {post}")));
     }
     let v = crate::db::world::get_village(&st.pool, village).await?.ok_or_else(|| AppError::NotFound(format!("village {village}")))?;

@@ -8,6 +8,23 @@ use std::collections::HashMap;
 /// how it is filled. A trade only real gameplay has (the storekeeper of a depot) goes here, with its two keys below.
 pub const POSTS: &[&str] = &["mayor", "merchant", "storekeeper"];
 
+/// The post's kind, without its slot number: `storekeeper_3` -> `storekeeper`. A trade with several holders
+/// (`post_storekeeper` = 5) has one post per slot: `storekeeper`, `storekeeper_2`, ... `storekeeper_5`.
+pub fn post_base(name: &str) -> &str {
+    match name.rsplit_once('_') {
+        Some((base, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => base,
+        _ => name,
+    }
+}
+
+/// Name of the `slot`-th post (from 1) of a kind.
+pub fn slot_name(base: &str, slot: usize) -> String {
+    if slot <= 1 { base.to_string() } else { format!("{base}_{slot}") }
+}
+
+/// Most slots a kind of post may have.
+pub const MAX_SLOTS: usize = 50;
+
 /// Known keys with their provisional values. The database only stores what was changed.
 const DEFAULTS: &[(&str, f64)] = &[
     // Time
@@ -38,7 +55,7 @@ const DEFAULTS: &[(&str, f64)] = &[
     ("notable_start_share", 0.01),
     ("notable_inherit_probability", 1.0),
     ("notable_mutation", 0.0),
-    // Posts: 1 = the village has one; vacancy delay in years; weights of the draw
+    // Posts: how many the village has (0 none, 1 one, 5 five storekeepers); vacancy delay in years; weights of the draw
     ("post_mayor", 1.0),
     ("post_merchant", 1.0),
     ("post_vacancy_years", 0.1),
@@ -128,5 +145,14 @@ mod tests {
         for p in POSTS {
             assert!(Settings::is_known(&format!("post_{p}")) && Settings::is_known(&format!("post_{p}_filling")), "{p}");
         }
+    }
+
+    #[test]
+    fn slots_are_named_and_read_back() {
+        assert_eq!(slot_name("storekeeper", 1), "storekeeper");
+        assert_eq!(slot_name("storekeeper", 3), "storekeeper_3");
+        assert_eq!(post_base("storekeeper_3"), "storekeeper");
+        assert_eq!(post_base("storekeeper"), "storekeeper");
+        assert_eq!(post_base("a_b"), "a_b");
     }
 }
