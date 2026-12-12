@@ -367,8 +367,14 @@ fonction pure `crowd_plan`), pour ne rien réécrire ensuite.
 - 1 fait : `src/population/` pur (33 tests), étape du tick, API admin (état, réglages, historique), éteint par défaut.
 - 2 en partie : règles pures de succession, caisses (invariant, clés) et postes ; **pas encore branchées au tick**.
 - 5 en partie : `CrowdPlan` pur + tests GUT ; ni scène ni mesure.
-- **Non vérifié : tout ce qui touche la base** (aucun Postgres dans le conteneur, lancement refusé) et les tests GUT
-  (aucun Godot). Seuls `cargo check`, `cargo clippy` et les tests purs ont tourné.
+- **Vérifié (2026-12-12)** : `cargo test` complet (132 tests) contre un Postgres jetable dans le cluster k3d
+  (namespace `usim-test`, pod `pg`, port-forward) ; migrations `0019` / `0020` comprises.
+- **Non vérifié : les tests GUT** (le Godot du workspace est un binaire glibc, le conteneur est Alpine/musl, sans
+  `/lib64/ld-linux-x86-64.so.2` ni .NET).
+- **Performance Godot (décision 2026-12-12) :** ce qui coûtera (positions de N figurants à chaque image) s'écrit en
+  **C#**, sur le modèle des jumeaux existants (`CharpyContactsNative`, `TileFrameNative`) : `CrowdPlan` reste la
+  référence GDScript, un jumeau `CrowdPlanNative` calcule un lot entier d'un coup, et un test vérifie qu'ils
+  donnent les mêmes positions. À écrire **après** la mesure du prototype, pour ne pas optimiser avant de savoir.
 - Reste : 2 (branchement), 3, 4 (adminpanel, à commiter par l'utilisateur), 5 (scène, mesure), 6, 7, 8.
 
 Un ADR par phase ; celui du contrat s'écrit avec la branche 0. Migrations : la dernière est `0018_crate_load_kg.sql`, donc `0019` (population) et `0020` (notables) ;
