@@ -1,0 +1,105 @@
+//! Settings: default -> village type -> one village (the same layering as the world file's profiles).
+//! Every setting has a provisional **neutral** value; the real ones come with the lore and the designers.
+//! A factor whose resource does not exist yet (food) is 1, so nobody starves before it exists.
+
+use std::collections::HashMap;
+
+/// Known keys with their provisional values. The database only stores what was changed.
+const DEFAULTS: &[(&str, f64)] = &[
+    // Time
+    ("hours_per_year", 24.0),   // one demographic year per real day
+    ("step_hours", 1.0),        // real hours between two steps
+    ("max_catchup_steps", 24.0),
+    // Life stages (years)
+    ("child_years", 15.0),
+    ("adult_years", 45.0),
+    // Births (per adult per year, before factors)
+    ("birth_rate", 0.03), // about the replacement rate with the stage lengths above
+    ("birth_food_weight", 0.0),
+    ("birth_prosperity_weight", 0.0),
+    // Deaths (per person per year)
+    ("death_rate_child", 0.002),
+    ("death_rate_adult", 0.006),
+    ("death_rate_elder", 0.08),
+    ("famine_death_rate", 0.0),
+    // Migrations
+    ("migration_rate", 0.0),
+    ("migration_prosperity_weight", 0.0),
+    ("migration_max_distance_m", 0.0), // 0 = no limit
+    ("external_arrivals_per_year", 0.0),
+    ("external_departure_rate", 0.0),
+    // Prosperity indicators weights
+    ("prosperity_stock_weight", 1.0),
+    // Notables
+    ("notable_start_share", 0.01),
+    ("notable_inherit_probability", 1.0),
+    ("notable_mutation", 0.0),
+    // Succession
+    ("succession_heirs_share", 1.0),
+    ("succession_commune_share", 0.0),
+    // Couplage: the population acts on the economy (0 = no)
+    ("couple_economy", 0.0),
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    values: HashMap<String, f64>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { values: DEFAULTS.iter().map(|(k, v)| (k.to_string(), *v)).collect() }
+    }
+}
+
+impl Settings {
+    /// Applies layers in order (later wins); unknown keys are ignored so an old row never breaks a step.
+    pub fn layered(layers: &[&HashMap<String, f64>]) -> Self {
+        let mut s = Self::default();
+        for layer in layers {
+            for (k, v) in layer.iter() {
+                if v.is_finite() && DEFAULTS.iter().any(|(d, _)| d == k) {
+                    s.values.insert(k.clone(), *v);
+                }
+            }
+        }
+        s
+    }
+
+    pub fn get(&self, key: &str) -> f64 {
+        self.values.get(key).copied().unwrap_or_else(|| panic!("unknown population setting {key}"))
+    }
+
+    pub fn known_keys() -> impl Iterator<Item = &'static str> {
+        DEFAULTS.iter().map(|(k, _)| *k)
+    }
+
+    pub fn is_known(key: &str) -> bool {
+        DEFAULTS.iter().any(|(k, _)| *k == key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layers_override_in_order_and_unknown_keys_are_dropped() {
+        let ty = HashMap::from([("birth_rate".to_string(), 0.1), ("nonsense".to_string(), 9.0)]);
+        let village = HashMap::from([("birth_rate".to_string(), 0.2)]);
+        let s = Settings::layered(&[&ty, &village]);
+        assert_eq!(s.get("birth_rate"), 0.2);
+        assert_eq!(Settings::layered(&[&ty]).get("birth_rate"), 0.1);
+        assert!(!Settings::is_known("nonsense"));
+        assert_eq!(s.get("child_years"), 15.0);
+    }
+
+    #[test]
+    fn defaults_are_neutral_for_unavailable_resources() {
+        let s = Settings::default();
+        assert_eq!(s.get("birth_food_weight"), 0.0);
+        assert_eq!(s.get("famine_death_rate"), 0.0);
+        assert_eq!(s.get("couple_economy"), 0.0);
+        assert_eq!(s.get("notable_inherit_probability"), 1.0);
+    }
+}

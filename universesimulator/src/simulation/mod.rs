@@ -7,6 +7,7 @@ pub mod breakdowns;
 pub mod damages;
 pub mod inspections;
 pub mod planner;
+pub mod population;
 pub mod prices;
 pub mod publisher;
 pub mod reconciler;
@@ -49,6 +50,9 @@ pub struct TickReport {
     /// Untaken missions cancelled to be offered again at the current price (legs and inspections).
     pub missions_repriced: usize,
     pub minted: i64,
+    /// Population engine: hourly steps replayed this tick, and the living total after them.
+    pub population_steps: usize,
+    pub population_total: i64,
     pub errors: Vec<String>,
 }
 
@@ -116,6 +120,10 @@ async fn run_locked(st: &AppState, force: bool) -> Result<TickReport> {
 
     let federations = catalog::list_federations(&st.pool).await?;
     report.federations = federations.len();
+    // Observation mode: the cohorts move, nothing else reads them yet.
+    if let Err(e) = population::run(st, &federations, now, &mut report).await {
+        report.error("population", e);
+    }
     for fed in &federations {
         if refresh_political {
             if let Err(e) = stocks::refresh_political_cache(st, fed).await {

@@ -1017,6 +1017,146 @@ paths:
           description: Cancelled
         '409':
           $ref: '#/components/responses/Error'
+  /api/admin/population:
+    get:
+      tags:
+      - Admin
+      operationId: getPopulation
+      summary: Population engine clock and the neutral defaults of every setting
+      responses:
+        '200':
+          description: State
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - state
+                - defaults
+                properties:
+                  state:
+                    $ref: '#/components/schemas/PopulationState'
+                  defaults:
+                    type: object
+                    additionalProperties:
+                      type: number
+    put:
+      tags:
+      - Admin
+      operationId: updatePopulation
+      summary: Starts or stops the engine (observation mode) and sets its seed
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled:
+                  type: boolean
+                  description: Starting again does not replay the time it was stopped
+                seed:
+                  type: integer
+                  format: int64
+      responses:
+        '200':
+          description: State
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - state
+                properties:
+                  state:
+                    $ref: '#/components/schemas/PopulationState'
+  /api/admin/population/settings:
+    get:
+      tags:
+      - Admin
+      operationId: listPopulationSettings
+      summary: The overrides stored (the code's neutral default applies to the rest)
+      responses:
+        '200':
+          description: Overrides
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PopulationSetting'
+    put:
+      tags:
+      - Admin
+      operationId: putPopulationSetting
+      summary: Sets or removes (value null) one setting, live; layers are default, type, village
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - scope
+              - key
+              properties:
+                scope:
+                  type: string
+                  enum:
+                  - default
+                  - type
+                  - village
+                scopeKey:
+                  type: string
+                  description: Village type, or village id; empty for default
+                key:
+                  type: string
+                value:
+                  type:
+                  - number
+                  - 'null'
+      responses:
+        '204':
+          description: Saved
+        '400':
+          $ref: '#/components/responses/Error'
+  /api/admin/population/history:
+    get:
+      tags:
+      - Admin
+      operationId: getPopulationHistory
+      summary: Cohorts and flows per village and demographic day, latest first
+      parameters:
+      - name: village
+        in: query
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          default: 500
+      responses:
+        '200':
+          description: History
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PopulationDay'
   /api/admin/simulation:
     get:
       tags:
@@ -2479,6 +2619,74 @@ components:
           enum:
           - live
           - dryrun
+    PopulationState:
+      type: object
+      required:
+      - enabled
+      - seed
+      - years
+      properties:
+        enabled:
+          type: boolean
+        seed:
+          type: integer
+          format: int64
+        years:
+          type: number
+          description: Demographic age of the world
+        lastStepAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+    PopulationSetting:
+      type: object
+      required:
+      - scope
+      - scopeKey
+      - key
+      - value
+      properties:
+        scope:
+          type: string
+        scopeKey:
+          type: string
+        key:
+          type: string
+        value:
+          type: number
+    PopulationDay:
+      type: object
+      required:
+      - day
+      - villageId
+      - children
+      - adults
+      - elders
+      - births
+      - deaths
+      - arrivals
+      - departures
+      properties:
+        day:
+          type: string
+          format: date
+        villageId:
+          $ref: '#/components/schemas/Uuid'
+        children:
+          type: integer
+        adults:
+          type: integer
+        elders:
+          type: integer
+        births:
+          type: integer
+        deaths:
+          type: integer
+        arrivals:
+          type: integer
+        departures:
+          type: integer
     TickReport:
       type: object
       required:
@@ -2518,6 +2726,12 @@ components:
           type: integer
         minted:
           type: integer
+        populationSteps:
+          type: integer
+          description: Hourly steps of the population engine replayed by this tick
+        populationTotal:
+          type: integer
+          description: Living total after them (0 when the engine is off)
         errors:
           type: array
           items:

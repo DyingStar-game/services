@@ -7,6 +7,7 @@ pub mod sales;
 pub mod health;
 pub mod inspections;
 pub mod machines;
+pub mod population;
 pub mod reads;
 pub mod views;
 
@@ -84,6 +85,10 @@ pub fn build(st: AppState) -> Router {
         // Orders
         .route("/orders", post(admin::create_order_admin))
         .route("/orders/{id}/cancel", post(admin::cancel_order))
+        // Population engine (observation mode)
+        .route("/population", get(population::state).put(population::update_state))
+        .route("/population/settings", get(population::list_settings).put(population::put_setting))
+        .route("/population/history", get(population::history))
         // Simulation
         .route("/simulation", get(admin::simulation_state))
         .route("/simulation/tick", post(admin::force_tick))
