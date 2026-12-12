@@ -106,6 +106,13 @@ Banc de 43 cas (`config/eval/cases.yaml`, sept familles), tier `small`, LM Studi
 (Qwen environ 57 %), et latence p50 548 ms contre 366. Le menu numéroté (R8) le dégrade aussi (151/192 contre
 162/192). Pas de gagnant net : Gemma n'invente ni ne paie à tort, le Qwen suit mieux les ordres et les langues.
 
+`google/gemma-4-e4b` (7,5 B, 6,3 Go), même banc, 3 passages. **Choix libre : 84/192 (44 %)**, latence p50 1,98 s : il répond
+`no_op` à de vraies questions (« tu vends quoi ? » → rien) et donne des tours invalides. **Avec le menu numéroté : 147/192
+(77 %)**, p50 0,98 s : outils 21/21, lore 40/45, ton 9/9, paiement 11/12 ; mais actions 12/30 et langues 4/21. Plus lent et
+moins bon que le e2b en libre (162/192) comme que le `qwen3-4b` (94 %) : ni l'un ni l'autre ne le bat. À retenir : **le menu
+aide un modèle qui choisit mal dans une liste libre** (e4b : +33 points) et dégrade celui qui choisit bien (`qwen3-4b` :
+-7 points) ; `llm.menu` est donc un réglage par modèle, à décider au banc, pas un défaut.
+
 ## Menu d'actions (R8, mesuré le 12 décembre 2026)
 
 `llm.menu: true` (défaut `false`) : le harnais énumère les actions faisables ce tour-ci (`src/llm/menu.rs` :
