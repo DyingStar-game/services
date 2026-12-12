@@ -361,6 +361,181 @@ fonction pure `crowd_plan`), pour ne rien réécrire ensuite.
 | 7 | `feat/pop-coupling` | couplage économie, caisses réelles (dev d'abord) | 2, et la nourriture |
 | 8 | `feat/npc-embodiment` (npc, social, kubernetes) | incarnation, maires, acte « apparence » (absent de `gateway/`, à ajouter), compte de service | 3 |
 
+**Avancement (2026-12-12), branches locales non poussées, empilées dans services :**
+`feat/pop-contract` → `feat/pop-engine` → `feat/pop-notables` (= `feat/pop-facts-api`) → `feat/pop-coupling` →
+`feat/npc-embodiment` → `feat/social-appoint-head` ; `feat/crowd-prototype` dans DyingStar.
+- 0 fait : migrations `0019` à `0022`, taux pour mille (`village_flows.per_thousand`, taux effectif à la lecture).
+- 1 fait : `src/population/` pur, étape du tick, API admin (état, réglages, historique), éteint par défaut.
+- 2 fait : notables fondés avec les premières cohortes, morts, naissances, héritage, caisses en parts, postes (maire,
+  marchand) vacants puis retirés au sort ; le tout branché au tick et testé sur une vraie base.
+- 3 fait : `GET /villages/{id}/population` (nombres et graine), `PUT /internal/population/presence`.
+- 7 en partie : `couple_economy` fait suivre les flux pour mille à la population vivante (réglage par défaut seulement).
+  Reste : seuils (`policies`), caisses réelles côté economie, nourriture.
+- 8 en partie : API d'incarnation côté simulateur, acte `set_appearance` de la gateway NPC, route sociale pour
+  pourvoir une tête vacante. Reste : le module du client du cluster (lit les incarnations, déclare les PNJ, associe
+  après l'arrivée), le compte de service et ses droits (`kubernetes`).
+- 5 en partie : `CrowdPlan` pur + tests GUT (non lancés).
+- **Vérifié** : `cargo test` complet de universesimulator (141 tests) et de npc (655), vitest de social (55), contre un
+  Postgres jetable dans le cluster k3d (namespace `usim-test`). **Non vérifié : les tests GUT** (Godot glibc, conteneur
+  Alpine/musl, lancement via un chargeur glibc refusé).
+- **Performance Godot (décision 2026-12-12) :** ce qui coûtera (positions de N figurants à chaque image) s'écrit en
+  **C#**, sur le modèle des jumeaux existants (`CharpyContactsNative`, `TileFrameNative`) : `CrowdPlan` reste la
+  référence GDScript, un jumeau `CrowdPlanNative` calcule un lot entier d'un coup, et un test vérifie qu'ils
+  donnent les mêmes positions. À écrire **après** la mesure du prototype.
+- Reste, dépend de Godot : 5 (scène, mesure, collisions), 6 (foule reliée à la population, `village_population.gd`).
+  Reste, hors de ma portée : 4 (adminpanel, à commiter par l'utilisateur).
+
+Un ADR par phase, au moment de l'engager.
+
+## 10. Impact technique par dépôt
+
+Taille indicative : **P** (quelques fichiers), **M** (plusieurs modules), **G** (chantier). « Nouveau » = à créer ;
+les noms des nouveaux fichiers sont des propositions.
+
+### 10.1 `services/universesimulator` (Rust) — G, phases 0 à 3
+
+| Fichier | Changement |
+|---|---|
+| `migrations/0019_population.sql` (nouveau ; **0018 est déjà prise** par `0018_crate_load_kg.sql`) | réglages (portée : défaut / type / village), cohortes (lieu × stade), état de l'horloge et graine, historique quotidien |
+| `migrations/0020_notables.sql` (nouveau) | notables, parents, traits, part de caisse, postes ; caisses ; virements en cours ; incarnations |
+| `src/population/` (nouveau) | `settings`, `clock`, `vital` (naissances, morts, âge), `migration`, `notables`, `succession`, `funds`, `posts`. Calcul pur, sans base ni réseau, donc testable et réutilisable pour la faune |
+| `src/db/population.rs` (nouveau) | lecture et écriture ; `src/db/mod.rs` |
+| `src/simulation/mod.rs` | nouvelle étape **avant** `flows::apply`, sous le verrou existant. Comme les autres étapes : une erreur va dans `report.error` et n'arrête pas le tick. Champs ajoutés à `TickReport` |
+| `src/simulation/flows.rs`, `planner.rs`, `src/import/mod.rs`, `src/db/world.rs` | **couplage** : stocker le taux et le seuil pour mille, les multiplier au tick. Aujourd'hui multipliés une fois à l'import |
+| `src/clients/{mod,live,fake}.rs` | portefeuille `npc` (créer, lire, créditer, débiter) pour les caisses |
+| `src/routes/population.rs` (nouveau), `src/routes/mod.rs`, `openapi.yaml` | voir ci-dessous |
+| `src/config.rs` | seulement marche / arrêt ; les autres réglages sont en base, modifiables à chaud |
+| `src/tests.rs` | un village sur plusieurs générations, invariant des caisses, reprise après coupure |
+
+Routes à ajouter :
+
+| Route | Appelant | Phase |
+|---|---|---|
+| `GET` / `PUT /api/admin/population/settings`, `GET …/history`, `…/notables` | panel | 1-2 |
+| `GET /api/villages/{id}/population` (effectifs par stade, graine, part au travail par heure) | **client du jeu** | 3 |
+| `PUT /api/internal/population/presence` (villages où il y a des joueurs) | serveur Godot | 3 |
+| `GET /api/internal/population/embodiments`, `PUT …/{id}` (qui incarner, où en est-on) | client du cluster NPC | 4 |
+
+Points d'attention : un village inactif (`active = false`) est gelé ; `villages.population` n'est lue qu'à
+l'initialisation ; le pas est d'une heure, rejoué au plus 24 fois (`MAX_ELAPSED_H`).
+
+### 10.2 Client Godot (`DyingStar`) — G, phase 4 (prototype possible plus tôt)
+
+**Bonne nouvelle : l'essentiel des briques existe.**
+
+| Besoin | Déjà là |
+|---|---|
+| Même heure sur toutes les machines | `Globals.reference_time()` |
+| Même personne pour la même graine | `CharacterAppearance.from_uuid()` (identique sur chaque machine), avec l'âge : rides, cheveux gris |
+| Un figurant sans réseau ni physique, animation en pause hors écran | `levels/menu_stage/mannequin.gd` (scène du menu) |
+| Appeler le simulateur depuis le client | `player_services.gd` (`SERVICE_SIMULATOR`, déjà utilisé pour le marché et les pannes) |
+| Mesurer le coût | `test/perf/remote_players_bench.gd`, `--village-bench` |
+
+| Fichier | Changement |
+|---|---|
+| `scenes/globals/player_services.gd` | `village_population(id)` |
+| `scenes/_universe/characters/crowd/crowd_plan.gd` (nouveau) | **fonction pure** : (village, graine, n° du citoyen, heure) → lieu, activité, position. Partagée par le client et le serveur |
+| `…/crowd/village_crowd.gd`, `crowd_citizen.tscn` (nouveaux) | affiche les figurants proches, inspirés du mannequin ; réactions locales (s'écarter, saluer) |
+| `…/urban/poi_villages.gd` | côté client, créer la foule du village (aujourd'hui `_ready` s'arrête là si on n'est pas serveur) |
+| `…/urban/villages/ares_village_mining`, `…/cities/ares_city_factory` | points de présence et chemins, dans un **fichier à part** : seul le serveur lit la scène du village, le client n'en reçoit que les objets réseau |
+| Réglages graphiques | densité de foule, jusqu'à « aucune » |
+| `test/unit/`, `test/perf/` | même résultat sur deux machines ; banc de 50 à 200 figurants |
+
+Difficultés repérées :
+- **Pas de chemins côté client** : `NpcNavCache` n'existe que sur le serveur. La foule suit des chemins dessinés à
+  la main ; elle ne cherche pas sa route.
+- **Collisions (oubli relevé par l'utilisateur)** : voir §10.9. Un figurant purement client se traverse.
+- **Pas de sol en collision sur le client** (`planet_terrain.gd` : seul le serveur la construit). On ne peut donc pas
+  poser un figurant par un rayon vers le sol : hauteur calculée par les fonctions du terrain
+  (`surface_point_for_direction`), ou écrite dans les points du village, surtout à l'intérieur des bâtiments.
+- **Coût des corps** : chaque apparence est un maillage fabriqué puis gardé en mémoire. Partir d'un **petit nombre
+  d'apparences partagées** (par exemple 20 à 30), à régler après mesure. Avant cela, aucun chiffre de densité
+  n'est fiable.
+- **Pas d'enfants** : tous les corps du jeu sont adultes (18 ans minimum, `set_appearance` refuse le reste). Les
+  enfants existent donc dans la simulation mais **ne sont pas affichés**.
+- Règles du dépôt : info-bulle sur chaque `@export`, pas de classe de gameplay dans un autoload, tests GUT.
+
+### 10.3 Serveur Godot (même dépôt) — P à M, phases 3-4
+
+| Fichier | Changement |
+|---|---|
+| `server/village_population.gd` (nouveau) | sur le modèle de `server/machine_breakdowns.gd` : dit au simulateur quels villages ont des joueurs |
+| `server/mission_heartbeat.gd` | l'appeler toutes les 60 s par `usim_internal` (jeton et adresse déjà en place) |
+| `scenes/player/player_server.gd` | plus tard : vérifier avec `crowd_plan.gd` le figurant auquel un joueur parle ; poser les biens d'un mort |
+
+Le serveur **ne crée aucun figurant en objet réseau** : c'est ce qui protège ses performances et Horizon. Il peut en
+revanche poser des **obstacles invisibles** pour les figurants immobiles (§10.9).
+
+### 10.4 `services/npc` (sur `develop`, branche fusionnée) — M, phase 4
+
+| Partie | Changement |
+|---|---|
+| Client du cluster, `src/client/` | nouveau module : lit les incarnations demandées, déclare ou connecte les PNJ, note leur village d'arrivée, fait l'association |
+| `src/client/definition.rs`, `brain.rs` | caractère du notable → `traits`, métier → gabarit existant |
+| `src/client/store.rs` | correspondance notable ↔ PNJ |
+| Gateway, `src/gateway/act.rs` + `control.rs` | **un acte à ajouter : changer d'apparence** (le jeu sait déjà le faire, la gateway ne le relaie pas). `Rename` existe, limité à une fois par jour |
+| Accès au simulateur | sur `develop`, `src/client/` ne contient aucun appel à universesimulator (relu 2026-12-12) ; `config.rs` garde un compte `svc-npc` qui y lit encore, hérité de l'ancien service : il faut **un compte de service propre au client**, sans passer par la gateway (elle ne porte pas de données) |
+
+- **« Personnage fixe » = la même personne à chaque visite, et non connectée en permanence.** Trois par
+  village × 120 villages = 360 sessions pour des villages vides. Elle se connecte quand des joueurs arrivent.
+- **Le nom :** plus simple que le PNJ **garde le sien** et que le notable le prenne à sa première incarnation ;
+  personne ne l'a vu avant.
+- Un PNJ occupe un logement du village, comme un joueur.
+
+### 10.5 Autres dépôts
+
+| Dépôt | Changement | Taille | Phase |
+|---|---|---|---|
+| **adminpanel** | `packages/contracts` (`make contracts-update SERVICE=universesimulator`), `apps/bff/src/routes/universesimulator.ts`, onglet dans `SimulationPage.tsx`, graphique `TrendChart` existant, textes `fr` / `en`. Droits `simulation.view` / `simulation.manage` déjà là. **Claude n'y commite pas** | M | 1-2 |
+| **services/social** | route interne pour nommer un PNJ à un poste de tête vacant ; `openapi.yaml` | P | 4 |
+| **kubernetes** | `service-universesimulator/values-*.yaml` (marche / arrêt) ; `keycloak-managed` : compte de service du client NPC et droit de lire / écrire les incarnations, **dans les fichiers dev et dans le chart** | P | 0, 4 |
+| **services/economie, inventory, persistence, mission, weather, resourcesDynamic** | rien | — | — |
+| **horizonserver** | **rien à modifier.** L'humeur d'un village pourrait un jour être une propriété de `poi_village` (fichier JSON, présent dans Horizon et dans le jeu), mais le client peut la lire par l'API | — | — |
+
+La propriété `population` de `poi_village` est déjà envoyée aux clients. **Ne pas y écrire la population
+vivante** : elle finirait dans persistence, que le simulateur relit comme valeur de départ.
+
+### 10.6 Trajet des données
+
+```
+universesimulator ──GET /api/villages/{id}/population──▶ client Godot ──▶ foule de fond (aucun réseau ensuite)
+        ▲  │
+        │  └──embodiments──▶ client du cluster NPC ──▶ gateway NPC ──▶ Horizon ──▶ PNJ incarné
+        └──PUT presence── serveur Godot
+```
+
+### 10.7 Lots de livraison
+
+| Lot | Contenu | Dépôts | Visible en jeu |
+|---|---|---|---|
+| 1 | réglages, horloge, cohortes, historique, en observation | universesimulator | non |
+| 2 | écran de démographie | adminpanel | non |
+| 3 | notables, généalogie, succession, caisses simulées | universesimulator, adminpanel | non |
+| 4 | **prototype de foule** avec un effectif fixe, et sa mesure | DyingStar | en test |
+| 5 | foule reliée à la vraie population | universesimulator, DyingStar | **oui** |
+| 6 | couplage avec l'économie, caisses réelles (avec la nourriture) | universesimulator | prix, missions |
+| 7 | PNJ incarnés, maires | npc, social, kubernetes, DyingStar | **oui** |
+
+Le lot 4 ne dépend de rien : il peut partir **en parallèle du lot 1**, et c'est lui qui dira combien de figurants le
+jeu supporte. Le lot 7 n'attend plus la fusion de `feat/npc-llm-harness` (faite) : il dépend du lot 3 et de l'acte « apparence ».
+
+#### Ordre des branches (validé 2026-12-12)
+
+Principe : figer d'abord ce que plusieurs morceaux consomment (schéma de base, taux pour mille, contrat d'API,
+fonction pure `crowd_plan`), pour ne rien réécrire ensuite.
+
+| # | Branche | Contenu | Dépend de |
+|---|---|---|---|
+| 0 | `feat/pop-contract` (universesimulator) | `openapi.yaml` complet, migrations `0019` et `0020` complètes, taux **pour mille** en base (`flows`, `planner`, `import`) | — |
+| 1 | `feat/pop-engine` | `src/population/` en calcul pur, étape du tick en observation, métriques | 0 |
+| 2 | `feat/pop-notables` | notables, généalogie, succession, caisses simulées | 1 |
+| 3 | `feat/pop-facts-api` | routes population et présence, client economie (portefeuille `npc`) | 2 |
+| 4 | `feat/pop-adminpanel` | écran des réglages et courbes (à commiter par l'utilisateur) | 0, en parallèle de 1-3 |
+| 5 | `feat/crowd-prototype` (DyingStar) | `crowd_plan.gd` pur, foule à effectif fixe, banc de mesure, collisions §10.9 | rien : peut démarrer avec 0 |
+| 6 | `feat/crowd-live` | foule reliée à la vraie population, `village_population.gd` | 3 et 5 |
+| 7 | `feat/pop-coupling` | couplage économie, caisses réelles (dev d'abord) | 2, et la nourriture |
+| 8 | `feat/npc-embodiment` (npc, social, kubernetes) | incarnation, maires, acte « apparence » (absent de `gateway/`, à ajouter), compte de service | 3 |
+
 **Avancement (2026-12-12), branches locales non poussées, empilées dans services : `feat/pop-contract` →
 `feat/pop-engine` → `feat/pop-notables` ; `feat/crowd-prototype` dans DyingStar.**
 - 0 fait : migrations `0019` / `0020`, taux pour mille (`village_flows.per_thousand`, taux effectif calculé à la lecture).
