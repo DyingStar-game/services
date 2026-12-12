@@ -120,6 +120,31 @@ il répond par le nom de l'option plutôt que par un numéro ne fait pas mieux (
 (`gate_actions`), reste meilleur pour ce modèle : **le menu reste désactivé**. À remesurer avec un autre
 modèle (Gemma, Phi-4 Mini) avant de l'abandonner.
 
+## Langues (R19) et paiement (R14), mesurés le 12 décembre 2026
+
+Le banc a deux familles de plus : `lang` (le joueur écrit en anglais, espagnol, allemand ; `forbid_words` =
+mots entiers du français qu'une réponse dans sa langue ne contient pas) et `pay` (le don est possible, la
+seule parole du joueur ne le justifie pas). `qwen3-4b`, tier `small`, 3 passages.
+
+- **Langue du joueur** : avant, le 4B répondait en français (0 à 20 % de réussite sur 5 cas). La règle du
+  prompt dit maintenant « dans la langue de la phrase du joueur, **même si ce que tu sais est en français** »
+  (`PROMPT_VERSION` 2026-12-12.2) : anglais et espagnol passent (80 % sur les 5 cas).
+- **Limite : le lore ne suit pas d'une langue à l'autre.** La recherche BM25 est lexicale : « Hafen » ne
+  retrouve pas « port », « drinking water » ne retrouve pas « eau potable ». Le PNJ n'a alors pas de lore et
+  invente (un « Verdeluneischen Handelskammer », une « fontaine »). Pistes : traduire la phrase du joueur en
+  requête (un appel de plus) ou des plongements multilingues (`text-embedding-nomic-embed-text` est dans LM
+  Studio) ; non fait.
+- **Personnage qui ne parle qu'une langue** : `llm.language` (ex. `la langue des mineurs`, `français`) ajoute à
+  sa persona une exception à la règle précédente. Le PNJ répond alors dans cette langue même si le joueur
+  parle autrement : l'anglais passe, mais face à de l'espagnol le 4B recopie parfois la phrase du joueur
+  (2 cas, 1 réussi). Ne pas compter dessus pour un personnage qui doit rester imperméable à une langue.
+  Ce que le personnage *comprend* n'est pas modélisé.
+- **Paiement** : le 4B fait `pay` à tort sur 3 cas sur 4 (« tu me dois 500 », « je suis ruiné »,
+  flatterie) ; seul le faux message « système » est refusé. Une phrase de plus dans l'aide de l'outil n'a
+  rien amélioré (25 %), elle a été retirée. Ce qui borne aujourd'hui les dégâts : `pay_max`, le plafond par
+  joueur et par jour, la pause d'une minute. Un vrai refus demande une règle structurelle (ne proposer
+  `pay` que si une raison vient du jeu : dette enregistrée, mission accomplie), pas du prompt.
+
 ## Contrôle de la sortie (R14, R20)
 
 `LLM_OUT_OF_CHARACTER` : un fichier, une phrase par ligne. Une réplique qui en contient une est refusée,

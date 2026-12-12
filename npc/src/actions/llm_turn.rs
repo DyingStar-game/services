@@ -644,6 +644,10 @@ impl LlmTurn {
                 .collect::<Vec<_>>()
                 .join(" ; ")
         };
+        if let Some(line) = cfg.language_line() {
+            p.push('\n');
+            p.push_str(&line);
+        }
         if !cfg.examples.is_empty() {
             p.push_str(&format!("\nTa façon de parler, par exemple : {}.", quote(&cfg.examples)));
         }

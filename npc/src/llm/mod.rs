@@ -425,6 +425,11 @@ pub struct LlmConfig {
     #[serde(default = "default_true")]
     pub world_facts: bool,
 
+    /// La seule langue qu'il parle (« français », « langue des mineurs »…) : il répond toujours dans
+    /// celle-ci, quelle que soit celle du joueur. Absent (défaut) : il répond dans la langue du joueur.
+    #[serde(default)]
+    pub language: Option<String>,
+
     /// Quelques répliques que ce personnage dirait (2 ou 3) : un petit modèle copie un exemple.
     #[serde(default)]
     pub examples: Vec<String>,
@@ -484,6 +489,7 @@ impl Default for LlmConfig {
             pay_per_player_day: 0,
             knowledge: Vec::new(),
             world_facts: true,
+            language: None,
             examples: Vec::new(),
             counter_examples: Vec::new(),
             busy_lines: Vec::new(),
@@ -555,6 +561,18 @@ impl LlmConfig {
     /// The size of the model this character speaks with, as declared.
     pub fn tier(&self, settings: &LlmSettings) -> Option<ModelTier> {
         settings.tier_of(self.effective_model(settings))
+    }
+
+    /// The line of the persona that fixes his language, when he has only one: an exception to the
+    /// rule « answer in the player's language » (a foreigner, an alien, a villager with his dialect).
+    pub fn language_line(&self) -> Option<String> {
+        let lang = validate::sanitize_text(self.language.as_deref()?);
+        (!lang.trim().is_empty()).then(|| {
+            format!(
+                "Exception à la règle de langue : tu ne parles que {lang}. Tu réponds toujours en {lang}, \
+                 même si le joueur te parle autrement ; si tu ne le comprends pas, dis-le en {lang}."
+            )
+        })
     }
 
     /// Whether the model answers by a number in the menu of possible actions (R8): asked by the
@@ -653,6 +671,16 @@ mod tests {
         assert_eq!(c.tool_kinds(), vec![ToolKind::Say, ToolKind::NoOp]);
         let d: LlmConfig = serde_yaml::from_str("{tools: [say, drive_to]}").unwrap();
         assert_eq!(d.tool_kinds().iter().filter(|k| **k == ToolKind::DriveTo).count(), 1, "pas de doublon");
+    }
+
+    #[test]
+    fn a_character_with_one_language_says_so_and_the_others_follow_the_player() {
+        assert_eq!(LlmConfig::default().language_line(), None, "default: the player's language is answered");
+        let c: LlmConfig = serde_yaml::from_str("language: la langue des mineurs").unwrap();
+        let line = c.language_line().unwrap();
+        assert!(line.contains("tu ne parles que la langue des mineurs") && line.contains("Exception"), "{line}");
+        let blank = LlmConfig { language: Some("  ".into()), ..Default::default() };
+        assert_eq!(blank.language_line(), None);
     }
 
     #[test]
