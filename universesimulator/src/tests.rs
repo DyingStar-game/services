@@ -1158,3 +1158,82 @@ async fn a_sale_of_nothing_or_nowhere_is_refused(pool: PgPool) {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(fake.with(|s| s.payments.is_empty()));
 }
+
+// ── Population engine ────────────────────────────────────────────────────────
+
+#[sqlx::test(migrations = "./migrations")]
+async fn the_population_engine_is_off_until_started(pool: PgPool) {
+    let (st, _fake) = setup(pool, 1_000_000).await;
+    let report = simulation::tick(&st, true).await.unwrap();
+    assert_eq!(report.population_steps, 0);
+    assert!(crate::db::population::load_cohorts(&st.pool).await.unwrap().is_empty());
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn started_the_engine_replays_whole_hours_and_keeps_the_cohorts(pool: PgPool) {
+    use crate::db::population as db;
+    let (st, _fake) = setup(pool, 1_000_000).await;
+    db::set_enabled(&st.pool, true).await.unwrap();
+    db::set_seed(&st.pool, 42).await.unwrap();
+    // The first tick only starts the clock.
+    assert_eq!(simulation::tick(&st, true).await.unwrap().population_steps, 0);
+    assert!(db::state(&st.pool).await.unwrap().last_step_at.is_some());
+    // Five hours later: five steps.
+    sqlx::query("UPDATE population_state SET last_step_at = now() - interval '5 hours 10 minutes'").execute(&st.pool).await.unwrap();
+    let report = simulation::tick(&st, true).await.unwrap();
+    assert_eq!(report.population_steps, 5, "{:?}", report.errors);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let cohorts = db::load_cohorts(&st.pool).await.unwrap();
+    assert_eq!(cohorts.len(), 3, "the three villages with a depot are simulated (not the one without)");
+    let v1 = cohorts[&id(V1)];
+    assert!((350..650).contains(&v1.total()), "starts from the village's 500: {v1:?}");
+    assert!(v1.adult > v1.child && v1.child > 0 && v1.elder > 0);
+    assert!(report.population_total > 0);
+    let years = db::state(&st.pool).await.unwrap().years;
+    assert!((years - 5.0 / 24.0).abs() < 1e-9, "{years}");
+    assert!(!db::history(&st.pool, Some(id(V1)), 10).await.unwrap().is_empty());
+    // Nothing is due right after: no step, the cohorts stay.
+    assert_eq!(simulation::tick(&st, true).await.unwrap().population_steps, 0);
+    assert_eq!(db::load_cohorts(&st.pool).await.unwrap()[&id(V1)], v1);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_long_stop_is_capped_and_the_rest_is_dropped(pool: PgPool) {
+    use crate::db::population as db;
+    let (st, _fake) = setup(pool, 1_000_000).await;
+    db::set_enabled(&st.pool, true).await.unwrap();
+    simulation::tick(&st, true).await.unwrap();
+    sqlx::query("UPDATE population_state SET last_step_at = now() - interval '10 days'").execute(&st.pool).await.unwrap();
+    assert_eq!(simulation::tick(&st, true).await.unwrap().population_steps, 24);
+    assert_eq!(simulation::tick(&st, true).await.unwrap().population_steps, 0, "not replayed later");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn settings_layer_by_village_over_type_over_default(pool: PgPool) {
+    use crate::db::population as db;
+    use crate::population::Settings;
+    let (st, _fake) = setup(pool, 1_000_000).await;
+    db::put_setting(&st.pool, "default", "", "birth_rate", 0.05).await.unwrap();
+    db::put_setting(&st.pool, "type", "mining", "birth_rate", 0.06).await.unwrap();
+    db::put_setting(&st.pool, "village", &id(V1).to_string(), "birth_rate", 0.07).await.unwrap();
+    let layers = db::load_settings(&st.pool).await.unwrap();
+    let empty = Default::default();
+    let ty = layers.by_type.get("mining").unwrap();
+    assert_eq!(Settings::layered(&[&layers.default]).get("birth_rate"), 0.05);
+    assert_eq!(Settings::layered(&[&layers.default, ty]).get("birth_rate"), 0.06);
+    assert_eq!(Settings::layered(&[&layers.default, ty, layers.by_village.get(&id(V1)).unwrap_or(&empty)]).get("birth_rate"), 0.07);
+    assert!(db::delete_setting(&st.pool, "village", &id(V1).to_string(), "birth_rate").await.unwrap());
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_per_thousand_flow_follows_the_village_population(pool: PgPool) {
+    let (st, _fake) = setup(pool, 1_000_000).await;
+    let water_id = catalog::find_resource(&st.pool, Some("water"), None).await.unwrap().unwrap().id;
+    let flow = world::create_flow(&st.pool, &world::FlowInput { village_id: id(V2), resource_id: water_id, rate_per_hour: -20.0, per_thousand: true, source: "manual".into(), label: None }).await.unwrap();
+    let pop = world::get_village(&st.pool, id(V2)).await.unwrap().unwrap().population as f64;
+    assert!((flow.rate_per_hour - (-20.0 * pop / 1000.0)).abs() < 1e-9);
+    assert_eq!(flow.stored_rate_per_hour, -20.0);
+    sqlx::query("UPDATE villages SET population = population * 2 WHERE id = $1").bind(id(V2)).execute(&st.pool).await.unwrap();
+    let after = world::list_flows(&st.pool, Some(id(V2)), None).await.unwrap().into_iter().find(|f| f.id == flow.id).unwrap();
+    assert!((after.rate_per_hour - 2.0 * flow.rate_per_hour).abs() < 1e-9, "the tick sees the new population");
+}
