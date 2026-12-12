@@ -249,33 +249,41 @@ pub async fn load_rosters(pool: &PgPool) -> Result<HashMap<Uuid, Roster>> {
     Ok(out)
 }
 
-/// Writes back what changed. Parents come before their children in `people`, so the foreign keys hold.
+/// Writes back what changed, a few statements per village whatever the number of people (the cost of a tick
+/// is the round trips to the database, not the rows). A new notable may name a parent that is new too: one
+/// statement checks its foreign keys at its end, so they hold whatever the order inside it.
 pub async fn save_roster(pool: &PgPool, village: Uuid, r: &Roster) -> Result<()> {
-    for p in r.people.iter().filter(|p| p.dirty || p.is_new) {
-        if p.is_new {
-            sqlx::query(
-                "INSERT INTO notables (id, village_id, born_years, died_years, traits, parent_a, parent_b, wealth_share)
-                 VALUES ($1, $2, $3, $4, jsonb_build_object('character', $5::DOUBLE PRECISION), $6, $7, $8)
-                 ON CONFLICT (id) DO NOTHING",
-            )
-            .bind(Uuid::from_u128(p.id))
-            .bind(village)
-            .bind(p.born_years)
-            .bind(p.died_years)
-            .bind(p.character)
-            .bind(p.parents[0].map(Uuid::from_u128))
-            .bind(p.parents[1].map(Uuid::from_u128))
-            .bind(p.wealth)
-            .execute(pool)
-            .await?;
-        } else {
-            sqlx::query("UPDATE notables SET died_years = $2, wealth_share = $3 WHERE id = $1")
-                .bind(Uuid::from_u128(p.id))
-                .bind(p.died_years)
-                .bind(p.wealth)
-                .execute(pool)
-                .await?;
-        }
+    let new: Vec<&Person> = r.people.iter().filter(|p| p.is_new).collect();
+    if !new.is_empty() {
+        sqlx::query(
+            "INSERT INTO notables (id, village_id, born_years, died_years, traits, parent_a, parent_b, wealth_share)
+             SELECT id, $1, born, died, jsonb_build_object('character', character), parent_a, parent_b, wealth
+             FROM UNNEST($2::UUID[], $3::DOUBLE PRECISION[], $4::DOUBLE PRECISION[], $5::DOUBLE PRECISION[], $6::UUID[], $7::UUID[], $8::BIGINT[])
+                  AS t(id, born, died, character, parent_a, parent_b, wealth)
+             ON CONFLICT (id) DO NOTHING",
+        )
+        .bind(village)
+        .bind(new.iter().map(|p| Uuid::from_u128(p.id)).collect::<Vec<_>>())
+        .bind(new.iter().map(|p| p.born_years).collect::<Vec<_>>())
+        .bind(new.iter().map(|p| p.died_years).collect::<Vec<_>>())
+        .bind(new.iter().map(|p| p.character).collect::<Vec<_>>())
+        .bind(new.iter().map(|p| p.parents[0].map(Uuid::from_u128)).collect::<Vec<_>>())
+        .bind(new.iter().map(|p| p.parents[1].map(Uuid::from_u128)).collect::<Vec<_>>())
+        .bind(new.iter().map(|p| p.wealth).collect::<Vec<_>>())
+        .execute(pool)
+        .await?;
+    }
+    let changed: Vec<&Person> = r.people.iter().filter(|p| p.dirty && !p.is_new).collect();
+    if !changed.is_empty() {
+        sqlx::query(
+            "UPDATE notables n SET died_years = t.died, wealth_share = t.wealth
+             FROM UNNEST($1::UUID[], $2::DOUBLE PRECISION[], $3::BIGINT[]) AS t(id, died, wealth) WHERE n.id = t.id",
+        )
+        .bind(changed.iter().map(|p| Uuid::from_u128(p.id)).collect::<Vec<_>>())
+        .bind(changed.iter().map(|p| p.died_years).collect::<Vec<_>>())
+        .bind(changed.iter().map(|p| p.wealth).collect::<Vec<_>>())
+        .execute(pool)
+        .await?;
     }
     sqlx::query(
         "INSERT INTO village_funds (village_id, anonymous_share, to_commune) VALUES ($1, $2, $3)
@@ -286,10 +294,13 @@ pub async fn save_roster(pool: &PgPool, village: Uuid, r: &Roster) -> Result<()>
     .bind(r.to_commune)
     .execute(pool)
     .await?;
-    for post in r.posts.iter().filter(|p| p.dirty) {
-        upsert_post(pool, village, &post.name, post.holder.map(Uuid::from_u128), post.vacant_since_years).await?;
-    }
-    Ok(())
+    let posts: Vec<&Post> = r.posts.iter().filter(|p| p.dirty).collect();
+    upsert_posts(
+        pool,
+        village,
+        &posts.iter().map(|p| (p.name.as_str(), p.holder.map(Uuid::from_u128), p.vacant_since_years)).collect::<Vec<_>>(),
+    )
+    .await
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
@@ -477,19 +488,37 @@ pub async fn notable_facts(pool: &PgPool, notable: Uuid) -> Result<Option<(Uuid,
 
 /// Names a holder (`Some`) or leaves the post vacant since `years` (`None`: the village's rule fills it after the delay).
 pub async fn set_post_holder(pool: &PgPool, village: Uuid, post: &str, holder: Option<Uuid>, years: f64) -> Result<()> {
-    upsert_post(pool, village, post, holder, if holder.is_some() { None } else { Some(years) }).await
+    upsert_posts(pool, village, &[(post, holder, if holder.is_some() { None } else { Some(years) })]).await
 }
 
-async fn upsert_post(pool: &PgPool, village: Uuid, post: &str, holder: Option<Uuid>, vacant_since_years: Option<f64>) -> Result<()> {
+/// `(post, holder, vacant since)` of each post written.
+async fn upsert_posts(pool: &PgPool, village: Uuid, posts: &[(&str, Option<Uuid>, Option<f64>)]) -> Result<()> {
+    if posts.is_empty() {
+        return Ok(());
+    }
     sqlx::query(
-        "INSERT INTO village_posts (village_id, post, holder, vacant_since_years) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (village_id, post) DO UPDATE SET holder = $3, vacant_since_years = $4",
+        "INSERT INTO village_posts (village_id, post, holder, vacant_since_years)
+         SELECT $1, post, holder, vacant FROM UNNEST($2::TEXT[], $3::UUID[], $4::DOUBLE PRECISION[]) AS t(post, holder, vacant)
+         ON CONFLICT (village_id, post) DO UPDATE SET holder = EXCLUDED.holder, vacant_since_years = EXCLUDED.vacant_since_years",
     )
     .bind(village)
-    .bind(post)
-    .bind(holder)
-    .bind(vacant_since_years)
+    .bind(posts.iter().map(|p| p.0.to_string()).collect::<Vec<_>>())
+    .bind(posts.iter().map(|p| p.1).collect::<Vec<_>>())
+    .bind(posts.iter().map(|p| p.2).collect::<Vec<_>>())
     .execute(pool)
     .await?;
+    Ok(())
+}
+/// Starts the population over (a test tier): the cohorts, the notables with their funds, posts, transfers and
+/// embodiments are emptied, the clock goes back to zero, and with `per_village` every village gets that many
+/// inhabitants, from which the engine founds its cohorts at the next tick. The history and the settings stay.
+pub async fn reset(pool: &PgPool, per_village: Option<i64>) -> Result<()> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("TRUNCATE notables, village_funds, fund_transfers, village_posts, population_embodiments, population_cohorts CASCADE").execute(&mut *tx).await?;
+    sqlx::query("UPDATE population_state SET years = 0, last_step_at = NULL").execute(&mut *tx).await?;
+    if let Some(n) = per_village {
+        sqlx::query("UPDATE villages SET population = $1").bind(n).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
     Ok(())
 }

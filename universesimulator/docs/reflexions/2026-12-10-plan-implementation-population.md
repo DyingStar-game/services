@@ -67,6 +67,19 @@ session Horizon, donc **notable ≠ PNJ**.
   politique garde `appointedBy` / `revokedBy` (l'entité d'ARES).
 - **Élections (décidé le 2026-12-12)** : possibles un jour, **hors ARES et Sandbox**, pour les villages et villes de
   joueurs ; **pas au début du jeu**. Le mode 2 de `post_<poste>_filling` reste réservé et tiré au sort en attendant.
+- **Paliers de test de performance (2026-12-12)** : pour repartir à une taille donnée par village,
+  `POST /api/admin/population/reset { "perVillage": 5000, "confirm": true }` (admin) vide cohortes, notables, caisses,
+  postes et incarnations, remet l'horloge à zéro et donne cette taille à tous les villages ; le moteur refonde ses
+  cohortes au tick suivant (la resynchronisation depuis la persistance réécrit `villages.population` toutes les
+  15 min : rejouer le palier si elle est passée). Le même palier redonne les mêmes notables (graine). Deux
+  mesures, à lancer à la main en `--release` : le moteur pur (sans base) `POP_TIERS=250,1000,5000,20000,65000 cargo test
+  --release population::perf -- --ignored --nocapture`, et le tick réel avec la base `DATABASE_URL=… cargo test
+  --release tick_cost_by_tier -- --ignored --nocapture`. Mesuré ici (118 villages, moteur pur) : 250 hab. par village
+  0,2 ms par pas pour tout le monde, 5 000 : 1,2 ms, 20 000 : 4,6 ms, 65 000 (7,7 millions d'habitants, 50 000
+  notables) : 13 ms. Linéaire. Le coût réel était l'écriture en base, un aller-retour par notable : 0,5 ms par notable
+  à chaque tick, 3 s pour fonder 1 285 notables ; les écritures sont maintenant groupées (quelques requêtes par
+  village), le tick ne dépend plus du nombre de notables (≈ 170 ms sur 3 villages de test, dont l'essentiel n'est
+  pas la population). Le côté Godot (la foule affichée) se mesure sur l'hôte, palier par palier avec la même route.
 - **Choix du titulaire d'un poste** : poste vacant pendant un délai réglable, puis tirage au hasard pondéré par
   un score (caractère, ancienneté, patrimoine ; poids réglables) parmi les notables adultes du village.
 - **La nourriture arrive prochainement** dans le jeu : le facteur nourriture est prévu dès le départ,

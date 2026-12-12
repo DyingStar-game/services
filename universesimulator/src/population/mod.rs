@@ -7,6 +7,8 @@
 pub mod clock;
 pub mod funds;
 pub mod migration;
+#[cfg(test)]
+mod perf;
 pub mod posts;
 pub mod roster;
 pub mod rng;

@@ -1188,6 +1188,30 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/Notable'
+  /api/admin/population/reset:
+    post:
+      tags:
+      - Admin
+      operationId: resetPopulation
+      summary: Start the population over at a given size per village (the tiers of a performance test)
+      description: Empties the cohorts, the notables with their funds, posts and embodiments, puts the clock back to zero and, with perVillage, gives every village that many inhabitants. The engine founds its cohorts again at the next tick. History and settings stay. Admin only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                perVillage: { type: integer, minimum: 1, maximum: 10000000 }
+                confirm: { type: boolean, description: Must be true }
+      responses:
+        '200':
+          description: The engine state after the reset
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
   /api/admin/population/posts:
     get:
       tags:

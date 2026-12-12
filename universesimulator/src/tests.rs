@@ -1247,7 +1247,7 @@ async fn the_engine_founds_notables_with_a_fund_and_posts(pool: PgPool) {
     db::put_setting(&st.pool, "default", "", "post_vacancy_years", 0.0).await.unwrap();
     db::set_enabled(&st.pool, true).await.unwrap();
     simulation::tick(&st, true).await.unwrap();
-    for _ in 0..3 {
+    for _ in 0..5 {
         sqlx::query("UPDATE population_state SET last_step_at = now() - interval '24 hours 10 minutes'").execute(&st.pool).await.unwrap();
         let r = simulation::tick(&st, true).await.unwrap();
         assert!(r.errors.is_empty(), "{:?}", r.errors);
@@ -1266,6 +1266,78 @@ async fn the_engine_founds_notables_with_a_fund_and_posts(pool: PgPool) {
     assert!(db::list_notables(&st.pool, None, true, 5000).await.unwrap().len() >= alive.len());
 }
 
+/// A measurement, not a test: what the real tick (database included) costs at a population per village.
+/// `DATABASE_URL=... POP_TIERS=250,1000,5000 cargo test --release tick_cost_by_tier -- --ignored --nocapture`
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "a measurement, run by hand"]
+async fn tick_cost_by_tier(pool: PgPool) {
+    use crate::db::population as db;
+    let (st, _fake) = setup(pool, 1_000_000).await;
+    let tiers: Vec<i64> = std::env::var("POP_TIERS").ok().map(|v| v.split(',').filter_map(|t| t.trim().parse().ok()).collect()).unwrap_or_else(|| vec![250, 1_000, 5_000, 20_000]);
+    let villages: i64 = sqlx::query_scalar("SELECT count(*) FROM villages").fetch_one(&st.pool).await.unwrap();
+    db::put_setting(&st.pool, "default", "", "notable_start_share", 0.01).await.unwrap();
+    db::put_setting(&st.pool, "default", "", "post_storekeeper", 5.0).await.unwrap();
+    db::set_enabled(&st.pool, true).await.unwrap();
+    println!("\n{villages} villages");
+    println!("{:>10} {:>11} {:>9} {:>16} {:>18}", "per village", "notables", "founding", "ms/tick (steady)", "ms/tick (a day)");
+    for tier in tiers {
+        for t in ["notables", "population_cohorts", "village_funds", "village_posts", "population_embodiments"] {
+            sqlx::query(&format!("TRUNCATE {t} CASCADE")).execute(&st.pool).await.ok();
+        }
+        sqlx::query("UPDATE villages SET population = $1").bind(tier).execute(&st.pool).await.unwrap();
+        sqlx::query("UPDATE population_state SET years = 0, last_step_at = NULL").execute(&st.pool).await.unwrap();
+        let started = std::time::Instant::now();
+        simulation::tick(&st, true).await.unwrap();
+        let founding = started.elapsed().as_secs_f64() * 1000.0;
+        let mut one = 0.0;
+        for _ in 0..5 {
+            sqlx::query("UPDATE population_state SET last_step_at = now() - interval '1 hour 1 minute'").execute(&st.pool).await.unwrap();
+            let started = std::time::Instant::now();
+            simulation::tick(&st, true).await.unwrap();
+            one += started.elapsed().as_secs_f64() * 1000.0 / 5.0;
+        }
+        sqlx::query("UPDATE population_state SET last_step_at = now() - interval '24 hours 1 minute'").execute(&st.pool).await.unwrap();
+        let started = std::time::Instant::now();
+        simulation::tick(&st, true).await.unwrap();
+        let day = started.elapsed().as_secs_f64() * 1000.0;
+        let notables: i64 = sqlx::query_scalar("SELECT count(*) FROM notables WHERE died_years IS NULL").fetch_one(&st.pool).await.unwrap();
+        println!("{tier:>10} {notables:>11} {founding:>9.0} {one:>16.0} {day:>18.0}");
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_test_tier_starts_the_population_over_at_a_size_per_village(pool: PgPool) {
+    use crate::db::population as db;
+    let (st, _fake) = setup(pool, 1_000_000).await;
+    let admin = [("x-player-id", "00000000-0000-0000-0000-0000000000ad"), ("x-player-roles", "admin")];
+    db::put_setting(&st.pool, "default", "", "notable_start_share", 0.1).await.unwrap();
+    db::set_enabled(&st.pool, true).await.unwrap();
+    simulation::tick(&st, true).await.unwrap();
+    for _ in 0..2 {
+        sqlx::query("UPDATE population_state SET last_step_at = now() - interval '24 hours 10 minutes'").execute(&st.pool).await.unwrap();
+        simulation::tick(&st, true).await.unwrap();
+    }
+    assert!(!db::list_notables(&st.pool, None, true, 5000).await.unwrap().is_empty());
+    // Refused without the confirmation, out of range, or by a non-admin.
+    assert_eq!(call(&st, "POST", "/api/admin/population/reset", &admin, Some(json!({ "perVillage": 2000, "confirm": false }))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(call(&st, "POST", "/api/admin/population/reset", &admin, Some(json!({ "perVillage": 0, "confirm": true }))).await.0, StatusCode::BAD_REQUEST);
+    let player = [("x-player-id", "00000000-0000-0000-0000-000000000077")];
+    assert_eq!(call(&st, "POST", "/api/admin/population/reset", &player, Some(json!({ "confirm": true }))).await.0, StatusCode::FORBIDDEN);
+    assert!(!db::list_notables(&st.pool, None, true, 5000).await.unwrap().is_empty(), "nothing was lost by the refusals");
+    // Confirmed: emptied, the clock at zero, every village at the size.
+    let (status, _) = call(&st, "POST", "/api/admin/population/reset", &admin, Some(json!({ "perVillage": 2000, "confirm": true }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(db::list_notables(&st.pool, None, false, 5000).await.unwrap().is_empty());
+    assert!(db::load_cohorts(&st.pool).await.unwrap().is_empty());
+    assert_eq!(db::state(&st.pool).await.unwrap().years, 0.0);
+    let sizes: Vec<i64> = sqlx::query_scalar("SELECT DISTINCT population FROM villages").fetch_all(&st.pool).await.unwrap();
+    assert_eq!(sizes, vec![2000]);
+    // And the engine founds its cohorts again from that size.
+    simulation::tick(&st, true).await.unwrap();
+    let cohorts = db::load_cohorts(&st.pool).await.unwrap();
+    assert!(cohorts.values().all(|c| c.total() == 2000), "{cohorts:?}");
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn an_admin_names_the_holder_of_a_post_by_hand(pool: PgPool) {
     use crate::db::population as db;
@@ -1276,7 +1348,7 @@ async fn an_admin_names_the_holder_of_a_post_by_hand(pool: PgPool) {
     db::put_setting(&st.pool, "default", "", "post_vacancy_years", 1000.0).await.unwrap();
     db::set_enabled(&st.pool, true).await.unwrap();
     simulation::tick(&st, true).await.unwrap();
-    for _ in 0..3 {
+    for _ in 0..5 {
         sqlx::query("UPDATE population_state SET last_step_at = now() - interval '24 hours 10 minutes'").execute(&st.pool).await.unwrap();
         simulation::tick(&st, true).await.unwrap();
     }

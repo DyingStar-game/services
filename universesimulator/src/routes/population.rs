@@ -191,3 +191,25 @@ pub async fn put_post(State(st): State<AppState>, Extension(c): Extension<Caller
     db::set_post_holder(&st.pool, village, &post, body.notable_id, years).await?;
     Ok(Json(json!({ "items": db::list_posts(&st.pool, Some(village)).await? })))
 }
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResetBody {
+    /// Inhabitants given to every village before the start; absent: the villages keep theirs.
+    pub per_village: Option<i64>,
+    /// Starting over loses the cohorts, the notables and what they own: it must be said.
+    pub confirm: bool,
+}
+
+/// Starts the population over at a given size per village: the tiers of a performance test.
+pub async fn reset(State(st): State<AppState>, Extension(c): Extension<Caller>, Json(body): Json<ResetBody>) -> Result<Json<Value>> {
+    c.require_admin()?;
+    if !body.confirm {
+        return Err(AppError::BadRequest("confirm must be true: this empties the cohorts and the notables".into()));
+    }
+    if body.per_village.is_some_and(|n| !(1..=10_000_000).contains(&n)) {
+        return Err(AppError::BadRequest("perVillage must be between 1 and 10 000 000".into()));
+    }
+    db::reset(&st.pool, body.per_village).await?;
+    Ok(Json(json!({ "state": db::state(&st.pool).await? })))
+}
