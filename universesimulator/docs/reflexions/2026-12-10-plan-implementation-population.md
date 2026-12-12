@@ -361,6 +361,16 @@ fonction pure `crowd_plan`), pour ne rien réécrire ensuite.
 | 7 | `feat/pop-coupling` | couplage économie, caisses réelles (dev d'abord) | 2, et la nourriture |
 | 8 | `feat/npc-embodiment` (npc, social, kubernetes) | incarnation, maires, acte « apparence » (absent de `gateway/`, à ajouter), compte de service | 3 |
 
+**Avancement (2026-12-12), branches locales non poussées, empilées dans services : `feat/pop-contract` →
+`feat/pop-engine` → `feat/pop-notables` ; `feat/crowd-prototype` dans DyingStar.**
+- 0 fait : migrations `0019` / `0020`, taux pour mille (`village_flows.per_thousand`, taux effectif calculé à la lecture).
+- 1 fait : `src/population/` pur (33 tests), étape du tick, API admin (état, réglages, historique), éteint par défaut.
+- 2 en partie : règles pures de succession, caisses (invariant, clés) et postes ; **pas encore branchées au tick**.
+- 5 en partie : `CrowdPlan` pur + tests GUT ; ni scène ni mesure.
+- **Non vérifié : tout ce qui touche la base** (aucun Postgres dans le conteneur, lancement refusé) et les tests GUT
+  (aucun Godot). Seuls `cargo check`, `cargo clippy` et les tests purs ont tourné.
+- Reste : 2 (branchement), 3, 4 (adminpanel, à commiter par l'utilisateur), 5 (scène, mesure), 6, 7, 8.
+
 Un ADR par phase ; celui du contrat s'écrit avec la branche 0. Migrations : la dernière est `0018_crate_load_kg.sql`, donc `0019` (population) et `0020` (notables) ;
 revérifier avant d'écrire, d'autres PR peuvent en ajouter.
 
