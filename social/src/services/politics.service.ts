@@ -817,8 +817,9 @@ export async function addNpcPoliticalMember(
  * @param playerId - NPC profile id, already a member of the entity.
  * @returns Updated entity.
  */
-export async function appointNpcPoliticalHead(entityId: string, playerId: string): Promise<PoliticalEntity> {
+export async function appointNpcPoliticalHead(entityId: string, playerId: string, appointedBy?: string): Promise<PoliticalEntity> {
   const entity = await requirePoliticalEntity(entityId);
+  if (appointedBy) await requirePoliticalEntity(appointedBy);
   if (entity.headId) throw conflict(t('conflict.head_not_vacant'));
   await requireProfile(playerId);
   if (!(await isNpc(playerId))) throw new HttpError(400, 'NOT_AN_NPC', t('npc.add_only'));
@@ -835,7 +836,7 @@ export async function appointNpcPoliticalHead(entityId: string, playerId: string
       .where(and(eq(politicalEntities.id, entityId), isNull(politicalEntities.headId)))
       .returning();
     if (!e) throw conflict(t('conflict.head_not_vacant'));
-    await recordPoliticalActivity(entityId, null, 'head_appointed', { playerId }, tx);
+    await recordPoliticalActivity(entityId, null, 'head_appointed', { playerId, ...(appointedBy ? { appointedBy } : {}) }, tx);
     return e;
   });
   await recordActivity(playerId, 'political_head_received', { entityId });

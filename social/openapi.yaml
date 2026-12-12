@@ -2772,6 +2772,10 @@ paths:
               required: [playerId]
               properties:
                 playerId: { type: string, format: uuid }
+                appointedBy:
+                  type: string
+                  format: uuid
+                  description: Political entity in whose name the head is named (a federation); kept in the entity's activity.
       responses:
         '200':
           description: Updated entity

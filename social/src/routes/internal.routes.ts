@@ -92,6 +92,7 @@ import {
   statsBody,
   standingBody,
   targetPlayerBody,
+  appointHeadBody,
   upsertPlayerBody,
 } from './schemas.js';
 
@@ -467,9 +468,9 @@ internalRoutes.post(
   '/politics/:entityId/appoint-head',
   requireServiceRole(SERVICE_ROLES.politicsWrite),
   validate(politicalEntityIdParams, 'params'),
-  validate(targetPlayerBody),
+  validate(appointHeadBody),
   asyncHandler(async (req, res) => {
-    res.json(await appointNpcPoliticalHead(req.params.entityId, req.body.playerId));
+    res.json(await appointNpcPoliticalHead(req.params.entityId, req.body.playerId, req.body.appointedBy));
   }),
 );
 

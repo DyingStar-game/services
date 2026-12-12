@@ -65,6 +65,20 @@ describe('POST /api/internal/politics/:entityId/appoint-head', () => {
     expect(again.status).toBe(409);
   });
 
+  it('keeps in whose name the head was named, and refuses an unknown appointing entity', async () => {
+    const commune = await createPoliticalEntity(null, { type: 'commune', name: 'Village test 3' });
+    const ares = await createPoliticalEntity(null, { type: 'federation', name: 'ARES test' });
+    await call(`/api/internal/players/${NPC}/politics`, 'PUT', { entityId: commune.id });
+    const path = `/api/internal/politics/${commune.id}/appoint-head`;
+    expect((await call(path, 'POST', { playerId: NPC, appointedBy: '00000000-0000-0000-0000-000000000000' })).status).toBe(404);
+    const ok = await call(path, 'POST', { playerId: NPC, appointedBy: ares.id });
+    expect(ok.status).toBe(200);
+    const { politicalActivity } = await import('../src/db/schema/index.js');
+    const rows = await db.select().from(politicalActivity);
+    const appointed = rows.find((r: { kind?: string; type?: string }) => (r.kind ?? r.type) === 'head_appointed');
+    expect(JSON.stringify(appointed)).toContain(ares.id);
+  });
+
   it('refuses a player, a non-member, an unknown entity and a missing role', async () => {
     const commune = await createPoliticalEntity(null, { type: 'commune', name: 'Village test 2' });
     const path = `/api/internal/politics/${commune.id}/appoint-head`;

@@ -58,6 +58,9 @@ export const requestIdParams = z.object({ id: z.coerce.number().int().positive()
 
 export const targetPlayerBody = z.object({ playerId: uuidSchema });
 
+/** `appointedBy`: the political entity in whose name the head is named (a federation, a sovereign power). */
+export const appointHeadBody = targetPlayerBody.extend({ appointedBy: uuidSchema.optional() });
+
 /**
  * `?limit=&offset=` for list endpoints; the response is the envelope
  * `{ items, total, limit, offset }` (see `lib/pagination.ts`).
