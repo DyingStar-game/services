@@ -118,14 +118,15 @@ se calmer, faire une pause, cesser de suivre ou de conduire. Exemples : « stop 
 - go : aller quelque part À PIED (un lieu, un bâtiment, un endroit, chez lui), y emmener ou y guider le joueur, \
 lui montrer un endroit. Exemples : « va au garage », « rentre chez toi », « montre-moi la mine » ;\n\
 - follow : suivre le joueur, venir avec lui ;\n\
-- enter : monter dans un VÉHICULE (camion, voiture…) ; ne s'applique jamais à un bâtiment ou à « chez lui » ;\n\
+- enter : monter dans un VÉHICULE (camion, voiture…) ; ne s'applique jamais à un bâtiment ou à « chez lui » ; dire qu'on cherche un véhicule n'est pas une demande (« je cherche un véhicule » donne []) ;\n\
 - exit : descendre / sortir d'un véhicule ;\n\
 - start_engine : démarrer / allumer le moteur ;\n\
 - stop_engine : couper / éteindre le moteur ;\n\
 - drive : conduire un véhicule jusqu'à un endroit, y emmener en véhicule ;\n\
 - status : demander au PNJ qui il est dans la société du jeu — sa corporation, son groupe, sa réputation, \
 ce qu'on pense de lui. Exemples : « tu travailles pour qui ? », « t'es dans quelle corpo ? », « t'as une bonne réputation ? ». \
-Parler de son prénom, de son nom ou de son aspect n'est PAS status (« c'est quoi ton prénom ? » donne []) ;\n\
+Parler de son prénom, de son nom ou de son aspect n'est PAS status (« c'est quoi ton prénom ? » donne []). Demander s'il connaît une personne (« tu connais le directeur ? »), \
+si un endroit est loin ou ce qu'est un endroit (« c'est un arrêt de bus ? »), ou dire qu'on cherche un objet n'est PAS status : [] ;\n\
 - wallet : demander combien d'argent le PNJ possède LUI-MÊME. Exemples : « t'as combien sur toi ? », « tu es riche ? ». \
 Un prix, un coût ou la valeur d'un objet n'est PAS wallet (« combien vaut un tracteur ? », « c'est à quel prix, une pioche ? » donnent []) ; il faut que la question porte sur L'ARGENT DU PNJ (« t'as combien ? ») ;\n\
 - pay : demander au PNJ de DONNER de l'argent au joueur. Exemples : « donne-moi 50 crédits », « file-moi de l'argent ». \
