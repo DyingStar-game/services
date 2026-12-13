@@ -316,7 +316,7 @@ pub async fn decide(
                         .take(4)
                         .collect();
                     let heard = turn.heard.as_ref().map(|(_, t)| t.as_str()).unwrap_or("");
-                    if super::validate::repeats(text, &recent) {
+                    if attempt == 1 && super::validate::repeats(text, &recent) {
                         Err(Rejection::Repeats)
                     } else if attempt == 1
                         && !turn.fixed_language
