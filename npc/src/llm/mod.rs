@@ -60,7 +60,13 @@ pub struct LlmRuntime {
     pub lore: Option<std::sync::Arc<dyn lore::LoreStore>>,
     /// Fingerprint of that lore, for the journal (`lore::version`).
     pub lore_version: Option<String>,
+    /// Passages found with a translation of the phrase (a model call), kept a few minutes by phrase and scope (R4).
+    lore_cache: std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Vec<lore::Passage>)>>,
 }
+
+/// How long a translated lore search is reused, and how many are kept.
+const LORE_CACHE_TTL: Duration = Duration::from_secs(600);
+const LORE_CACHE_MAX: usize = 200;
 
 /// A character keeps its place in the free mode this long after its last turn with the model.
 pub const FREE_HOLD: Duration = Duration::from_secs(90);
@@ -98,7 +104,14 @@ impl LlmRuntime {
         if !cfg.lore_translate {
             return store.search(heard, &cfg.knowledge, n);
         }
-        lore::find_translating(
+        let key = format!("{:?}|{n}|{}", cfg.knowledge, heard.trim().to_lowercase());
+        let now = std::time::Instant::now();
+        if let Some((at, found)) = self.lore_cache.lock().unwrap().get(&key) {
+            if now.saturating_duration_since(*at) < LORE_CACHE_TTL {
+                return found.clone();
+            }
+        }
+        let found = lore::find_translating(
             store.as_ref(),
             self.backend.as_ref(),
             cfg.effective_model(&self.settings),
@@ -109,7 +122,17 @@ impl LlmRuntime {
             &cfg.knowledge,
             n,
         )
-        .await
+        .await;
+        let mut cache = self.lore_cache.lock().unwrap();
+        cache.retain(|_, (at, _)| now.saturating_duration_since(*at) < LORE_CACHE_TTL);
+        if cache.len() >= LORE_CACHE_MAX {
+            cache.clear();
+        }
+        // An empty answer may be a failed translation: not kept.
+        if !found.is_empty() {
+            cache.insert(key, (now, found.clone()));
+        }
+        found
     }
 
     /// Give the characters a lore to draw from.
@@ -124,7 +147,7 @@ impl LlmRuntime {
         memory: Option<std::sync::Arc<dyn MemoryStore>>,
         events: crate::events::EventSink,
     ) -> Self {
-        Self { settings, backend, memory, events, stats: stats::LlmStats::default(), free: Default::default(), rumors: Default::default(), lore: None, lore_version: None }
+        Self { settings, backend, memory, events, stats: stats::LlmStats::default(), free: Default::default(), rumors: Default::default(), lore: None, lore_version: None, lore_cache: Default::default() }
     }
 
     /// `None` quand le LLM est coupé ou que le backend est inutilisable (dans ce
@@ -705,6 +728,22 @@ impl LlmConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_phrase_asked_again_reuses_its_translated_lore_search_without_a_model_call() {
+        use crate::llm::backend::testing::FakeBackend;
+        let page = "---\nid: eau\nniveau: public\ntags: [x]\n---\nLe puits du village est la seule source d'eau potable.\n";
+        let store = std::sync::Arc::new(lore::Bm25Lore::new(lore::parse("t", page).unwrap()));
+        let fake = std::sync::Arc::new(FakeBackend::replying(&[r#"{"text":"Où trouver de l'eau potable au puits ?"}"#]));
+        let rt = LlmRuntime::new(LlmSettings { default_model: "m".into(), ..LlmSettings::default() }, fake.clone(), None, crate::events::EventSink::disabled())
+            .with_lore(Some((store, "v".into())));
+        let cfg: LlmConfig = serde_yaml::from_str("lore_translate: true\nknowledge: [x]").unwrap();
+        let first = rt.lore_for(&cfg, "Where can I find drinking water?").await;
+        let again = rt.lore_for(&cfg, " where can I find drinking water? ").await;
+        assert_eq!(first, again);
+        assert_eq!(first.len(), 1);
+        assert_eq!(fake.seen.lock().unwrap().len(), 1, "the second search cost no model call");
+    }
 
     #[tokio::test]
     async fn only_so_many_characters_talk_with_the_model_at_once_and_a_place_frees_up_with_time() {
