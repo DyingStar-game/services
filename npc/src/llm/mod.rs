@@ -334,7 +334,7 @@ impl Default for LlmSettings {
             default_model: String::new(),
             timeout: Duration::from_millis(6_000),
             max_concurrency: 1,
-            max_free: 6,
+            max_free: 0,
             providers: Default::default(),
             tiers: Default::default(),
             daily_tokens_per_npc: 0,

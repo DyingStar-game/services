@@ -55,7 +55,7 @@ pub struct Decision {
 
 /// Version of the prompt's wording, written in each turn's journal: change it with the rules, so
 /// that a better or worse run can be tied to the prompt it was played with.
-pub const PROMPT_VERSION: &str = "2026-12-13.1";
+pub const PROMPT_VERSION: &str = "2026-12-13.2";
 
 const SYSTEM_RULES: &str = "Tu incarnes un personnage non-joueur dans un jeu de science-fiction. \
 Tu réponds TOUJOURS par un unique objet JSON, sans texte autour. \
@@ -206,6 +206,15 @@ pub fn build_messages(
                 HistoryLine::Event(t) => format!("\n- ({})", quote_free(t)),
             });
         }
+    }
+    let said: Vec<String> = history
+        .iter()
+        .rev()
+        .filter_map(|l| if let HistoryLine::Npc(t) = l { Some(format!("« {} »", quote_free_max(t, 100))) } else { None })
+        .take(2)
+        .collect();
+    if !said.is_empty() {
+        user.push_str(&format!("\n\nNe redis pas ce que tu viens de dire ({}) : apporte du nouveau.", said.join(" ; ")));
     }
     if let Some((who, text)) = &turn.heard {
         user.push_str(&format!(
