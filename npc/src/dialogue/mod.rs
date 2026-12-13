@@ -44,6 +44,11 @@ pub struct DialogueFile {
     /// (`translate.rs`), by language (`en`, `español`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub translations: BTreeMap<String, translate::Translation>,
+    /// Short lines said with no model and no tree, by occasion (`greeting`, `busy`), for the NPC to
+    /// never be silent: a player who arrives, a model that is busy. Variants are rotated and not repeated
+    /// within [`BARK_REPEAT`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub barks: BTreeMap<String, Vec<String>>,
     /// What opens it.
     pub start: Start,
     pub nodes: BTreeMap<String, NodeDef>,
@@ -262,6 +267,7 @@ struct Node {
 pub struct Dialogue {
     pub id: String,
     pub style: Style,
+    pub barks: BTreeMap<String, Vec<String>>,
     start_when: Vec<Cond>,
     start_words: Vec<Vec<String>>,
     pub start_intent: Option<String>,
@@ -386,7 +392,28 @@ impl Dialogue {
             bounded("style example", &e.npc, MAX_LINE)?;
         }
         let start_when = f.start.when.iter().map(|w| Cond::parse(w)).collect::<Result<_>>()?;
-        Ok(Self { id, style, start_when, start_words, start_intent: f.start.intent, start, once: f.start.once, nodes })
+        let mut barks = BTreeMap::new();
+        for (occasion, lines) in f.barks {
+            if !BARK_OCCASIONS.contains(&occasion.as_str()) {
+                return Err(bad(format!("barks: unknown occasion '{occasion}' (one of {})", BARK_OCCASIONS.join(", "))));
+            }
+            if lines.len() > MAX_BARKS {
+                return Err(bad(format!("barks.{occasion}: {MAX_BARKS} variants at most")));
+            }
+            let mut clean = Vec::new();
+            for l in lines {
+                let l = l.trim();
+                if l.is_empty() {
+                    continue;
+                }
+                bounded("bark", l, MAX_LINE)?;
+                clean.push(l.to_string());
+            }
+            if !clean.is_empty() {
+                barks.insert(occasion, clean);
+            }
+        }
+        Ok(Self { id, style, barks, start_when, start_words, start_intent: f.start.intent, start, once: f.start.once, nodes })
     }
 }
 
@@ -572,12 +599,35 @@ enum Asked {
 #[derive(Debug, Default)]
 pub struct Dialogues {
     pub list: Vec<Dialogue>,
+    /// When each bark was last said (the line itself).
+    barked: HashMap<String, Instant>,
     talks: HashMap<String, Talk>,
     /// `(player, dialogue)` already played, for `once`.
     done: std::collections::HashSet<(String, String)>,
 }
 
+/// The occasions a bark may be written for: a player who arrives, a model that cannot answer now.
+pub const BARK_OCCASIONS: [&str; 2] = ["greeting", "busy"];
+const MAX_BARKS: usize = 20;
+/// A bark is not said again before this.
+pub const BARK_REPEAT: std::time::Duration = std::time::Duration::from_secs(600);
+
 impl Dialogues {
+    /// A written line for `occasion`, from any of the NPC's dialogues: the variant said least recently, none
+    /// that was said within [`BARK_REPEAT`]. `None`: nothing written, or all said too recently.
+    pub fn bark(&mut self, occasion: &str, now: Instant) -> Option<String> {
+        let line = self
+            .list
+            .iter()
+            .filter_map(|d| d.barks.get(occasion))
+            .flatten()
+            .filter(|l| self.barked.get(*l).is_none_or(|at| now.saturating_duration_since(*at) >= BARK_REPEAT))
+            .min_by_key(|l| self.barked.get(*l).copied())?
+            .clone();
+        self.barked.insert(line.clone(), now);
+        Some(line)
+    }
+
     pub fn new(list: Vec<Dialogue>) -> Self {
         Self { list, ..Default::default() }
     }
@@ -828,6 +878,21 @@ nodes:
         // A short word that means something else is not one of them.
         assert!(!matches(&["non"], &words(&["oui".into()])));
         assert!(!matches(&["quand"], &words(&["qui".into()])));
+    }
+
+    #[test]
+    fn barks_rotate_are_not_repeated_within_the_window_and_are_checked_when_read() {
+        let with = |barks: &str| FORGE.replace("start:", &format!("barks:\n{barks}\nstart:"));
+        let mut d = Dialogues::new(vec![Dialogue::parse(&with("  greeting: [\"A\", \"B\"]\n  busy: [\"Un instant.\"]")).unwrap()]);
+        let t0 = t();
+        let first = d.bark("greeting", t0).unwrap();
+        let second = d.bark("greeting", t0).unwrap();
+        assert_ne!(first, second, "the variant said least recently comes next");
+        assert_eq!(d.bark("greeting", t0), None, "both were said just now");
+        assert!(d.bark("greeting", t0 + BARK_REPEAT).is_some(), "later, again");
+        assert_eq!(d.bark("busy", t0).as_deref(), Some("Un instant."));
+        assert_eq!(d.bark("farewell", t0), None, "an occasion nobody wrote");
+        assert!(Dialogue::parse(&with("  farewell: [\"Salut.\"]")).is_err(), "an unknown occasion is refused");
     }
 
     #[test]

@@ -604,11 +604,17 @@ impl LlmTurn {
 
     /// The model cannot answer a player who spoke: one of his waiting lines, never silence.
     async fn wait_line(&self, ctx: &ActionContext, cfg: &LlmConfig, to: &str, was_spoken_to: bool) -> Result<()> {
-        if !was_spoken_to || cfg.busy_lines.is_empty() {
-            return Ok(());
-        }
-        let i = self.busy.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % cfg.busy_lines.len();
-        let line = crate::llm::validate::sanitize_text(&cfg.busy_lines[i]);
+        // The lines the author wrote for this occasion first (`barks`), then the character's waiting lines.
+        let occasion = if was_spoken_to { "busy" } else { "greeting" };
+        let written = self.dialogues.lock().unwrap().bark(occasion, Instant::now());
+        let line = match written {
+            Some(l) => crate::llm::validate::sanitize_text(&l),
+            None if was_spoken_to && !cfg.busy_lines.is_empty() => {
+                let i = self.busy.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % cfg.busy_lines.len();
+                crate::llm::validate::sanitize_text(&cfg.busy_lines[i])
+            }
+            None => return Ok(()),
+        };
         self.trace("info", "llm_busy", line.clone(), json!({ "to": to }));
         self.speak(ctx, to, line).await
     }

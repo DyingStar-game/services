@@ -68,6 +68,13 @@ Seuls les gestes que la gateway laisse passer sont acceptés (`yes`, `no`, `surp
 `dance`, `drink`) ; tout autre fait refuser le fichier à la lecture. Non vérifié en jeu : on ignore encore si le
 geste d'un PNJ est vu des autres joueurs (`docs/NPC_LLM_ACTIONS.md`).
 
+**Répliques d'ambiance (`barks`)** (G6) : dans un fichier de dialogue, `barks: { greeting: [...], busy: [...] }` écrit
+des phrases courtes dites **sans modèle ni arbre** : `greeting` à l'arrivée d'un joueur (PNJ sans modèle, ou dont le
+modèle n'a pas de place ou échoue), `busy` quand le modèle ne peut pas répondre (avant les `busy_lines` du personnage).
+La variante dite le moins récemment passe en premier, jamais la même avant 10 minutes ; un joueur salué ne l'est
+plus avant 10 minutes. Seules ces deux occasions existent (les autres, météo ou plainte, n'ont pas encore de
+déclencheur dans le jeu). Pas encore traduites par le studio.
+
 ## 3. Déroulé
 
 1. Hors dialogue, une phrase qui contient un mot de `start.match` ouvre l'arbre ; sinon,

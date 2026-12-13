@@ -27,6 +27,8 @@ export type DialogueFile = {
   glossary?: string[];
   /** The same tree in other languages, by language; read by the author before it is played. */
   translations?: Record<string, Translation>;
+  /** Lines said with no model and no tree, by occasion (`greeting`, `busy`). */
+  barks?: Record<string, string[]>;
   style?: { tone?: string; language?: string; examples?: { player: string; npc: string }[] };
   start: { match?: string[]; intent?: string; node: string; when?: string[]; once?: boolean };
   nodes: Record<string, NodeDef>;
@@ -176,5 +178,11 @@ export function clean(d: DialogueFile): DialogueFile {
     if (n.end) c.end = true;
     nodes[k] = c;
   }
-  return { ...d, nodes };
+  const barks = Object.fromEntries(
+    Object.entries(d.barks ?? {})
+      .map(([k, v]) => [k, v.map((l) => l.trim()).filter(Boolean)] as const)
+      .filter(([, v]) => v.length),
+  );
+  const { barks: _drop, ...rest } = d;
+  return { ...rest, ...(Object.keys(barks).length ? { barks } : {}), nodes };
 }

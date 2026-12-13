@@ -485,6 +485,22 @@ function StartPanel({ d, onChange, issues }: { d: DialogueFile; onChange: (d: Di
         <small>{t('dialogue.onlyLanguageHelp')}</small>
       </label>
       <Examples examples={style.examples ?? []} onChange={(examples) => setStyle({ examples })} />
+      {(
+        [
+          ['greeting', t('dialogue.barkGreeting')],
+          ['busy', t('dialogue.barkBusy')],
+        ] as const
+      ).map(([occasion, label]) => (
+        <label key={occasion}>
+          {label}
+          <textarea
+            rows={3}
+            value={(d.barks?.[occasion] ?? []).join('\n')}
+            onChange={(e) => onChange({ ...d, barks: { ...d.barks, [occasion]: e.target.value.split('\n') } })}
+          />
+        </label>
+      ))}
+      <small>{t('dialogue.barkHint')}</small>
       <details>
         <summary>{t('common.advanced')}</summary>
         <div className="field">
