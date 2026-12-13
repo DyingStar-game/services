@@ -1301,6 +1301,14 @@ impl LlmTurn {
         // Ce que ce joueur lui inspire : un échange de plus, un mot aimable ou une insulte.
         if matches!(&trigger, Trigger::Heard(h) if !h.is_npc) {
             use crate::mind::affinity;
+            // Première rencontre : ce que le jeu dit de lui forme une première impression (une fois).
+            if affinity::unprimed(&ctx.state, &interlocutor) {
+                if let Some(desk) = ctx.send.desk() {
+                    if let Some((rep, standing)) = crate::mind::knowledge::stranger(desk, &interlocutor).await {
+                        affinity::prime(&ctx.state, &interlocutor, affinity::prior(rep, standing));
+                    }
+                }
+            }
             affinity::talked(&ctx.state, &interlocutor);
             if asked.kind {
                 affinity::add(&ctx.state, &interlocutor, affinity::KIND);

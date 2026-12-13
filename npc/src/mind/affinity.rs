@@ -47,6 +47,9 @@ pub struct Entry {
     /// Unix seconds when a tier was last crossed.
     #[serde(default)]
     pub tier_at: u64,
+    /// Its first impression (`prior`) is made.
+    #[serde(default)]
+    pub primed: bool,
 }
 
 fn now_s() -> u64 {
@@ -98,6 +101,33 @@ pub fn add_at(state: &NpcState, who: &str, delta: i64, now: u64) -> i64 {
     e.score
 }
 
+/// A first impression from what the game says of a stranger (`reputation` of Social, and the sum of their
+/// `standing`): a bad name makes the NPC wary, a good one barely warms it (at most +[`PRIOR_MAX`], below every tier).
+pub fn prior(reputation: i64, standing_total: i64) -> i64 {
+    let rep = if reputation < 0 { reputation.max(PRIOR_MIN) } else { (reputation / 10).min(5) };
+    let standing = if standing_total >= 100 { 5 } else { 0 };
+    (rep + standing).clamp(PRIOR_MIN, PRIOR_MAX)
+}
+
+pub const PRIOR_MIN: i64 = -30;
+pub const PRIOR_MAX: i64 = 10;
+
+/// Whether the NPC still has to form its first impression of `who`.
+pub fn unprimed(state: &NpcState, who: &str) -> bool {
+    !entry(state, who).primed
+}
+
+/// Makes the first impression, once. Not counted in the day's gain.
+pub fn prime(state: &NpcState, who: &str, score: i64) {
+    let mut e = entry(state, who);
+    if e.primed {
+        return;
+    }
+    e.primed = true;
+    e.score = (e.score + score).clamp(MIN, MAX);
+    put(state, who, &e);
+}
+
 /// One more exchange: it earns nothing past [`TALK_CAP`].
 pub fn talked(state: &NpcState, who: &str) {
     if of(state, who) < TALK_CAP {
@@ -112,7 +142,7 @@ pub fn all(state: &NpcState) -> HashMap<String, Entry> {
         .board
         .into_iter()
         .filter_map(|(k, v)| Some((k.strip_prefix(PREFIX)?.to_string(), serde_json::from_value::<Entry>(v).ok()?)))
-        .filter(|(_, e)| e.score != 0)
+        .filter(|(_, e)| e.score != 0 || e.primed)
         .collect()
 }
 
@@ -189,10 +219,10 @@ mod tests {
     #[test]
     fn a_tier_blocks_until_a_day_has_passed_since_the_last_one() {
         let st = NpcState::new();
-        put(&st, "a", &Entry { score: 19, day: 0, gained: 0, tier_at: 0 });
+        put(&st, "a", &Entry { score: 19, ..Default::default() });
         add_at(&st, "a", 10, 50 * D); // crosses 20
         assert_eq!(of(&st, "a"), 29);
-        put(&st, "a", &Entry { score: 39, day: 50, gained: 0, tier_at: 50 * D });
+        put(&st, "a", &Entry { score: 39, day: 50, tier_at: 50 * D, ..Default::default() });
         add_at(&st, "a", 5, 50 * D + 3600); // 40 would be a second tier the same day
         assert_eq!(of(&st, "a"), 39);
         add_at(&st, "a", 5, 51 * D + 10); // a day later
@@ -218,6 +248,21 @@ mod tests {
         restore(&again, &kept);
         assert_eq!((of(&again, "a"), of(&again, "b"), of(&again, "c")), (8, -10, 0));
         assert_eq!(entry(&again, "a").gained, 8, "the day's tally comes back too");
+    }
+
+    #[test]
+    fn a_first_impression_leans_on_the_name_and_never_buys_a_tier() {
+        assert_eq!(prior(-100, 0), PRIOR_MIN);
+        assert!(prior(-5, 0) < 0);
+        assert!(prior(5000, 100_000) <= PRIOR_MAX && prior(5000, 100_000) < TIERS[0]);
+        assert_eq!(prior(0, 0), 0);
+        let st = NpcState::new();
+        assert!(unprimed(&st, "a"));
+        prime(&st, "a", -12);
+        prime(&st, "a", 40); // once only
+        assert_eq!(of(&st, "a"), -12);
+        assert!(!unprimed(&st, "a"));
+        assert!(all(&st).contains_key("a"));
     }
 
     #[test]

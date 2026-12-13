@@ -238,6 +238,21 @@ pub fn render(k: &Knowledge) -> String {
     out
 }
 
+/// What Social says of a player, for a first impression: `(reputation, sum of positive standing)`.
+pub async fn stranger(desk: &Desk, who: &str) -> Option<(i64, i64)> {
+    if who.is_empty() || !who.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return None;
+    }
+    let p = read(desk, "social", &format!("/api/profiles/{who}")).await?;
+    let reputation = p.get("reputation").and_then(Value::as_i64).unwrap_or(0);
+    let standing = p
+        .get("standing")
+        .and_then(Value::as_object)
+        .map(|m| m.values().filter_map(Value::as_i64).filter(|n| *n > 0).sum())
+        .unwrap_or(0);
+    Some((reputation, standing))
+}
+
 /// Become friends with `who`: accept their request if there is one, else ask.
 pub async fn befriend(desk: &Desk, state: &NpcState, who: &str) -> Result<(), String> {
     if is_friend(state, who) {

@@ -196,6 +196,10 @@ ce qu'un joueur peut obtenir** : le score monte lentement et chute vite.
   d'un jour après le précédent franchi, il attend à seuil - 1.
 - Conséquence : devenir ami (20) prend au moins 2 jours, et se faire proposer l'amitié (60) au moins 6.
 
+- **Première impression** (une fois par joueur, hors plafond du jour) : à la première phrase, le PNJ lit le profil du
+  joueur dans Social (`GET /api/profiles/{id}`, déjà ouvert aux PNJ) : une réputation négative le rend méfiant
+  (jusqu'à -30), une bonne ou un standing élevé le réchauffe à peine (au plus +10, sous tous les paliers).
+
 Le modèle sait ce qu'il ressent (« tu te méfies de lui », « tu l'apprécies beaucoup »).
 
 | Ce que ça commande | Seuil (réglable dans `llm`) |
@@ -205,8 +209,8 @@ Le modèle sait ce qu'il ressent (« tu te méfies de lui », « tu l'apprécies
 | Don d'argent (`pay`) | être ami **et** `pay_min_affinity` 50 |
 
 Limites : l'affinité ne vient que de ce qui est dit (le ton est jugé par le modèle, donc manipulable : une
-flatterie répétée suffit à monter) et des promesses tenues ; le score de réputation ou de standing de Social
-n'est pas lu. Les échanges comptés pour `befriend_min_talks` sont en mémoire (perdus au redémarrage).
+flatterie répétée suffit à monter) et des promesses tenues ; la réputation et le standing de Social ne
+servent qu'à la première impression. Les échanges comptés pour `befriend_min_talks` sont en mémoire (perdus au redémarrage).
 
 ## 5. Suite
 
