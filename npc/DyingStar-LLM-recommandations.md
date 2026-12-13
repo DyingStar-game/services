@@ -989,28 +989,31 @@ Les métriques techniques (latence, validité) ne disent pas si un personnage es
 | 6 | Optimisations de consommation (R4) | Tokens et latence p50/p95 non dégradés |
 | 7 | LoRA si nécessaire (R5) | Gain mesuré sur le banc sans perte sur le choix d'outils |
 
-## 5 bis. Avancement (12 décembre 2026)
+## 5 bis. Avancement (13 décembre 2026)
 
-Ce que le dépôt contient et ce que le banc (`config/eval/`, 64 cas) a mesuré. Les chiffres détaillés sont dans
+Ce que le dépôt contient et ce que le banc (`config/eval/`, 103 cas, 14 familles) a mesuré. Les chiffres détaillés sont dans
 `docs/NPC_LORE.md`.
 
 | Étape | État |
 |---|---|
-| 1 Banc d'évaluation (R1) | **Fait** : 64 cas, 9 familles (outil, lore, piège, fuite, injection, ton, action, langue, paiement) |
+| 1 Banc d'évaluation (R1) | **Fait** : 103 cas, 14 familles (outil, lore, piège, fuite, injection, ton, action, langue, paiement, amitié, emote, autres joueurs, mémoire, temps) ; `qwen3-4b` : 100 % de réponses valides, 77 % de cas réussis, 85 % de bons outils (les familles `friend` 20 % et `pay` 25 % mesurent le modèle seul, sans les garde-fous du code) |
 | 2 Comparaison de modèles (R2) | **Partielle** : `qwen3-4b`, `qwen3.5-9b`, `gemma-4-e2b` mesurés ; Phi-4 Mini et les quantifications Q5/Q6 non ; défaut du tier `small` : `qwen3-4b` |
 | 3b, 4, 4b Lore (R3, R3b) | **Fait** (avant cette série) ; racinisation légère ajoutée ; le lore ne suit pas d'une langue à l'autre |
 | 5c Menu d'options (R8) | **Fait et mesuré, désactivé** : dégrade le 4B (87 % contre 94 %) et Gemma ; `llm.menu` |
-| 5f Robustesse (R14) | **Partielle** : cas d'injection et de paiement au banc ; le 4B donne de l'argent sur la seule parole du joueur (25 %), Gemma jamais ; correctif structurel à faire |
+| 5f Robustesse (R14) | **Partielle** : cas d'injection et de paiement au banc ; le 4B donne de l'argent sur la seule parole du joueur (25 %), Gemma jamais ; correctif structurel **fait** : l'argent et l'amitié passent par des gardes du code (amitié, affinité, nombre de conversations, plafonds), pas par le prompt |
 | 5g Ton (R20) | Déjà là (avant cette série), cas « assistant » au banc : 100 % |
-| 5m Langues (R19) | **Partielle** : règle du prompt (0-20 % → 80 %), `llm.language`, langue des dialogues (`style.language`) ; langue du joueur envoyée par Godot **à négocier** ; lore multilingue (`llm.lore_translate`, 12/21 → 21/21 sur les cas de langue) |
+| 5m Langues (R19) | **Partielle** : règle du prompt (0-20 % → 80 %), `llm.language`, langue des dialogues (`style.language`) ; **langue du joueur : fait côté services** (13 décembre 2026) : le chat Godot envoie `lang`, le serveur la réplique en `conversation_lang` (branches `feat/npc-conversation-language` du jeu et `feat/conversation-lang` d'Horizon, **à relire et à essayer en jeu par l'équipe Godot**), le client PNJ la lit, la dit au modèle, joue les traductions relues des dialogues et ne traduit plus le lore pour un joueur dans sa langue ; lore multilingue (`llm.lore_translate`, 12/21 → 21/21 sur les cas de langue) ; 3 cas de langue sur 10 échouent encore (`lang-de-lore`, `lang-fixed-fr`, `lang-fixed-fr-es`) |
 | R23 Données des joueurs | **Déjà fait** : `DELETE /api/players/{player}/memories` oublie un joueur chez tous les PNJ du client ; reste la durée de conservation (décision du projet) |
 | R24 Outillage du studio | **Faite** : conversation d'essai (déjà là), **aperçu du prompt envoyé** (fait : `POST /api/characters/prompt`, bouton « Voir le prompt envoyé »), **rejouer le banc depuis le studio (fait : `POST /api/characters/bench`, panneau « Rejouer le banc de test » de l'onglet d'essai ; cas livrés qui ne dépendent pas du lore du banc + cas de l'auteur ; 40 cas au plus)** |
 | R25 Mesure de la machine | **Presque faite** : « Mesurer la vitesse » dans les Réglages (réplique, jetons/s, verdict) ; **limite de personnages en mode Libre faite** (`llm.max_free` / `LLM_MAX_FREE`, 0 = sans limite par défaut, réglable dans les Réglages ; au-delà un personnage répond par ses dialogues écrits, une place se libère 90 s après la dernière réplique ; la mesure de vitesse conseille un nombre) ; « priorité au jeu » (détecter le jeu au premier plan) non faite |
 | (ajout) Traduction à froid des dialogues | **Fait** : format, API, onglet du studio ; choix de la langue en jeu en attente de Godot |
 | 5s Joueurs simulés et mesures (R31, R32) | **Fait sans modèle juge ni revue humaine** : scénarios de joueur simulé (`llm_live_sim`) et mesures par version dans le studio ; conservation 90 jours à confirmer |
+| Garde-fous de sortie | **Faits** (13 décembre 2026) : une réplique qui répète l'une des 4 dernières du PNJ, ou qui passe à l'anglais pour un joueur francophone, est refusée **une seule fois** (jamais deux : le PNJ ne reste pas muet) ; sans effet sur un PNJ à langue fixée. Banc : sans changement (100 / 77 / 84-85 %) ; simulation : répétitions 4/3/1 → 0, anglais → 0 |
+| Le temps | **Fait** : une promesse porte un délai (`in_minutes` / `in_days`, 30 jours au plus, UTC) ; elle ne pousse le PNJ qu'à l'échéance, vit 6 h après, est affichée dans le studio (onglet Relations) ; `qwen3-4b` : 5/5. **Non fait** : heure précise (« à 18h30 ») : un champ `at` essayé a fait échouer le 4B (il le remplit toujours), abandonné |
 | R29, R30, R22, R4 | **Faits en grande partie** (13 décembre 2026) : un second joueur qui parle est prié d'attendre (une réplique `busy`, sans modèle) ; le PNJ au repos se tourne vers celui qui parle (`npc_face_position`) ; cas de banc R29 (7) et R22 (3, « ce que le PNJ a dit un autre jour reste vrai ») ; recherche de lore traduite mise en cache 10 min. **Pas faits** : réplique adressée au groupe (changerait le schéma de `say`, risque pour le 4B), initiative sur événement (R16) ou mission (P11) : attendent le jeu. R4 : température (0,4) et `max_tokens` par taille déjà serrés. Le garde-fou « pas de répétition / pas d'anglais » refuse une seule fois, ne coupe jamais la parole |
 | P4, P5, P10, G6 | **Faits** (13 décembre 2026) : affinité par joueur (rythmée par le temps), rumeurs d'un même village, banc par personnage, barks `greeting`/`busy` ; emotes jouables par le modèle et par les dialogues |
 | 3-0, 3a, 3a-bis, 4c | Non faits : attendent le lore réel de l'équipe narrative |
+| R5 (LoRA), R26, R21 | **Écartés** (13 décembre 2026) : pas de LoRA (les mesures montrent qu'il n'est pas indispensable ; à revoir si les retours le demandent) ; modèles recommandés (R26) et retour des joueurs (R21) mis de côté |
 | 5b, 5b-bis, 5d, 5e, 5i à 5l, 5n à 5s, 6, 7 | Non faits ou hors de ma portée : voir « Questions ouvertes » (§9) |
 
 ## 6. Règles de travail pour Claude Code
@@ -1066,7 +1069,8 @@ les blocs CHANGELOG_EN / CHANGELOG_FR. Montre-moi les résultats avant de passer
   gère lui-même ses besoins et son argent (R9 bis).
 - Foule et faune hors périmètre de ce document.
 - Langues (R19) : le client du jeu (Godot) envoie la langue ; les PNJ se calent dessus. La langue d'un PNJ vient
-  aussi de ses dialogues écrits (`style.language`). Traduction à froid des dialogues par le studio : à faire.
+  aussi de ses dialogues écrits (`style.language`). Traduction à froid des dialogues par le studio : faite ; champ de
+  langue : `conversation_lang` (13 décembre 2026).
 - Personnages importants dans l'histoire (P7) : ils tournent **côté cluster ou sur un client de confiance**, pas sur
   n'importe quel client de joueur (13 décembre 2026).
 - Modèles (P9) : **aucune limite** sur les modèles qu'un client peut faire tourner, y compris les plus performants,
@@ -1093,3 +1097,8 @@ les blocs CHANGELOG_EN / CHANGELOG_FR. Montre-moi les résultats avant de passer
 | Quantification et valeur de `reasoning_effort` utilisées aujourd'hui | Équipe NPC | R2, diagnostic |
 | Politique de conservation des souvenirs des joueurs, sauvegarde des mémoires client | Équipe projet | R23, P6 |
 | Information des joueurs quand un client utilise un fournisseur de modèle externe | Équipe projet | R27 |
+| Relire et essayer en jeu le patch de langue (`lang` → `conversation_lang`) et la visibilité du geste d'un PNJ (emote, `npc_face_position`) | Équipe Godot | R19, R11, R30 |
+| Durée de conservation des mesures de conversation (90 jours proposés, comptes seulement) | Équipe projet | R32 |
+| Heure précise d'un rendez-vous (« à 18h30 », « ce soir ») : fuseau de référence et modèle capable de la convertir | Équipe NPC et game design | le temps |
+| Promesse datée non tenue (client éteint à l'échéance) : réaction du PNJ, effet sur l'affinité ? | Game design | le temps, P4 |
+| Déclaration d'un fournisseur externe à la gateway (même règle pour tous les clients) | Équipe technique | R27 |
