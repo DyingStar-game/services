@@ -77,7 +77,8 @@ describe("an NPC's page", () => {
     mockApi(page);
     render(<App />);
     fireEvent.click(await screen.findByRole('tab', { name: 'Relations' }));
-    const alice = (await screen.findAllByText('Alice'))[0].closest('tr') as HTMLElement;
+    await screen.findByText(/L'apprécie beaucoup/);
+    const alice = screen.getAllByText('Alice')[0].closest('tr') as HTMLElement;
     expect(within(alice).getByText(/42/)).toBeTruthy();
     expect(within(alice).getByText(/L'apprécie beaucoup/)).toBeTruthy();
     expect(within(alice).getByText('6 / 10')).toBeTruthy();

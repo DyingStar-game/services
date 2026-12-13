@@ -56,20 +56,21 @@ pub fn options(ctx: &ValidationContext) -> Vec<MenuOption> {
     let mut out = Vec::new();
     for &tool in &ctx.allowed_tools {
         match tool {
-            ToolKind::GoToPlace => out.extend(
-                ctx.places.iter().map(|p| MenuOption { place_id: Some(p.clone()), ..MenuOption::of(tool) }),
-            ),
+            ToolKind::GoToPlace => {
+                out.extend(ctx.places.iter().map(|p| MenuOption { place_id: Some(p.clone()), ..MenuOption::of(tool) }))
+            }
             ToolKind::DriveTo => out.extend(
                 ctx.drive_places.iter().map(|p| MenuOption { place_id: Some(p.clone()), ..MenuOption::of(tool) }),
             ),
-            ToolKind::Promise => out
-                .extend(ctx.promises.iter().map(|g| MenuOption { goal: Some(g.clone()), ..MenuOption::of(tool) })),
+            ToolKind::Promise => {
+                out.extend(ctx.promises.iter().map(|g| MenuOption { goal: Some(g.clone()), ..MenuOption::of(tool) }))
+            }
             ToolKind::Renounce => {
                 out.extend(ctx.pending.iter().map(|g| MenuOption { goal: Some(g.clone()), ..MenuOption::of(tool) }))
             }
-            ToolKind::EnterVehicle => out.extend(
-                ["driver", "passenger"].map(|s| MenuOption { seat: Some(s), ..MenuOption::of(tool) }),
-            ),
+            ToolKind::EnterVehicle => {
+                out.extend(["driver", "passenger"].map(|s| MenuOption { seat: Some(s), ..MenuOption::of(tool) }))
+            }
             ToolKind::Emote => {
                 out.extend(crate::gateway::act::EMOTES.map(|e| MenuOption { emote: Some(e), ..MenuOption::of(tool) }))
             }
@@ -156,7 +157,13 @@ mod tests {
 
     fn ctx() -> ValidationContext {
         ValidationContext {
-            allowed_tools: vec![ToolKind::Say, ToolKind::GoToPlace, ToolKind::EnterVehicle, ToolKind::Pay, ToolKind::NoOp],
+            allowed_tools: vec![
+                ToolKind::Say,
+                ToolKind::GoToPlace,
+                ToolKind::EnterVehicle,
+                ToolKind::Pay,
+                ToolKind::NoOp,
+            ],
             places: vec!["puits".into(), "port".into()],
             ..Default::default()
         }
@@ -165,10 +172,18 @@ mod tests {
     #[test]
     fn a_tool_with_targets_gives_one_line_per_target_and_a_closed_tool_none() {
         let o = options(&ctx());
-        let names: Vec<String> = o.iter().map(MenuOption::line).map(|l| l.split(" : ").next().unwrap().to_string()).collect();
+        let names: Vec<String> =
+            o.iter().map(MenuOption::line).map(|l| l.split(" : ").next().unwrap().to_string()).collect();
         assert_eq!(
             names,
-            ["say", "go_to_place `puits`", "go_to_place `port`", "enter_vehicle `driver`", "enter_vehicle `passenger`", "no_op"],
+            [
+                "say",
+                "go_to_place `puits`",
+                "go_to_place `port`",
+                "enter_vehicle `driver`",
+                "enter_vehicle `passenger`",
+                "no_op"
+            ],
             "pay is absent: no gift is possible (max_pay 0)"
         );
         let none = ValidationContext { allowed_tools: vec![ToolKind::GoToPlace], ..Default::default() };
@@ -186,9 +201,16 @@ mod tests {
     fn a_choice_becomes_the_turn_the_validator_knows() {
         let o = options(&ctx());
         let t = parse_choice(r#"{"choice":3,"text":"Suis-moi."}"#, &o).unwrap();
-        assert_eq!((t.tool.as_str(), t.place_id.as_deref(), t.text.as_deref()), ("go_to_place", Some("port"), Some("Suis-moi.")));
+        assert_eq!(
+            (t.tool.as_str(), t.place_id.as_deref(), t.text.as_deref()),
+            ("go_to_place", Some("port"), Some("Suis-moi."))
+        );
         let t = parse_choice(r#"{"choice":"5"}"#, &o).unwrap();
-        assert_eq!((t.tool.as_str(), t.seat.as_deref()), ("enter_vehicle", Some("passenger")), "a number in a string is read");
+        assert_eq!(
+            (t.tool.as_str(), t.seat.as_deref()),
+            ("enter_vehicle", Some("passenger")),
+            "a number in a string is read"
+        );
     }
 
     #[test]

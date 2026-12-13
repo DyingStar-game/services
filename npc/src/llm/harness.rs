@@ -55,6 +55,11 @@ pub struct Decision {
     pub completion_tokens: Option<u32>,
 }
 
+/// The character's own last `n` lines of the conversation, the newest first.
+fn last_said(history: &[HistoryLine], n: usize) -> impl Iterator<Item = &String> {
+    history.iter().rev().filter_map(|l| if let HistoryLine::Npc(t) = l { Some(t) } else { None }).take(n)
+}
+
 /// Version of the prompt's wording, written in each turn's journal: change it with the rules, so
 /// that a better or worse run can be tied to the prompt it was played with.
 pub const PROMPT_VERSION: &str = "2026-12-13.2";
@@ -209,14 +214,12 @@ pub fn build_messages(
             });
         }
     }
-    let said: Vec<String> = history
-        .iter()
-        .rev()
-        .filter_map(|l| if let HistoryLine::Npc(t) = l { Some(format!("« {} »", quote_free_max(t, 100))) } else { None })
-        .take(2)
-        .collect();
+    let said: Vec<String> = last_said(history, 2).map(|t| format!("« {} »", quote_free_max(t, 100))).collect();
     if !said.is_empty() {
-        user.push_str(&format!("\n\nNe redis pas ce que tu viens de dire ({}) : apporte du nouveau.", said.join(" ; ")));
+        user.push_str(&format!(
+            "\n\nNe redis pas ce que tu viens de dire ({}) : apporte du nouveau.",
+            said.join(" ; ")
+        ));
     }
     if let Some((who, text)) = &turn.heard {
         user.push_str(&format!(
@@ -226,7 +229,9 @@ pub fn build_messages(
         ));
     }
     if let Some(lang) = turn.heard_lang.as_deref().filter(|_| !turn.fixed_language && turn.heard.is_some()) {
-        user.push_str(&format!("\n\nLe jeu de ce joueur est réglé sur la langue « {lang} » : réponds dans cette langue."));
+        user.push_str(&format!(
+            "\n\nLe jeu de ce joueur est réglé sur la langue « {lang} » : réponds dans cette langue."
+        ));
     }
     user.push_str("\n\nChoisis ton prochain geste.");
     vec![ChatMessage::system(system), ChatMessage::user(user)]
@@ -310,23 +315,14 @@ pub async fn decide(
             })
             .and_then(|ok| match &ok.0 {
                 Intent::Say { text, .. } => {
-                    let recent: Vec<String> = turn
-                        .history
-                        .iter()
-                        .rev()
-                        .filter_map(|l| match l {
-                            super::memory::HistoryLine::Npc(t) => Some(t.clone()),
-                            _ => None,
-                        })
-                        .take(4)
-                        .collect();
+                    let recent: Vec<String> = last_said(&turn.history, 4).cloned().collect();
                     let heard = turn.heard.as_ref().map(|(_, t)| t.as_str()).unwrap_or("");
                     if attempt == 1 && super::validate::repeats(text, &recent) {
                         Err(Rejection::Repeats)
                     } else if attempt == 1
                         && !turn.fixed_language
                         && super::validate::looks_english(text)
-                        && super::validate::looks_french(heard)
+                        && !super::validate::player_speaks_english(turn.heard_lang.as_deref(), heard)
                     {
                         Err(Rejection::WrongLanguage)
                     } else {

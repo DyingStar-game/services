@@ -10,13 +10,13 @@ use std::{
 };
 
 use async_trait::async_trait;
-use serde_json::json;
 use tracing::info;
 
 use super::{Action, ActionContext, ActionTiming, Layer};
 use crate::{
     dialogue::{Dialogues, Line, Outcome},
     error::Result,
+    gateway::act::Act,
     llm::{
         perception::{perceive, Heard},
         LlmRuntime,
@@ -92,29 +92,21 @@ impl DialogueTurn {
             // Nobody spoke: a player who arrived is greeted from the written lines.
             let Some(to) = self.newcomer(ctx) else { return Ok(()) };
             self.greeted.lock().unwrap().insert(to.clone(), Instant::now());
-            let Some(text) = self.talks.lock().unwrap().bark("greeting", Instant::now()) else { return Ok(()) };
+            let lang = ctx.world.players.get(&to).and_then(|p| p.conversation_lang.clone());
+            let Some(text) = self.talks.lock().unwrap().bark("greeting", lang.as_deref(), Instant::now()) else {
+                return Ok(());
+            };
             info!(npc = %ctx.npc_name, %text, "bark greeting");
             ctx.state.talk_for(HOLD);
-            return ctx
-                .send
-                .send("player", "client_action", json!({ "action": "dialog", "to": to, "text": text, "uuid": ctx.world.my_uuid }))
-                .await;
+            return ctx.send.act(&Act::Say { to, text }, &ctx.world.my_uuid).await;
         };
         self.handled.lock().unwrap().insert(h.uuid.clone(), h.at);
         let now = Instant::now();
         let facts = crate::dialogue::dialogue_facts(&ctx.state);
-        let mut outcome = {
-            let mut talks = self.talks.lock().unwrap();
-            talks.set_lang(h.lang.as_deref());
-            talks.heard(&h.uuid, &h.text, now, &facts)
-        };
+        let mut outcome = self.talks.lock().unwrap().heard_in(&h.uuid, &h.text, h.lang.as_deref(), now, &facts);
         if matches!(outcome, Outcome::Ask { .. }) {
             // Words alone decide here: no model to read a free sentence.
-            outcome = {
-                let mut talks = self.talks.lock().unwrap();
-                talks.set_lang(h.lang.as_deref());
-                talks.resolve(&h.uuid, None, now)
-            };
+            outcome = self.talks.lock().unwrap().resolve(&h.uuid, None, now);
             if !matches!(outcome, Outcome::Reply { .. }) {
                 crate::dialogue::note_unheard(ctx.npc_id, &h.text);
             }
@@ -124,7 +116,7 @@ impl DialogueTurn {
             ctx.state.set(format!("fact:{fact}"), serde_json::to_value(v).unwrap_or_default());
         }
         if let Some(key) = emote {
-            ctx.send.send("player", "client_action", json!({ "action": "emote", "key": key })).await?;
+            ctx.send.act(&Act::Emote { key }, &ctx.world.my_uuid).await?;
         }
         let text = match line {
             Line::Exact(t) | Line::Brief { fallback: Some(t), .. } => t,
@@ -136,13 +128,7 @@ impl DialogueTurn {
         };
         info!(npc = %ctx.npc_name, %dialogue, %node, ended, %text, "dialogue");
         ctx.state.talk_for(HOLD);
-        ctx.send
-            .send(
-                "player",
-                "client_action",
-                json!({ "action": "dialog", "to": h.uuid, "text": text, "uuid": ctx.world.my_uuid }),
-            )
-            .await
+        ctx.send.act(&Act::Say { to: h.uuid, text }, &ctx.world.my_uuid).await
     }
 }
 
@@ -185,7 +171,7 @@ impl Action for DialogueTurn {
 #[cfg(test)]
 mod tests {
     use rand::{rngs::StdRng, SeedableRng};
-    use serde_json::Value;
+    use serde_json::{json, Value};
 
     use super::*;
     use crate::{
@@ -279,7 +265,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_player_who_arrives_is_greeted_from_the_written_lines_once_and_only_if_there_are_some() {
-        let with_barks = FORGE.replace("start:", "barks:\n  greeting: [\"Tiens, un visage.\", \"Bienvenue à la forge.\"]\nstart:");
+        let with_barks =
+            FORGE.replace("start:", "barks:\n  greeting: [\"Tiens, un visage.\", \"Bienvenue à la forge.\"]\nstart:");
         let a = action(&with_barks);
         let w = world();
         let (mut c, mut rx) = ctx(Arc::clone(&w));

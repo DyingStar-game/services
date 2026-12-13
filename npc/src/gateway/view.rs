@@ -560,7 +560,10 @@ mod tests {
         // The game server lends the body to a citizen of the crowd.
         w.apply(&self_frame(&w, json!({ "lent": { "c": 17, "v": "village-1", "s": 4242 } })));
         let delta = t.step(&w, now).0.expect("a change is sent");
-        assert_eq!(delta.me.as_ref().and_then(|me| me.lent.clone()), Some(json!({ "c": 17, "v": "village-1", "s": 4242 })));
+        assert_eq!(
+            delta.me.as_ref().and_then(|me| me.lent.clone()),
+            Some(json!({ "c": 17, "v": "village-1", "s": 4242 }))
+        );
         m.delta(&c, delta);
         assert_eq!(c.my_property("lent"), Some(json!({ "c": 17, "v": "village-1", "s": 4242 })));
         // Nothing new: nothing sent.

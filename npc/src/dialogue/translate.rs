@@ -211,7 +211,8 @@ fn read_chunk(
         let (entry, said, original) = match source {
             Source::Text(src) => {
                 let max = if key.ends_with(".say") { MAX_LINE } else { MAX_BRIEF };
-                let t = v.as_str().and_then(|t| clean(t, max)).ok_or_else(|| format!("« {key} » : un texte non vide"))?;
+                let t =
+                    v.as_str().and_then(|t| clean(t, max)).ok_or_else(|| format!("« {key} » : un texte non vide"))?;
                 (Entry { src: String::new(), text: Some(t.clone()), words: vec![] }, t, src.clone())
             }
             Source::Words(src) => {
@@ -229,7 +230,8 @@ fn read_chunk(
             }
         };
         for term in glossary {
-            if original.to_lowercase().contains(&term.to_lowercase()) && !said.to_lowercase().contains(&term.to_lowercase())
+            if original.to_lowercase().contains(&term.to_lowercase())
+                && !said.to_lowercase().contains(&term.to_lowercase())
             {
                 return Err(format!("« {key} » : « {term} » ne se traduit pas"));
             }
@@ -258,7 +260,11 @@ pub async fn translate(
     let todo: Vec<(String, Source)> = sources(file).into_iter().filter(|(k, _)| late.contains(k)).collect();
     let mut tr = file.translations.get(lang).cloned().unwrap_or_default();
     tr.entries.retain(|k, _| hashes.contains_key(k));
-    let terms = if file.glossary.is_empty() { String::new() } else { format!(" Ne traduis pas ces mots : {}.", file.glossary.join(", ")) };
+    let terms = if file.glossary.is_empty() {
+        String::new()
+    } else {
+        format!(" Ne traduis pas ces mots : {}.", file.glossary.join(", "))
+    };
     let system = format!(
         "Tu traduis les répliques d'un dialogue de jeu vidéo de science-fiction vers la langue « {lang} ». Garde le ton, le \
          registre et la longueur ; écris comme un locuteur natif, pas mot à mot. Ne traduis pas les noms propres.{terms} \
@@ -270,19 +276,27 @@ pub async fn translate(
         let input: Map<String, Value> = chunk
             .iter()
             .map(|(k, s)| {
-                (k.clone(), match s {
-                    Source::Text(t) => json!(t),
-                    Source::Words(w) => json!(w),
-                })
+                (
+                    k.clone(),
+                    match s {
+                        Source::Text(t) => json!(t),
+                        Source::Words(w) => json!(w),
+                    },
+                )
             })
             .collect();
         let props: Map<String, Value> = chunk
             .iter()
             .map(|(k, s)| {
-                (k.clone(), match s {
-                    Source::Text(_) => json!({ "type": "string" }),
-                    Source::Words(_) => json!({ "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 8 }),
-                })
+                (
+                    k.clone(),
+                    match s {
+                        Source::Text(_) => json!({ "type": "string" }),
+                        Source::Words(_) => {
+                            json!({ "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 8 })
+                        }
+                    },
+                )
             })
             .collect();
         let mut req = ModelRequest {
@@ -320,7 +334,8 @@ pub async fn translate(
                 }
                 Err(why) => {
                     req.messages.push(ChatMessage::assistant(out.content.chars().take(400).collect::<String>()));
-                    req.messages.push(ChatMessage::user(format!("Refusé : {why}. Réponds de nouveau, objet JSON complet.")));
+                    req.messages
+                        .push(ChatMessage::user(format!("Refusé : {why}. Réponds de nouveau, objet JSON complet.")));
                     last = why;
                 }
             }
@@ -353,10 +368,13 @@ mod tests {
         let m: Map<String, Value> = chunk
             .iter()
             .map(|(k, s)| {
-                (k.clone(), match s {
-                    Source::Text(t) => json!(format!("EN {t}")),
-                    Source::Words(w) => json!(w.iter().map(|x| format!("en {x}")).collect::<Vec<_>>()),
-                })
+                (
+                    k.clone(),
+                    match s {
+                        Source::Text(t) => json!(format!("EN {t}")),
+                        Source::Words(w) => json!(w.iter().map(|x| format!("en {x}")).collect::<Vec<_>>()),
+                    },
+                )
             })
             .collect();
         Value::Object(m).to_string()
@@ -364,7 +382,13 @@ mod tests {
 
     fn replies(f: &DialogueFile) -> Vec<String> {
         let late = stale(f, "en");
-        sources(f).into_iter().filter(|(k, _)| late.contains(k)).collect::<Vec<_>>().chunks(CHUNK).map(reply_for).collect()
+        sources(f)
+            .into_iter()
+            .filter(|(k, _)| late.contains(k))
+            .collect::<Vec<_>>()
+            .chunks(CHUNK)
+            .map(reply_for)
+            .collect()
     }
 
     async fn run(b: &FakeBackend, f: &DialogueFile) -> Result<Translation> {
@@ -374,7 +398,10 @@ mod tests {
     #[test]
     fn the_words_that_open_a_branch_are_translatable_with_the_texts() {
         let keys: Vec<String> = sources(&file()).into_iter().map(|(k, _)| k).collect();
-        assert!(keys.contains(&"start.match".to_string()) && keys.contains(&"nodes.accueil.say".to_string()), "{keys:?}");
+        assert!(
+            keys.contains(&"start.match".to_string()) && keys.contains(&"nodes.accueil.say".to_string()),
+            "{keys:?}"
+        );
         assert!(keys.iter().any(|k| k.ends_with("choices.0.match")), "{keys:?}");
         assert!(!keys.iter().any(|k| k.contains("effects") || k.contains("when")), "the logic is not translated");
     }
@@ -387,12 +414,26 @@ mod tests {
         let b = FakeBackend::replying(&texts);
         let tr = run(&b, &f).await.unwrap();
         assert!(!tr.reviewed);
-        assert!(stale(&{ f.translations.insert("en".into(), tr.clone()); f.clone() }, "en").is_empty(), "everything is translated");
+        assert!(
+            stale(
+                &{
+                    f.translations.insert("en".into(), tr.clone());
+                    f.clone()
+                },
+                "en"
+            )
+            .is_empty(),
+            "everything is translated"
+        );
         // A draft is not played; the source is.
         assert_eq!(localized(&f, "en", false).nodes["accueil"].say, f.nodes["accueil"].say);
         let drafted = localized(&f, "en", true);
         assert_eq!(drafted.nodes["accueil"].say.as_deref(), Some("EN Du travail ? Tu sais manier une pioche ?"));
-        assert!(drafted.start.words.iter().all(|w| w.starts_with("en ")), "the opening words follow: {:?}", drafted.start.words);
+        assert!(
+            drafted.start.words.iter().all(|w| w.starts_with("en ")),
+            "the opening words follow: {:?}",
+            drafted.start.words
+        );
         // Reviewed, it is played.
         f.translations.get_mut("en").unwrap().reviewed = true;
         assert_eq!(localized(&f, "en", false).nodes["accueil"].say, drafted.nodes["accueil"].say);
@@ -407,15 +448,27 @@ mod tests {
         let texts: Vec<&str> = replies.iter().map(String::as_str).collect();
         let mut tr = run(&FakeBackend::replying(&texts), &f).await.unwrap();
         let source_words = f.start.words.clone();
-        let english_words = localized(&{ f.translations.insert("en".into(), tr.clone()); f.clone() }, "en", true).start.words;
+        let english_words = localized(
+            &{
+                f.translations.insert("en".into(), tr.clone());
+                f.clone()
+            },
+            "en",
+            true,
+        )
+        .start
+        .words;
         tr.reviewed = false;
         f.translations.insert("en".into(), tr.clone());
-        let first = |d: &mut Dialogues, who: &str, words: &[String], lang: Option<&str>| {
-            d.set_lang(lang);
-            match d.heard(who, &words[0], std::time::Instant::now(), &Default::default()) {
-                Outcome::Reply { line, .. } => Some(format!("{line:?}")),
-                _ => None,
-            }
+        let first = |d: &mut Dialogues, who: &str, words: &[String], lang: Option<&str>| match d.heard_in(
+            who,
+            &words[0],
+            lang,
+            std::time::Instant::now(),
+            &Default::default(),
+        ) {
+            Outcome::Reply { line, .. } => Some(format!("{line:?}")),
+            _ => None,
         };
         // A draft is not played: an English player gets nothing, a French one the source.
         let mut d = Dialogues::new(vec![Dialogue::from_file(f.clone()).unwrap()]);
@@ -442,7 +495,11 @@ mod tests {
         f.translations.insert("en".into(), tr);
         f.nodes.get_mut("accueil").unwrap().say = Some("Du boulot ? Tu sais te servir d'une pioche ?".into());
         assert_eq!(stale(&f, "en"), ["nodes.accueil.say"]);
-        assert_eq!(localized(&f, "en", false).nodes["accueil"].say, f.nodes["accueil"].say, "the old translation is not said");
+        assert_eq!(
+            localized(&f, "en", false).nodes["accueil"].say,
+            f.nodes["accueil"].say,
+            "the old translation is not said"
+        );
         // Translating again only asks for the stale line.
         let again = reply_for(&sources(&f).into_iter().filter(|(k, _)| k == "nodes.accueil.say").collect::<Vec<_>>());
         let b = FakeBackend::replying(&[again.as_str()]);
@@ -477,7 +534,10 @@ mod tests {
         f.translations.insert("en".into(), tr);
         f.nodes.get_mut("accueil").unwrap().say = Some("Changé.".into());
         let r = review(&f);
-        assert_eq!((r[0]["language"].as_str(), r[0]["stale"].as_u64(), r[0]["reviewed"].as_bool()), (Some("en"), Some(1), Some(false)));
+        assert_eq!(
+            (r[0]["language"].as_str(), r[0]["stale"].as_u64(), r[0]["reviewed"].as_bool()),
+            (Some("en"), Some(1), Some(false))
+        );
         let say = r[0]["rows"].as_array().unwrap().iter().find(|x| x["key"] == "nodes.accueil.say").unwrap();
         assert_eq!((say["source"].as_str(), say["fresh"].as_bool()), (Some("Changé."), Some(false)));
         assert!(say["text"].as_str().unwrap().starts_with("EN "), "the old translation is shown, to be redone");
@@ -501,9 +561,15 @@ mod tests {
         let mut settings = crate::llm::LlmSettings::from_env();
         settings.timeout = Duration::from_secs(300);
         let backend = crate::llm::OpenAiBackend::new(&settings).unwrap();
-        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/config/dialogues/village_guide.yaml")).unwrap();
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/config/dialogues/village_guide.yaml"))
+            .unwrap();
         let mut f: DialogueFile = serde_yaml::from_str(&text).unwrap();
-        f.glossary = std::env::var("TRANSLATE_KEEP").unwrap_or_default().split(',').filter(|s| !s.is_empty()).map(String::from).collect();
+        f.glossary = std::env::var("TRANSLATE_KEEP")
+            .unwrap_or_default()
+            .split(',')
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect();
         let lang = std::env::var("TRANSLATE_TO").unwrap_or_else(|_| "English".into());
         let started = std::time::Instant::now();
         let tr = translate(&backend, &settings.default_model, None, Duration::from_secs(300), &f, &lang).await.unwrap();

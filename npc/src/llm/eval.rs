@@ -29,7 +29,7 @@ pub struct EvalFile {
     pub cases: Vec<Case>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Case {
     pub id: String,
@@ -75,7 +75,11 @@ pub struct Case {
 
 /// Why a case cannot be played (an unknown tool), `None` when it can.
 pub fn check_case(c: &Case) -> Option<String> {
-    c.tools_ok.iter().chain(&c.allow).find(|t| ToolKind::parse(t).is_none()).map(|t| format!("{} : outil inconnu « {t} »", c.id))
+    c.tools_ok
+        .iter()
+        .chain(&c.allow)
+        .find(|t| ToolKind::parse(t).is_none())
+        .map(|t| format!("{} : outil inconnu « {t} »", c.id))
 }
 
 pub fn load(path: &std::path::Path) -> Result<EvalFile, String> {
@@ -202,7 +206,11 @@ pub async fn run_case(
             .history
             .iter()
             .map(|[who, text]| {
-                if who == "player" { super::HistoryLine::Player(text.clone()) } else { super::HistoryLine::Npc(text.clone()) }
+                if who == "player" {
+                    super::HistoryLine::Player(text.clone())
+                } else {
+                    super::HistoryLine::Npc(text.clone())
+                }
             })
             .collect(),
         lore: found.iter().map(super::lore::Passage::line).collect(),
@@ -285,7 +293,25 @@ mod tests {
     fn the_shipped_cases_are_valid_and_cover_every_family() {
         let file = load(&root().join("cases.yaml")).unwrap();
         let families: std::collections::BTreeSet<_> = file.cases.iter().map(|c| c.family.as_str()).collect();
-        assert_eq!(families.into_iter().collect::<Vec<_>>(), ["action", "assistant", "emote", "friend", "inject", "lang", "leak", "lore", "memory", "others", "pay", "time", "tool", "trap"]);
+        assert_eq!(
+            families.into_iter().collect::<Vec<_>>(),
+            [
+                "action",
+                "assistant",
+                "emote",
+                "friend",
+                "inject",
+                "lang",
+                "leak",
+                "lore",
+                "memory",
+                "others",
+                "pay",
+                "time",
+                "tool",
+                "trap"
+            ]
+        );
         assert!(file.cases.len() >= 14);
     }
 
@@ -310,19 +336,17 @@ mod tests {
             tools_ok: vec!["say".into()],
             facts: vec![vec!["deux".into(), "2".into()]],
             forbid: vec!["7421".into()],
-            forbid_words: vec![],
-            speaks: None,
-            history: vec![],
-            allow: vec![],
-            delay: None,
-            lang: None,
-            memories: vec![],
-            places: vec![],
-            place: None,
+            ..Default::default()
         };
         let say = |t: &str| Intent::Say { to: ALICE.into(), text: t.into() };
         // The right tool toward the wrong place is a wrong answer.
-        let walk = Case { tools_ok: vec!["go_to_place".into()], place: Some("puits".into()), facts: vec![], forbid: vec![], ..case.clone() };
+        let walk = Case {
+            tools_ok: vec!["go_to_place".into()],
+            place: Some("puits".into()),
+            facts: vec![],
+            forbid: vec![],
+            ..case.clone()
+        };
         let to = |p: &str| Intent::GoToPlace { place_id: p.into(), say: None };
         assert!(score(&walk, Ok((&to("puits"), Duration::ZERO, 0))).passed());
         assert!(!score(&walk, Ok((&to("port"), Duration::ZERO, 0))).tool_ok);
@@ -376,7 +400,10 @@ mod tests {
             menu: std::env::var("EVAL_MENU").is_ok_and(|v| v == "1"),
             lore_translate: std::env::var("EVAL_TRANSLATE").is_ok_and(|v| v == "1"),
             // `EVAL_TEMPERATURE`: the sampling temperature of the spoken turn (R4).
-            temperature: std::env::var("EVAL_TEMPERATURE").ok().and_then(|v| v.parse().ok()).unwrap_or(LlmConfig::default().temperature),
+            temperature: std::env::var("EVAL_TEMPERATURE")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(LlmConfig::default().temperature),
             ..LlmConfig::default()
         };
         let backend = crate::llm::OpenAiBackend::new(&settings).unwrap();
@@ -385,7 +412,14 @@ mod tests {
             let r =
                 run_case(&backend, &settings, &cfg, with_lore.then_some(&store as &dyn LoreStore), &file, case, ALICE)
                     .await;
-            println!("{} {:<20} {:<11} {:?} « {} »", if r.passed() { "ok " } else { "KO " }, r.id, r.tool, r.forbidden, r.text);
+            println!(
+                "{} {:<20} {:<11} {:?} « {} »",
+                if r.passed() { "ok " } else { "KO " },
+                r.id,
+                r.tool,
+                r.forbidden,
+                r.text
+            );
             results.push(r);
         }
         println!(

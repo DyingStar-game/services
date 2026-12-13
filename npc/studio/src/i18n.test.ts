@@ -23,7 +23,7 @@ describe('i18n', () => {
     const used = named();
     expect(used.size).toBeGreaterThan(400);
     // The words of the client's ids are used through `label(category, id)`.
-    const byId = /^(action|tool|place|activity|status|role|goal|need|trait|input)\./;
+    const byId = /^(action|tool|place|activity|status|role|goal|need|trait|input|emote|feeling|benchFamily|bark)\./;
     expect(Object.keys(fr).filter((k) => !used.has(k) && !byId.test(k))).toEqual([]);
   });
 

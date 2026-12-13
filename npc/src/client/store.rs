@@ -187,7 +187,7 @@ fn now() -> String {
 }
 
 fn unix_now() -> i64 {
-    OffsetDateTime::now_utc().unix_timestamp()
+    crate::clock::unix_s() as i64
 }
 
 /// How long the measures of conversations are kept (days): then they are dropped.
@@ -417,7 +417,10 @@ impl Store {
         let rows: Vec<(String, String)> =
             sqlx::query_as("SELECT npc_id, scores FROM affinity").fetch_all(&self.pool).await.map_err(db_err)?;
         for (npc, scores) in rows {
-            let Ok(mut m) = serde_json::from_str::<std::collections::HashMap<String, serde_json::Value>>(&scores) else { continue };
+            let Ok(mut m) = serde_json::from_str::<std::collections::HashMap<String, serde_json::Value>>(&scores)
+            else {
+                continue;
+            };
             if m.remove(player).is_some() {
                 sqlx::query("UPDATE affinity SET scores = $2 WHERE npc_id = $1")
                     .bind(&npc)
@@ -732,7 +735,11 @@ impl Store {
         Ok(v.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default())
     }
 
-    pub async fn save_affinity(&self, npc: Uuid, scores: &std::collections::HashMap<String, crate::mind::affinity::Entry>) -> Result<()> {
+    pub async fn save_affinity(
+        &self,
+        npc: Uuid,
+        scores: &std::collections::HashMap<String, crate::mind::affinity::Entry>,
+    ) -> Result<()> {
         sqlx::query(
             "INSERT INTO affinity (npc_id, scores) VALUES ($1, $2)
              ON CONFLICT (npc_id) DO UPDATE SET scores = excluded.scores",
@@ -786,14 +793,16 @@ impl Store {
             m.fallbacks += *fallbacks as u64;
             seconds += (last - first).max(0);
             days_of.entry(player.as_str()).or_default().insert(*day);
-            let v = by.entry(version.as_str()).or_insert_with(|| VersionMeasures { version: version.clone(), ..Default::default() });
+            let v = by
+                .entry(version.as_str())
+                .or_insert_with(|| VersionMeasures { version: version.clone(), ..Default::default() });
             v.conversations += 1;
             v.turns += *turns as u64;
             v.fallbacks += *fallbacks as u64;
         }
         m.players = days_of.len() as u64;
         m.returning = days_of.values().filter(|d| d.len() > 1).count() as u64;
-        m.average_seconds = if m.conversations > 0 { (seconds as u64) / m.conversations } else { 0 };
+        m.average_seconds = (seconds as u64).checked_div(m.conversations).unwrap_or(0);
         m.by_version = by.into_values().collect();
         Ok(m)
     }
@@ -1060,13 +1069,15 @@ mod tests {
         let npc = Uuid::new_v4();
         let day = 86_400;
         let t0 = 100 * day + 3_600;
-        for (who, at, fallback) in [("alice", t0, false), ("alice", t0 + 120, true), ("alice", t0 + day, false), ("bob", t0, false)] {
+        for (who, at, fallback) in
+            [("alice", t0, false), ("alice", t0 + 120, true), ("alice", t0 + day, false), ("bob", t0, false)]
+        {
             m.count_turn(npc, who, "v1/m", fallback, at).await.unwrap();
         }
         m.count_turn(npc, "bob", "v2/m", false, t0 + 10).await.unwrap();
         let s = m.measures(npc).await.unwrap();
         assert_eq!((s.conversations, s.players, s.returning, s.turns, s.fallbacks), (4, 2, 1, 5, 1));
-        assert_eq!(s.average_seconds, (120 + 0 + 0 + 0) / 4);
+        assert_eq!(s.average_seconds, 120 / 4, "alice's first day lasted 120 s, the three others none");
         let v1 = s.by_version.iter().find(|v| v.version == "v1/m").unwrap();
         assert_eq!((v1.conversations, v1.turns, v1.fallbacks), (3, 4, 1));
         assert_eq!(m.measures(Uuid::new_v4()).await.unwrap().conversations, 0, "another NPC's are apart");

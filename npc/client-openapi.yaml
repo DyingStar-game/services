@@ -179,7 +179,7 @@ paths:
               properties:
                 form: { type: object, additionalProperties: true }
                 families: { type: array, items: { type: string } }
-                cases: { type: array, items: { type: object, additionalProperties: true } }
+                cases: { type: array, items: { $ref: '#/components/schemas/BenchCase' } }
       responses:
         '200':
           description: What the model answered, case by case, and the score by family
@@ -606,7 +606,7 @@ paths:
                 - type: object
                   properties:
                     needs: { type: [object, 'null'], additionalProperties: { type: number } }
-                    promises: { type: array, items: { type: object } }
+                    promises: { type: array, items: { $ref: '#/components/schemas/Promise' } }
                     affinity: { type: object, additionalProperties: { type: object, properties: { score: { type: integer, minimum: -100, maximum: 100 }, gains: { type: array, items: { type: array, items: { type: integer } }, description: "Gains of the last 24 hours, as [unix seconds, points]" }, talks: { type: integer }, tier_at: { type: integer }, primed: { type: boolean } } }, description: "What the NPC feels for each player, by player id (score from -100 to 100, paced by a sliding 24 hours)" }
                     mind: { type: [object, 'null'], description: Goal, what it does, feels, may promise }
                     knowledge: { type: [object, 'null'], description: Corporations, friends, money, goods }
@@ -1643,7 +1643,7 @@ components:
         dialogues: { type: array, items: { type: string } }
     DefinitionCatalog:
       type: object
-      required: [actions, tools, places, minds, dialogues, model, scheduleLetters]
+      required: [actions, tools, places, minds, dialogues, model, scheduleLetters, emotes, barkOccasions, benchFamilies, benchMax, affinity]
       properties:
         actions: { type: array, items: { type: string } }
         tools: { type: array, items: { type: string } }
@@ -1658,6 +1658,49 @@ components:
             default: { type: string }
             providers: { type: array, items: { type: string } }
         scheduleLetters: { type: object, additionalProperties: { $ref: '#/components/schemas/Activity' }, description: 'Letter -> its activity id (`T` work, `.` off)' }
+        emotes: { type: array, items: { type: string }, description: "The gestures of the game's emote wheel an NPC may play (the gateway refuses any other)" }
+        barkOccasions: { type: array, items: { type: string }, description: 'The occasions a bark (a line said with no model) may be written for' }
+        benchFamilies: { type: array, items: { type: string }, description: 'The shipped families of the bench replayed by default for a character' }
+        benchMax: { type: integer, description: 'Cases in one run of the bench, at most' }
+        affinity:
+          type: object
+          required: [dayCap, feelings]
+          description: How an NPC's feeling for a player is paced and worded (`mind::affinity`)
+          properties:
+            dayCap: { type: integer, description: 'Most a player can earn with one NPC in any 24 hours' }
+            feelings:
+              type: array
+              description: 'The bands of the score, lowest first: each holds the scores up to `upTo`'
+              items:
+                type: object
+                required: [upTo, id]
+                properties:
+                  upTo: { type: integer }
+                  id: { type: string, enum: [distrust, wary, guarded, neutral, fond, close, trust] }
+    Promise:
+      type: object
+      required: [goal, to, strength, until]
+      description: What an NPC promised a player (`mind::promise`)
+      properties:
+        goal: { type: string }
+        to: { type: string, description: "The player's id" }
+        to_name: { type: [string, 'null'] }
+        place: { type: [object, 'null'], properties: { id: { type: string } }, required: [id], additionalProperties: true }
+        strength: { type: number }
+        until: { type: integer, description: Unix seconds (UTC) when it is let go }
+        not_before: { type: integer, description: 'Unix seconds (UTC) from which it pulls (a meeting with a date); 0 = now' }
+    BenchCase:
+      type: object
+      required: [id, family, heard, tools_ok]
+      description: One case of the bench (the format of `config/eval/cases.yaml`), as an author writes it
+      additionalProperties: true
+      properties:
+        id: { type: string }
+        family: { type: string }
+        heard: { type: string }
+        tools_ok: { type: array, items: { type: string } }
+        facts: { type: array, items: { type: array, items: { type: string } } }
+        forbid: { type: array, items: { type: string } }
     Place:
       type: object
       required: [uuid, position]

@@ -429,7 +429,7 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
         {tab === 'talk' && (
           <>
             <Talk d={d} />
-            <Bench d={d} />
+            <Bench d={d} catalog={catalog} />
           </>
         )}
         {tab === 'live' && <Live name={name} />}

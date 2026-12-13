@@ -13,7 +13,7 @@ import {
   type NodeChange,
 } from '@xyflow/react';
 import { api, type TryStep } from '../api';
-import { explain } from '../labels';
+import { explain, label } from '../labels';
 import { LineCard, StartCard } from './Cards';
 import { TranslatePanel } from './Translate';
 import { anyOverlap, freeSpot, spread, type Box } from './overlap';
@@ -30,19 +30,9 @@ import {
   type DialogueFile,
   type NodeDef,
 } from './model';
-import { t, tx, type Key } from '../i18n';
-
-/** The gestures of the game's wheel an NPC may play (the client refuses any other). */
-const EMOTES: [string, Key][] = [
-  ['yes', tx('emote.yes')],
-  ['no', tx('emote.no')],
-  ['surprise', tx('emote.surprise')],
-  ['celebration', tx('emote.celebration')],
-  ['crying', tx('emote.crying')],
-  ['rage', tx('emote.rage')],
-  ['dance', tx('emote.dance')],
-  ['drink', tx('emote.drink')],
-];
+import { t } from '../i18n';
+import { useDefinitionCatalog } from '../lib/catalog';
+import type { DefinitionCatalog } from '../api';
 import { Conditions } from '../ui/Conditions';
 import { empty as emptyHistory, record, redo, undo, type History as Steps } from './history';
 import { useDialogs } from '../ui/dialogs';
@@ -93,6 +83,8 @@ function EditorInner({ name, fresh, onClose, onDirty, onSaveReady, bound }: Prop
   const [tab, setTab] = useState<Tab>('edit');
   const [message, setMessage] = useState<Message>(null);
   const [note, setNote] = useState('');
+  /** The emotes and bark occasions the client allows. */
+  const catalog = useDefinitionCatalog();
   useUnsavedGuard(dirty);
   useEffect(() => onDirty?.(dirty), [dirty, onDirty]);
 
@@ -416,9 +408,10 @@ function EditorInner({ name, fresh, onClose, onDirty, onSaveReady, bound }: Prop
                   onRename={setSelected}
                   onRemove={() => setSelected(null)}
                   onAddAfter={() => addLine({ after: selected })}
+                  emotes={catalog?.emotes ?? []}
                 />
               ) : (
-                <StartPanel d={d} onChange={change} issues={issues.filter((i) => !i.node).map((i) => i.text)} />
+                <StartPanel d={d} onChange={change} issues={issues.filter((i) => !i.node).map((i) => i.text)} occasions={catalog?.barkOccasions ?? []} />
               ))}
             {tab === 'try' && <TryPanel d={clean(d)} />}
             {tab === 'translate' && <TranslatePanel d={d} onChange={change} />}
@@ -447,7 +440,17 @@ const words = (s: string) =>
     .map((w) => w.trim())
     .filter(Boolean);
 
-function StartPanel({ d, onChange, issues }: { d: DialogueFile; onChange: (d: DialogueFile) => void; issues: string[] }) {
+function StartPanel({
+  d,
+  onChange,
+  issues,
+  occasions,
+}: {
+  d: DialogueFile;
+  onChange: (d: DialogueFile) => void;
+  issues: string[];
+  occasions: DefinitionCatalog['barkOccasions'];
+}) {
   const s = d.start;
   const set = (patch: Partial<DialogueFile['start']>) => onChange({ ...d, start: { ...s, ...patch } });
   const style = d.style ?? {};
@@ -485,14 +488,9 @@ function StartPanel({ d, onChange, issues }: { d: DialogueFile; onChange: (d: Di
         <small>{t('dialogue.onlyLanguageHelp')}</small>
       </label>
       <Examples examples={style.examples ?? []} onChange={(examples) => setStyle({ examples })} />
-      {(
-        [
-          ['greeting', t('dialogue.barkGreeting')],
-          ['busy', t('dialogue.barkBusy')],
-        ] as const
-      ).map(([occasion, label]) => (
+      {occasions.map((occasion) => (
         <label key={occasion}>
-          {label}
+          {label('bark', occasion)}
           <textarea
             rows={3}
             value={(d.barks?.[occasion] ?? []).join('\n')}
@@ -539,6 +537,8 @@ function LinePanel(props: {
   onRemove: () => void;
   /** A player's answer leading to a new line. */
   onAddAfter: () => void;
+  /** The gestures of the game's wheel an NPC may play (the client's list). */
+  emotes: DefinitionCatalog['emotes'];
 }) {
   const { d, id } = props;
   const dialogs = useDialogs();
@@ -680,9 +680,9 @@ function LinePanel(props: {
           {t('dialogue.emote')}
           <select value={n.emote ?? ''} onChange={(e) => set({ emote: e.target.value || undefined })}>
             <option value="">{t('dialogue.noEmote')}</option>
-            {EMOTES.map(([key, label]) => (
+            {props.emotes.map((key) => (
               <option key={key} value={key}>
-                {t(label)}
+                {label('emote', key)}
               </option>
             ))}
           </select>

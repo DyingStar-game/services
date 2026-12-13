@@ -3,6 +3,7 @@ import { api, type LogLevel, type LogLine, type NewTask, type Task, type TaskKin
 import { explain, goal, role, status as statusLabel, label } from '../labels';
 import { fallbackReason, parseWhy, whySentences } from '../why';
 import { t, tx, type Key } from '../i18n';
+import { feelingOf, useDefinitionCatalog } from '../lib/catalog';
 import { href, navigate } from '../router';
 import { useDialogs } from '../ui/dialogs';
 import { Notice, type Message } from '../ui/Notice';
@@ -171,20 +172,11 @@ export function Measures({ id }: { id: string }) {
   );
 }
 
-/** The feeling in words, from the score (same steps as the NPC's own prompt). */
-function feeling(score: number): string {
-  if (score <= -51) return t('npc.feelDistrust');
-  if (score <= -21) return t('npc.feelWary');
-  if (score <= -6) return t('npc.feelGuarded');
-  if (score <= 14) return t('npc.feelNeutral');
-  if (score <= 34) return t('npc.feelFond');
-  if (score <= 69) return t('npc.feelClose');
-  return t('npc.feelTrust');
-}
+/** Below this, a meeting is « now » (the client's « dans un instant »). */
+const SOON_S = 90;
 
-type Promise_ = { goal: string; to: string; to_name?: string | null; place?: { id: string } | null; until: number; not_before?: number };
-
-/** « 10 min », « 3 h », « 2 j » for a delay in seconds. */
+/** « 10 min », « 3 h », « 2 j » for a delay in seconds: the steps and rounding of the client's `promise::delay_label`
+ *  (which words it for the model). */
 export function delayText(secs: number): string {
   if (secs < 5400) return t('npc.delayMinutes', { n: Math.max(1, Math.round(secs / 60)) });
   if (secs < 129_600) return t('npc.delayHours', { n: Math.round(secs / 3600) });
@@ -194,7 +186,7 @@ export function delayText(secs: number): string {
 /** What it has promised, and when it will keep it (a meeting « in three days » waits for its date). */
 export function Promises({ npc }: { npc: Detail }) {
   const now = Math.floor(Date.now() / 1000);
-  const list = ((npc as { promises?: unknown[] }).promises ?? []) as Promise_[];
+  const list = npc.promises ?? [];
   return (
     <div className="promises">
       <h3>{t('npc.promises')}</h3>
@@ -219,7 +211,7 @@ export function Promises({ npc }: { npc: Detail }) {
                     {p.goal}
                     {p.place ? ` (${p.place.id})` : ''}
                   </td>
-                  <td>{wait > 60 ? t('npc.promiseIn', { delay: delayText(wait) }) : t('npc.promiseNow')}</td>
+                  <td>{wait >= SOON_S ? t('npc.promiseIn', { delay: delayText(wait) }) : t('npc.promiseNow')}</td>
                 </tr>
               );
             })}
@@ -232,11 +224,15 @@ export function Promises({ npc }: { npc: Detail }) {
 
 /** What it feels for each player it has met (`affinity`), with who it knows by name. */
 export function Relations({ npc }: { npc: Detail }) {
+  const catalog = useDefinitionCatalog();
   const now = Math.floor(Date.now() / 1000);
   const names = new Map<string, string>();
   const known = (npc.knowledge ?? {}) as { friends?: { id: string; name: string }[] };
   for (const f of known.friends ?? []) names.set(f.id, f.name);
   const rows = Object.entries(npc.affinity ?? {}).sort((a, b) => (b[1].score ?? 0) - (a[1].score ?? 0));
+  if (!catalog) return <p className="muted">{t('common.loading')}</p>;
+  const { dayCap, feelings } = catalog.affinity;
+  const feeling = (score: number) => label('feeling', feelingOf(feelings, score));
   return (
     <div className="relations">
       <p className="muted small">{t('npc.relationsHelp')}</p>
@@ -259,7 +255,7 @@ export function Relations({ npc }: { npc: Detail }) {
                   <meter min={-100} max={100} value={e.score ?? 0} aria-label={feeling(e.score ?? 0)} /> {e.score ?? 0} ·{' '}
                   {feeling(e.score ?? 0)}
                 </td>
-                <td>{(e.gains ?? []).filter(([at]) => now - (at ?? 0) < 86_400).reduce((n, [, g]) => n + (g ?? 0), 0)} / 10</td>
+                <td>{(e.gains ?? []).filter(([at]) => now - (at ?? 0) < 86_400).reduce((n, [, g]) => n + (g ?? 0), 0)} / {dayCap}</td>
               </tr>
             ))}
           </tbody>

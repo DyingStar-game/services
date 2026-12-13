@@ -905,7 +905,11 @@ impl Brain {
         }
         if m.saved.elapsed() >= NEEDS_EVERY {
             m.saved = Instant::now();
-            self.keep_mind(m.agent.snapshot(), crate::mind::promise::pending(&l.state), crate::mind::affinity::all(&l.state));
+            self.keep_mind(
+                m.agent.snapshot(),
+                crate::mind::promise::pending(&l.state),
+                crate::mind::affinity::all(&l.state),
+            );
         }
         let hours = m.last.elapsed().as_secs_f64() * time.map_or(1.0, |(_, c)| c.rate()) / 3600.0;
         m.last = Instant::now();
@@ -945,7 +949,11 @@ impl Brain {
         m.urges.into_inputs(&mut senses, Instant::now());
         // Off its hours and home, with nothing under way: out of the game.
         if activity == Some(Activity::Off) && senses.get("at.home") == Some(&1.0) && m.step.is_none() {
-            self.keep_mind(m.agent.snapshot(), crate::mind::promise::pending(&l.state), crate::mind::affinity::all(&l.state));
+            self.keep_mind(
+                m.agent.snapshot(),
+                crate::mind::promise::pending(&l.state),
+                crate::mind::affinity::all(&l.state),
+            );
             return true;
         }
         let before = m.agent.goal().map(str::to_string);

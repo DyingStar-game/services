@@ -1313,6 +1313,53 @@ export interface components {
             scheduleLetters: {
                 [key: string]: components["schemas"]["Activity"];
             };
+            /** @description The gestures of the game's emote wheel an NPC may play (the gateway refuses any other) */
+            emotes: string[];
+            /** @description The occasions a bark (a line said with no model) may be written for */
+            barkOccasions: string[];
+            /** @description The shipped families of the bench replayed by default for a character */
+            benchFamilies: string[];
+            /** @description Cases in one run of the bench, at most */
+            benchMax: number;
+            /** @description How an NPC's feeling for a player is paced and worded (`mind::affinity`) */
+            affinity: {
+                /** @description Most a player can earn with one NPC in any 24 hours */
+                dayCap: number;
+                /** @description The bands of the score, lowest first: each holds the scores up to `upTo` */
+                feelings: {
+                    upTo: number;
+                    /** @enum {string} */
+                    id: "distrust" | "wary" | "guarded" | "neutral" | "fond" | "close" | "trust";
+                }[];
+            };
+        };
+        /** @description What an NPC promised a player (`mind::promise`) */
+        Promise: {
+            goal: string;
+            /** @description The player's id */
+            to: string;
+            to_name?: string | null;
+            place?: ({
+                id: string;
+            } & {
+                [key: string]: unknown;
+            }) | null;
+            strength: number;
+            /** @description Unix seconds (UTC) when it is let go */
+            until: number;
+            /** @description Unix seconds (UTC) from which it pulls (a meeting with a date); 0 = now */
+            not_before?: number;
+        };
+        /** @description One case of the bench (the format of `config/eval/cases.yaml`), as an author writes it */
+        BenchCase: {
+            id: string;
+            family: string;
+            heard: string;
+            tools_ok: string[];
+            facts?: string[][];
+            forbid?: string[];
+        } & {
+            [key: string]: unknown;
         };
         /** @description A position local to the object `uuid` (a depot, a building…) */
         Place: {
@@ -1763,9 +1810,7 @@ export interface operations {
                         [key: string]: unknown;
                     };
                     families?: string[];
-                    cases?: {
-                        [key: string]: unknown;
-                    }[];
+                    cases?: components["schemas"]["BenchCase"][];
                 };
             };
         };
@@ -2331,7 +2376,7 @@ export interface operations {
                         needs?: {
                             [key: string]: number;
                         } | null;
-                        promises?: Record<string, never>[];
+                        promises?: components["schemas"]["Promise"][];
                         /** @description What the NPC feels for each player, by player id (score from -100 to 100, paced by a sliding 24 hours) */
                         affinity?: {
                             [key: string]: {

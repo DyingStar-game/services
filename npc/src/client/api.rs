@@ -449,7 +449,9 @@ async fn llm_speed(State(api): State<Api>) -> Result<Json<Value>> {
         model: model.clone(),
         provider: None,
         messages: vec![
-            ChatMessage::system("Tu es un villageois bourru. Réponds par un objet JSON {\"text\": \"…\"}, une phrase courte."),
+            ChatMessage::system(
+                "Tu es un villageois bourru. Réponds par un objet JSON {\"text\": \"…\"}, une phrase courte.",
+            ),
             ChatMessage::user("Un joueur te dit : « Bonjour, tu vends quoi ici ? ». Réponds-lui."),
         ],
         max_tokens: 60,
@@ -757,8 +759,7 @@ async fn character_bench(State(api): State<Api>, Json(b): Json<BenchBody>) -> Re
         return Err(NpcError::Conflict("no language model is on: turn one on in Settings".into()));
     };
     let shipped: crate::llm::eval::EvalFile = serde_yaml::from_str(include_str!("../../config/eval/cases.yaml"))?;
-    let families: Vec<String> =
-        b.families.unwrap_or_else(|| BENCH_FAMILIES.iter().map(|f| f.to_string()).collect());
+    let families: Vec<String> = b.families.unwrap_or_else(|| BENCH_FAMILIES.iter().map(|f| f.to_string()).collect());
     let mut cases: Vec<crate::llm::eval::Case> = b.cases;
     for c in &cases {
         if crate::llm::eval::check_case(c).is_some() {
@@ -782,7 +783,8 @@ async fn character_bench(State(api): State<Api>, Json(b): Json<BenchBody>) -> Re
         let mut out = Vec::new();
         for case in &cases {
             out.push(
-                crate::llm::eval::run_case(runtime.backend.as_ref(), &settings, &cfg, lore, &file, case, "studio").await,
+                crate::llm::eval::run_case(runtime.backend.as_ref(), &settings, &cfg, lore, &file, case, "studio")
+                    .await,
             );
         }
         out
@@ -1591,7 +1593,10 @@ mod tests {
         let Json(p) = character_prompt(State(api.clone()), Json(body("Où sont les boulons ?"))).await.unwrap();
         assert!(p["system"].as_str().unwrap().contains("Guide du village"), "its persona is in the system message");
         assert!(p["system"].as_str().unwrap().contains("say :"), "its tools too");
-        assert!(p["user"].as_str().unwrap().contains("Où sont les boulons ?"), "what the player says is in the user message");
+        assert!(
+            p["user"].as_str().unwrap().contains("Où sont les boulons ?"),
+            "what the player says is in the user message"
+        );
         assert_eq!(p["promptVersion"], crate::llm::harness::PROMPT_VERSION);
         assert_eq!(p["menu"], false);
         // The bench replayed for that character: the author's case and a shipped family, nothing kept.

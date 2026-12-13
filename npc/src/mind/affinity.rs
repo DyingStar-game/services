@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::npc::state::NpcState;
+use crate::{clock::unix_s, npc::state::NpcState};
 
 const PREFIX: &str = "mind:affinity:";
 /// Most a player can earn with one NPC in any 24 hours.
@@ -63,10 +63,6 @@ impl Entry {
     }
 }
 
-fn now_s() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
-
 fn entry(state: &NpcState, who: &str) -> Entry {
     state.get(&format!("{PREFIX}{who}")).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
 }
@@ -83,7 +79,7 @@ pub fn of(state: &NpcState, who: &str) -> i64 {
 
 /// Adds `delta`. Gains are paced (see the module); losses are not. Returns the new score.
 pub fn add(state: &NpcState, who: &str, delta: i64) -> i64 {
-    add_at(state, who, delta, now_s())
+    add_at(state, who, delta, unix_s())
 }
 
 pub fn add_at(state: &NpcState, who: &str, delta: i64, now: u64) -> i64 {
@@ -171,18 +167,26 @@ pub fn restore(state: &NpcState, kept: &HashMap<String, Entry>) {
     }
 }
 
+/// How a score is felt, by band, lowest first: the highest score of the band, its id (the studio words it,
+/// `npc.feel.<id>`), and what the model is told (none: no opinion yet).
+pub const FEELINGS: [(i64, &str, Option<&str>); 7] = [
+    (-51, "distrust", Some("tu ne lui fais pas confiance du tout")),
+    (-21, "wary", Some("tu te méfies de lui")),
+    (-6, "guarded", Some("tu es sur tes gardes avec lui")),
+    (14, "neutral", None),
+    (34, "fond", Some("tu l'apprécies plutôt")),
+    (69, "close", Some("tu l'apprécies beaucoup")),
+    (MAX, "trust", Some("tu as toute confiance en lui")),
+];
+
+/// The band of [`FEELINGS`] a score falls in.
+pub fn band(score: i64) -> &'static (i64, &'static str, Option<&'static str>) {
+    FEELINGS.iter().find(|(top, ..)| score <= *top).unwrap_or(&FEELINGS[FEELINGS.len() - 1])
+}
+
 /// What the model is told, or nothing while the NPC has no opinion.
 pub fn feeling(score: i64, name: &str) -> Option<String> {
-    let how = match score {
-        i64::MIN..=-51 => "tu ne lui fais pas confiance du tout",
-        -50..=-21 => "tu te méfies de lui",
-        -20..=-6 => "tu es sur tes gardes avec lui",
-        -5..=14 => return None,
-        15..=34 => "tu l'apprécies plutôt",
-        35..=69 => "tu l'apprécies beaucoup",
-        _ => "tu as toute confiance en lui",
-    };
-    Some(format!("Ce que tu ressens pour {name} : {how}."))
+    band(score).2.map(|how| format!("Ce que tu ressens pour {name} : {how}."))
 }
 
 #[cfg(test)]
@@ -295,6 +299,16 @@ mod tests {
         assert_eq!(of(&st, "a"), -12);
         assert!(!unprimed(&st, "a"));
         assert!(all(&st).contains_key("a"));
+    }
+
+    #[test]
+    fn the_bands_cover_every_score_in_order() {
+        assert!(FEELINGS.windows(2).all(|w| w[0].0 < w[1].0));
+        assert_eq!(band(MIN).1, "distrust");
+        assert_eq!(band(-51).1, "distrust");
+        assert_eq!(band(-50).1, "wary");
+        assert_eq!(band(0).1, "neutral");
+        assert_eq!(band(MAX).1, "trust");
     }
 
     #[test]

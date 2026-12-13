@@ -275,7 +275,7 @@ pub struct Dialogue {
     once: bool,
     nodes: Vec<Node>,
     /// The same dialogue in each language of its reviewed translations (same nodes, same order): the
-    /// player's game language picks one (`Dialogues::set_lang`). A draft is never played.
+    /// player's game language picks one (`Dialogues::heard_in`). A draft is never played.
     variants: HashMap<String, Dialogue>,
 }
 
@@ -410,7 +410,10 @@ impl Dialogue {
         let mut barks = BTreeMap::new();
         for (occasion, lines) in f.barks {
             if !BARK_OCCASIONS.contains(&occasion.as_str()) {
-                return Err(bad(format!("barks: unknown occasion '{occasion}' (one of {})", BARK_OCCASIONS.join(", "))));
+                return Err(bad(format!(
+                    "barks: unknown occasion '{occasion}' (one of {})",
+                    BARK_OCCASIONS.join(", ")
+                )));
             }
             if lines.len() > MAX_BARKS {
                 return Err(bad(format!("barks.{occasion}: {MAX_BARKS} variants at most")));
@@ -630,8 +633,14 @@ pub struct Dialogues {
     talks: HashMap<String, Talk>,
     /// `(player, dialogue)` already played, for `once`.
     done: std::collections::HashSet<(String, String)>,
-    /// The game language of the player now spoken to (`set_lang`): picks the translation, none = as written.
-    lang: Option<String>,
+    /// The game language each player plays in, as their client sent it with their last line ([`Dialogues::heard_in`]):
+    /// picks the reviewed translation their dialogue is played in; none = as written.
+    langs: HashMap<String, String>,
+}
+
+/// `d` as it is played in `lang`: its reviewed translation in that language, else as written.
+fn played<'a>(d: &'a Dialogue, lang: Option<&str>) -> &'a Dialogue {
+    lang.and_then(|l| d.variants.get(l)).unwrap_or(d)
 }
 
 /// The occasions a bark may be written for: a player who arrives, a model that cannot answer now.
@@ -643,11 +652,12 @@ pub const BARK_REPEAT: std::time::Duration = std::time::Duration::from_secs(600)
 impl Dialogues {
     /// A written line for `occasion`, from any of the NPC's dialogues: the variant said least recently, none
     /// that was said within [`BARK_REPEAT`]. `None`: nothing written, or all said too recently.
-    pub fn bark(&mut self, occasion: &str, now: Instant) -> Option<String> {
+    /// `lang`: the game language of the player it is said to (none: as written).
+    pub fn bark(&mut self, occasion: &str, lang: Option<&str>, now: Instant) -> Option<String> {
         let line = self
             .list
             .iter()
-            .map(|d| self.lang.as_deref().and_then(|l| d.variants.get(l)).unwrap_or(d))
+            .map(|d| played(d, lang))
             .filter_map(|d| d.barks.get(occasion))
             .flatten()
             .filter(|l| self.barked.get(*l).is_none_or(|at| now.saturating_duration_since(*at) >= BARK_REPEAT))
@@ -657,16 +667,9 @@ impl Dialogues {
         Some(line)
     }
 
-    /// The language of the player who speaks next (« fr », « en »…); `None`: as the dialogues are written. A
-    /// language with no reviewed translation plays as written too.
-    pub fn set_lang(&mut self, lang: Option<&str>) {
-        self.lang = lang.map(str::to_string);
-    }
-
-    /// Dialogue `i` as it is played for the current language.
-    fn view(&self, i: usize) -> &Dialogue {
-        let d = &self.list[i];
-        self.lang.as_deref().and_then(|l| d.variants.get(l)).unwrap_or(d)
+    /// Dialogue `i` as it is played for `player` (in their game language).
+    fn view(&self, i: usize, player: &str) -> &Dialogue {
+        played(&self.list[i], self.langs.get(player).map(String::as_str))
     }
 
     pub fn new(list: Vec<Dialogue>) -> Self {
@@ -695,7 +698,7 @@ impl Dialogues {
     /// Open a dialogue with a player (a game master, a goal), whatever was said.
     pub fn open(&mut self, player: &str, id: &str, now: Instant) -> Outcome {
         let Some(d) = self.list.iter().position(|x| x.id == id) else { return Outcome::None };
-        let start = self.view(d).start;
+        let start = self.view(d, player).start;
         self.enter(player, d, start, now)
     }
 
@@ -726,13 +729,24 @@ impl Dialogues {
         })
     }
 
-    /// A player said `text` to the NPC; `facts`: what it knows (conditions).
+    /// A player said `text` to the NPC; `facts`: what it knows (conditions). As written: see [`Self::heard_in`].
     pub fn heard(&mut self, player: &str, text: &str, now: Instant, facts: &Facts) -> Outcome {
+        self.heard_in(player, text, None, now, facts)
+    }
+
+    /// The same, said by a player whose game is in `lang` (« fr », « en »…, as their client sent it): their dialogue
+    /// is played in its reviewed translation in that language, as written when there is none. The language holds
+    /// for what follows with that player ([`Self::resolve`]) until their next line.
+    pub fn heard_in(&mut self, player: &str, text: &str, lang: Option<&str>, now: Instant, facts: &Facts) -> Outcome {
+        match lang {
+            Some(l) => self.langs.insert(player.to_string(), l.to_string()),
+            None => self.langs.remove(player),
+        };
         self.talks.retain(|_, t| now.duration_since(t.at) < IDLE);
         let norm = normalize(text);
         let said: Vec<&str> = norm.split(' ').filter(|w| !w.is_empty()).collect();
         if let Some(t) = self.talks.get(player).cloned() {
-            let node = &self.view(t.dialogue).nodes[t.node];
+            let node = &self.view(t.dialogue, player).nodes[t.node];
             // The choices whose conditions hold, only.
             let open: Vec<usize> =
                 (0..node.choices.len()).filter(|i| self.holds(player, &node.choices[*i].when, facts)).collect();
@@ -750,17 +764,19 @@ impl Dialogues {
         }
         // Not in a dialogue: does this open one?
         let open: Vec<usize> = (0..self.list.len())
-            .filter(|d| self.may_open(player, *d) && self.holds(player, &self.view(*d).start_when, facts))
+            .filter(|d| self.may_open(player, *d) && self.holds(player, &self.view(*d, player).start_when, facts))
             .collect();
-        if let Some(d) = open.iter().copied().find(|d| matches(&said, &self.view(*d).start_words)) {
-            let start = self.view(d).start;
+        if let Some(d) = open.iter().copied().find(|d| matches(&said, &self.view(*d, player).start_words)) {
+            let start = self.view(d, player).start;
             return self.enter(player, d, start, now);
         }
-        let with_intent: Vec<usize> = open.into_iter().filter(|d| self.view(*d).start_intent.is_some()).collect();
+        let with_intent: Vec<usize> =
+            open.into_iter().filter(|d| self.view(*d, player).start_intent.is_some()).collect();
         if with_intent.is_empty() {
             return Outcome::None;
         }
-        let intents = with_intent.iter().map(|d| self.view(*d).start_intent.clone().expect("filtered")).collect();
+        let intents =
+            with_intent.iter().map(|d| self.view(*d, player).start_intent.clone().expect("filtered")).collect();
         self.talks.insert(
             player.into(),
             Talk { dialogue: usize::MAX, node: 0, at: now, asked: Some(Asked::Start(with_intent)) },
@@ -775,7 +791,7 @@ impl Dialogues {
         match (t.asked.clone(), choice) {
             (Some(Asked::Start(ds)), Some(i)) if i < ds.len() => {
                 self.talks.remove(player);
-                let start = self.view(ds[i]).start;
+                let start = self.view(ds[i], player).start;
                 self.enter(player, ds[i], start, now)
             }
             (Some(Asked::Start(_)), _) => {
@@ -783,7 +799,8 @@ impl Dialogues {
                 Outcome::None
             }
             (Some(Asked::Choice(offered)), Some(i)) => {
-                let Some(c) = offered.get(i).and_then(|c| self.view(t.dialogue).nodes[t.node].choices.get(*c)) else {
+                let Some(c) = offered.get(i).and_then(|c| self.view(t.dialogue, player).nodes[t.node].choices.get(*c))
+                else {
                     return self.otherwise(player, t, now);
                 };
                 let to = c.to;
@@ -800,7 +817,7 @@ impl Dialogues {
     }
 
     fn otherwise(&mut self, player: &str, t: Talk, now: Instant) -> Outcome {
-        let node = &self.view(t.dialogue).nodes[t.node];
+        let node = &self.view(t.dialogue, player).nodes[t.node];
         match node.otherwise.clone() {
             Some((line, to)) => {
                 let to = to.unwrap_or(t.node);
@@ -808,7 +825,7 @@ impl Dialogues {
                     // Its own line, then where it leads (without the node's line).
                     Some(line) => {
                         self.talks.insert(player.into(), Talk { dialogue: t.dialogue, node: to, at: now, asked: None });
-                        let d = self.view(t.dialogue);
+                        let d = self.view(t.dialogue, player);
                         Outcome::Reply {
                             dialogue: d.id.clone(),
                             node: d.nodes[to].name.clone(),
@@ -832,7 +849,7 @@ impl Dialogues {
     fn enter(&mut self, player: &str, d: usize, node: usize, now: Instant) -> Outcome {
         // Field by field (not `view`): `talks` and `done` are written below while `n` is still read.
         let base = &self.list[d];
-        let n = &self.lang.as_deref().and_then(|l| base.variants.get(l)).unwrap_or(base).nodes[node];
+        let n = &played(base, self.langs.get(player).map(String::as_str)).nodes[node];
         let id = base.id.clone();
         if n.end {
             self.talks.remove(player);
@@ -926,28 +943,36 @@ nodes:
     #[test]
     fn barks_rotate_are_not_repeated_within_the_window_and_are_checked_when_read() {
         let with = |barks: &str| FORGE.replace("start:", &format!("barks:\n{barks}\nstart:"));
-        let mut d = Dialogues::new(vec![Dialogue::parse(&with("  greeting: [\"A\", \"B\"]\n  busy: [\"Un instant.\"]")).unwrap()]);
+        let mut d =
+            Dialogues::new(vec![
+                Dialogue::parse(&with("  greeting: [\"A\", \"B\"]\n  busy: [\"Un instant.\"]")).unwrap()
+            ]);
         let t0 = t();
-        let first = d.bark("greeting", t0).unwrap();
-        let second = d.bark("greeting", t0).unwrap();
+        let first = d.bark("greeting", None, t0).unwrap();
+        let second = d.bark("greeting", None, t0).unwrap();
         assert_ne!(first, second, "the variant said least recently comes next");
-        assert_eq!(d.bark("greeting", t0), None, "both were said just now");
-        assert!(d.bark("greeting", t0 + BARK_REPEAT).is_some(), "later, again");
-        assert_eq!(d.bark("busy", t0).as_deref(), Some("Un instant."));
-        assert_eq!(d.bark("farewell", t0), None, "an occasion nobody wrote");
+        assert_eq!(d.bark("greeting", None, t0), None, "both were said just now");
+        assert!(d.bark("greeting", None, t0 + BARK_REPEAT).is_some(), "later, again");
+        assert_eq!(d.bark("busy", None, t0).as_deref(), Some("Un instant."));
+        assert_eq!(d.bark("farewell", None, t0), None, "an occasion nobody wrote");
         assert!(Dialogue::parse(&with("  farewell: [\"Salut.\"]")).is_err(), "an unknown occasion is refused");
     }
 
     #[test]
     fn a_node_may_play_a_gesture_of_the_wheel_and_only_one_the_gateway_allows() {
-        let with = |emote: &str| FORGE.replace("    say: \"Alors reviens quand tu sauras.\"", &format!("    say: \"Alors reviens quand tu sauras.\"\n    emote: {emote}"));
+        let with = |emote: &str| {
+            FORGE.replace(
+                "    say: \"Alors reviens quand tu sauras.\"",
+                &format!("    say: \"Alors reviens quand tu sauras.\"\n    emote: {emote}"),
+            )
+        };
         let mut d = Dialogues::new(vec![Dialogue::parse(&with("no")).unwrap()]);
         d.heard("p", "du boulot ?", t(), &Facts::new());
         let Outcome::Reply { emote, .. } = d.heard("p", "non", t(), &Facts::new()) else { panic!() };
         assert_eq!(emote.as_deref(), Some("no"));
         assert!(Dialogue::parse(&with("tpose")).is_err(), "a gag emote is refused when the file is read");
-        let Outcome::Reply { emote, .. } = Dialogues::new(vec![Dialogue::parse(FORGE).unwrap()])
-            .heard("q", "du boulot ?", t(), &Facts::new())
+        let Outcome::Reply { emote, .. } =
+            Dialogues::new(vec![Dialogue::parse(FORGE).unwrap()]).heard("q", "du boulot ?", t(), &Facts::new())
         else {
             panic!()
         };

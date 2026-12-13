@@ -116,6 +116,11 @@ impl PlanetClock {
     }
 }
 
+/// Unix seconds now (UTC): the one wall clock of the dated things the NPCs keep (promises, feelings, measures).
+pub fn unix_s() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
 fn unix_now() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64()
 }

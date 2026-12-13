@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{horizon::messages::Vec3, npc::state::NpcState};
+use crate::{clock::unix_s, horizon::messages::Vec3, npc::state::NpcState};
 
 /// The mind's summary for the model, written by the brain at every weighing.
 pub const SUMMARY_KEY: &str = "mind:summary";
@@ -73,12 +73,8 @@ pub struct Promise {
 impl Promise {
     /// Whether the promise already pulls.
     pub fn due(&self) -> bool {
-        self.not_before <= now_s()
+        self.not_before <= unix_s()
     }
-}
-
-fn now_s() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// « dans 10 minutes », « dans 3 heures », « dans 2 jours » for a delay in seconds.
@@ -103,7 +99,7 @@ pub fn set_summary(state: &NpcState, s: &Summary) {
 
 /// Make a promise (a new one on the same goal replaces it).
 pub fn give(state: &NpcState, mut p: Promise) {
-    p.until = if p.not_before > now_s() { p.not_before + MEETING_GRACE_S } else { now_s() + LIFETIME_S };
+    p.until = if p.not_before > unix_s() { p.not_before + MEETING_GRACE_S } else { unix_s() + LIFETIME_S };
     p.strength = p.strength.clamp(0.0, 1.0);
     if let Ok(v) = serde_json::to_value(&p) {
         state.set(format!("{PROMISE_PREFIX}{}", p.goal), v);
@@ -112,7 +108,7 @@ pub fn give(state: &NpcState, mut p: Promise) {
 
 /// Promises kept from before, with their own deadlines (expired ones dropped).
 pub fn restore(state: &NpcState, kept: &[Promise]) {
-    let now = now_s();
+    let now = unix_s();
     for p in kept.iter().filter(|p| p.until > now) {
         if let Ok(v) = serde_json::to_value(p) {
             state.set(format!("{PROMISE_PREFIX}{}", p.goal), v);
@@ -127,7 +123,7 @@ pub fn renounce(state: &NpcState, goal: &str) -> Option<Promise> {
 
 /// The promises still to keep; the expired ones are let go.
 pub fn pending(state: &NpcState) -> Vec<Promise> {
-    let now = now_s();
+    let now = unix_s();
     let mut out = Vec::new();
     for (k, v) in state.snapshot().board {
         if !k.starts_with(PROMISE_PREFIX) {
@@ -191,7 +187,11 @@ pub fn render(state: &NpcState) -> Option<String> {
         for p in &promises {
             let to = p.to_name.as_deref().unwrap_or("quelqu'un");
             let at = p.place.as_ref().map(|x| format!(" ({})", x.id)).unwrap_or_default();
-            let when = if p.due() { String::new() } else { format!(", {}", delay_label(p.not_before.saturating_sub(now_s()))) };
+            let when = if p.due() {
+                String::new()
+            } else {
+                format!(", {}", delay_label(p.not_before.saturating_sub(unix_s())))
+            };
             out.push_str(&format!("\n- à {to} : {}{at}{when}", about(&p.goal)));
         }
     }
@@ -252,7 +252,7 @@ mod tests {
     fn promises_come_back_with_their_deadline() {
         let st = NpcState::new();
         let mut p = promise("aider");
-        p.until = now_s() + 10;
+        p.until = unix_s() + 10;
         let mut old = promise("vieux");
         old.until = 1;
         restore(&st, &[p.clone(), old]);
@@ -274,13 +274,17 @@ mod tests {
     fn a_meeting_in_the_future_pulls_only_when_it_is_due_and_is_shown_with_its_delay() {
         let st = NpcState::new();
         let mut p = promise("meet");
-        p.not_before = now_s() + 3 * 86_400;
+        p.not_before = unix_s() + 3 * 86_400;
         give(&st, p);
         let kept = of(&st, "meet").expect("kept");
         assert!(!kept.due(), "not yet");
-        assert_eq!(kept.until, kept.not_before + MEETING_GRACE_S, "it lives six hours past its date: a client that was off still honours it");
+        assert_eq!(
+            kept.until,
+            kept.not_before + MEETING_GRACE_S,
+            "it lives six hours past its date: a client that was off still honours it"
+        );
         let mut due = kept.clone();
-        due.not_before = now_s() - 1;
+        due.not_before = unix_s() - 1;
         assert!(due.due());
         assert_eq!(delay_label(600), "dans 10 minutes");
         assert_eq!(delay_label(3 * 3600), "dans 3 heures");
@@ -290,7 +294,9 @@ mod tests {
 
     #[test]
     fn an_old_stored_promise_without_a_date_is_due_now() {
-        let p: Promise = serde_json::from_str(r#"{"goal":"join","to":"a","to_name":null,"place":null,"strength":0.8,"until":99}"#).unwrap();
+        let p: Promise =
+            serde_json::from_str(r#"{"goal":"join","to":"a","to_name":null,"place":null,"strength":0.8,"until":99}"#)
+                .unwrap();
         assert!(p.due());
     }
 }

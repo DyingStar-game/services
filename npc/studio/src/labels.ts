@@ -4,7 +4,21 @@ import { ApiError } from './api';
 import { has, t } from './i18n';
 
 /** The kinds of ids the client names: each worded in `locales` as `<category>.<id>`. */
-export type Category = 'action' | 'tool' | 'place' | 'activity' | 'status' | 'role' | 'goal' | 'need' | 'trait' | 'input';
+export type Category =
+  | 'action'
+  | 'tool'
+  | 'place'
+  | 'activity'
+  | 'status'
+  | 'role'
+  | 'goal'
+  | 'need'
+  | 'trait'
+  | 'input'
+  | 'emote'
+  | 'feeling'
+  | 'benchFamily'
+  | 'bark';
 
 /**
  * An id the client names (an action, a place, a need…), in the interface language. Ids

@@ -26,7 +26,19 @@ use super::{
 
 /// Les intentions reconnues (liste fermée, imposée au modèle par le schéma).
 pub const INTENTS: [&str; 14] = [
-    "stop", "go", "follow", "enter", "exit", "start_engine", "stop_engine", "drive", "status", "wallet", "pay", "kind", "rude",
+    "stop",
+    "go",
+    "follow",
+    "enter",
+    "exit",
+    "start_engine",
+    "stop_engine",
+    "drive",
+    "status",
+    "wallet",
+    "pay",
+    "kind",
+    "rude",
     "gesture",
 ];
 

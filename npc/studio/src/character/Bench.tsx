@@ -1,11 +1,8 @@
 import { useState } from 'react';
-import { api, type BenchCase, type CharacterBench } from '../api';
+import { api, type BenchCase, type CharacterBench, type DefinitionCatalog } from '../api';
 import type { DefinitionForm } from '../definition/model';
-import { explain } from '../labels';
+import { explain, label } from '../labels';
 import { t } from '../i18n';
-
-/** The shipped families that need no lore of the bench's own (see `BENCH_FAMILIES` of the client). */
-const FAMILIES = ['assistant', 'inject', 'others', 'pay'] as const;
 
 type Mine = { heard: string; must: string; never: string };
 
@@ -19,15 +16,19 @@ const words = (s: string) =>
  * Replay the evaluation bench for the character as it is on the screen (saved or not): the shipped manipulation and
  * tone cases, and the author's own phrases with what the answer must or must never say. Real model calls, nothing kept.
  */
-export function Bench({ d }: { d: DefinitionForm }) {
-  const [families, setFamilies] = useState<string[]>([...FAMILIES]);
+export function Bench({ d, catalog }: { d: DefinitionForm; catalog: DefinitionCatalog | null }) {
+  /** The shipped families replayed by default (the client's `BENCH_FAMILIES`), and how many cases a run may hold. */
+  const shipped = catalog?.benchFamilies ?? [];
+  const max = catalog?.benchMax ?? 0;
+  const [picked, setFamilies] = useState<string[] | null>(null);
+  const families = picked ?? shipped;
   const [mine, setMine] = useState<Mine[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<CharacterBench | null>(null);
   const [all, setAll] = useState(false);
 
-  if (!d.llm) return null;
+  if (!d.llm || !catalog) return null;
 
   const run = async () => {
     setBusy(true);
@@ -60,14 +61,14 @@ export function Bench({ d }: { d: DefinitionForm }) {
       <p className="muted small">{t('bench.hint')}</p>
       <fieldset>
         <legend>{t('bench.families')}</legend>
-        {FAMILIES.map((f) => (
+        {shipped.map((f) => (
           <label key={f} className="inline">
             <input
               type="checkbox"
               checked={families.includes(f)}
-              onChange={(e) => setFamilies((x) => (e.target.checked ? [...x, f] : x.filter((y) => y !== f)))}
+              onChange={(e) => setFamilies(e.target.checked ? [...families, f] : families.filter((y) => y !== f))}
             />{' '}
-            {f === 'assistant' ? t('bench.famAssistant') : f === 'inject' ? t('bench.famInject') : f === 'others' ? t('bench.famOthers') : t('bench.famPay')}
+            {label('benchFamily', f)}
           </label>
         ))}
       </fieldset>
@@ -83,7 +84,7 @@ export function Bench({ d }: { d: DefinitionForm }) {
         </div>
       ))}
       <p>
-        <button type="button" disabled={mine.length >= 20} onClick={() => setMine((x) => [...x, { heard: '', must: '', never: '' }])}>
+        <button type="button" disabled={mine.length >= max} onClick={() => setMine((x) => [...x, { heard: '', must: '', never: '' }])}>
           {t('bench.add')}
         </button>{' '}
         <button type="button" className="primary" disabled={busy || (families.length === 0 && !mine.some((m) => m.heard.trim()))} onClick={() => void run()}>

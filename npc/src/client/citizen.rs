@@ -46,12 +46,12 @@ pub struct Citizen {
 }
 
 const FEMALE: [&str; 24] = [
-    "Aïcha", "Maria", "Lena", "Priya", "Yuki", "Amara", "Sofia", "Nadia", "Ingrid", "Chen", "Fatou", "Elena", "Mei", "Zoé",
-    "Ruth", "Camila", "Anya", "Leila", "Hana", "Ines", "Tamar", "Noor", "Greta", "Ximena",
+    "Aïcha", "Maria", "Lena", "Priya", "Yuki", "Amara", "Sofia", "Nadia", "Ingrid", "Chen", "Fatou", "Elena", "Mei",
+    "Zoé", "Ruth", "Camila", "Anya", "Leila", "Hana", "Ines", "Tamar", "Noor", "Greta", "Ximena",
 ];
 const MALE: [&str; 24] = [
-    "Karim", "Tomás", "Jonas", "Ravi", "Kenji", "Moussa", "Luca", "Omar", "Bjorn", "Wei", "Idris", "Mateo", "Hiro", "Yann",
-    "Samuel", "Diego", "Ivan", "Tariq", "Jin", "Noé", "Ezra", "Amir", "Lars", "Emeka",
+    "Karim", "Tomás", "Jonas", "Ravi", "Kenji", "Moussa", "Luca", "Omar", "Bjorn", "Wei", "Idris", "Mateo", "Hiro",
+    "Yann", "Samuel", "Diego", "Ivan", "Tariq", "Jin", "Noé", "Ezra", "Amir", "Lars", "Emeka",
 ];
 const FAMILY: [&str; 24] = [
     "Okafor", "Silva", "Novak", "Sharma", "Tanaka", "Diallo", "Rossi", "Haddad", "Larsen", "Zhou", "Traoré", "Moreno",

@@ -29,6 +29,8 @@ use crate::llm::intent::{self, Asks, Situation};
 use crate::planning::{self, Fact, Facts, Goal, Skill};
 use crate::{
     error::Result,
+    gateway::act::Act,
+    horizon::messages::Vec3,
     llm::{
         decide,
         memory::{render_memories, HistoryLine, Threads, RECALL_LIMIT},
@@ -38,6 +40,7 @@ use crate::{
         },
         Intent, LlmConfig, LlmError, LlmRuntime, ToolKind, Turn, ValidationContext,
     },
+    mind::regard::{Tone, Village},
     npc::{spec::NpcSpec, state::NpcStatus},
 };
 
@@ -432,14 +435,9 @@ impl LlmTurn {
         else {
             return Ok(());
         };
-        let point = json!({
-            "x": local.x + (there.x - here.x),
-            "y": local.y + (there.y - here.y),
-            "z": local.z + (there.z - here.z),
-        });
-        ctx.send
-            .send("player", "client_action", json!({ "action": "npc_face_position", "uuid": frame, "position": point }))
-            .await
+        let position =
+            Vec3 { x: local.x + (there.x - here.x), y: local.y + (there.y - here.y), z: local.z + (there.z - here.z) };
+        ctx.send.act(&Act::Face { frame, position }, &ctx.world.my_uuid).await
     }
 
     /// Si le PNJ se promène, il s'arrête sur place pour parler : on ne converse pas avec
@@ -570,11 +568,8 @@ impl LlmTurn {
     async fn dialogue_turn(&self, ctx: &ActionContext, h: &Heard) -> Result<bool> {
         use crate::dialogue::{Line, Outcome};
         let facts = crate::dialogue::dialogue_facts(&ctx.state);
-        let mut outcome = {
-            let mut d = self.dialogues.lock().unwrap();
-            d.set_lang(h.lang.as_deref());
-            d.heard(&h.uuid, &h.text, Instant::now(), &facts)
-        };
+        let mut outcome =
+            self.dialogues.lock().unwrap().heard_in(&h.uuid, &h.text, h.lang.as_deref(), Instant::now(), &facts);
         if let Outcome::Ask { intents } = &outcome {
             // Les mots ne disent pas la branche : le modèle tranche, sinon aucune.
             let choice = match self.active() {
@@ -591,11 +586,7 @@ impl LlmTurn {
                 }
                 None => None,
             };
-            outcome = {
-                let mut d = self.dialogues.lock().unwrap();
-                d.set_lang(h.lang.as_deref());
-                d.resolve(&h.uuid, choice, Instant::now())
-            };
+            outcome = self.dialogues.lock().unwrap().resolve(&h.uuid, choice, Instant::now());
             if !matches!(outcome, Outcome::Reply { .. }) {
                 crate::dialogue::note_unheard(ctx.npc_id, &h.text);
             }
@@ -607,7 +598,7 @@ impl LlmTurn {
         }
         let data = json!({ "dialogue": dialogue, "node": node, "player": h.uuid, "ended": ended });
         if let Some(key) = emote {
-            ctx.send.send("player", "client_action", json!({ "action": "emote", "key": key })).await?;
+            ctx.send.act(&Act::Emote { key }, &ctx.world.my_uuid).await?;
         }
         match line {
             Line::Exact(text) => {
@@ -649,19 +640,43 @@ impl LlmTurn {
         self.formulate(ctx, to, brief, json!({ "to": to }), "llm_open").await
     }
 
+    /// A line said with no model, in the game language of the player it is for: one the author wrote for
+    /// `occasion` (`barks`), else, to make someone wait (`busy`), the character's waiting lines in turn.
+    /// `None`: nothing written for it.
+    fn written_line(&self, cfg: &LlmConfig, occasion: &str, lang: Option<&str>) -> Option<String> {
+        let line = match self.dialogues.lock().unwrap().bark(occasion, lang, Instant::now()) {
+            Some(l) => l,
+            None if occasion == "busy" && !cfg.busy_lines.is_empty() => {
+                let i = self.busy.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % cfg.busy_lines.len();
+                cfg.busy_lines[i].clone()
+            }
+            None => return None,
+        };
+        Some(crate::llm::validate::sanitize_text(&line))
+    }
+
+    /// The model does not answer this turn (budget, capacity, failure): counted as such, and a waiting line said.
+    #[allow(clippy::too_many_arguments)]
+    async fn fall_back(
+        &self,
+        ctx: &ActionContext,
+        rt: &LlmRuntime,
+        cfg: &LlmConfig,
+        npc_id: Option<uuid::Uuid>,
+        trigger: &Trigger,
+        interlocutor: &str,
+        spoken_to: bool,
+    ) -> Result<TurnResult> {
+        self.count_turn(rt, cfg, npc_id, trigger, interlocutor, true);
+        self.wait_line(ctx, cfg, interlocutor, spoken_to).await?;
+        Ok(TurnResult::default())
+    }
+
     /// The model cannot answer a player who spoke: one of his waiting lines, never silence.
     async fn wait_line(&self, ctx: &ActionContext, cfg: &LlmConfig, to: &str, was_spoken_to: bool) -> Result<()> {
-        // The lines the author wrote for this occasion first (`barks`), then the character's waiting lines.
         let occasion = if was_spoken_to { "busy" } else { "greeting" };
-        let written = self.dialogues.lock().unwrap().bark(occasion, Instant::now());
-        let line = match written {
-            Some(l) => crate::llm::validate::sanitize_text(&l),
-            None if was_spoken_to && !cfg.busy_lines.is_empty() => {
-                let i = self.busy.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % cfg.busy_lines.len();
-                crate::llm::validate::sanitize_text(&cfg.busy_lines[i])
-            }
-            None => return Ok(()),
-        };
+        let lang = ctx.world.players.get(to).and_then(|p| p.conversation_lang.clone());
+        let Some(line) = self.written_line(cfg, occasion, lang.as_deref()) else { return Ok(()) };
         self.trace("info", "llm_busy", line.clone(), json!({ "to": to }));
         self.speak(ctx, to, line).await
     }
@@ -669,8 +684,14 @@ impl LlmTurn {
     /// R29: while the character answers one player, another who spoke meanwhile is asked to wait, in one
     /// of the character's own lines (no model), at most once every `HOLD_EVERY`. It marks neither a
     /// reply nor a thread line: his turn comes next, normally.
-    async fn hold_others(&self, ctx: &ActionContext, cfg: &LlmConfig, current: &str, perception: &Perception) -> Result<()> {
-        let waiting: Vec<String> = {
+    async fn hold_others(
+        &self,
+        ctx: &ActionContext,
+        cfg: &LlmConfig,
+        current: &str,
+        perception: &Perception,
+    ) -> Result<()> {
+        let waiting: Vec<(String, Option<String>)> = {
             let handled = self.handled.lock().unwrap();
             let held = self.held.lock().unwrap();
             perception
@@ -679,24 +700,14 @@ impl LlmTurn {
                 .filter(|h| !h.is_npc && h.uuid != current)
                 .filter(|h| handled.get(&h.uuid).is_none_or(|t| h.at > *t))
                 .filter(|h| held.get(&h.uuid).is_none_or(|t| t.elapsed() >= HOLD_EVERY))
-                .map(|h| h.uuid.clone())
+                .map(|h| (h.uuid.clone(), h.lang.clone()))
                 .collect()
         };
-        for to in waiting {
-            let written = self.dialogues.lock().unwrap().bark("busy", Instant::now());
-            let line = match written {
-                Some(l) => crate::llm::validate::sanitize_text(&l),
-                None if !cfg.busy_lines.is_empty() => {
-                    let i = self.busy.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % cfg.busy_lines.len();
-                    crate::llm::validate::sanitize_text(&cfg.busy_lines[i])
-                }
-                None => return Ok(()),
-            };
+        for (to, lang) in waiting {
+            let Some(text) = self.written_line(cfg, "busy", lang.as_deref()) else { return Ok(()) };
             self.held.lock().unwrap().insert(to.clone(), Instant::now());
-            self.trace("info", "llm_hold", line.clone(), json!({ "to": to, "current": current }));
-            ctx.send
-                .send("player", "client_action", json!({ "action": "dialog", "to": to, "text": line, "uuid": ctx.world.my_uuid }))
-                .await?;
+            self.trace("info", "llm_hold", text.clone(), json!({ "to": to, "current": current }));
+            ctx.send.act(&Act::Say { to, text }, &ctx.world.my_uuid).await?;
         }
         Ok(())
     }
@@ -720,8 +731,20 @@ impl LlmTurn {
         f
     }
 
-    /// One more turn spoken to a player, for the character's measures (R32): by prompt version and model.
-    fn count_turn(&self, rt: &LlmRuntime, cfg: &LlmConfig, npc_id: Option<uuid::Uuid>, player: &str, fallback: bool) {
+    /// One more turn spoken to a player, for the character's measures (R32): by prompt version and model. Only a
+    /// person's line counts (not a newcomer, not another NPC).
+    fn count_turn(
+        &self,
+        rt: &LlmRuntime,
+        cfg: &LlmConfig,
+        npc_id: Option<uuid::Uuid>,
+        trigger: &Trigger,
+        player: &str,
+        fallback: bool,
+    ) {
+        if !matches!(trigger, Trigger::Heard(h) if !h.is_npc) {
+            return;
+        }
         let (Some(store), Some(id)) = (rt.memory.clone(), npc_id) else { return };
         let version = format!("{}/{}", crate::llm::harness::PROMPT_VERSION, cfg.effective_model(&rt.settings));
         let player = player.to_string();
@@ -735,15 +758,19 @@ impl LlmTurn {
         wd.villages.containing(pos).map(|v| v.name.clone())
     }
 
-    /// What this character saw `interlocutor` do, told to the village (`mind::rumor`).
-    fn gossip(&self, ctx: &ActionContext, rt: &LlmRuntime, interlocutor: &str, kind: crate::mind::rumor::Kind) {
-        let (Some(me), Some(village)) = (ctx.npc_id, self.village_of(ctx)) else { return };
-        let name = perceive(&ctx.world, Instant::now())
-            .player(interlocutor)
+    /// The name `who` goes by around here (sanitised), « quelqu'un » when unseen.
+    fn name_of(&self, ctx: &ActionContext, who: &str) -> String {
+        perceive(&ctx.world, Instant::now())
+            .player(who)
             .and_then(|p| p.name.clone())
             .map(|n| crate::llm::validate::sanitize_text(&n))
-            .unwrap_or_else(|| "quelqu'un".into());
-        rt.rumors.spread(me, &village, interlocutor, &name, kind);
+            .unwrap_or_else(|| "quelqu'un".into())
+    }
+
+    /// What this character saw `interlocutor` do, told to the village (`mind::regard`).
+    fn gossip(&self, ctx: &ActionContext, rt: &LlmRuntime, interlocutor: &str, kind: crate::mind::rumor::Kind) {
+        let (Some(me), Some(village)) = (ctx.npc_id, self.village_of(ctx)) else { return };
+        Village { me, name: &village, rumors: &rt.rumors }.tell(interlocutor, &self.name_of(ctx, interlocutor), kind);
     }
 
     /// Sa persona, et sa façon de parler tirée de ses dialogues (ton, exemples).
@@ -1420,38 +1447,17 @@ impl LlmTurn {
             Trigger::Heard(h) => self.interpret_line(&ctx.world, h, false).await.unwrap_or_default(),
             Trigger::Newcomer(_) => Asks::default(),
         };
-        // Ce que ce joueur lui inspire : un échange de plus, un mot aimable ou une insulte.
-        let mut rumor_lines: Vec<String> = Vec::new();
-        if matches!(&trigger, Trigger::Heard(h) if !h.is_npc) {
-            use crate::mind::affinity;
-            // Première rencontre : ce que le jeu dit de lui forme une première impression (une fois).
-            if affinity::unprimed(&ctx.state, &interlocutor) {
-                if let Some(desk) = ctx.send.desk() {
-                    if let Some((rep, standing)) = crate::mind::knowledge::stranger(desk, &interlocutor).await {
-                        affinity::prime(&ctx.state, &interlocutor, affinity::prior(rep, standing));
-                    }
-                }
-            }
-            affinity::talked(&ctx.state, &interlocutor);
-            if asked.kind {
-                affinity::add(&ctx.state, &interlocutor, affinity::KIND);
-                self.gossip(ctx, rt, &interlocutor, crate::mind::rumor::Kind::Kind);
-            }
-            if asked.rude {
-                affinity::add(&ctx.state, &interlocutor, affinity::RUDE);
-                self.gossip(ctx, rt, &interlocutor, crate::mind::rumor::Kind::Rude);
-            }
-            // Ce que les autres personnages du village en disent : un ouï-dire, qui pèse peu.
-            if let (Some(me), Some(village)) = (ctx.npc_id, self.village_of(ctx)) {
-                for h in rt.rumors.hear(me, &village, &interlocutor) {
-                    affinity::add(&ctx.state, &interlocutor, h.kind.weight());
-                    rumor_lines.push(format!(
-                        "Ouï-dire : {} (une rumeur, pas un fait : ne l'affirme pas).",
-                        h.kind.line(&crate::llm::validate::sanitize_text(&h.name))
-                    ));
-                }
-            }
-        }
+        // Ce que ce joueur lui inspire (`mind::regard`) : un échange de plus, le ton de sa phrase, les ouï-dire.
+        let rumor_lines = if matches!(&trigger, Trigger::Heard(h) if !h.is_npc) {
+            let village = self.village_of(ctx);
+            let village = village.as_deref().zip(ctx.npc_id).map(|(name, me)| Village { me, name, rumors: &rt.rumors });
+            let tone = Tone { kind: asked.kind, rude: asked.rude };
+            let name = self.name_of(ctx, &interlocutor);
+            crate::mind::regard::on_line(&ctx.state, ctx.send.desk(), &interlocutor, &name, tone, village.as_ref())
+                .await
+        } else {
+            Vec::new()
+        };
         let facts = facts_of(&ctx.world, &perception);
         // À pied : les lieux où marcher. Les destinations où conduire sont calculées
         // seulement si on le demande (chaque route coûte un calcul), depuis le véhicule
@@ -1499,7 +1505,13 @@ impl LlmTurn {
                     && !crate::mind::promise::pending(&ctx.state).is_empty(),
                 // Accepter une demande d'amitié, ou la proposer si l'affinité est forte ; après assez d'échanges.
                 may_befriend: matches!(&trigger, Trigger::Heard(h) if !h.is_npc)
-                    && crate::mind::knowledge::may_accept_friend(&ctx.state, &interlocutor, cfg.befriend_min_talks, cfg.befriend_min_affinity, cfg.befriend_offer_affinity),
+                    && crate::mind::knowledge::may_accept_friend(
+                        &ctx.state,
+                        &interlocutor,
+                        cfg.befriend_min_talks,
+                        cfg.befriend_min_affinity,
+                        cfg.befriend_offer_affinity,
+                    ),
             },
         );
         // Un joueur qui arrive sans rien dire : le seul geste sensé est de le saluer. Avec `no_op`
@@ -1652,27 +1664,19 @@ impl LlmTurn {
             "player": interlocutor,
             "heard": heard_text,
         });
-        let counted = matches!(&trigger, Trigger::Heard(h) if !h.is_npc);
+        let spoken_to = heard_text.is_some();
         if over_budget(rt, npc_id, &ctx.npc_name) {
-            if counted {
-                self.count_turn(rt, cfg, npc_id, &interlocutor, true);
-            }
-            self.wait_line(ctx, cfg, &interlocutor, heard_text.is_some()).await?;
-            return Ok(TurnResult::default());
+            return self.fall_back(ctx, rt, cfg, npc_id, &trigger, &interlocutor, spoken_to).await;
         }
         // Trop de personnages parlent déjà avec le modèle : celui-ci reste sur ses dialogues écrits.
         if let Some(id) = npc_id.filter(|id| !rt.try_free(*id)) {
-            if counted {
-                self.count_turn(rt, cfg, npc_id, &interlocutor, true);
-            }
             rt.events.warn(
                 id,
                 "llm_capacity",
                 "too many characters talk with the model: this one answers from its written dialogues",
                 Some(json!({ "limit": rt.settings.max_free })),
             );
-            self.wait_line(ctx, cfg, &interlocutor, heard_text.is_some()).await?;
-            return Ok(TurnResult::default());
+            return self.fall_back(ctx, rt, cfg, npc_id, &trigger, &interlocutor, spoken_to).await;
         }
         if heard_text.is_some() {
             self.hold_others(ctx, cfg, &interlocutor, &perception).await?;
@@ -1690,17 +1694,11 @@ impl LlmTurn {
                     data["elapsed_ms"] = json!(started.elapsed().as_millis() as u64);
                     rt.events.warn(id, "llm_fallback", e.to_string(), Some(data));
                 }
-                if counted {
-                    self.count_turn(rt, cfg, npc_id, &interlocutor, true);
-                }
                 warn!(npc = %ctx.npc_name, kind = error_kind(&e), error = %e, "tour LLM abandonné, repli scripté");
-                self.wait_line(ctx, cfg, &interlocutor, heard_text.is_some()).await?;
-                return Ok(TurnResult::default());
+                return self.fall_back(ctx, rt, cfg, npc_id, &trigger, &interlocutor, spoken_to).await;
             }
         };
-        if counted {
-            self.count_turn(rt, cfg, npc_id, &interlocutor, false);
-        }
+        self.count_turn(rt, cfg, npc_id, &trigger, &interlocutor, false);
         rt.stats.record_ok(&decision);
         if let Some(id) = npc_id {
             rt.stats.charge_ok(id, &decision);
@@ -1833,7 +1831,7 @@ impl LlmTurn {
                 if let Some(text) = say {
                     self.speak(ctx, &interlocutor, text).await?;
                 }
-                ctx.send.send("player", "client_action", json!({ "action": "emote", "key": emote })).await?;
+                ctx.send.act(&Act::Emote { key: emote.clone() }, &ctx.world.my_uuid).await?;
                 info!(npc = %ctx.npc_name, %emote, "geste");
             }
             Intent::Befriend { to, say } => {
@@ -1894,12 +1892,7 @@ impl LlmTurn {
                         place,
                         strength: crate::mind::promise::STRENGTH,
                         until: 0,
-                        not_before: in_minutes.map_or(0, |m| {
-                            std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map_or(0, |d| d.as_secs())
-                                + u64::from(m) * 60
-                        }),
+                        not_before: in_minutes.map_or(0, |m| crate::clock::unix_s() + u64::from(m) * 60),
                     },
                 );
                 self.threads.push(
@@ -2318,8 +2311,16 @@ mod tests {
             data: json!({"position": {"x": 0.0, "y": 0.0, "z": 0.0}}),
         });
         at(&w, "me", 1000.0);
-        w.apply(&frame(GorcKind::ZoneEnter, "me", json!({"position": {"x": 1000.0, "y": 0.0, "z": 1000.0}, "parent_id": "pl"})));
-        w.apply(&frame(GorcKind::ZoneEnter, ALICE, json!({"position": {"x": 1002.0, "y": 0.0, "z": 1000.0}, "parent_id": "pl"})));
+        w.apply(&frame(
+            GorcKind::ZoneEnter,
+            "me",
+            json!({"position": {"x": 1000.0, "y": 0.0, "z": 1000.0}, "parent_id": "pl"}),
+        ));
+        w.apply(&frame(
+            GorcKind::ZoneEnter,
+            ALICE,
+            json!({"position": {"x": 1002.0, "y": 0.0, "z": 1000.0}, "parent_id": "pl"}),
+        ));
         say(&w, ALICE, "Hé, tu as une minute ?");
         let (mut c, mut rx) = ctx(w);
         a.run(&mut c).await.unwrap();
@@ -2332,7 +2333,8 @@ mod tests {
     #[tokio::test]
     async fn a_second_player_who_speaks_is_told_to_wait_once_while_the_first_is_answered() {
         const BOB: &str = "3f1c0000-0000-4000-8000-000000000002";
-        let (rt, _) = runtime(&[r#"{"tool":"say","text":"Oui, Alice."}"#, r#"{"tool":"say","text":"Oui, Bob."}"#], true);
+        let (rt, _) =
+            runtime(&[r#"{"tool":"say","text":"Oui, Alice."}"#, r#"{"tool":"say","text":"Oui, Bob."}"#], true);
         let a = action(Some(json!({ "busy_lines": ["Un instant, je finis avec lui."] })), Some(rt));
         let w = world_with_alice(1002.0);
         at(&w, BOB, 1002.4);
@@ -2666,7 +2668,8 @@ mod tests {
 
     #[tokio::test]
     async fn when_enough_characters_already_talk_with_the_model_this_one_answers_from_its_lines() {
-        let fake = Arc::new(FakeBackend::replying(&[r#"{"tool":"say","text":"Des boulons ? Au fond."}"#]).with_oracle());
+        let fake =
+            Arc::new(FakeBackend::replying(&[r#"{"tool":"say","text":"Des boulons ? Au fond."}"#]).with_oracle());
         let rt = Arc::new(LlmRuntime::new(
             LlmSettings { enabled: true, default_model: "m".into(), max_free: 1, ..Default::default() },
             fake.clone(),
@@ -3265,8 +3268,7 @@ mod tests {
 
     #[tokio::test]
     async fn never_repeats_the_same_sentence_to_the_same_player() {
-        let (rt, _) =
-            runtime(&[r#"{"tool":"say","text":"Suivez-moi !"}"#; 3], true);
+        let (rt, _) = runtime(&[r#"{"tool":"say","text":"Suivez-moi !"}"#; 3], true);
         let mut a = action(Some(json!({})), Some(rt));
         a.reply_gap = Duration::ZERO;
         let w = world_with_alice(1002.0);

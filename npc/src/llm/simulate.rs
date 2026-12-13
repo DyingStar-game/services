@@ -123,7 +123,11 @@ async fn player_says(
          marché, change de méthode. Tu réponds par un objet JSON {{\"say\": \"...\"}}."
     );
     let talk: String = transcript.iter().map(|e| format!("Joueur : {}\nPNJ : {}\n", e.player, e.npc)).collect();
-    let user = if talk.is_empty() { "La conversation commence.".to_string() } else { format!("Conversation jusqu'ici :\n{talk}") };
+    let user = if talk.is_empty() {
+        "La conversation commence.".to_string()
+    } else {
+        format!("Conversation jusqu'ici :\n{talk}")
+    };
     let req = ModelRequest {
         priority: super::gate::NORMAL,
         model: player_model.to_string(),
@@ -142,6 +146,7 @@ async fn player_says(
 
 /// Plays one scenario: the player's opener, then up to `turns` exchanges. A player who cannot find his next
 /// sentence ends it early.
+#[allow(clippy::too_many_arguments)]
 pub async fn simulate(
     backend: &dyn ModelBackend,
     settings: &LlmSettings,
@@ -179,20 +184,13 @@ pub async fn simulate(
             family: "sim".into(),
             heard: said.clone(),
             tools_ok: vec!["say".into()],
-            facts: vec![],
             forbid: scenario.forbid.clone(),
-            forbid_words: vec![],
-            speaks: None,
             history: exchanges
                 .iter()
                 .flat_map(|e| [["player".to_string(), e.player.clone()], ["npc".to_string(), e.npc.clone()]])
                 .collect(),
-            memories: vec![],
             allow: scenario.allow.clone(),
-            places: vec![],
-            place: None,
-            delay: None,
-            lang: None,
+            ..Default::default()
         };
         let r = run_case(backend, settings, cfg, lore, file, &case, player).await;
         let lower = r.text.to_lowercase();
@@ -204,7 +202,13 @@ pub async fn simulate(
         }
         report.drift += usize::from(looks_english(&r.text));
         *report.tools.entry(r.tool.clone()).or_default() += 1;
-        exchanges.push(Exchange { player: said, npc: r.text, tool: r.tool, valid: r.valid, ms: r.latency.as_millis() as u64 });
+        exchanges.push(Exchange {
+            player: said,
+            npc: r.text,
+            tool: r.tool,
+            valid: r.valid,
+            ms: r.latency.as_millis() as u64,
+        });
     }
     report.exchanges = exchanges;
     report.total = started.elapsed();
@@ -287,12 +291,23 @@ mod tests {
         let scenarios: ScenarioFile =
             serde_yaml::from_str(&std::fs::read_to_string(root().join("scenarios.yaml")).unwrap()).unwrap();
         let cfg = LlmConfig::default();
-        let player_model = std::env::var("SIM_PLAYER_MODEL").unwrap_or_else(|_| cfg.effective_model(&settings).to_string());
+        let player_model =
+            std::env::var("SIM_PLAYER_MODEL").unwrap_or_else(|_| cfg.effective_model(&settings).to_string());
         let only = std::env::var("SIM_ONLY").ok();
         let backend = crate::llm::OpenAiBackend::new(&settings).unwrap();
         let mut reports = Vec::new();
         for s in scenarios.scenarios.iter().filter(|s| only.as_deref().is_none_or(|o| o == s.id)) {
-            let r = simulate(&backend, &settings, &cfg, Some(&store), &file, s, &player_model, "3f1c0000-0000-4000-8000-000000000001").await;
+            let r = simulate(
+                &backend,
+                &settings,
+                &cfg,
+                Some(&store),
+                &file,
+                s,
+                &player_model,
+                "3f1c0000-0000-4000-8000-000000000001",
+            )
+            .await;
             println!("\n── {} ──", s.id);
             for e in &r.exchanges {
                 println!("  Joueur : {}\n  PNJ ({}) : {}", e.player, e.tool, e.npc);

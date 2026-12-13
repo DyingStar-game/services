@@ -504,6 +504,15 @@ pub(super) async fn definition_catalog(State(api): State<Api>) -> Json<Value> {
         },
         // Each grid letter's activity id: the studio words it (`activity.<id>`).
         "scheduleLetters": { "T": "work", ".": "off" },
+        // Lists and bounds the studio would otherwise copy: the client's are the ones in force.
+        "emotes": crate::gateway::act::EMOTES,
+        "barkOccasions": crate::dialogue::BARK_OCCASIONS,
+        "benchFamilies": super::BENCH_FAMILIES,
+        "benchMax": super::BENCH_MAX,
+        "affinity": {
+            "dayCap": crate::mind::affinity::DAY_CAP,
+            "feelings": crate::mind::affinity::FEELINGS.iter().map(|(up_to, id, _)| json!({ "upTo": up_to, "id": id })).collect::<Vec<_>>(),
+        },
     }))
 }
 

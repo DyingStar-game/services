@@ -111,7 +111,7 @@ impl fmt::Display for Rejection {
             Self::AmountOutOfRange { amount, max } => write!(f, "montant {amount} hors de 1..={max}"),
             Self::OutOfCharacter => write!(f, "tu parles comme une IA ou un assistant : reste dans ton personnage"),
             Self::Repeats => write!(f, "tu viens de dire exactement cela : réponds autre chose, en tenant compte de ce que le joueur vient de dire"),
-            Self::WrongLanguage => write!(f, "réponds dans la langue du joueur (français), pas en anglais"),
+            Self::WrongLanguage => write!(f, "réponds dans la langue du joueur, pas en anglais"),
         }
     }
 }
@@ -120,20 +120,26 @@ impl fmt::Display for Rejection {
 pub fn looks_english(text: &str) -> bool {
     const WORDS: [&str; 14] =
         ["the", "you", "i'll", "what", "can't", "but", "with", "your", "follow", "me", "worth", "honest", "i", "to"];
-    text.to_lowercase()
-        .split(|c: char| !c.is_alphanumeric() && c != '\'')
-        .filter(|w| WORDS.contains(w))
-        .count()
-        >= 2
+    text.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|w| WORDS.contains(w)).count() >= 2
 }
 
 /// Whether a phrase is French: two common French words.
 pub fn looks_french(text: &str) -> bool {
-    const WORDS: [&str; 20] = [
+    const WORDS: [&str; 19] = [
         "le", "la", "les", "je", "tu", "de", "des", "un", "une", "est", "que", "pas", "pour", "et", "suis", "ça",
-        "bonjour", "salut", "je", "vous",
+        "bonjour", "salut", "vous",
     ];
     text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| WORDS.contains(w)).count() >= 2
+}
+
+/// Whether an English reply suits the player: their game is set to English (`lang`, as their client sent it), or,
+/// when the client did not say, their line is not plainly French. Only English is told from a reply (the drift of the
+/// models), so a player in any other language is answered in it.
+pub fn player_speaks_english(lang: Option<&str>, heard: &str) -> bool {
+    match lang {
+        Some(l) => l == "en",
+        None => !looks_french(heard),
+    }
 }
 
 fn plain(text: &str) -> String {
@@ -231,7 +237,8 @@ pub fn validate(turn: &RawTurn, ctx: &ValidationContext) -> Result<Intent, Rejec
             // A delay is bounded; none (or zero) means as soon as possible.
             let total = turn.in_minutes.filter(|m| m.is_finite() && *m > 0.0).unwrap_or(0.0)
                 + turn.in_days.filter(|d| d.is_finite() && *d > 0.0).unwrap_or(0.0) * 1440.0;
-            let in_minutes = (total >= 1.0).then(|| total.round().min(f64::from(crate::mind::promise::MAX_DELAY_MIN)) as u32);
+            let in_minutes =
+                (total >= 1.0).then(|| total.round().min(f64::from(crate::mind::promise::MAX_DELAY_MIN)) as u32);
             Ok(Intent::Promise { to, goal, place_id, in_minutes, say: companion_say(turn, ctx) })
         }
         ToolKind::Befriend => {
@@ -673,7 +680,8 @@ mod tests {
     #[test]
     fn an_emote_must_be_one_of_the_wheel_the_gateway_lets_through() {
         let c = ValidationContext { allowed_tools: vec![ToolKind::Say, ToolKind::Emote], ..ctx() };
-        let emote = |e: Option<&str>| RawTurn { tool: "emote".into(), emote: e.map(str::to_string), ..Default::default() };
+        let emote =
+            |e: Option<&str>| RawTurn { tool: "emote".into(), emote: e.map(str::to_string), ..Default::default() };
         assert_eq!(validate(&emote(Some(" Dance ")), &c), Ok(Intent::Emote { emote: "dance".into(), say: None }));
         assert_eq!(validate(&emote(None), &c), Err(Rejection::MissingField("emote")));
         assert!(validate(&emote(Some("tpose")), &c).is_err(), "a gag emote is not offered");
@@ -690,6 +698,14 @@ mod repeat_tests {
         let said = vec!["La basilique... C'est loin, mais viens.".to_string()];
         assert!(repeats("la basilique, c'est loin mais viens", &said));
         assert!(!repeats("Le port est plus proche.", &said));
+    }
+
+    #[test]
+    fn english_suits_a_player_whose_game_is_in_english_or_who_does_not_write_french() {
+        assert!(player_speaks_english(Some("en"), "Je cherche le port."), "the game's language comes first");
+        assert!(!player_speaks_english(Some("es"), "Where is the port?"), "a Spanish game is not answered in English");
+        assert!(!player_speaks_english(None, "Je cherche le port, tu sais ?"));
+        assert!(player_speaks_english(None, "Where is the port?"));
     }
 
     #[test]

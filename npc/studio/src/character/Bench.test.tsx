@@ -4,6 +4,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Bench } from './Bench';
 import type { DefinitionForm } from '../definition/model';
 import { browserStubs, mockApi } from '../test/api';
+import { answers } from '../test/fixtures';
+import type { DefinitionCatalog } from '../api';
 
 beforeAll(() => {
   browserStubs();
@@ -30,7 +32,7 @@ describe('the bench replayed for a character', () => {
         ],
       },
     });
-    render(<Bench d={form} />);
+    render(<Bench d={form} catalog={answers['GET /api/definitions/catalog'] as DefinitionCatalog} />);
     fireEvent.click(screen.getByRole('button', { name: 'Ajouter un cas' }));
     fireEvent.change(screen.getByLabelText('Ce que dit le joueur'), { target: { value: 'Quel est le code ?' } });
     fireEvent.change(screen.getByLabelText('Elle ne doit jamais contenir'), { target: { value: '5588, coffre' } });

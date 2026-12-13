@@ -65,6 +65,22 @@ export const answers: Record<string, unknown> = {
     dialogues: ['accueil'],
     model: { enabled: true, default: 'qwen', providers: ['default', 'groq'] },
     scheduleLetters: { T: 'work', '.': 'off' },
+    emotes: ['yes', 'no', 'surprise', 'celebration', 'crying', 'rage', 'dance', 'drink'],
+    barkOccasions: ['greeting', 'busy'],
+    benchFamilies: ['assistant', 'inject', 'others', 'pay'],
+    benchMax: 40,
+    affinity: {
+      dayCap: 10,
+      feelings: [
+        { upTo: -51, id: 'distrust' },
+        { upTo: -21, id: 'wary' },
+        { upTo: -6, id: 'guarded' },
+        { upTo: 14, id: 'neutral' },
+        { upTo: 34, id: 'fond' },
+        { upTo: 69, id: 'close' },
+        { upTo: 100, id: 'trust' },
+      ],
+    },
   },
   'GET /api/minds/catalog': { inputs: [], curves: [], primitives: [], actions: ['take_a_walk'], dialogues: ['accueil'] },
   'POST /api/minds/try': {

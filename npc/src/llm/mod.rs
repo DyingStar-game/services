@@ -20,11 +20,11 @@ pub mod geography;
 pub mod harness;
 pub mod intent;
 pub mod lore;
-pub mod menu;
 pub mod memory;
+pub mod menu;
 pub mod perception;
-pub mod stats;
 pub mod simulate;
+pub mod stats;
 pub mod summary;
 pub mod tier;
 pub mod tools;
@@ -149,7 +149,18 @@ impl LlmRuntime {
         memory: Option<std::sync::Arc<dyn MemoryStore>>,
         events: crate::events::EventSink,
     ) -> Self {
-        Self { settings, backend, memory, events, stats: stats::LlmStats::default(), free: Default::default(), rumors: Default::default(), lore: None, lore_version: None, lore_cache: Default::default() }
+        Self {
+            settings,
+            backend,
+            memory,
+            events,
+            stats: stats::LlmStats::default(),
+            free: Default::default(),
+            rumors: Default::default(),
+            lore: None,
+            lore_version: None,
+            lore_cache: Default::default(),
+        }
     }
 
     /// `None` quand le LLM est coupé ou que le backend est inutilisable (dans ce
@@ -738,11 +749,18 @@ mod tests {
     #[tokio::test]
     async fn a_phrase_asked_again_reuses_its_translated_lore_search_without_a_model_call() {
         use crate::llm::backend::testing::FakeBackend;
-        let page = "---\nid: eau\nniveau: public\ntags: [x]\n---\nLe puits du village est la seule source d'eau potable.\n";
+        let page =
+            "---\nid: eau\nniveau: public\ntags: [x]\n---\nLe puits du village est la seule source d'eau potable.\n";
         let store = std::sync::Arc::new(lore::Bm25Lore::new(lore::parse("t", page).unwrap()));
-        let fake = std::sync::Arc::new(FakeBackend::replying(&[r#"{"text":"Où trouver de l'eau potable au puits ?"}"#]));
-        let rt = LlmRuntime::new(LlmSettings { default_model: "m".into(), ..LlmSettings::default() }, fake.clone(), None, crate::events::EventSink::disabled())
-            .with_lore(Some((store, "v".into())));
+        let fake =
+            std::sync::Arc::new(FakeBackend::replying(&[r#"{"text":"Où trouver de l'eau potable au puits ?"}"#]));
+        let rt = LlmRuntime::new(
+            LlmSettings { default_model: "m".into(), ..LlmSettings::default() },
+            fake.clone(),
+            None,
+            crate::events::EventSink::disabled(),
+        )
+        .with_lore(Some((store, "v".into())));
         let cfg: LlmConfig = serde_yaml::from_str("lore_translate: true\nknowledge: [x]").unwrap();
         let first = rt.lore_for(&cfg, "Where can I find drinking water?", None).await;
         let again = rt.lore_for(&cfg, " where can I find drinking water? ", None).await;
@@ -754,11 +772,18 @@ mod tests {
     #[tokio::test]
     async fn a_player_in_the_language_of_the_lore_is_not_translated_one_in_another_is() {
         use crate::llm::backend::testing::FakeBackend;
-        let page = "---\nid: eau\nniveau: public\ntags: [x]\n---\nLe puits du village est la seule source d'eau potable.\n";
+        let page =
+            "---\nid: eau\nniveau: public\ntags: [x]\n---\nLe puits du village est la seule source d'eau potable.\n";
         let store = std::sync::Arc::new(lore::Bm25Lore::new(lore::parse("t", page).unwrap()));
-        let fake = std::sync::Arc::new(FakeBackend::replying(&[r#"{"text":"Où trouver de l'eau potable au puits ?"}"#]));
-        let rt = LlmRuntime::new(LlmSettings { default_model: "m".into(), ..LlmSettings::default() }, fake.clone(), None, crate::events::EventSink::disabled())
-            .with_lore(Some((store, "v".into())));
+        let fake =
+            std::sync::Arc::new(FakeBackend::replying(&[r#"{"text":"Où trouver de l'eau potable au puits ?"}"#]));
+        let rt = LlmRuntime::new(
+            LlmSettings { default_model: "m".into(), ..LlmSettings::default() },
+            fake.clone(),
+            None,
+            crate::events::EventSink::disabled(),
+        )
+        .with_lore(Some((store, "v".into())));
         let cfg: LlmConfig = serde_yaml::from_str("lore_translate: true\nknowledge: [x]").unwrap();
         // The game says French, the lore is French: nothing to translate, so no call, and nothing found.
         assert!(rt.lore_for(&cfg, "Where can I find drinking water?", Some("fr")).await.is_empty());
@@ -771,7 +796,12 @@ mod tests {
     #[tokio::test]
     async fn only_so_many_characters_talk_with_the_model_at_once_and_a_place_frees_up_with_time() {
         let settings = LlmSettings { max_free: 2, ..LlmSettings::default() };
-        let rt = LlmRuntime::new(settings, std::sync::Arc::new(backend::testing::FakeBackend::new(vec![])), None, crate::events::EventSink::log());
+        let rt = LlmRuntime::new(
+            settings,
+            std::sync::Arc::new(backend::testing::FakeBackend::new(vec![])),
+            None,
+            crate::events::EventSink::log(),
+        );
         let (a, b, c) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
         let t0 = std::time::Instant::now();
         assert!(rt.try_free_at(a, t0) && rt.try_free_at(b, t0));
@@ -867,7 +897,10 @@ mod tests {
         assert!(written.contains("tu ne parles que français"), "the language of his dialogues binds him: {written}");
         let c: LlmConfig = serde_yaml::from_str("language: la langue des mineurs").unwrap();
         let line = c.language_line(Some("français")).unwrap();
-        assert!(line.contains("tu ne parles que la langue des mineurs") && line.contains("Exception"), "his own comes first: {line}");
+        assert!(
+            line.contains("tu ne parles que la langue des mineurs") && line.contains("Exception"),
+            "his own comes first: {line}"
+        );
         let blank = LlmConfig { language: Some("  ".into()), ..Default::default() };
         assert_eq!(blank.language_line(None), None);
     }

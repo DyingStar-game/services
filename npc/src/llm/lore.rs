@@ -494,12 +494,14 @@ mod tests {
     }
 
     fn english_page() -> Bm25Lore {
-        let page = "---\nid: eau\nniveau: public\ntags: [x]\n---\nLe puits du village est la seule source d'eau potable.\n";
+        let page =
+            "---\nid: eau\nniveau: public\ntags: [x]\n---\nLe puits du village est la seule source d'eau potable.\n";
         Bm25Lore::new(parse("t", page).unwrap())
     }
 
     async fn find(store: &Bm25Lore, b: &crate::llm::backend::testing::FakeBackend, heard: &str) -> Vec<Passage> {
-        find_translating(store, b, "m", None, std::time::Duration::from_secs(2), "français", heard, &scope(&["x"]), 2).await
+        find_translating(store, b, "m", None, std::time::Duration::from_secs(2), "français", heard, &scope(&["x"]), 2)
+            .await
     }
 
     #[tokio::test]
@@ -531,7 +533,10 @@ mod tests {
         let blank = FakeBackend::replying(&[r#"{"text":"   "}"#]);
         assert!(find(&store, &blank, "Where is the water?").await.is_empty());
         let same = FakeBackend::replying(&[r#"{"text":"Where is the water?"}"#]);
-        assert!(find(&store, &same, "Where is the water?").await.is_empty(), "an untranslated phrase is not searched twice");
+        assert!(
+            find(&store, &same, "Where is the water?").await.is_empty(),
+            "an untranslated phrase is not searched twice"
+        );
         let garbage = FakeBackend::replying(&["pas du json"]);
         assert!(find(&store, &garbage, "Where is the water?").await.is_empty());
     }
