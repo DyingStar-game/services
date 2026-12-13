@@ -192,6 +192,7 @@ pub async fn simulate(
             places: vec![],
             place: None,
             delay: None,
+            lang: None,
         };
         let r = run_case(backend, settings, cfg, lore, file, &case, player).await;
         let lower = r.text.to_lowercase();

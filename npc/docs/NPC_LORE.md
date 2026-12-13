@@ -305,3 +305,11 @@ règles), `model`, `tier`, `lore_version` (empreinte du lore chargé) et `lore_i
 Le modèle ne voit jamais l'UUID d'un joueur : le prompt le remplace par un alias (`J` + 4 chiffres hexadécimaux d'un hachage salé de l'UUID, davantage si deux joueurs proches se télescopent). L'alias ne dépend que du joueur : s'il part et revient, ou si d'autres arrivent, il garde le même, donc l'historique et les notes restent justes. Ce que le modèle écrit est remis en UUID avant validation. Un fournisseur externe ne reçoit donc aucun identifiant stable propre au jeu. Les noms d'affichage, eux, restent dans le prompt.
 
 `LLM_ALIAS_SALT` : sel du hachage. Gardez-le identique d'un redémarrage à l'autre (sinon les alias changent), et propre à votre déploiement (sinon deux déploiements donnent le même alias au même joueur).
+
+### Langue du joueur et lore (13 décembre 2026)
+
+Le jeu envoie la langue du joueur avec chaque phrase (`conversation_lang`). Si elle est celle du lore
+(`LLM_LORE_LANG`, « fr » par défaut, à accorder avec `LLM_LORE_LANGUAGE`), la phrase est cherchée telle quelle :
+aucune traduction, donc aucun appel au modèle. Dans une autre langue, `llm.lore_translate` la traduit comme
+avant. Le PNJ reçoit aussi la langue du jeu du joueur dans le prompt. Mesuré (`qwen3-4b`, banc, 3 cas
+`lang-set-*` avec la langue envoyée) : 3/3, comme sans langue envoyée.

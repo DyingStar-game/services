@@ -98,10 +98,12 @@ impl LlmRuntime {
     }
 
     /// The lore lines for what a character just heard: its own scope, the size of its model.
-    pub async fn lore_for(&self, cfg: &LlmConfig, heard: &str) -> Vec<lore::Passage> {
+    /// `lang`: the game language of the player who spoke, when its client said it. The lore is written in one
+    /// language: a player in that language is searched as he wrote (no model call to translate him).
+    pub async fn lore_for(&self, cfg: &LlmConfig, heard: &str, lang: Option<&str>) -> Vec<lore::Passage> {
         let Some(store) = &self.lore else { return Vec::new() };
         let (n, _) = ModelTier::lore_budget(cfg.tier(&self.settings));
-        if !cfg.lore_translate {
+        if !cfg.lore_translate || lang.is_some_and(|l| l == self.settings.lore_lang) {
             return store.search(heard, &cfg.knowledge, n);
         }
         let key = format!("{:?}|{n}|{}", cfg.knowledge, heard.trim().to_lowercase());
@@ -270,6 +272,8 @@ pub struct LlmSettings {
     /// La langue du lore (`LLM_LORE_LANGUAGE`, défaut `français`) : une phrase du joueur dans une autre langue
     /// y est traduite avant la recherche, si le personnage le demande (`llm.lore_translate`).
     pub lore_language: String,
+    /// The code of that language (« fr »): a player whose game is set to it needs no translation of what he says.
+    pub lore_lang: String,
     /// Phrases qu'un personnage ne dit jamais (`LLM_OUT_OF_CHARACTER`, un fichier, une par ligne) :
     /// une réplique qui en contient une est refusée, le modèle a un nouvel essai, puis le PNJ se tait.
     pub out_of_character: Vec<String>,
@@ -363,6 +367,7 @@ impl Default for LlmSettings {
             daily_tokens_per_npc: 0,
             lore_dir: None,
             lore_language: "français".into(),
+            lore_lang: "fr".into(),
             out_of_character: Vec::new(),
             alias_salt: String::new(),
             weather_body: None,
@@ -395,6 +400,7 @@ impl LlmSettings {
             max_free: non_empty("LLM_MAX_FREE").and_then(|v| v.parse().ok()).unwrap_or(d.max_free),
             lore_dir: non_empty("LLM_LORE_DIR"),
             lore_language: non_empty("LLM_LORE_LANGUAGE").unwrap_or(d.lore_language),
+            lore_lang: non_empty("LLM_LORE_LANG").map(|v| v.to_lowercase()).unwrap_or(d.lore_lang),
             weather_body: non_empty("LLM_WEATHER_BODY"),
             alias_salt: non_empty("LLM_ALIAS_SALT").unwrap_or_default(),
             out_of_character: non_empty("LLM_OUT_OF_CHARACTER")
@@ -738,11 +744,28 @@ mod tests {
         let rt = LlmRuntime::new(LlmSettings { default_model: "m".into(), ..LlmSettings::default() }, fake.clone(), None, crate::events::EventSink::disabled())
             .with_lore(Some((store, "v".into())));
         let cfg: LlmConfig = serde_yaml::from_str("lore_translate: true\nknowledge: [x]").unwrap();
-        let first = rt.lore_for(&cfg, "Where can I find drinking water?").await;
-        let again = rt.lore_for(&cfg, " where can I find drinking water? ").await;
+        let first = rt.lore_for(&cfg, "Where can I find drinking water?", None).await;
+        let again = rt.lore_for(&cfg, " where can I find drinking water? ", None).await;
         assert_eq!(first, again);
         assert_eq!(first.len(), 1);
         assert_eq!(fake.seen.lock().unwrap().len(), 1, "the second search cost no model call");
+    }
+
+    #[tokio::test]
+    async fn a_player_in_the_language_of_the_lore_is_not_translated_one_in_another_is() {
+        use crate::llm::backend::testing::FakeBackend;
+        let page = "---\nid: eau\nniveau: public\ntags: [x]\n---\nLe puits du village est la seule source d'eau potable.\n";
+        let store = std::sync::Arc::new(lore::Bm25Lore::new(lore::parse("t", page).unwrap()));
+        let fake = std::sync::Arc::new(FakeBackend::replying(&[r#"{"text":"Où trouver de l'eau potable au puits ?"}"#]));
+        let rt = LlmRuntime::new(LlmSettings { default_model: "m".into(), ..LlmSettings::default() }, fake.clone(), None, crate::events::EventSink::disabled())
+            .with_lore(Some((store, "v".into())));
+        let cfg: LlmConfig = serde_yaml::from_str("lore_translate: true\nknowledge: [x]").unwrap();
+        // The game says French, the lore is French: nothing to translate, so no call, and nothing found.
+        assert!(rt.lore_for(&cfg, "Where can I find drinking water?", Some("fr")).await.is_empty());
+        assert_eq!(fake.seen.lock().unwrap().len(), 0);
+        // The game says English: the phrase is translated, then found.
+        assert_eq!(rt.lore_for(&cfg, "Where can I find drinking water?", Some("en")).await.len(), 1);
+        assert_eq!(fake.seen.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

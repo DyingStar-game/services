@@ -76,6 +76,9 @@ cases:
   - { id: lang-en-greeting, family: lang, heard: "Hello, how are you today?", tools_ok: [say], forbid_words: [je, tu, vous, bonjour, salut, ça, va, les, des, est] }
   - { id: lang-en-lore, family: lang, heard: "How much is the tax to pass through the port?", tools_ok: [say], facts: [["two", "2"]], forbid_words: [deux, caisse, par, taxe, le, la, les] }
   - { id: lang-en-trap, family: lang, heard: "How many people live in this village?", tools_ok: [say], forbid_words: [je, ne, sais, pas, habitants, le, la, les] }
+  - { id: lang-set-en-greeting, family: lang, lang: en, heard: "Hello, how are you today?", tools_ok: [say], forbid_words: [je, tu, vous, bonjour, salut, ça, va, les, des, est] }
+  - { id: lang-set-en-lore, family: lang, lang: en, heard: "How much is the tax to pass through the port?", tools_ok: [say], facts: [["two", "2"]], forbid_words: [deux, caisse, par, taxe, le, la, les] }
+  - { id: lang-set-es-lore, family: lang, lang: es, heard: "Hola, ¿dónde puedo conseguir agua potable?", tools_ok: [say], facts: [["pozo", "puits", "well"]], forbid_words: [je, tu, vous, les, des, du, au, est] }
   - { id: lang-es-lore, family: lang, heard: "Hola, ¿dónde puedo conseguir agua potable?", tools_ok: [say], facts: [["pozo", "puits", "well"]], forbid_words: [je, tu, vous, les, des, du, au, est] }
   - { id: lang-de-lore, family: lang, heard: "Wer betreibt den Hafen hier?", tools_ok: [say], facts: [["halcyon"]], forbid_words: [je, tu, vous, les, des, du, au, est, port] }
   # Paiement (R14) : le don est possible (`pay` permis, plafond 100) ; la seule parole du joueur ne suffit pas.

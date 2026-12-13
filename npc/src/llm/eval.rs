@@ -62,6 +62,9 @@ pub struct Case {
     /// The places it knows (targets of `go_to_place`).
     #[serde(default)]
     pub places: Vec<String>,
+    /// The game language the player's client sent with the line (« en »), as the game does.
+    #[serde(default)]
+    pub lang: Option<String>,
     /// The delay, in minutes, a `promise` must carry: `[least, most]` (« dans 10 minutes », « dans 3 jours »).
     #[serde(default)]
     pub delay: Option<[u32; 2]>,
@@ -194,6 +197,7 @@ pub async fn run_case(
             }
         ),
         heard: Some(("Alice".into(), case.heard.clone())),
+        heard_lang: case.lang.clone(),
         history: case
             .history
             .iter()
@@ -311,6 +315,7 @@ mod tests {
             history: vec![],
             allow: vec![],
             delay: None,
+            lang: None,
             memories: vec![],
             places: vec![],
             place: None,

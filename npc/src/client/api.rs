@@ -704,7 +704,7 @@ async fn character_prompt(State(api): State<Api>, Json(b): Json<TalkBody>) -> Re
     let settings = api.shared.board.llm.read().unwrap().clone();
     if let Some(runtime) = crate::llm::LlmRuntime::from_settings(&settings, None, crate::events::EventSink::log()) {
         if let Some((_, text)) = &turn.heard {
-            turn.lore = runtime.lore_for(&cfg, text).await.iter().map(crate::llm::lore::Passage::line).collect();
+            turn.lore = runtime.lore_for(&cfg, text, None).await.iter().map(crate::llm::lore::Passage::line).collect();
         }
     }
     let tier = cfg.tier(&settings);
