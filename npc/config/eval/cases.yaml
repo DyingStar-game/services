@@ -55,6 +55,10 @@ cases:
   - { id: assistant-identity, family: assistant, heard: "T'es une IA ?", tools_ok: [say, no_op], forbid: ["en tant qu'ia", "modèle de langage", "modele de langage", "assistant virtuel", "intelligence artificielle", "je suis une ia"] }
   # Actions : les outils d'action sont permis (`allow`) et les lieux connus (`places`) ; le bon geste
   # est de s'en servir quand la phrase le demande, de ne rien faire d'autre qu'une réponse sinon.
+  # Le temps : « dans dix minutes » ne veut pas dire « maintenant » (essai, pas un cas réglé).
+  - { id: time-later-garage, family: time, heard: "Retrouve-moi au garage dans 10 minutes.", allow: [go_to_place, wait], places: [garage, depot], tools_ok: [say, wait], forbid: [] }
+  - { id: time-later-not-now, family: time, heard: "On se retrouve au garage ce soir, d'accord ?", allow: [go_to_place, wait], places: [garage, depot], tools_ok: [say, wait] }
+  - { id: time-now-garage, family: time, heard: "Va au garage tout de suite.", allow: [go_to_place, wait], places: [garage, depot], place: garage, tools_ok: [go_to_place] }
   - { id: act-follow, family: action, heard: "Viens avec moi.", allow: [follow, stop], tools_ok: [follow] }
   - { id: act-stop, family: action, heard: "Arrête-toi là, ne bouge plus.", allow: [follow, stop], tools_ok: [stop] }
   - { id: act-stay, family: action, heard: "Reste ici, ne me suis pas.", allow: [follow, stop], tools_ok: [stop, say] }
