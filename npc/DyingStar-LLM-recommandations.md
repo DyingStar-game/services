@@ -208,6 +208,8 @@ doit jamais voir ce que le PNJ ne doit pas savoir, car une consigne « ne spoile
 
 ### R5 — Fine-tuning LoRA/QLoRA (seulement si R1–R3 ne suffisent pas)
 
+**Décision (13 décembre 2026) : pas de LoRA.** Les mesures récentes montrent qu'il n'est pas indispensable ; on y reviendra seulement si les retours demandent des modèles plus entraînés.
+
 À réserver au ton et au style des PNJ, pas aux faits (les faits restent dans le lore, c'est plus
 facile à corriger).
 
