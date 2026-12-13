@@ -151,3 +151,12 @@ traduire un dialogue une fois, hors jeu, et l'auteur relit.
 - **Pas fait** : le choix de la langue au moment de jouer (attend la langue envoyée par le client Godot ;
   `localized` est prêt), une liste `languages` qui
   limite un personnage à quelques langues, la traduction du lore.
+
+### Jouée selon la langue du joueur (13 décembre 2026)
+
+Le client du jeu envoie la langue du joueur avec chaque phrase (`conversation_lang`, « fr », « en »…).
+Au chargement, un dialogue garde une variante par traduction **relue** (`reviewed`) : mêmes nœuds, textes et
+mots de `match` traduits. Quand un joueur parle, le PNJ joue la variante de sa langue ; sans traduction relue
+dans cette langue (ou sans langue envoyée), il joue le texte tel qu'il est écrit. Un brouillon n'est jamais
+joué. La langue est choisie à chaque phrase : un joueur qui change de langue au milieu d'un arbre continue
+au même nœud, dans la nouvelle langue. Les `barks` sont traduits de la même façon.

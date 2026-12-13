@@ -400,6 +400,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_player_hears_the_reviewed_translation_of_his_game_language_and_the_source_otherwise() {
+        use crate::dialogue::{Dialogue, Dialogues, Outcome};
+        let mut f = file();
+        let replies = replies(&f);
+        let texts: Vec<&str> = replies.iter().map(String::as_str).collect();
+        let mut tr = run(&FakeBackend::replying(&texts), &f).await.unwrap();
+        let source_words = f.start.words.clone();
+        let english_words = localized(&{ f.translations.insert("en".into(), tr.clone()); f.clone() }, "en", true).start.words;
+        tr.reviewed = false;
+        f.translations.insert("en".into(), tr.clone());
+        let first = |d: &mut Dialogues, who: &str, words: &[String], lang: Option<&str>| {
+            d.set_lang(lang);
+            match d.heard(who, &words[0], std::time::Instant::now(), &Default::default()) {
+                Outcome::Reply { line, .. } => Some(format!("{line:?}")),
+                _ => None,
+            }
+        };
+        // A draft is not played: an English player gets nothing, a French one the source.
+        let mut d = Dialogues::new(vec![Dialogue::from_file(f.clone()).unwrap()]);
+        let drafted = first(&mut d, "p1", &english_words, Some("en")).expect("the source still opens it");
+        assert!(!drafted.contains("EN "), "a draft is not played: {drafted}");
+        assert!(first(&mut d, "p2", &source_words, Some("en")).is_some(), "the source words still open it");
+        // Reviewed: the English words open it and the English text comes back; French is unchanged.
+        f.translations.get_mut("en").unwrap().reviewed = true;
+        let mut d = Dialogues::new(vec![Dialogue::from_file(f).unwrap()]);
+        let en = first(&mut d, "p3", &english_words, Some("en")).expect("English opens it");
+        assert!(en.contains("EN "), "{en}");
+        let mut d2 = d;
+        let fr = first(&mut d2, "p4", &source_words, None).expect("the source opens it");
+        assert!(!fr.contains("EN "), "{fr}");
+    }
+
+    #[tokio::test]
     async fn a_changed_source_line_is_stale_and_falls_back_to_the_source() {
         let mut f = file();
         let replies = replies(&f);

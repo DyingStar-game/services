@@ -274,6 +274,9 @@ pub struct Dialogue {
     start: usize,
     once: bool,
     nodes: Vec<Node>,
+    /// The same dialogue in each language of its reviewed translations (same nodes, same order): the
+    /// player's game language picks one (`Dialogues::set_lang`). A draft is never played.
+    variants: HashMap<String, Dialogue>,
 }
 
 fn bad(m: String) -> NpcError {
@@ -320,6 +323,18 @@ impl Dialogue {
     }
 
     fn compile(f: DialogueFile) -> Result<Self> {
+        let mut variants = HashMap::new();
+        for (lang, tr) in &f.translations {
+            if tr.reviewed {
+                variants.insert(lang.clone(), Self::compile_plain(translate::localized(&f, lang, false))?);
+            }
+        }
+        let mut d = Self::compile_plain(f)?;
+        d.variants = variants;
+        Ok(d)
+    }
+
+    fn compile_plain(f: DialogueFile) -> Result<Self> {
         let id = bounded("id", &f.id, 64)?;
         let index: HashMap<&str, usize> = f.nodes.keys().enumerate().map(|(i, n)| (n.as_str(), i)).collect();
         let to =
@@ -413,7 +428,18 @@ impl Dialogue {
                 barks.insert(occasion, clean);
             }
         }
-        Ok(Self { id, style, barks, start_when, start_words, start_intent: f.start.intent, start, once: f.start.once, nodes })
+        Ok(Self {
+            id,
+            style,
+            barks,
+            start_when,
+            start_words,
+            start_intent: f.start.intent,
+            start,
+            once: f.start.once,
+            nodes,
+            variants: HashMap::new(),
+        })
     }
 }
 
@@ -604,6 +630,8 @@ pub struct Dialogues {
     talks: HashMap<String, Talk>,
     /// `(player, dialogue)` already played, for `once`.
     done: std::collections::HashSet<(String, String)>,
+    /// The game language of the player now spoken to (`set_lang`): picks the translation, none = as written.
+    lang: Option<String>,
 }
 
 /// The occasions a bark may be written for: a player who arrives, a model that cannot answer now.
@@ -619,6 +647,7 @@ impl Dialogues {
         let line = self
             .list
             .iter()
+            .map(|d| self.lang.as_deref().and_then(|l| d.variants.get(l)).unwrap_or(d))
             .filter_map(|d| d.barks.get(occasion))
             .flatten()
             .filter(|l| self.barked.get(*l).is_none_or(|at| now.saturating_duration_since(*at) >= BARK_REPEAT))
@@ -626,6 +655,18 @@ impl Dialogues {
             .clone();
         self.barked.insert(line.clone(), now);
         Some(line)
+    }
+
+    /// The language of the player who speaks next (« fr », « en »…); `None`: as the dialogues are written. A
+    /// language with no reviewed translation plays as written too.
+    pub fn set_lang(&mut self, lang: Option<&str>) {
+        self.lang = lang.map(str::to_string);
+    }
+
+    /// Dialogue `i` as it is played for the current language.
+    fn view(&self, i: usize) -> &Dialogue {
+        let d = &self.list[i];
+        self.lang.as_deref().and_then(|l| d.variants.get(l)).unwrap_or(d)
     }
 
     pub fn new(list: Vec<Dialogue>) -> Self {
@@ -654,7 +695,7 @@ impl Dialogues {
     /// Open a dialogue with a player (a game master, a goal), whatever was said.
     pub fn open(&mut self, player: &str, id: &str, now: Instant) -> Outcome {
         let Some(d) = self.list.iter().position(|x| x.id == id) else { return Outcome::None };
-        let start = self.list[d].start;
+        let start = self.view(d).start;
         self.enter(player, d, start, now)
     }
 
@@ -691,7 +732,7 @@ impl Dialogues {
         let norm = normalize(text);
         let said: Vec<&str> = norm.split(' ').filter(|w| !w.is_empty()).collect();
         if let Some(t) = self.talks.get(player).cloned() {
-            let node = &self.list[t.dialogue].nodes[t.node];
+            let node = &self.view(t.dialogue).nodes[t.node];
             // The choices whose conditions hold, only.
             let open: Vec<usize> =
                 (0..node.choices.len()).filter(|i| self.holds(player, &node.choices[*i].when, facts)).collect();
@@ -709,17 +750,17 @@ impl Dialogues {
         }
         // Not in a dialogue: does this open one?
         let open: Vec<usize> = (0..self.list.len())
-            .filter(|d| self.may_open(player, *d) && self.holds(player, &self.list[*d].start_when, facts))
+            .filter(|d| self.may_open(player, *d) && self.holds(player, &self.view(*d).start_when, facts))
             .collect();
-        if let Some(d) = open.iter().copied().find(|d| matches(&said, &self.list[*d].start_words)) {
-            let start = self.list[d].start;
+        if let Some(d) = open.iter().copied().find(|d| matches(&said, &self.view(*d).start_words)) {
+            let start = self.view(d).start;
             return self.enter(player, d, start, now);
         }
-        let with_intent: Vec<usize> = open.into_iter().filter(|d| self.list[*d].start_intent.is_some()).collect();
+        let with_intent: Vec<usize> = open.into_iter().filter(|d| self.view(*d).start_intent.is_some()).collect();
         if with_intent.is_empty() {
             return Outcome::None;
         }
-        let intents = with_intent.iter().map(|d| self.list[*d].start_intent.clone().expect("filtered")).collect();
+        let intents = with_intent.iter().map(|d| self.view(*d).start_intent.clone().expect("filtered")).collect();
         self.talks.insert(
             player.into(),
             Talk { dialogue: usize::MAX, node: 0, at: now, asked: Some(Asked::Start(with_intent)) },
@@ -734,7 +775,7 @@ impl Dialogues {
         match (t.asked.clone(), choice) {
             (Some(Asked::Start(ds)), Some(i)) if i < ds.len() => {
                 self.talks.remove(player);
-                let start = self.list[ds[i]].start;
+                let start = self.view(ds[i]).start;
                 self.enter(player, ds[i], start, now)
             }
             (Some(Asked::Start(_)), _) => {
@@ -742,7 +783,7 @@ impl Dialogues {
                 Outcome::None
             }
             (Some(Asked::Choice(offered)), Some(i)) => {
-                let Some(c) = offered.get(i).and_then(|c| self.list[t.dialogue].nodes[t.node].choices.get(*c)) else {
+                let Some(c) = offered.get(i).and_then(|c| self.view(t.dialogue).nodes[t.node].choices.get(*c)) else {
                     return self.otherwise(player, t, now);
                 };
                 let to = c.to;
@@ -759,7 +800,7 @@ impl Dialogues {
     }
 
     fn otherwise(&mut self, player: &str, t: Talk, now: Instant) -> Outcome {
-        let node = &self.list[t.dialogue].nodes[t.node];
+        let node = &self.view(t.dialogue).nodes[t.node];
         match node.otherwise.clone() {
             Some((line, to)) => {
                 let to = to.unwrap_or(t.node);
@@ -767,7 +808,7 @@ impl Dialogues {
                     // Its own line, then where it leads (without the node's line).
                     Some(line) => {
                         self.talks.insert(player.into(), Talk { dialogue: t.dialogue, node: to, at: now, asked: None });
-                        let d = &self.list[t.dialogue];
+                        let d = self.view(t.dialogue);
                         Outcome::Reply {
                             dialogue: d.id.clone(),
                             node: d.nodes[to].name.clone(),
@@ -789,8 +830,10 @@ impl Dialogues {
     }
 
     fn enter(&mut self, player: &str, d: usize, node: usize, now: Instant) -> Outcome {
-        let n = &self.list[d].nodes[node];
-        let id = self.list[d].id.clone();
+        // Field by field (not `view`): `talks` and `done` are written below while `n` is still read.
+        let base = &self.list[d];
+        let n = &self.lang.as_deref().and_then(|l| base.variants.get(l)).unwrap_or(base).nodes[node];
+        let id = base.id.clone();
         if n.end {
             self.talks.remove(player);
             self.done.insert((player.to_string(), id.clone()));

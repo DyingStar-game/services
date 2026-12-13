@@ -103,10 +103,18 @@ impl DialogueTurn {
         self.handled.lock().unwrap().insert(h.uuid.clone(), h.at);
         let now = Instant::now();
         let facts = crate::dialogue::dialogue_facts(&ctx.state);
-        let mut outcome = self.talks.lock().unwrap().heard(&h.uuid, &h.text, now, &facts);
+        let mut outcome = {
+            let mut talks = self.talks.lock().unwrap();
+            talks.set_lang(h.lang.as_deref());
+            talks.heard(&h.uuid, &h.text, now, &facts)
+        };
         if matches!(outcome, Outcome::Ask { .. }) {
             // Words alone decide here: no model to read a free sentence.
-            outcome = self.talks.lock().unwrap().resolve(&h.uuid, None, now);
+            outcome = {
+                let mut talks = self.talks.lock().unwrap();
+                talks.set_lang(h.lang.as_deref());
+                talks.resolve(&h.uuid, None, now)
+            };
             if !matches!(outcome, Outcome::Reply { .. }) {
                 crate::dialogue::note_unheard(ctx.npc_id, &h.text);
             }

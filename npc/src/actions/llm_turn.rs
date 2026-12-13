@@ -570,7 +570,11 @@ impl LlmTurn {
     async fn dialogue_turn(&self, ctx: &ActionContext, h: &Heard) -> Result<bool> {
         use crate::dialogue::{Line, Outcome};
         let facts = crate::dialogue::dialogue_facts(&ctx.state);
-        let mut outcome = self.dialogues.lock().unwrap().heard(&h.uuid, &h.text, Instant::now(), &facts);
+        let mut outcome = {
+            let mut d = self.dialogues.lock().unwrap();
+            d.set_lang(h.lang.as_deref());
+            d.heard(&h.uuid, &h.text, Instant::now(), &facts)
+        };
         if let Outcome::Ask { intents } = &outcome {
             // Les mots ne disent pas la branche : le modèle tranche, sinon aucune.
             let choice = match self.active() {
@@ -587,7 +591,11 @@ impl LlmTurn {
                 }
                 None => None,
             };
-            outcome = self.dialogues.lock().unwrap().resolve(&h.uuid, choice, Instant::now());
+            outcome = {
+                let mut d = self.dialogues.lock().unwrap();
+                d.set_lang(h.lang.as_deref());
+                d.resolve(&h.uuid, choice, Instant::now())
+            };
             if !matches!(outcome, Outcome::Reply { .. }) {
                 crate::dialogue::note_unheard(ctx.npc_id, &h.text);
             }
