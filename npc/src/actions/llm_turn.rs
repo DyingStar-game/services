@@ -1630,6 +1630,7 @@ impl LlmTurn {
         let turn = Turn {
             persona: self.persona(cfg),
             situation,
+            heard_lang: heard.as_ref().and_then(|h| h.lang.clone()),
             heard: heard.map(|h| (h.name.unwrap_or_else(|| "inconnu".into()), h.text)),
             history,
             memories,

@@ -40,6 +40,8 @@ pub struct Heard {
     pub at: Instant,
     /// L'émetteur est un PNJ (propriété répliquée `is_npc`), pas une personne.
     pub is_npc: bool,
+    /// The language the game client said it in (« fr »), when it told.
+    pub lang: Option<String>,
 }
 
 /// Un véhicule en vue.
@@ -93,6 +95,7 @@ pub fn perceive(world: &WorldView, now: Instant) -> Perception {
                     text: text.clone(),
                     at,
                     is_npc: p.is_npc,
+                    lang: p.conversation_lang.clone().filter(|_| !p.is_npc),
                 });
             }
         }

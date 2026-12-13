@@ -37,6 +37,8 @@ pub struct Turn {
     pub world: Vec<String>,
     /// The character speaks one fixed language (foreigner, alien): no check on the language of his replies.
     pub fixed_language: bool,
+    /// The language of the game of the player who spoke (« fr »), as its client sent it with the line.
+    pub heard_lang: Option<String>,
 }
 
 /// Résultat d'un tour réussi.
@@ -222,6 +224,9 @@ pub fn build_messages(
             defang(who),
             defang(text)
         ));
+    }
+    if let Some(lang) = turn.heard_lang.as_deref().filter(|_| !turn.fixed_language && turn.heard.is_some()) {
+        user.push_str(&format!("\n\nLe jeu de ce joueur est réglé sur la langue « {lang} » : réponds dans cette langue."));
     }
     user.push_str("\n\nChoisis ton prochain geste.");
     vec![ChatMessage::system(system), ChatMessage::user(user)]
@@ -544,6 +549,17 @@ mod tests {
         let tight = LlmSettings { timeout: Duration::from_secs(3), ..settings() };
         let err = decide(&b, &tight, &LlmConfig::default(), &turn(), &ctx()).await.unwrap_err();
         assert!(matches!(err, LlmError::Timeout), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn the_language_of_the_players_game_is_told_unless_the_character_speaks_only_one() {
+        let user = |t: &Turn| build_messages(t, &ctx(), None, None).last().unwrap().content.clone();
+        let mut t = turn();
+        assert!(!user(&t).contains("réglé sur la langue"), "nothing sent, nothing said");
+        t.heard_lang = Some("es".into());
+        assert!(user(&t).contains("réglé sur la langue « es »"));
+        t.fixed_language = true;
+        assert!(!user(&t).contains("réglé sur la langue"), "an alien keeps his own language");
     }
 
     #[tokio::test]
