@@ -553,12 +553,15 @@ impl LlmTurn {
                 crate::dialogue::note_unheard(ctx.npc_id, &h.text);
             }
         }
-        let Outcome::Reply { dialogue, node, line, effects, ended } = outcome else { return Ok(false) };
+        let Outcome::Reply { dialogue, node, line, effects, emote, ended } = outcome else { return Ok(false) };
         info!(npc = %ctx.npc_name, %dialogue, %node, ended, "dialogue");
         for (fact, v) in effects {
             ctx.state.set(format!("fact:{fact}"), serde_json::to_value(v).unwrap_or_default());
         }
         let data = json!({ "dialogue": dialogue, "node": node, "player": h.uuid, "ended": ended });
+        if let Some(key) = emote {
+            ctx.send.send("player", "client_action", json!({ "action": "emote", "key": key })).await?;
+        }
         match line {
             Line::Exact(text) => {
                 self.trace("info", "dialogue", text.clone(), data);

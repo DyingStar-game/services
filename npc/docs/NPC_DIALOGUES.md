@@ -58,9 +58,15 @@ nodes:
     otherwise: { llm: "Repose la question" }   # sinon : reste ici ; sans : sort de l'arbre
   serve:
     say: "Installe-toi."
+    emote: yes                   # un geste de la roue d'émotes, joué avec la réplique
     effects: { has.repas_servi: true }
     end: true
 ```
+
+**Gestes (`emote`)** : un nœud peut jouer un geste de la roue d'émotes du jeu avec sa réplique, avec ou sans modèle.
+Seuls les gestes que la gateway laisse passer sont acceptés (`yes`, `no`, `surprise`, `celebration`, `crying`, `rage`,
+`dance`, `drink`) ; tout autre fait refuser le fichier à la lecture. Non vérifié en jeu : on ignore encore si le
+geste d'un PNJ est vu des autres joueurs (`docs/NPC_LLM_ACTIONS.md`).
 
 ## 3. Déroulé
 

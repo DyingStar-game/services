@@ -11,6 +11,8 @@ export type NodeDef = {
   llm?: string;
   facts?: string[];
   effects?: Record<string, unknown>;
+  /** A gesture of the game's emote wheel played with the line. */
+  emote?: string;
   choices?: Choice[];
   otherwise?: Otherwise;
   end?: boolean;
@@ -168,6 +170,7 @@ export function clean(d: DialogueFile): DialogueFile {
     if (n.llm?.trim()) c.llm = n.llm.trim();
     if (n.facts?.length) c.facts = n.facts.filter((f) => f.trim());
     if (n.effects && Object.keys(n.effects).length) c.effects = n.effects;
+    if (n.emote) c.emote = n.emote;
     if (n.choices?.length) c.choices = n.choices.map((x) => ({ ...x, match: x.match?.filter((w) => w.trim()), when: x.when?.filter((w) => w.trim()) }));
     if (n.otherwise && (n.otherwise.say || n.otherwise.llm || n.otherwise.to)) c.otherwise = n.otherwise;
     if (n.end) c.end = true;

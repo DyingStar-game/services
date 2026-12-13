@@ -115,6 +115,9 @@ pub struct NodeDef {
     /// When the player's answer fits no choice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub otherwise: Option<OtherwiseDef>,
+    /// A gesture of the game's emote wheel played with the line (`yes`, `no`, `dance`…: `gateway::act::EMOTES`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emote: Option<String>,
     /// The conversation stops after this node.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub end: bool,
@@ -248,6 +251,7 @@ struct Node {
     name: String,
     line: Line,
     effects: Vec<(String, serde_yaml::Value)>,
+    emote: Option<String>,
     choices: Vec<Choice>,
     otherwise: Option<(Option<Line>, Option<usize>)>,
     end: bool,
@@ -358,8 +362,15 @@ impl Dialogue {
                     )));
                 }
             }
+            if let Some(e) = n.emote.as_deref().filter(|e| !crate::gateway::act::EMOTES.contains(e)) {
+                return Err(bad(format!(
+                    "node '{name}': emote '{e}' is not one of {}",
+                    crate::gateway::act::EMOTES.join(", ")
+                )));
+            }
             nodes.push(Node {
                 name: name.clone(),
+                emote: n.emote.clone(),
                 line,
                 effects: n.effects.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
                 choices,
@@ -527,7 +538,15 @@ pub enum Outcome {
     /// No dialogue of the NPC is concerned: the usual conversation.
     None,
     /// Say this; set these facts; `ended`: the conversation is over.
-    Reply { dialogue: String, node: String, line: Line, effects: Vec<(String, serde_yaml::Value)>, ended: bool },
+    Reply {
+        dialogue: String,
+        node: String,
+        line: Line,
+        effects: Vec<(String, serde_yaml::Value)>,
+        /// A gesture to play with the line.
+        emote: Option<String>,
+        ended: bool,
+    },
     /// Words do not tell: the model is to say which of these the sentence
     /// means (by index), or none; then [`Dialogues::resolve`].
     Ask { intents: Vec<String> },
@@ -704,6 +723,7 @@ impl Dialogues {
                             node: d.nodes[to].name.clone(),
                             line,
                             effects: Vec::new(),
+                            emote: None,
                             ended: false,
                         }
                     }
@@ -732,6 +752,7 @@ impl Dialogues {
             node: n.name.clone(),
             line: n.line.clone(),
             effects: n.effects.clone(),
+            emote: n.emote.clone(),
             ended: n.end,
         }
     }
@@ -807,6 +828,22 @@ nodes:
         // A short word that means something else is not one of them.
         assert!(!matches(&["non"], &words(&["oui".into()])));
         assert!(!matches(&["quand"], &words(&["qui".into()])));
+    }
+
+    #[test]
+    fn a_node_may_play_a_gesture_of_the_wheel_and_only_one_the_gateway_allows() {
+        let with = |emote: &str| FORGE.replace("    say: \"Alors reviens quand tu sauras.\"", &format!("    say: \"Alors reviens quand tu sauras.\"\n    emote: {emote}"));
+        let mut d = Dialogues::new(vec![Dialogue::parse(&with("no")).unwrap()]);
+        d.heard("p", "du boulot ?", t(), &Facts::new());
+        let Outcome::Reply { emote, .. } = d.heard("p", "non", t(), &Facts::new()) else { panic!() };
+        assert_eq!(emote.as_deref(), Some("no"));
+        assert!(Dialogue::parse(&with("tpose")).is_err(), "a gag emote is refused when the file is read");
+        let Outcome::Reply { emote, .. } = Dialogues::new(vec![Dialogue::parse(FORGE).unwrap()])
+            .heard("q", "du boulot ?", t(), &Facts::new())
+        else {
+            panic!()
+        };
+        assert_eq!(emote, None);
     }
 
     #[test]

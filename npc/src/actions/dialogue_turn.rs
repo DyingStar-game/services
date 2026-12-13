@@ -73,9 +73,12 @@ impl DialogueTurn {
                 crate::dialogue::note_unheard(ctx.npc_id, &h.text);
             }
         }
-        let Outcome::Reply { dialogue, node, line, effects, ended } = outcome else { return Ok(()) };
+        let Outcome::Reply { dialogue, node, line, effects, emote, ended } = outcome else { return Ok(()) };
         for (fact, v) in effects {
             ctx.state.set(format!("fact:{fact}"), serde_json::to_value(v).unwrap_or_default());
+        }
+        if let Some(key) = emote {
+            ctx.send.send("player", "client_action", json!({ "action": "emote", "key": key })).await?;
         }
         let text = match line {
             Line::Exact(t) | Line::Brief { fallback: Some(t), .. } => t,

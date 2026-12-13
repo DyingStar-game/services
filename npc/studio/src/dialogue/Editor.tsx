@@ -30,7 +30,19 @@ import {
   type DialogueFile,
   type NodeDef,
 } from './model';
-import { t } from '../i18n';
+import { t, tx, type Key } from '../i18n';
+
+/** The gestures of the game's wheel an NPC may play (the client refuses any other). */
+const EMOTES: [string, Key][] = [
+  ['yes', tx('emote.yes')],
+  ['no', tx('emote.no')],
+  ['surprise', tx('emote.surprise')],
+  ['celebration', tx('emote.celebration')],
+  ['crying', tx('emote.crying')],
+  ['rage', tx('emote.rage')],
+  ['dance', tx('emote.dance')],
+  ['drink', tx('emote.drink')],
+];
 import { Conditions } from '../ui/Conditions';
 import { empty as emptyHistory, record, redo, undo, type History as Steps } from './history';
 import { useDialogs } from '../ui/dialogs';
@@ -647,6 +659,18 @@ function LinePanel(props: {
               {t('dialogue.rename')}
             </button>
           </div>
+        </label>
+        <label>
+          {t('dialogue.emote')}
+          <select value={n.emote ?? ''} onChange={(e) => set({ emote: e.target.value || undefined })}>
+            <option value="">{t('dialogue.noEmote')}</option>
+            {EMOTES.map(([key, label]) => (
+              <option key={key} value={key}>
+                {t(label)}
+              </option>
+            ))}
+          </select>
+          <small>{t('dialogue.emoteHint')}</small>
         </label>
         <label>
           {t('dialogue.whatLineChangesNpc')}
