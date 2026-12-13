@@ -3,8 +3,8 @@
 //!
 //! Slow to win, quick to lose, and paced by **time** so that one long chat buys nothing:
 //! - talking alone brings it to [`TALK_CAP`] and no further; beyond takes a kind gesture or a promise kept;
-//! - a player can gain at most [`DAY_CAP`] points per day with one NPC;
-//! - it stops at the threshold of each tier ([`TIERS`]) until a day has passed since the last tier was
+//! - a player can gain at most [`DAY_CAP`] points in any **sliding 24 hours** with one NPC;
+//! - it stops at the threshold of each tier ([`TIERS`]) until 24 hours have passed since the last tier was
 //!   crossed: at most one tier a day, whatever is said. Losses are never slowed.
 //!
 //! The scores gate what the model may offer (friendship, gifts: `llm_turn`) and tell it how it feels.
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::npc::state::NpcState;
 
 const PREFIX: &str = "mind:affinity:";
-/// Most a player can earn in one day with one NPC.
+/// Most a player can earn with one NPC in any 24 hours.
 pub const DAY_CAP: i64 = 10;
 /// Tiers: each is crossed on a day of its own.
 pub const TIERS: [i64; 4] = [20, 40, 60, 80];
@@ -38,18 +38,29 @@ pub const PROMISE_KEPT: i64 = 10;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     pub score: i64,
-    /// Unix day of `gained`.
+    /// Gains of the last 24 hours, as `[unix seconds, points]` (at most [`DAY_CAP`] points, so few entries).
     #[serde(default)]
-    pub day: u64,
-    /// Earned on that day.
+    pub gains: Vec<[i64; 2]>,
+    /// Exchanges with this player, ever (a friendship needs enough of them).
     #[serde(default)]
-    pub gained: i64,
+    pub talks: u64,
     /// Unix seconds when a tier was last crossed.
     #[serde(default)]
     pub tier_at: u64,
     /// Its first impression (`prior`) is made.
     #[serde(default)]
     pub primed: bool,
+}
+
+impl Entry {
+    /// What was earned in the 24 hours up to `now`.
+    pub fn gained_at(&self, now: u64) -> i64 {
+        self.gains.iter().filter(|[at, _]| now.saturating_sub(*at as u64) < DAY_S).map(|[_, n]| n).sum()
+    }
+
+    fn gained(&self) -> i64 {
+        self.gains.iter().map(|[_, n]| n).sum()
+    }
 }
 
 fn now_s() -> u64 {
@@ -80,11 +91,8 @@ pub fn add_at(state: &NpcState, who: &str, delta: i64, now: u64) -> i64 {
     if delta <= 0 {
         e.score = (e.score + delta).clamp(MIN, MAX);
     } else {
-        if e.day != now / DAY_S {
-            e.day = now / DAY_S;
-            e.gained = 0;
-        }
-        let allowed = delta.min(DAY_CAP - e.gained).max(0);
+        e.gains.retain(|[at, _]| now.saturating_sub(*at as u64) < DAY_S);
+        let allowed = delta.min(DAY_CAP - e.gained()).max(0);
         let mut next = (e.score + allowed).min(MAX);
         // A tier is crossed only a day after the previous one.
         if let Some(t) = TIERS.iter().copied().find(|t| e.score < *t && next >= *t) {
@@ -94,7 +102,9 @@ pub fn add_at(state: &NpcState, who: &str, delta: i64, now: u64) -> i64 {
                 e.tier_at = now;
             }
         }
-        e.gained += (next - e.score).max(0);
+        if next > e.score {
+            e.gains.push([now as i64, next - e.score]);
+        }
         e.score = next;
     }
     put(state, who, &e);
@@ -128,11 +138,19 @@ pub fn prime(state: &NpcState, who: &str, score: i64) {
     put(state, who, &e);
 }
 
-/// One more exchange: it earns nothing past [`TALK_CAP`].
+/// One more exchange: counted, and it earns nothing past [`TALK_CAP`].
 pub fn talked(state: &NpcState, who: &str) {
-    if of(state, who) < TALK_CAP {
+    let mut e = entry(state, who);
+    e.talks += 1;
+    put(state, who, &e);
+    if e.score < TALK_CAP {
         add(state, who, TALK);
     }
+}
+
+/// Exchanges so far with `who`.
+pub fn talks(state: &NpcState, who: &str) -> u64 {
+    entry(state, who).talks
 }
 
 /// Every entry, by player.
@@ -142,7 +160,7 @@ pub fn all(state: &NpcState) -> HashMap<String, Entry> {
         .board
         .into_iter()
         .filter_map(|(k, v)| Some((k.strip_prefix(PREFIX)?.to_string(), serde_json::from_value::<Entry>(v).ok()?)))
-        .filter(|(_, e)| e.score != 0 || e.primed)
+        .filter(|(_, e)| *e != Entry::default())
         .collect()
 }
 
@@ -180,25 +198,41 @@ mod tests {
             talked(&st, "a");
         }
         assert_eq!(of(&st, "a"), DAY_CAP.min(TALK_CAP));
+        assert_eq!(talks(&st, "a"), 50, "every exchange is counted, earning or not");
     }
 
     #[test]
-    fn one_day_earns_at_most_the_daily_cap_whatever_is_said() {
+    fn the_cap_slides_with_the_clock_not_with_the_calendar() {
         let st = NpcState::new();
+        // 23:00 on a day: the cap is reached.
+        let evening = 5 * D + 23 * 3600;
         for _ in 0..30 {
-            add_at(&st, "a", KIND, 5 * D);
+            add_at(&st, "a", KIND, evening);
         }
         assert_eq!(of(&st, "a"), DAY_CAP);
-        // The next day, it goes on.
-        add_at(&st, "a", KIND, 6 * D);
+        // After midnight, only two hours later: nothing more (a calendar day would have reset).
+        add_at(&st, "a", KIND, 6 * D + 3600);
+        assert_eq!(of(&st, "a"), DAY_CAP);
+        // 24 hours after the gains: it goes on.
+        add_at(&st, "a", KIND, evening + D);
         assert_eq!(of(&st, "a"), DAY_CAP + KIND);
+    }
+
+    #[test]
+    fn a_gain_spread_over_the_day_still_counts_against_the_cap() {
+        let st = NpcState::new();
+        for h in 0..24u64 {
+            add_at(&st, "a", 3, 7 * D + h * 3600);
+        }
+        // 3 points an hour for 24 hours: never more than 10 in any 24 hours, so 10 + what slid out.
+        let e = entry(&st, "a");
+        assert!(e.gained_at(7 * D + 23 * 3600) <= DAY_CAP);
+        assert!(e.score <= DAY_CAP + 3 * 12, "{}", e.score);
     }
 
     #[test]
     fn a_tier_is_crossed_once_a_day_at_most() {
         let st = NpcState::new();
-        // Day after day: 10 points a day. The first tier (20) falls on day 3, the next (40) not before
-        // a day has passed since: the score waits at 39 until then.
         let mut seen = Vec::new();
         for day in 0..12u64 {
             for _ in 0..5 {
@@ -208,8 +242,6 @@ mod tests {
         }
         assert_eq!(&seen[..3], &[10, 20, 30]);
         assert!(seen.windows(2).all(|w| w[1] - w[0] <= DAY_CAP));
-        assert!(seen.iter().all(|s| *s < 40 || TIERS.contains(&40)), "{seen:?}");
-        // Never two tiers in one day.
         for w in seen.windows(2) {
             let crossed = TIERS.iter().filter(|t| w[0] < **t && w[1] >= **t).count();
             assert!(crossed <= 1, "{seen:?}");
@@ -222,8 +254,8 @@ mod tests {
         put(&st, "a", &Entry { score: 19, ..Default::default() });
         add_at(&st, "a", 10, 50 * D); // crosses 20
         assert_eq!(of(&st, "a"), 29);
-        put(&st, "a", &Entry { score: 39, day: 50, tier_at: 50 * D, ..Default::default() });
-        add_at(&st, "a", 5, 50 * D + 3600); // 40 would be a second tier the same day
+        put(&st, "a", &Entry { score: 39, tier_at: 50 * D, ..Default::default() });
+        add_at(&st, "a", 5, 50 * D + 3600); // 40 would be a second tier within the day
         assert_eq!(of(&st, "a"), 39);
         add_at(&st, "a", 5, 51 * D + 10); // a day later
         assert_eq!(of(&st, "a"), 44);
@@ -247,7 +279,7 @@ mod tests {
         let again = NpcState::new();
         restore(&again, &kept);
         assert_eq!((of(&again, "a"), of(&again, "b"), of(&again, "c")), (8, -10, 0));
-        assert_eq!(entry(&again, "a").gained, 8, "the day's tally comes back too");
+        assert_eq!(entry(&again, "a").gained_at(7 * D), 8, "the window's tally comes back too");
     }
 
     #[test]

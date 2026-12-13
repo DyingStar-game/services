@@ -122,7 +122,7 @@ function feeling(score: number): string {
 
 /** What it feels for each player it has met (`affinity`), with who it knows by name. */
 export function Relations({ npc }: { npc: Detail }) {
-  const today = Math.floor(Date.now() / 86_400_000);
+  const now = Math.floor(Date.now() / 1000);
   const names = new Map<string, string>();
   const known = (npc.knowledge ?? {}) as { friends?: { id: string; name: string }[] };
   for (const f of known.friends ?? []) names.set(f.id, f.name);
@@ -149,7 +149,7 @@ export function Relations({ npc }: { npc: Detail }) {
                   <meter min={-100} max={100} value={e.score ?? 0} aria-label={feeling(e.score ?? 0)} /> {e.score ?? 0} ·{' '}
                   {feeling(e.score ?? 0)}
                 </td>
-                <td>{e.day === today ? (e.gained ?? 0) : 0} / 10</td>
+                <td>{(e.gains ?? []).filter(([at]) => now - (at ?? 0) < 86_400).reduce((n, [, g]) => n + (g ?? 0), 0)} / 10</td>
               </tr>
             ))}
           </tbody>

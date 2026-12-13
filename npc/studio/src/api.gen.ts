@@ -2218,13 +2218,15 @@ export interface operations {
                             [key: string]: number;
                         } | null;
                         promises?: Record<string, never>[];
-                        /** @description What the NPC feels for each player, by player id (score from -100 to 100, paced by time) */
+                        /** @description What the NPC feels for each player, by player id (score from -100 to 100, paced by a sliding 24 hours) */
                         affinity?: {
                             [key: string]: {
                                 score?: number;
-                                day?: number;
-                                gained?: number;
+                                /** @description Gains of the last 24 hours, as [unix seconds, points] */
+                                gains?: number[][];
+                                talks?: number;
                                 tier_at?: number;
+                                primed?: boolean;
                             };
                         };
                         /** @description Goal */

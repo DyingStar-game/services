@@ -191,7 +191,7 @@ ce qu'un joueur peut obtenir** : le score monte lentement et chute vite.
 
 - Parler rapporte +1 par échange jusqu'à 15 ; un geste aimable +4 (intention `kind` de l'interprète) ; une
   promesse tenue +10 ; une insulte ou une menace -8 (`rude`, jamais ralentie).
-- **Au plus 10 points gagnés par jour** et par PNJ (jour UTC) : une longue conversation ne vaut pas plus.
+- **Au plus 10 points gagnés sur toute fenêtre glissante de 24 h** avec un même PNJ : une longue conversation ne vaut pas plus, et minuit ne remet rien à zéro.
 - **Un seul palier par jour** : paliers à 20, 40, 60 et 80 ; quand le score atteint le seuil d'un palier moins
   d'un jour après le précédent franchi, il attend à seuil - 1.
 - Conséquence : devenir ami (20) prend au moins 2 jours, et se faire proposer l'amitié (60) au moins 6.
@@ -210,7 +210,7 @@ Le modèle sait ce qu'il ressent (« tu te méfies de lui », « tu l'apprécies
 
 Limites : l'affinité ne vient que de ce qui est dit (le ton est jugé par le modèle, donc manipulable : une
 flatterie répétée suffit à monter) et des promesses tenues ; la réputation et le standing de Social ne
-servent qu'à la première impression. Les échanges comptés pour `befriend_min_talks` sont en mémoire (perdus au redémarrage).
+servent qu'à la première impression. Les échanges comptés pour `befriend_min_talks` sont gardés avec le score.
 
 ## 5. Suite
 

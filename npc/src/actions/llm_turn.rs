@@ -1249,10 +1249,6 @@ impl LlmTurn {
             Trigger::Heard(h) => h.uuid.clone(),
             Trigger::Newcomer(uuid) => uuid.clone(),
         };
-        // Un échange de plus avec ce joueur : l'amitié ne s'accepte qu'après assez d'échanges.
-        if matches!(&trigger, Trigger::Heard(h) if !h.is_npc) {
-            crate::mind::knowledge::count_talk(&ctx.state, &interlocutor);
-        }
         // Texte entendu, tronqué : seule trace des paroles des joueurs dans le journal.
         let heard_at: Option<Instant> = match &trigger {
             Trigger::Heard(h) => Some(h.at),

@@ -22,7 +22,7 @@ const task = {
 };
 const page = {
   ...answers,
-  'GET /api/npcs/a': { ...(zoe as object), needs: { hunger: 40 }, promises: [], mind: null, knowledge: { friends: [{ id: 'p1', name: 'Alice' }] }, affinity: { p1: { score: 42, day: Math.floor(Date.now() / 86_400_000), gained: 6, tier_at: 0 }, p2zzzzzzzz: { score: -30, day: 0, gained: 0, tier_at: 0 } } },
+  'GET /api/npcs/a': { ...(zoe as object), needs: { hunger: 40 }, promises: [], mind: null, knowledge: { friends: [{ id: 'p1', name: 'Alice' }] }, affinity: { p1: { score: 42, gains: [[Math.floor(Date.now() / 1000) - 3600, 6], [Math.floor(Date.now() / 1000) - 90_000, 9]], talks: 8, tier_at: 0, primed: true }, p2zzzzzzzz: { score: -30, gains: [], talks: 1, tier_at: 0, primed: true } } },
   'GET /api/npcs/a/logs': (_: unknown, path: string) =>
     path.includes('since=3')
       ? { items: [], lastSeq: 3 }

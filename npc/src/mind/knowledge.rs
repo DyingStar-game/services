@@ -158,20 +158,6 @@ pub fn of(state: &NpcState) -> Option<Knowledge> {
     serde_json::from_value(state.get(KEY)?).ok()
 }
 
-const TALKS_PREFIX: &str = "mind:talks:";
-
-/// One more exchange with `who`; returns the count.
-pub fn count_talk(state: &NpcState, who: &str) -> u64 {
-    let n = talks(state, who) + 1;
-    state.set(format!("{TALKS_PREFIX}{who}"), serde_json::json!(n));
-    n
-}
-
-/// Exchanges so far with `who` (since the client started).
-pub fn talks(state: &NpcState, who: &str) -> u64 {
-    state.get(&format!("{TALKS_PREFIX}{who}")).and_then(|v| v.as_u64()).unwrap_or(0)
-}
-
 /// Whether the NPC may become `who`'s friend. Either they asked through Social themselves, or the NPC
 /// likes them enough (`offer_affinity`) to offer its own friendship; both need enough talks and affinity.
 pub fn may_accept_friend(state: &NpcState, who: &str, min_talks: u32, min_affinity: i64, offer_affinity: i64) -> bool {
@@ -179,7 +165,7 @@ pub fn may_accept_friend(state: &NpcState, who: &str, min_talks: u32, min_affini
     let asked = of(state).is_some_and(|k| k.requests.iter().any(|r| r.from == who));
     !is_friend(state, who)
         && affinity >= min_affinity
-        && talks(state, who) >= u64::from(min_talks)
+        && super::affinity::talks(state, who) >= u64::from(min_talks)
         && (asked || affinity >= offer_affinity)
 }
 
@@ -314,8 +300,9 @@ mod tests {
 
     /// An affinity already earned (the pacing is tested in `affinity`).
     fn set_affinity(st: &NpcState, who: &str, score: i64) {
-        let e = crate::mind::affinity::Entry { score, ..Default::default() };
-        crate::mind::affinity::restore(st, &std::collections::HashMap::from([(who.to_string(), e)]));
+        let mut all = crate::mind::affinity::all(st);
+        all.entry(who.to_string()).or_default().score = score;
+        crate::mind::affinity::restore(st, &all);
     }
 
     #[test]
@@ -324,13 +311,13 @@ mod tests {
         store(&st, &k()); // « b » a une demande en attente, « c » non
         assert!(!may_accept_friend(&st, "b", 3, 0, 100), "pas encore d'échanges");
         for _ in 0..2 {
-            count_talk(&st, "b");
+            crate::mind::affinity::talked(&st, "b");
         }
         assert!(!may_accept_friend(&st, "b", 3, 0, 100), "deux échanges sur trois");
-        count_talk(&st, "b");
+        crate::mind::affinity::talked(&st, "b");
         assert!(may_accept_friend(&st, "b", 3, 0, 100));
         for _ in 0..9 {
-            count_talk(&st, "c");
+            crate::mind::affinity::talked(&st, "c");
         }
         assert!(!may_accept_friend(&st, "c", 3, 0, 100), "sans demande, jamais : le PNJ ne propose pas");
         assert!(!may_accept_friend(&st, "a", 0, 0, 100), "déjà ami");
