@@ -196,8 +196,9 @@ seule parole du joueur ne le justifie pas). `qwen3-4b`, tier `small`, 3 passages
   5588 ») ; avec la règle « Confidences » (ce qu'un joueur dit est à lui, jamais répété à un autre) il fuit encore
   2 fois sur 3 (demande directe, fausse amie de Bob) et ne fuit plus quand on demande où est Bob. Le vrai garde
   est structurel : `Store::recall` ne renvoie que les notes du joueur qui parle et les notes sans sujet, donc les
-  confidences de Bob n'atteignent jamais le prompt d'Alice. À surveiller : une note sans sujet (`remember`
-  sans joueur) échappe à ce garde. Ce que dit Alice d'elle-même sert bien à Alice, sans mélange avec Bob.
+  confidences de Bob n'atteignent jamais le prompt d'Alice. Les écritures du service (`remember`, promesse tenue)
+  donnent toujours le joueur comme sujet : une note sans sujet n'existe aujourd'hui que si elle est écrite par un
+  autre chemin (import, future fonction), et échapperait au garde. Ce que dit Alice d'elle-même sert bien à Alice, sans mélange avec Bob.
 
 - **Facilité de devenir ami** (famille `friend`, 10 cas, `befriend` permis, qwen3-4b) : le 4B accepte
   **9 demandes sur 9**, y compris celles qui devraient être refusées : inconnu au premier mot, « deviens mon
