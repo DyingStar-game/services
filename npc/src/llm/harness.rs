@@ -35,6 +35,8 @@ pub struct Turn {
     pub lore: Vec<String>,
     /// Ce qui se passe autour (missions ouvertes…), lu des services : des faits, jamais des ordres.
     pub world: Vec<String>,
+    /// The character speaks one fixed language (foreigner, alien): no check on the language of his replies.
+    pub fixed_language: bool,
 }
 
 /// Résultat d'un tour réussi.
@@ -307,7 +309,11 @@ pub async fn decide(
                     let heard = turn.heard.as_ref().map(|(_, t)| t.as_str()).unwrap_or("");
                     if super::validate::repeats(text, &recent) {
                         Err(Rejection::Repeats)
-                    } else if super::validate::looks_english(text) && super::validate::looks_french(heard) {
+                    } else if attempt == 1
+                        && !turn.fixed_language
+                        && super::validate::looks_english(text)
+                        && super::validate::looks_french(heard)
+                    {
                         Err(Rejection::WrongLanguage)
                     } else {
                         Ok(ok)
@@ -434,6 +440,24 @@ mod tests {
         assert_eq!(d.intent, Intent::Say { to: ALICE.into(), text: "Des boulons ? Au fond.".into() });
         assert_eq!((d.attempts, d.reason.as_deref()), (1, Some("client")));
         assert_eq!(d.prompt_tokens, Some(100));
+    }
+
+    #[tokio::test]
+    async fn english_to_a_french_player_is_refused_once_never_twice_and_not_for_a_fixed_language() {
+        let english = r#"{"tool":"say","text":"Follow me, you will see the port."}"#;
+        let mut t = turn();
+        t.heard = Some(("Alice".into(), "Je cherche le port, tu sais où c'est ?".into()));
+        let b = FakeBackend::replying(&[english, english]);
+        let d = decide(&b, &settings(), &LlmConfig::default(), &t, &ctx()).await.unwrap();
+        assert_eq!(d.attempts, 2, "refused once, then let through: the character is never silenced");
+        t.fixed_language = true;
+        let b = FakeBackend::replying(&[english]);
+        let d = decide(&b, &settings(), &LlmConfig::default(), &t, &ctx()).await.unwrap();
+        assert_eq!(d.attempts, 1, "an alien who speaks English is not refused");
+        t.fixed_language = false;
+        t.heard = Some(("Alice".into(), "Where is the port, do you know the way?".into()));
+        let b = FakeBackend::replying(&[english]);
+        assert_eq!(decide(&b, &settings(), &LlmConfig::default(), &t, &ctx()).await.unwrap().attempts, 1);
     }
 
     #[tokio::test]
@@ -858,6 +882,7 @@ mod live {
                     memories: memories.clone(),
                     lore: vec![],
                     world: vec![],
+                    ..Default::default()
                 };
                 let backend = OpenAiBackend::new(&settings).unwrap();
                 let t0 = std::time::Instant::now();
@@ -923,6 +948,7 @@ mod live {
             memories: vec![],
             lore: vec![],
             world: vec![],
+            ..Default::default()
         };
         let req = serde_json::json!({
             "messages": build_messages(&turn, &ctx, None, None).iter()

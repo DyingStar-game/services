@@ -219,6 +219,12 @@ struct TurnResult {
 }
 
 impl LlmTurn {
+    /// Whether the character speaks one fixed language (his own or the one of his dialogues).
+    fn fixed_language(&self, cfg: &LlmConfig) -> bool {
+        let written = self.dialogues.lock().unwrap().language();
+        cfg.language_line(written.as_deref()).is_some()
+    }
+
     pub fn new(spec: &NpcSpec, rt: Option<Arc<LlmRuntime>>) -> Self {
         Self {
             cfg: spec.llm.clone(),
@@ -721,6 +727,7 @@ impl LlmTurn {
             persona: self.persona(cfg),
             situation,
             history: self.threads.history(interlocutor, Instant::now()),
+            fixed_language: self.fixed_language(cfg),
             ..Default::default()
         };
         let vctx = ValidationContext {
@@ -1557,6 +1564,7 @@ impl LlmTurn {
             memories,
             lore,
             world: self.world_facts(ctx, rt, cfg).await,
+            fixed_language: self.fixed_language(cfg),
         };
 
         let trigger_data = json!({
