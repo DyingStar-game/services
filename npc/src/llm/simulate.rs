@@ -58,16 +58,7 @@ const TICS: [&str; 7] = [
     "je suis une ia",
 ];
 
-/// Whether a reply is in English although the character speaks French: two common English words are enough.
-pub fn looks_english(text: &str) -> bool {
-    const WORDS: [&str; 12] =
-        ["the", "you", "i'll", "what", "can't", "but", "with", "your", "follow", "me", "worth", "honest"];
-    text.to_lowercase()
-        .split(|c: char| !c.is_alphanumeric() && c != '\'')
-        .filter(|w| WORDS.contains(w))
-        .count()
-        >= 2
-}
+pub use super::validate::looks_english;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Exchange {

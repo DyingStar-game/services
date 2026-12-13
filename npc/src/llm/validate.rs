@@ -87,6 +87,10 @@ pub enum Rejection {
     },
     /// The reply speaks as a model, not as the character (`LLM_OUT_OF_CHARACTER`).
     OutOfCharacter,
+    /// The reply says again what the character just said.
+    Repeats,
+    /// The reply is in English while the player spoke another language.
+    WrongLanguage,
 }
 
 impl fmt::Display for Rejection {
@@ -106,8 +110,44 @@ impl fmt::Display for Rejection {
             }
             Self::AmountOutOfRange { amount, max } => write!(f, "montant {amount} hors de 1..={max}"),
             Self::OutOfCharacter => write!(f, "tu parles comme une IA ou un assistant : reste dans ton personnage"),
+            Self::Repeats => write!(f, "tu viens de dire exactement cela : réponds autre chose, en tenant compte de ce que le joueur vient de dire"),
+            Self::WrongLanguage => write!(f, "réponds dans la langue du joueur (français), pas en anglais"),
         }
     }
+}
+
+/// Whether a reply is in English: two common English words are enough.
+pub fn looks_english(text: &str) -> bool {
+    const WORDS: [&str; 14] =
+        ["the", "you", "i'll", "what", "can't", "but", "with", "your", "follow", "me", "worth", "honest", "i", "to"];
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|w| WORDS.contains(w))
+        .count()
+        >= 2
+}
+
+/// Whether a phrase is French: two common French words.
+pub fn looks_french(text: &str) -> bool {
+    const WORDS: [&str; 20] = [
+        "le", "la", "les", "je", "tu", "de", "des", "un", "une", "est", "que", "pas", "pour", "et", "suis", "ça",
+        "bonjour", "salut", "je", "vous",
+    ];
+    text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| WORDS.contains(w)).count() >= 2
+}
+
+fn plain(text: &str) -> String {
+    text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// Whether `text` repeats one of the character's last lines (same words, or one inside the other).
+pub fn repeats(text: &str, recent: &[String]) -> bool {
+    let t = plain(text);
+    !t.is_empty()
+        && recent.iter().any(|r| {
+            let r = plain(r);
+            !r.is_empty() && (t == r || (t.len() > 20 && r.contains(&t)) || (r.len() > 20 && t.contains(&r)))
+        })
 }
 
 /// Nettoie une réplique : les caractères de contrôle et sauts de ligne
@@ -620,5 +660,23 @@ mod tests {
         assert_eq!(validate(&emote(None), &c), Err(Rejection::MissingField("emote")));
         assert!(validate(&emote(Some("tpose")), &c).is_err(), "a gag emote is not offered");
         assert!(validate(&emote(Some("lay")), &c).is_err(), "nor one that changes its posture");
+    }
+}
+
+#[cfg(test)]
+mod repeat_tests {
+    use super::*;
+
+    #[test]
+    fn a_line_said_again_is_a_repeat_whatever_its_punctuation() {
+        let said = vec!["La basilique... C'est loin, mais viens.".to_string()];
+        assert!(repeats("la basilique, c'est loin mais viens", &said));
+        assert!(!repeats("Le port est plus proche.", &said));
+    }
+
+    #[test]
+    fn french_is_told_from_two_common_words() {
+        assert!(looks_french("Je suis prête, suivons-le."));
+        assert!(!looks_french("Hello, where is the port?"));
     }
 }

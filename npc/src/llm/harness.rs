@@ -291,6 +291,29 @@ pub async fn decide(
                     Err(Rejection::OutOfCharacter)
                 }
                 _ => Ok(ok),
+            })
+            .and_then(|ok| match &ok.0 {
+                Intent::Say { text, .. } => {
+                    let recent: Vec<String> = turn
+                        .history
+                        .iter()
+                        .rev()
+                        .filter_map(|l| match l {
+                            super::memory::HistoryLine::Npc(t) => Some(t.clone()),
+                            _ => None,
+                        })
+                        .take(4)
+                        .collect();
+                    let heard = turn.heard.as_ref().map(|(_, t)| t.as_str()).unwrap_or("");
+                    if super::validate::repeats(text, &recent) {
+                        Err(Rejection::Repeats)
+                    } else if super::validate::looks_english(text) && super::validate::looks_french(heard) {
+                        Err(Rejection::WrongLanguage)
+                    } else {
+                        Ok(ok)
+                    }
+                }
+                _ => Ok(ok),
             });
         match verdict {
             Ok((intent, note, reason)) => {

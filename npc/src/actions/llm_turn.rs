@@ -3117,7 +3117,7 @@ mod tests {
     #[tokio::test]
     async fn never_repeats_the_same_sentence_to_the_same_player() {
         let (rt, _) =
-            runtime(&[r#"{"tool":"say","text":"Suivez-moi !"}"#, r#"{"tool":"say","text":"Suivez-moi !"}"#], true);
+            runtime(&[r#"{"tool":"say","text":"Suivez-moi !"}"#; 3], true);
         let mut a = action(Some(json!({})), Some(rt));
         a.reply_gap = Duration::ZERO;
         let w = world_with_alice(1002.0);
