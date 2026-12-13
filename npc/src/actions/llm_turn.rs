@@ -414,6 +414,34 @@ impl LlmTurn {
         Ok(false)
     }
 
+    /// R30, body language without the model: an idle character turns to face the player who speaks
+    /// (the server pivots the body). Never while he walks, follows or sits in a vehicle.
+    async fn face_speaker(&self, ctx: &ActionContext, uuid: &str) -> Result<()> {
+        if ctx.state.status() != NpcStatus::Idle || vehicle_access::aboard(&ctx.world).is_some() {
+            return Ok(());
+        }
+        let (Some(here), Some(local)) = (ctx.world.my_global_position(), ctx.world.my_position()) else {
+            return Ok(());
+        };
+        // Without a parent frame the server has nothing to pivot in.
+        let Some(frame) = ctx.world.my_parent().filter(|f| !f.is_empty()) else {
+            return Ok(());
+        };
+        let Some(there) =
+            ctx.world.players.get(uuid).and_then(|p| ctx.world.resolve_global(p.position, p.parent_id.as_deref()))
+        else {
+            return Ok(());
+        };
+        let point = json!({
+            "x": local.x + (there.x - here.x),
+            "y": local.y + (there.y - here.y),
+            "z": local.z + (there.z - here.z),
+        });
+        ctx.send
+            .send("player", "client_action", json!({ "action": "npc_face_position", "uuid": frame, "position": point }))
+            .await
+    }
+
     /// Si le PNJ se promène, il s'arrête sur place pour parler : on ne converse pas avec
     /// quelqu'un qui s'éloigne. Sans effet sur les autres activités.
     async fn settle_for_conversation(&self, ctx: &mut ActionContext) -> Result<()> {
@@ -1264,8 +1292,11 @@ impl LlmTurn {
         let mut then: (Vec<Skill>, Option<String>) = (Vec::new(), None);
         let mut interlocutor = String::new();
         loop {
-            if matches!(trigger, Trigger::Heard(_)) {
+            if let Trigger::Heard(h) = &trigger {
                 self.settle_for_conversation(ctx).await?;
+                if !h.is_npc {
+                    self.face_speaker(ctx, &h.uuid).await?;
+                }
             }
             let result = self.turn(ctx, trigger, walking.is_some(), false).await?;
             if result.halted {
@@ -2251,6 +2282,33 @@ mod tests {
         let (mut c, mut rx) = ctx(w);
         a.run(&mut c).await.unwrap();
         assert_eq!(rx.try_recv().unwrap()["data"]["to"], BOB);
+    }
+
+    #[tokio::test]
+    async fn an_idle_character_turns_to_the_player_who_speaks() {
+        let (rt, _) = runtime(&[r#"{"tool":"say","text":"Oui ?"}"#], true);
+        let a = action(Some(json!({})), Some(rt));
+        let w = world_with_alice(1002.0);
+        w.apply(&GorcFrame {
+            kind: GorcKind::ZoneEnter,
+            channel: 6,
+            object_id: "pl".into(),
+            object_type: "planet".into(),
+            player_id: None,
+            timestamp: None,
+            sub_event: None,
+            data: json!({"position": {"x": 0.0, "y": 0.0, "z": 0.0}}),
+        });
+        at(&w, "me", 1000.0);
+        w.apply(&frame(GorcKind::ZoneEnter, "me", json!({"position": {"x": 1000.0, "y": 0.0, "z": 1000.0}, "parent_id": "pl"})));
+        w.apply(&frame(GorcKind::ZoneEnter, ALICE, json!({"position": {"x": 1002.0, "y": 0.0, "z": 1000.0}, "parent_id": "pl"})));
+        say(&w, ALICE, "Hé, tu as une minute ?");
+        let (mut c, mut rx) = ctx(w);
+        a.run(&mut c).await.unwrap();
+        let face: Vec<Value> =
+            sent_actions(&mut rx).into_iter().filter(|m| m["data"]["action"] == "npc_face_position").collect();
+        assert_eq!(face.len(), 1, "{face:?}");
+        assert!(face[0]["data"]["position"]["x"].as_f64().unwrap() > 1000.5, "toward Alice, who stands at +x");
     }
 
     #[tokio::test]
