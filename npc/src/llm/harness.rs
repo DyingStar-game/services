@@ -335,6 +335,10 @@ pub async fn decide(
                      en respectant {}.",
                     if menu.is_some() { "le numéro d'une option de la liste" } else { "la liste d'outils" }
                 )));
+                // A repeat or a wrong language comes back the same at a low temperature: loosen it.
+                if matches!(rej, Rejection::Repeats | Rejection::WrongLanguage) {
+                    req.temperature = (req.temperature + 0.5).min(1.0);
+                }
                 last = Some(rej);
             }
         }
