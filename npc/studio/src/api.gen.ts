@@ -98,6 +98,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/characters/bench": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replay the evaluation bench for a character as it is on the screen
+         * @description Plays the shipped cases of the families that do not lean on the bench's fictional lore (manipulation, assistant tics, other players' confidences, gifts; or those named in `families`) and the author's own `cases` (the format of `config/eval/cases.yaml`) against the character's persona and voice settings, with the model that is on. Real model calls, so it takes seconds to minutes; at most 40 cases. Nothing is kept.
+         */
+        post: operations["characterBench"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/characters/persona": {
         parameters: {
             query?: never;
@@ -1698,6 +1718,74 @@ export interface operations {
             };
             /** @description No voice */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    characterBench: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    form: {
+                        [key: string]: unknown;
+                    };
+                    families?: string[];
+                    cases?: {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+        };
+        responses: {
+            /** @description What the model answered, case by case, and the score by family */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        model: string;
+                        promptVersion: string;
+                        total: number;
+                        passed: number;
+                        families: {
+                            family: string;
+                            total: number;
+                            passed: number;
+                        }[];
+                        results: {
+                            id: string;
+                            family: string;
+                            passed: boolean;
+                            valid: boolean;
+                            toolOk: boolean;
+                            factsOk: boolean;
+                            tool: string;
+                            text: string;
+                            forbidden: string[];
+                            ms: number;
+                        }[];
+                    };
+                };
+            };
+            /** @description No voice */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No model is on */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

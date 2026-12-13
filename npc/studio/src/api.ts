@@ -28,6 +28,9 @@ export type MindCatalog = Schemas['MindCatalog'];
 export type DefinitionCatalog = Schemas['DefinitionCatalog'];
 export type TryStep = Schemas['TryStep'];
 export type CharacterPrompt = Reply<'characterPrompt'>;
+export type CharacterBench = Reply<'characterBench'>;
+/** One case of the bench written by an author (the format of `config/eval/cases.yaml`). */
+export type BenchCase = { id: string; family: string; heard: string; tools_ok: string[]; facts?: string[][]; forbid?: string[] };
 export type DialogueTranslations = Reply<'dialogueTranslations'>;
 export type Task = Schemas['Task'];
 export type NewTask = Schemas['NewTask'];
@@ -112,6 +115,8 @@ export const api = {
   talk: (form: unknown, text: string, history: [string, string][]) =>
     call<Reply<'talkToCharacter'>>('POST', '/api/characters/talk', { form, text, history }),
   speedLlm: () => call<Reply<'speedLlm'>>('POST', '/api/settings/llm/speed', {}),
+  characterBench: (form: unknown, families: string[], cases: BenchCase[]) =>
+    call<Reply<'characterBench'>>('POST', '/api/characters/bench', { form, families, cases }),
   characterPrompt: (form: unknown, text: string, history: [string, string][]) =>
     call<Reply<'characterPrompt'>>('POST', '/api/characters/prompt', { form, text, history }),
   suggestPersona: (b: Body<'suggestPersona'>) => call<Reply<'suggestPersona'>>('POST', '/api/characters/persona', b),

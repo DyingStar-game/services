@@ -28,6 +28,9 @@ reprendre, formulaires guidés, messages en langage courant, réglages avancés 
   son modèle recevrait pour la phrase en cours, avec le lore trouvé et la version du prompt ; rien n'est envoyé.
 - **Mesurer la vitesse** (Réglages) : deux courtes requêtes avec le modèle en place (`POST /api/settings/llm/speed`), le
   temps d'une réplique, les jetons par seconde et un verdict en mots de conversation (fluide / correct / trop lent).
+- **Rejouer le banc de test** (essai « Parler au personnage ») : fait répondre le modèle en place, avec la personnalité
+  à l'écran, à des cas livrés (manipulations, ton d'assistant, confidences, dons) et à vos phrases (ce que la réponse doit
+  contenir, ne doit jamais contenir) ; `POST /api/characters/bench`, 40 cas au plus, rien n'est gardé.
 - Partout : versions (comparer, rétablir), l'adresse suit l'écran
   (`#/characters/maija_walter`), quitter sans enregistrer demande d'abord.
 

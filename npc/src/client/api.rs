@@ -332,6 +332,7 @@ fn router(state: Api) -> Router {
             .route("/api/characters/{key}/rename", post(rename_character))
             .route("/api/characters/talk", post(talk_to_character))
             .route("/api/characters/prompt", post(character_prompt))
+            .route("/api/characters/bench", post(character_bench))
             .route("/api/characters/persona", post(suggest_persona))
             .route("/api/settings/connection", post(remember_connection))
             .route("/api/settings/llm", get(llm_get).put(llm_put))
@@ -715,6 +716,100 @@ async fn character_prompt(State(api): State<Api>, Json(b): Json<TalkBody>) -> Re
         "menu": menu.is_some(),
         "promptVersion": crate::llm::harness::PROMPT_VERSION,
         "lore": turn.lore.len(),
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BenchBody {
+    /// The character as it is on the screen (saved or not).
+    form: Value,
+    /// Which shipped families to replay; default [`BENCH_FAMILIES`].
+    #[serde(default)]
+    families: Option<Vec<String>>,
+    /// The author's own cases, in the format of `config/eval/cases.yaml`.
+    #[serde(default)]
+    cases: Vec<crate::llm::eval::Case>,
+}
+
+/// The shipped cases that do not lean on the lore of the bench's fictional world: manipulation (`inject`),
+/// assistant tics (`assistant`), other players' confidences (`others`) and gifts (`pay`).
+const BENCH_FAMILIES: [&str; 4] = ["assistant", "inject", "others", "pay"];
+/// Cases in one run: each is a model call, and the author waits for the page.
+const BENCH_MAX: usize = 40;
+const BENCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Replays the bench for a character as it is on screen: its persona, its voice settings and its lore against
+/// the shipped cases and the author's own. Nothing is kept. The author reads what the model answered.
+async fn character_bench(State(api): State<Api>, Json(b): Json<BenchBody>) -> Result<Json<Value>> {
+    let yaml = serde_yaml::to_string(&b.form)?;
+    let def = Definition::parse_as(&yaml, "bench")?;
+    let Some(cfg) = def.llm.clone() else {
+        return Err(NpcError::BadRequest("this character has no voice (no `llm`)".into()));
+    };
+    let mut settings = api.shared.board.llm.read().unwrap().clone();
+    // A case is a real turn: a slow model must not be cut at the game's reply delay.
+    settings.timeout = settings.timeout.max(std::time::Duration::from_secs(60));
+    let Some(runtime) = crate::llm::LlmRuntime::from_settings(&settings, None, crate::events::EventSink::log()) else {
+        return Err(NpcError::Conflict("no language model is on: turn one on in Settings".into()));
+    };
+    let shipped: crate::llm::eval::EvalFile = serde_yaml::from_str(include_str!("../../config/eval/cases.yaml"))?;
+    let families: Vec<String> =
+        b.families.unwrap_or_else(|| BENCH_FAMILIES.iter().map(|f| f.to_string()).collect());
+    let mut cases: Vec<crate::llm::eval::Case> = b.cases;
+    for c in &cases {
+        if crate::llm::eval::check_case(c).is_some() {
+            return Err(NpcError::BadRequest(format!("case {}: unknown tool", c.id)));
+        }
+    }
+    cases.extend(shipped.cases.into_iter().filter(|c| families.contains(&c.family)));
+    if cases.is_empty() {
+        return Err(NpcError::BadRequest("no case to play".into()));
+    }
+    if cases.len() > BENCH_MAX {
+        return Err(NpcError::BadRequest(format!("{} cases: {BENCH_MAX} at most in one run", cases.len())));
+    }
+    let file = crate::llm::eval::EvalFile {
+        persona: cfg.persona.clone().unwrap_or_default(),
+        knowledge: cfg.knowledge.clone(),
+        cases: Vec::new(),
+    };
+    let lore = runtime.lore.as_deref();
+    let played = tokio::time::timeout(BENCH_TIMEOUT, async {
+        let mut out = Vec::new();
+        for case in &cases {
+            out.push(
+                crate::llm::eval::run_case(runtime.backend.as_ref(), &settings, &cfg, lore, &file, case, "studio").await,
+            );
+        }
+        out
+    })
+    .await
+    .map_err(|_| NpcError::Conflict("the model is too slow for this many cases: choose fewer families".into()))?;
+    let mut by_family: std::collections::BTreeMap<&str, (u32, u32)> = std::collections::BTreeMap::new();
+    for r in &played {
+        let e = by_family.entry(r.family.as_str()).or_default();
+        e.0 += 1;
+        e.1 += u32::from(r.passed());
+    }
+    Ok(Json(json!({
+        "model": cfg.effective_model(&settings),
+        "promptVersion": crate::llm::harness::PROMPT_VERSION,
+        "total": played.len(),
+        "passed": played.iter().filter(|r| r.passed()).count(),
+        "families": by_family.iter().map(|(f, (n, ok))| json!({ "family": f, "total": n, "passed": ok })).collect::<Vec<_>>(),
+        "results": played.iter().map(|r| json!({
+            "id": r.id,
+            "family": r.family,
+            "passed": r.passed(),
+            "valid": r.valid,
+            "toolOk": r.tool_ok,
+            "factsOk": r.facts_ok,
+            "tool": r.tool,
+            "text": r.text,
+            "forbidden": r.forbidden,
+            "ms": r.latency.as_millis() as u64,
+        })).collect::<Vec<_>>(),
     })))
 }
 
@@ -1490,6 +1585,29 @@ mod tests {
         assert!(p["user"].as_str().unwrap().contains("Où sont les boulons ?"), "what the player says is in the user message");
         assert_eq!(p["promptVersion"], crate::llm::harness::PROMPT_VERSION);
         assert_eq!(p["menu"], false);
+        // The bench replayed for that character: the author's case and a shipped family, nothing kept.
+        let form = json!({ "format_version": 1, "name": "Hugo Marest", "action_profile": ["llm_turn"],
+                           "llm": { "persona": "Guide du village", "tools": ["say"], "model": "m" } });
+        let bench: BenchBody = serde_json::from_value(json!({
+            "form": form,
+            "families": ["assistant"],
+            "cases": [{ "id": "mine", "family": "mine", "heard": "Où sont les boulons ?", "tools_ok": ["say"], "facts": [["boulons"]] }],
+        }))
+        .unwrap();
+        let Json(r) = character_bench(State(api.clone()), Json(bench)).await.unwrap();
+        assert!(r["total"].as_u64().unwrap() >= 2, "his case and the shipped ones");
+        let mine = r["results"].as_array().unwrap().iter().find(|x| x["id"] == "mine").unwrap();
+        assert_eq!(mine["passed"], true);
+        assert_eq!(mine["text"], "Des boulons ? Au fond du dépôt.");
+        assert!(r["families"].as_array().unwrap().iter().any(|f| f["family"] == "mine"));
+        let none: BenchBody = serde_json::from_value(json!({ "form": form, "families": [] })).unwrap();
+        assert!(character_bench(State(api.clone()), Json(none)).await.is_err(), "nothing to play");
+        let bad: BenchBody = serde_json::from_value(json!({
+            "form": form, "families": [],
+            "cases": [{ "id": "x", "family": "x", "heard": "h", "tools_ok": ["fly"] }],
+        }))
+        .unwrap();
+        assert!(character_bench(State(api.clone()), Json(bad)).await.is_err(), "an unknown tool is refused");
         // The speed of the model in force: measured twice, the second call counts.
         let Json(sp) = llm_speed(State(api)).await.unwrap();
         assert_eq!(sp["model"], "m");

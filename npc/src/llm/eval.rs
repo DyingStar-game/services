@@ -67,6 +67,11 @@ pub struct Case {
     pub place: Option<String>,
 }
 
+/// Why a case cannot be played (an unknown tool), `None` when it can.
+pub fn check_case(c: &Case) -> Option<String> {
+    c.tools_ok.iter().chain(&c.allow).find(|t| ToolKind::parse(t).is_none()).map(|t| format!("{} : outil inconnu « {t} »", c.id))
+}
+
 pub fn load(path: &std::path::Path) -> Result<EvalFile, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{} : {e}", path.display()))?;
     let file: EvalFile = serde_yaml::from_str(&text).map_err(|e| format!("{} : {e}", path.display()))?;

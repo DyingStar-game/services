@@ -13,6 +13,7 @@ import { Live } from './Live';
 import { Unheard } from './Unheard';
 import { movedBody, movedSituations } from '../lib/preview';
 import { Talk } from './Talk';
+import { Bench } from './Bench';
 import { Needs, Traits } from '../mind/Needs';
 import { Rules } from '../mind/Rules';
 import { Tasks } from '../mind/Tasks';
@@ -425,7 +426,12 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
               </button>
             </div>
           ))}
-        {tab === 'talk' && <Talk d={d} />}
+        {tab === 'talk' && (
+          <>
+            <Talk d={d} />
+            <Bench d={d} />
+          </>
+        )}
         {tab === 'live' && <Live name={name} />}
         {tab === 'dialogues' && (
           <div className="character-dialogues">

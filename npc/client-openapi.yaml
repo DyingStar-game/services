@@ -159,6 +159,67 @@ paths:
                   promptVersion: { type: string }
                   lore: { type: integer, description: Passages of lore found for the phrase }
         '400': { description: No voice, or a line not 1 to 300 characters }
+  /api/characters/bench:
+    post:
+      operationId: characterBench
+      summary: Replay the evaluation bench for a character as it is on the screen
+      description: >-
+        Plays the shipped cases of the families that do not lean on the bench's fictional lore (manipulation, assistant
+        tics, other players' confidences, gifts; or those named in `families`) and the author's own `cases` (the
+        format of `config/eval/cases.yaml`) against the character's persona and voice settings, with the model that
+        is on. Real model calls, so it takes seconds to minutes; at most 40 cases. Nothing is kept.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [form]
+              properties:
+                form: { type: object, additionalProperties: true }
+                families: { type: array, items: { type: string } }
+                cases: { type: array, items: { type: object, additionalProperties: true } }
+      responses:
+        '200':
+          description: What the model answered, case by case, and the score by family
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [model, promptVersion, total, passed, families, results]
+                properties:
+                  model: { type: string }
+                  promptVersion: { type: string }
+                  total: { type: integer }
+                  passed: { type: integer }
+                  families:
+                    type: array
+                    items:
+                      type: object
+                      required: [family, total, passed]
+                      properties:
+                        family: { type: string }
+                        total: { type: integer }
+                        passed: { type: integer }
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, family, passed, valid, toolOk, factsOk, tool, text, forbidden, ms]
+                      properties:
+                        id: { type: string }
+                        family: { type: string }
+                        passed: { type: boolean }
+                        valid: { type: boolean }
+                        toolOk: { type: boolean }
+                        factsOk: { type: boolean }
+                        tool: { type: string }
+                        text: { type: string }
+                        forbidden: { type: array, items: { type: string } }
+                        ms: { type: integer }
+        '400': { description: No voice, no case, too many cases, or an unknown tool }
+        '409': { description: No model is on, or the model was too slow }
   /api/characters/persona:
     post:
       operationId: suggestPersona

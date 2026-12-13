@@ -1002,7 +1002,7 @@ Ce que le dépôt contient et ce que le banc (`config/eval/`, 64 cas) a mesuré.
 | 5g Ton (R20) | Déjà là (avant cette série), cas « assistant » au banc : 100 % |
 | 5m Langues (R19) | **Partielle** : règle du prompt (0-20 % → 80 %), `llm.language`, langue des dialogues (`style.language`) ; langue du joueur envoyée par Godot **à négocier** ; lore multilingue (`llm.lore_translate`, 12/21 → 21/21 sur les cas de langue) |
 | R23 Données des joueurs | **Déjà fait** : `DELETE /api/players/{player}/memories` oublie un joueur chez tous les PNJ du client ; reste la durée de conservation (décision du projet) |
-| R24 Outillage du studio | **Partielle** : conversation d'essai (déjà là), **aperçu du prompt envoyé** (fait : `POST /api/characters/prompt`, bouton « Voir le prompt envoyé »), rejouer le banc depuis le studio (non fait) |
+| R24 Outillage du studio | **Faite** : conversation d'essai (déjà là), **aperçu du prompt envoyé** (fait : `POST /api/characters/prompt`, bouton « Voir le prompt envoyé »), **rejouer le banc depuis le studio (fait : `POST /api/characters/bench`, panneau « Rejouer le banc de test » de l'onglet d'essai ; cas livrés qui ne dépendent pas du lore du banc + cas de l'auteur ; 40 cas au plus)** |
 | R25 Mesure de la machine | **Partielle** : « Mesurer la vitesse » dans les Réglages (réplique, jetons/s, verdict) ; limite de personnages en mode Libre selon la vitesse : non faite |
 | (ajout) Traduction à froid des dialogues | **Fait** : format, API, onglet du studio ; choix de la langue en jeu en attente de Godot |
 | 3-0, 3a, 3a-bis, 4c | Non faits : attendent le lore réel de l'équipe narrative |
