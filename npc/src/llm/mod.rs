@@ -24,6 +24,7 @@ pub mod menu;
 pub mod memory;
 pub mod perception;
 pub mod stats;
+pub mod simulate;
 pub mod summary;
 pub mod tier;
 pub mod tools;

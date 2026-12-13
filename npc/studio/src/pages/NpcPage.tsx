@@ -9,7 +9,7 @@ import { Notice, type Message } from '../ui/Notice';
 import { Tabs } from '../ui/Tabs';
 import { moderationLink } from '../admin';
 
-type Tab = 'logs' | 'tasks' | 'relations';
+type Tab = 'logs' | 'tasks' | 'relations' | 'measures';
 type Detail = Awaited<ReturnType<typeof api.npc>>;
 
 /** One NPC (`#/npcs/<id>`): what it does now, what it logs, the tasks given by hand. */
@@ -93,6 +93,7 @@ export default function NpcPage({ id }: { id: string }) {
           ['logs', t('npc.logs')],
           ['tasks', t('npc.tasks')],
           ['relations', t('npc.relations')],
+          ['measures', t('npc.measures')],
         ]}
         value={tab}
         onChange={setTab}
@@ -101,11 +102,69 @@ export default function NpcPage({ id }: { id: string }) {
           <Logs id={id} />
         ) : tab === 'tasks' ? (
           <Tasks id={id} onMessage={setMessage} />
-        ) : (
+        ) : tab === 'relations' ? (
           <Relations npc={npc} />
+        ) : (
+          <Measures id={id} />
         )}
       </Tabs>
     </section>
+  );
+}
+
+/** What its conversations show (counts only, kept 90 days), by prompt version and model. */
+export function Measures({ id }: { id: string }) {
+  const [m, setM] = useState<Awaited<ReturnType<typeof api.measures>> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api.measures(id).then(setM, (e) => setError(explain(e)));
+  }, [id]);
+  if (error)
+    return (
+      <p className="notice bad" role="alert">
+        {error}
+      </p>
+    );
+  if (!m) return <p className="muted">{t('common.loading')}</p>;
+  if (m.turns === 0) return <p className="muted">{t('npc.noMeasures', { days: m.days })}</p>;
+  return (
+    <div className="measures">
+      <p className="muted small">{t('npc.measuresHelp', { days: m.days })}</p>
+      <dl className="facts">
+        <dt>{t('npc.mConversations')}</dt>
+        <dd>{m.conversations}</dd>
+        <dt>{t('npc.mPlayers')}</dt>
+        <dd>
+          {m.players} ({t('npc.mReturning', { n: m.returning })})
+        </dd>
+        <dt>{t('npc.mTurns')}</dt>
+        <dd>
+          {m.turns} ({t('npc.mFallbacks', { n: m.fallbacks })})
+        </dd>
+        <dt>{t('npc.mAverage')}</dt>
+        <dd>{m.averageSeconds} s</dd>
+      </dl>
+      <table>
+        <thead>
+          <tr>
+            <th>{t('npc.mVersion')}</th>
+            <th>{t('npc.mConversations')}</th>
+            <th>{t('npc.mTurns')}</th>
+            <th>{t('npc.mFallbacksTitle')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {m.byVersion.map((v) => (
+            <tr key={v.version}>
+              <td>{v.version}</td>
+              <td>{v.conversations}</td>
+              <td>{v.turns}</td>
+              <td>{v.fallbacks}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

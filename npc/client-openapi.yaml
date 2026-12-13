@@ -695,6 +695,43 @@ paths:
                   restored: { type: integer }
                   npcsRemembered: { type: integer }
                   skipped: { type: array, items: { type: object, required: [kind, name, why], properties: { kind: { type: string }, name: { type: string }, why: { type: string } } } }
+  /api/npcs/{id}/measures:
+    get:
+      operationId: getNpcMeasures
+      summary: What an NPC's conversations with players show (counts only, kept 90 days)
+      description: >-
+        From the turns the model spoke to players (R32): conversations (a player counting once a day), players,
+        those who came back on another day, turns, turns the model could not answer, the mean length of a
+        conversation, and the same by prompt version and model, to see what a change did. No text is kept.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The measures
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [conversations, players, returning, turns, fallbacks, averageSeconds, days, byVersion]
+                properties:
+                  conversations: { type: integer }
+                  players: { type: integer }
+                  returning: { type: integer }
+                  turns: { type: integer }
+                  fallbacks: { type: integer }
+                  averageSeconds: { type: integer }
+                  days: { type: integer }
+                  byVersion:
+                    type: array
+                    items:
+                      type: object
+                      required: [version, conversations, turns, fallbacks]
+                      properties:
+                        version: { type: string }
+                        conversations: { type: integer }
+                        turns: { type: integer }
+                        fallbacks: { type: integer }
+        '404': { description: Not one of this client's NPCs }
   /api/npcs/{id}/memories:
     parameters: [{ $ref: '#/components/parameters/id' }]
     get:

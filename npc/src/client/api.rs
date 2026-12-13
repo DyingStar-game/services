@@ -344,6 +344,7 @@ fn router(state: Api) -> Router {
             .route("/api/npcs/{id}/pause", post(pause))
             .route("/api/npcs/{id}/resume", post(resume))
             .route("/api/npcs/{id}/export", post(export))
+            .route("/api/npcs/{id}/measures", get(measures))
             .route("/api/npcs/{id}/memories", get(memories).delete(forget_all))
             .route("/api/npcs/{id}/memories/{memory_id}", axum::routing::delete(forget))
             .route("/api/players/{player}/memories", axum::routing::delete(forget_player))
@@ -1308,6 +1309,12 @@ async fn restore(State(api): State<Api>, Json(b): Json<Restore>) -> Result<Json<
 struct MemoryQuery {
     filter: Option<String>,
     page: Option<String>,
+}
+
+/// What the NPC's conversations with players show (R32): counts by version, no words. Kept 90 days.
+async fn measures(State(api): State<Api>, Path(id): Path<Uuid>) -> Result<Json<Value>> {
+    mine(&api, id)?;
+    Ok(Json(serde_json::to_value(api.shared.store.measures(id).await?)?))
 }
 
 async fn memories(State(api): State<Api>, Path(id): Path<Uuid>, Query(q): Query<MemoryQuery>) -> Result<Json<Value>> {

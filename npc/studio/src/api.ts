@@ -131,6 +131,7 @@ export const api = {
   unheard: (id: string) => call<Reply<'unheard'>>('GET', `/api/npcs/${enc(id)}/unheard`),
   forgetUnheard: (id: string, key: string) => call<void>('DELETE', `/api/npcs/${enc(id)}/unheard/${enc(key)}`),
   definitions: () => call<Reply<'definitions'>>('GET', '/api/definitions'),
+  measures: (id: string) => call<Reply<'getNpcMeasures'>>('GET', `/api/npcs/${enc(id)}/measures`),
   npc: (id: string) => call<Reply<'getNpc'>>('GET', `/api/npcs/${enc(id)}`),
   declare: (b: Body<'declareNpc'>) => call<Npc>('POST', '/api/npcs', b),
   release: (id: string) => call<void>('DELETE', `/api/npcs/${enc(id)}`),

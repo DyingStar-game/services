@@ -478,6 +478,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/npcs/{id}/measures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What an NPC's conversations with players show (counts only, kept 90 days)
+         * @description From the turns the model spoke to players (R32): conversations (a player counting once a day), players, those who came back on another day, turns, turns the model could not answer, the mean length of a conversation, and the same by prompt version and model, to see what a change did. No text is kept.
+         */
+        get: operations["getNpcMeasures"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/npcs/{id}/memories": {
         parameters: {
             query?: never;
@@ -2518,6 +2538,49 @@ export interface operations {
                         }[];
                     };
                 };
+            };
+        };
+    };
+    getNpcMeasures: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The measures */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        conversations: number;
+                        players: number;
+                        returning: number;
+                        turns: number;
+                        fallbacks: number;
+                        averageSeconds: number;
+                        days: number;
+                        byVersion: {
+                            version: string;
+                            conversations: number;
+                            turns: number;
+                            fallbacks: number;
+                        }[];
+                    };
+                };
+            };
+            /** @description Not one of this client's NPCs */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

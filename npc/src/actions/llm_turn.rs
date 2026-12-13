@@ -638,6 +638,14 @@ impl LlmTurn {
         f
     }
 
+    /// One more turn spoken to a player, for the character's measures (R32): by prompt version and model.
+    fn count_turn(&self, rt: &LlmRuntime, cfg: &LlmConfig, npc_id: Option<uuid::Uuid>, player: &str, fallback: bool) {
+        let (Some(store), Some(id)) = (rt.memory.clone(), npc_id) else { return };
+        let version = format!("{}/{}", crate::llm::harness::PROMPT_VERSION, cfg.effective_model(&rt.settings));
+        let player = player.to_string();
+        tokio::spawn(async move { store.note_turn(id, &player, &version, fallback).await });
+    }
+
     /// The village this character stands in (`None`: unknown, so no gossip).
     fn village_of(&self, ctx: &ActionContext) -> Option<String> {
         let wd = crate::world_data::WorldData::shared()?;
@@ -1556,12 +1564,19 @@ impl LlmTurn {
             "player": interlocutor,
             "heard": heard_text,
         });
+        let counted = matches!(&trigger, Trigger::Heard(h) if !h.is_npc);
         if over_budget(rt, npc_id, &ctx.npc_name) {
+            if counted {
+                self.count_turn(rt, cfg, npc_id, &interlocutor, true);
+            }
             self.wait_line(ctx, cfg, &interlocutor, heard_text.is_some()).await?;
             return Ok(TurnResult::default());
         }
         // Trop de personnages parlent déjà avec le modèle : celui-ci reste sur ses dialogues écrits.
         if let Some(id) = npc_id.filter(|id| !rt.try_free(*id)) {
+            if counted {
+                self.count_turn(rt, cfg, npc_id, &interlocutor, true);
+            }
             rt.events.warn(
                 id,
                 "llm_capacity",
@@ -1584,11 +1599,17 @@ impl LlmTurn {
                     data["elapsed_ms"] = json!(started.elapsed().as_millis() as u64);
                     rt.events.warn(id, "llm_fallback", e.to_string(), Some(data));
                 }
+                if counted {
+                    self.count_turn(rt, cfg, npc_id, &interlocutor, true);
+                }
                 warn!(npc = %ctx.npc_name, kind = error_kind(&e), error = %e, "tour LLM abandonné, repli scripté");
                 self.wait_line(ctx, cfg, &interlocutor, heard_text.is_some()).await?;
                 return Ok(TurnResult::default());
             }
         };
+        if counted {
+            self.count_turn(rt, cfg, npc_id, &interlocutor, false);
+        }
         rt.stats.record_ok(&decision);
         if let Some(id) = npc_id {
             rt.stats.charge_ok(id, &decision);

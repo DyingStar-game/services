@@ -57,6 +57,17 @@ CREATE TABLE IF NOT EXISTS promises (
     npc_id   TEXT PRIMARY KEY,
     promises TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS conversations (
+    npc_id     TEXT    NOT NULL,
+    player     TEXT    NOT NULL,
+    day        INTEGER NOT NULL,
+    version    TEXT    NOT NULL,
+    turns      INTEGER NOT NULL,
+    fallbacks  INTEGER NOT NULL,
+    first_at   INTEGER NOT NULL,
+    last_at    INTEGER NOT NULL,
+    PRIMARY KEY (npc_id, player, day, version)
+);
 CREATE TABLE IF NOT EXISTS affinity (
     npc_id  TEXT PRIMARY KEY,
     scores  TEXT NOT NULL
@@ -175,6 +186,41 @@ fn now() -> String {
     OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).unwrap_or_default()
 }
 
+fn unix_now() -> i64 {
+    OffsetDateTime::now_utc().unix_timestamp()
+}
+
+/// How long the measures of conversations are kept (days): then they are dropped.
+pub const MEASURES_DAYS: i64 = 90;
+
+/// What a character's conversations show (R32), from the turns spoken to players: counts only, no text.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Measures {
+    /// Players who spoke with it, a day counting once each.
+    pub conversations: u64,
+    pub players: u64,
+    /// Players who came back on another day.
+    pub returning: u64,
+    pub turns: u64,
+    /// Turns the model could not answer (error, slow, busy, budget).
+    pub fallbacks: u64,
+    /// Mean length of a conversation, in seconds.
+    pub average_seconds: u64,
+    pub days: i64,
+    /// By prompt version and model (`2026-12-13.1/qwen/qwen3-4b`).
+    pub by_version: Vec<VersionMeasures>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionMeasures {
+    pub version: String,
+    pub conversations: u64,
+    pub turns: u64,
+    pub fallbacks: u64,
+}
+
 fn parse_at(s: &str) -> OffsetDateTime {
     OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).unwrap_or(OffsetDateTime::UNIX_EPOCH)
 }
@@ -215,6 +261,7 @@ impl Store {
         }
         let store = Self { pool, assigning: Mutex::new(()) };
         store.tasks_interrupted().await?;
+        store.purge_conversations(unix_now()).await?;
         Ok(store)
     }
 
@@ -365,6 +412,8 @@ impl Store {
         let r = sqlx::query("DELETE FROM memories WHERE subject = $1").bind(player).execute(&self.pool).await;
         let mut n = r.map_err(db_err)?.rows_affected();
         // Ce que chaque PNJ ressent pour lui s'efface aussi.
+        let gone = sqlx::query("DELETE FROM conversations WHERE player = $1").bind(player).execute(&self.pool).await;
+        n += gone.map_err(db_err)?.rows_affected();
         let rows: Vec<(String, String)> =
             sqlx::query_as("SELECT npc_id, scores FROM affinity").fetch_all(&self.pool).await.map_err(db_err)?;
         for (npc, scores) in rows {
@@ -696,6 +745,69 @@ impl Store {
         Ok(())
     }
 
+    /// Counts one turn spoken to `player` (`at`: unix seconds).
+    pub async fn count_turn(&self, npc: Uuid, player: &str, version: &str, fallback: bool, at: i64) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO conversations (npc_id, player, day, version, turns, fallbacks, first_at, last_at)
+             VALUES ($1, $2, $3, $4, 1, $5, $6, $6)
+             ON CONFLICT (npc_id, player, day, version) DO UPDATE
+             SET turns = conversations.turns + 1,
+                 fallbacks = conversations.fallbacks + $5,
+                 last_at = $6",
+        )
+        .bind(npc.to_string())
+        .bind(player)
+        .bind(at.div_euclid(86_400))
+        .bind(version)
+        .bind(i64::from(fallback))
+        .bind(at)
+        .execute(&self.pool)
+        .await
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// What an NPC's conversations show.
+    pub async fn measures(&self, npc: Uuid) -> Result<Measures> {
+        let rows: Vec<(String, i64, String, i64, i64, i64, i64)> = sqlx::query_as(
+            "SELECT player, day, version, turns, fallbacks, first_at, last_at FROM conversations WHERE npc_id = $1",
+        )
+        .bind(npc.to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_err)?;
+        let mut m = Measures { days: MEASURES_DAYS, ..Default::default() };
+        let mut days_of: std::collections::HashMap<&str, std::collections::HashSet<i64>> = Default::default();
+        let mut by: std::collections::BTreeMap<&str, VersionMeasures> = Default::default();
+        let mut seconds = 0i64;
+        for (player, day, version, turns, fallbacks, first, last) in &rows {
+            m.conversations += 1;
+            m.turns += *turns as u64;
+            m.fallbacks += *fallbacks as u64;
+            seconds += (last - first).max(0);
+            days_of.entry(player.as_str()).or_default().insert(*day);
+            let v = by.entry(version.as_str()).or_insert_with(|| VersionMeasures { version: version.clone(), ..Default::default() });
+            v.conversations += 1;
+            v.turns += *turns as u64;
+            v.fallbacks += *fallbacks as u64;
+        }
+        m.players = days_of.len() as u64;
+        m.returning = days_of.values().filter(|d| d.len() > 1).count() as u64;
+        m.average_seconds = if m.conversations > 0 { (seconds as u64) / m.conversations } else { 0 };
+        m.by_version = by.into_values().collect();
+        Ok(m)
+    }
+
+    /// Drops the measures older than [`MEASURES_DAYS`] (`now`: unix seconds).
+    pub async fn purge_conversations(&self, now: i64) -> Result<u64> {
+        let r = sqlx::query("DELETE FROM conversations WHERE day < $1")
+            .bind(now.div_euclid(86_400) - MEASURES_DAYS)
+            .execute(&self.pool)
+            .await
+            .map_err(db_err)?;
+        Ok(r.rows_affected())
+    }
+
     pub async fn save_needs(&self, npc: Uuid, needs: &std::collections::HashMap<String, f64>) -> Result<()> {
         sqlx::query(
             "INSERT INTO needs (npc_id, needs, at) VALUES ($1, $2, $3)
@@ -727,6 +839,12 @@ fn store_err(e: NpcError) -> LlmError {
 
 #[async_trait]
 impl MemoryStore for Store {
+    async fn note_turn(&self, npc: Uuid, player: &str, version: &str, fallback: bool) {
+        if let Err(e) = self.count_turn(npc, player, version, fallback, unix_now()).await {
+            tracing::debug!(error = %e, "turn not counted");
+        }
+    }
+
     async fn recall(
         &self,
         npc: Uuid,
@@ -934,6 +1052,31 @@ mod tests {
         let first = m.assign(npc, Some("M0003"), 5, depot).await.unwrap();
         assert_eq!(m.assign(npc, Some("M0009"), 5, None).await.unwrap(), first, "kept");
         assert_eq!(m.assignment(npc).await.unwrap(), Some(first));
+    }
+
+    #[tokio::test]
+    async fn conversations_are_counted_by_version_returning_players_seen_and_old_ones_dropped() {
+        let m = Store::in_memory().await.unwrap();
+        let npc = Uuid::new_v4();
+        let day = 86_400;
+        let t0 = 100 * day + 3_600;
+        for (who, at, fallback) in [("alice", t0, false), ("alice", t0 + 120, true), ("alice", t0 + day, false), ("bob", t0, false)] {
+            m.count_turn(npc, who, "v1/m", fallback, at).await.unwrap();
+        }
+        m.count_turn(npc, "bob", "v2/m", false, t0 + 10).await.unwrap();
+        let s = m.measures(npc).await.unwrap();
+        assert_eq!((s.conversations, s.players, s.returning, s.turns, s.fallbacks), (4, 2, 1, 5, 1));
+        assert_eq!(s.average_seconds, (120 + 0 + 0 + 0) / 4);
+        let v1 = s.by_version.iter().find(|v| v.version == "v1/m").unwrap();
+        assert_eq!((v1.conversations, v1.turns, v1.fallbacks), (3, 4, 1));
+        assert_eq!(m.measures(Uuid::new_v4()).await.unwrap().conversations, 0, "another NPC's are apart");
+        // Past 90 days they go; the right to be forgotten takes a player's at once.
+        assert_eq!(m.purge_conversations(t0 + 91 * day).await.unwrap(), 3, "day 100's three go, alice's day 101 stays");
+        m.count_turn(npc, "carol", "v1/m", false, t0).await.unwrap();
+        m.forget_player("carol").await.unwrap();
+        assert_eq!(m.measures(npc).await.unwrap().conversations, 1, "only alice's day 101 is left");
+        m.forget_player("alice").await.unwrap();
+        assert_eq!(m.measures(npc).await.unwrap().conversations, 0);
     }
 
     #[tokio::test]

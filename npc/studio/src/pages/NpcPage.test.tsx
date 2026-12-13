@@ -34,6 +34,7 @@ const page = {
           lastSeq: 3,
         },
   'GET /api/npcs/a/tasks': { items: [task] },
+  'GET /api/npcs/a/measures': { conversations: 3, players: 2, returning: 1, turns: 9, fallbacks: 1, averageSeconds: 40, days: 90, byVersion: [{ version: '2026-12-13.1/qwen/qwen3-4b', conversations: 3, turns: 9, fallbacks: 1 }] },
   'GET /api/task-kinds': { kinds: [], actions: ['take_a_walk'], actionConfigs: {} },
   'POST /api/npcs/a/tasks': { task: { ...task, id: 8, kind: 'run_action', params: { action: 'take_a_walk', duration_s: 300 } } },
   'DELETE /api/npcs/a/tasks/7': { task: { ...task, status: 'cancelled' } },
@@ -83,6 +84,16 @@ describe("an NPC's page", () => {
     const other = screen.getByText('p2zzzzzz').closest('tr') as HTMLElement;
     expect(within(other).getByText(/Méfiant/)).toBeTruthy();
     expect(within(other).getByText('0 / 10')).toBeTruthy();
+  });
+
+  it('shows what its conversations show, by version', async () => {
+    mockApi(page);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Mesures' }));
+    await screen.findByText('2026-12-13.1/qwen/qwen3-4b');
+    expect(screen.getByText('2 (1 revenus un autre jour)')).toBeTruthy();
+    expect(screen.getByText('9 (1 sans réponse du modèle)')).toBeTruthy();
+    expect(screen.getByText('40 s')).toBeTruthy();
   });
 
   it('gives a task, and cancels one after asking', async () => {

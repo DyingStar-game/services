@@ -71,6 +71,10 @@ pub trait MemoryStore: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// One more turn spoken to `player` (for the character's measures, R32): `fallback` when the model could not
+    /// answer. Nothing by default.
+    async fn note_turn(&self, _npc: Uuid, _player: &str, _version: &str, _fallback: bool) {}
+
     /// One note in place of `ids`, as important as the most important of them, dated as the
     /// newest of them. Nothing by default.
     async fn replace_notes(&self, _npc: Uuid, _ids: &[i64], _note: &str) -> Result<(), LlmError> {
