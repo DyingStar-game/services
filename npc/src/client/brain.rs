@@ -25,6 +25,7 @@ use tracing::{debug, info, warn, Instrument};
 use uuid::Uuid;
 
 use super::{
+    citizen::{self, Lent},
     definition::Definition,
     routine::{Clock, Routine},
     store::{Assignment, Store},
@@ -231,6 +232,10 @@ struct Life {
     mind: Option<MindLife>,
     /// A manual task under way (`client::tasks`): `(id, label, run)`.
     task: Option<(i64, String, JoinHandle<()>)>,
+    /// The citizen of the background crowd whose place this body holds (the game server lends it), and the language
+    /// model settings it had before, put back when it is handed back.
+    lent: Option<Lent>,
+    saved_llm: Option<Option<crate::llm::LlmConfig>>,
 }
 
 /// Where a service call's answer goes: `(status, body)`, or why it failed.
@@ -569,6 +574,12 @@ impl Brain {
                     if held {
                         continue;
                     }
+                    // Lent to a citizen of the crowd: only talks, in their name, until handed back.
+                    if self.lent_tick(l) {
+                        let talk = ["llm_turn", "detect_player_and_greet"].map(String::from).into_iter().collect();
+                        self.think(l, &sender, Some(talk), DepotRole::Uncoordinated);
+                        continue;
+                    }
                     // A task given by hand comes before its own life.
                     if self.manual_task(l, &sender).await {
                         continue;
@@ -779,6 +790,8 @@ impl Brain {
             last_action: None,
             mind: mind.map(|(m, r)| MindLife::new(m, r, kept, player_id, self.traits())),
             task: None,
+            lent: None,
+            saved_llm: None,
         };
         if matches!(self.source, Source::Assigned) {
             self.settle_in(&mut l);
@@ -1125,6 +1138,40 @@ impl Brain {
                 .in_current_span(),
             ));
         }
+    }
+
+    /// Keep the NPC's identity in step with the game's `lent` property: while the game server lends its body to a citizen
+    /// of the background crowd it is that citizen (name, temper, job: [`citizen::citizen`]) and does nothing but talk;
+    /// handed back, it is itself again. True while lent.
+    fn lent_tick(&self, l: &mut Life) -> bool {
+        let wanted = l.world.my_property("lent").and_then(|v| Lent::from_value(&v));
+        if wanted == l.lent {
+            return wanted.is_some();
+        }
+        l.halt();
+        l.state.set_status(NpcStatus::Idle);
+        match &wanted {
+            Some(lent) => {
+                let who = citizen::citizen(lent);
+                info!(citizen = lent.citizen, village = %lent.village, name = %who.name, "lent to a citizen");
+                if l.lent.is_none() {
+                    l.saved_llm = Some(l.spec.llm.clone());
+                }
+                let mut cfg = l.saved_llm.clone().flatten().unwrap_or_default();
+                cfg.enabled = true;
+                cfg.persona = Some(who.persona);
+                l.spec.llm = Some(cfg);
+            }
+            None => {
+                info!("handed back");
+                if let Some(saved) = l.saved_llm.take() {
+                    l.spec.llm = saved;
+                }
+            }
+        }
+        l.lent = wanted;
+        l.registry = Arc::new(ActionRegistry::from_spec(&l.spec, self.llm.as_ref()));
+        l.lent.is_some()
     }
 
     fn think(&self, l: &mut Life, sender: &HorizonSender, allowed: Option<HashSet<String>>, role: DepotRole) {

@@ -6,6 +6,7 @@
 
 pub mod api;
 pub mod brain;
+pub mod citizen;
 pub mod connect;
 pub mod content;
 pub mod definition;

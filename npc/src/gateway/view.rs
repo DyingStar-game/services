@@ -66,6 +66,10 @@ pub struct Me {
     pub position: Vec3,
     pub parent: Option<String>,
     pub arrived: bool,
+    /// Set by the game server while this NPC's body stands for a citizen of the background crowd (the `lent` player
+    /// property: citizen, village, seed). Relayed as it came: the gateway reads nothing of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lent: Option<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -163,9 +167,13 @@ impl Tracker {
         let mut items = Vec::new();
 
         if let Some(position) = world.my_position() {
-            let me = Me { position, parent: world.my_parent(), arrived: world.npc_arrived() };
+            let lent = world.my_property("lent").filter(|v| !v.is_null() && v.as_str() != Some(""));
+            let me = Me { position, parent: world.my_parent(), arrived: world.npc_arrived(), lent };
             let changed = self.me.as_ref().is_none_or(|m| {
-                m.parent != me.parent || m.arrived != me.arrived || (settle && dist(m.position, position) > MOVED_M)
+                m.parent != me.parent
+                    || m.arrived != me.arrived
+                    || m.lent != me.lent
+                    || (settle && dist(m.position, position) > MOVED_M)
             });
             if changed {
                 delta.me = Some(me.clone());
@@ -439,6 +447,12 @@ impl Mirror {
             } else {
                 world.clear_arrived();
             }
+            match me.lent {
+                Some(lent) => {
+                    world.apply(&self_frame(world, json!({ "lent": lent })));
+                }
+                None => world.forget_my_property("lent"),
+            }
         }
         for e in d.seen {
             self.seq.insert(e.id.clone(), d.seq);
@@ -534,6 +548,27 @@ mod tests {
             w.players.insert(id.into(), p);
         }
         w
+    }
+
+    #[test]
+    fn a_lent_body_tells_its_client_who_it_stands_for_and_when_it_is_over() {
+        let (w, c) = (world(), WorldView::new("me".into()));
+        let (mut t, mut m) = (Tracker::default(), Mirror::default());
+        let now = Instant::now();
+        m.delta(&c, t.step(&w, now).0.unwrap());
+        assert_eq!(c.my_property("lent"), None);
+        // The game server lends the body to a citizen of the crowd.
+        w.apply(&self_frame(&w, json!({ "lent": { "c": 17, "v": "village-1", "s": 4242 } })));
+        let delta = t.step(&w, now).0.expect("a change is sent");
+        assert_eq!(delta.me.as_ref().and_then(|me| me.lent.clone()), Some(json!({ "c": 17, "v": "village-1", "s": 4242 })));
+        m.delta(&c, delta);
+        assert_eq!(c.my_property("lent"), Some(json!({ "c": 17, "v": "village-1", "s": 4242 })));
+        // Nothing new: nothing sent.
+        assert!(t.step(&w, now).0.is_none());
+        // Handed back (null): the client forgets it.
+        w.apply(&self_frame(&w, json!({ "lent": null })));
+        m.delta(&c, t.step(&w, now).0.expect("the end is sent"));
+        assert_eq!(c.my_property("lent"), None);
     }
 
     #[test]

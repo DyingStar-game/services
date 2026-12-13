@@ -198,6 +198,11 @@ impl WorldView {
         self.my_props.get(key).map(|v| v.clone())
     }
 
+    /// Drop one of the NPC's own cached properties (it was cleared at the source).
+    pub fn forget_my_property(&self, key: &str) {
+        self.my_props.remove(key);
+    }
+
     /// Whether the server has flagged this NPC as having arrived at its target
     /// (the `npc_arrived` player property). Cleared with [`clear_arrived`].
     ///
