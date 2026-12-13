@@ -1000,7 +1000,7 @@ impl Brain {
         &self,
         needs: HashMap<String, f64>,
         promises: Vec<crate::mind::promise::Promise>,
-        affinity: HashMap<String, i64>,
+        affinity: HashMap<String, crate::mind::affinity::Entry>,
     ) {
         let (store, npc) = (Arc::clone(&self.shared.store), self.npc);
         tokio::spawn(async move {

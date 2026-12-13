@@ -22,7 +22,7 @@ const task = {
 };
 const page = {
   ...answers,
-  'GET /api/npcs/a': { ...(zoe as object), needs: { hunger: 40 }, promises: [], mind: null, knowledge: null },
+  'GET /api/npcs/a': { ...(zoe as object), needs: { hunger: 40 }, promises: [], mind: null, knowledge: { friends: [{ id: 'p1', name: 'Alice' }] }, affinity: { p1: { score: 42, day: Math.floor(Date.now() / 86_400_000), gained: 6, tier_at: 0 }, p2zzzzzzzz: { score: -30, day: 0, gained: 0, tier_at: 0 } } },
   'GET /api/npcs/a/logs': (_: unknown, path: string) =>
     path.includes('since=3')
       ? { items: [], lastSeq: 3 }
@@ -70,6 +70,19 @@ describe("an NPC's page", () => {
     const lines = await screen.findByRole('list', { name: 'Journaux' });
     expect(within(lines).getByText(/chemin bloqué/)).toBeTruthy();
     expect(within(lines).getByText(/"at":"M1"/)).toBeTruthy();
+  });
+
+  it('shows what it feels for each player, by name when it knows them', async () => {
+    mockApi(page);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Relations' }));
+    const alice = (await screen.findByText('Alice')).closest('tr') as HTMLElement;
+    expect(within(alice).getByText(/42/)).toBeTruthy();
+    expect(within(alice).getByText(/L'apprécie beaucoup/)).toBeTruthy();
+    expect(within(alice).getByText('6 / 10')).toBeTruthy();
+    const other = screen.getByText('p2zzzzzz').closest('tr') as HTMLElement;
+    expect(within(other).getByText(/Méfiant/)).toBeTruthy();
+    expect(within(other).getByText('0 / 10')).toBeTruthy();
   });
 
   it('gives a task, and cancels one after asking', async () => {

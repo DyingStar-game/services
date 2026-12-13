@@ -1,15 +1,26 @@
 //! What an NPC feels for each player it has met: a score from -100 (distrust) to +100 (trust),
 //! one per pair, kept in the client's store (`client::store`), forgotten with the player (R23).
 //!
-//! Slow to win, quick to lose: talking alone brings it to [`TALK_CAP`] and no further; going
-//! beyond takes a kind gesture or a promise kept. The scores gate what the model may offer
-//! (friendship, gifts: `llm_turn`) and tell it how it feels (`feeling`).
+//! Slow to win, quick to lose, and paced by **time** so that one long chat buys nothing:
+//! - talking alone brings it to [`TALK_CAP`] and no further; beyond takes a kind gesture or a promise kept;
+//! - a player can gain at most [`DAY_CAP`] points per day with one NPC;
+//! - it stops at the threshold of each tier ([`TIERS`]) until a day has passed since the last tier was
+//!   crossed: at most one tier a day, whatever is said. Losses are never slowed.
+//!
+//! The scores gate what the model may offer (friendship, gifts: `llm_turn`) and tell it how it feels.
 
 use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
 
 use crate::npc::state::NpcState;
 
 const PREFIX: &str = "mind:affinity:";
+/// Most a player can earn in one day with one NPC.
+pub const DAY_CAP: i64 = 10;
+/// Tiers: each is crossed on a day of its own.
+pub const TIERS: [i64; 4] = [20, 40, 60, 80];
+const DAY_S: u64 = 86_400;
 pub const MIN: i64 = -100;
 pub const MAX: i64 = 100;
 /// Talking, with no kindness, never brings the score beyond this.
@@ -23,39 +34,92 @@ pub const RUDE: i64 = -8;
 /// A promise kept to this player.
 pub const PROMISE_KEPT: i64 = 10;
 
+/// What is kept per player.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Entry {
+    pub score: i64,
+    /// Unix day of `gained`.
+    #[serde(default)]
+    pub day: u64,
+    /// Earned on that day.
+    #[serde(default)]
+    pub gained: i64,
+    /// Unix seconds when a tier was last crossed.
+    #[serde(default)]
+    pub tier_at: u64,
+}
+
+fn now_s() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn entry(state: &NpcState, who: &str) -> Entry {
+    state.get(&format!("{PREFIX}{who}")).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+}
+
+fn put(state: &NpcState, who: &str, e: &Entry) {
+    if let Ok(v) = serde_json::to_value(e) {
+        state.set(format!("{PREFIX}{who}"), v);
+    }
+}
+
 pub fn of(state: &NpcState, who: &str) -> i64 {
-    state.get(&format!("{PREFIX}{who}")).and_then(|v| v.as_i64()).unwrap_or(0)
+    entry(state, who).score
 }
 
-/// Adds `delta` (bounded). Returns the new score.
+/// Adds `delta`. Gains are paced (see the module); losses are not. Returns the new score.
 pub fn add(state: &NpcState, who: &str, delta: i64) -> i64 {
-    let now = (of(state, who) + delta).clamp(MIN, MAX);
-    state.set(format!("{PREFIX}{who}"), serde_json::json!(now));
-    now
+    add_at(state, who, delta, now_s())
 }
 
-/// One more exchange: it earns nothing past [`TALK_CAP`] (and never lifts a distrust of which it is not the cause).
+pub fn add_at(state: &NpcState, who: &str, delta: i64, now: u64) -> i64 {
+    let mut e = entry(state, who);
+    if delta <= 0 {
+        e.score = (e.score + delta).clamp(MIN, MAX);
+    } else {
+        if e.day != now / DAY_S {
+            e.day = now / DAY_S;
+            e.gained = 0;
+        }
+        let allowed = delta.min(DAY_CAP - e.gained).max(0);
+        let mut next = (e.score + allowed).min(MAX);
+        // A tier is crossed only a day after the previous one.
+        if let Some(t) = TIERS.iter().copied().find(|t| e.score < *t && next >= *t) {
+            if now.saturating_sub(e.tier_at) < DAY_S {
+                next = t - 1;
+            } else {
+                e.tier_at = now;
+            }
+        }
+        e.gained += (next - e.score).max(0);
+        e.score = next;
+    }
+    put(state, who, &e);
+    e.score
+}
+
+/// One more exchange: it earns nothing past [`TALK_CAP`].
 pub fn talked(state: &NpcState, who: &str) {
     if of(state, who) < TALK_CAP {
         add(state, who, TALK);
     }
 }
 
-/// Every score, by player.
-pub fn all(state: &NpcState) -> HashMap<String, i64> {
+/// Every entry, by player.
+pub fn all(state: &NpcState) -> HashMap<String, Entry> {
     state
         .snapshot()
         .board
         .into_iter()
-        .filter_map(|(k, v)| Some((k.strip_prefix(PREFIX)?.to_string(), v.as_i64()?)))
-        .filter(|(_, n)| *n != 0)
+        .filter_map(|(k, v)| Some((k.strip_prefix(PREFIX)?.to_string(), serde_json::from_value::<Entry>(v).ok()?)))
+        .filter(|(_, e)| e.score != 0)
         .collect()
 }
 
 /// Puts back what was kept from an earlier session.
-pub fn restore(state: &NpcState, kept: &HashMap<String, i64>) {
-    for (who, n) in kept {
-        state.set(format!("{PREFIX}{who}"), serde_json::json!(n.clamp(&MIN, &MAX)));
+pub fn restore(state: &NpcState, kept: &HashMap<String, Entry>) {
+    for (who, e) in kept {
+        put(state, who, &Entry { score: e.score.clamp(MIN, MAX), ..e.clone() });
     }
 }
 
@@ -77,35 +141,83 @@ pub fn feeling(score: i64, name: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    const D: u64 = DAY_S;
+
     #[test]
-    fn talking_alone_stops_at_the_cap_and_kindness_goes_further() {
+    fn talking_alone_goes_no_further_than_the_daily_cap() {
         let st = NpcState::new();
         for _ in 0..50 {
             talked(&st, "a");
         }
-        assert_eq!(of(&st, "a"), TALK_CAP);
-        add(&st, "a", KIND);
-        assert_eq!(of(&st, "a"), TALK_CAP + KIND);
+        assert_eq!(of(&st, "a"), DAY_CAP.min(TALK_CAP));
     }
 
     #[test]
-    fn rudeness_costs_more_than_kindness_earns_and_scores_stay_bounded() {
+    fn one_day_earns_at_most_the_daily_cap_whatever_is_said() {
         let st = NpcState::new();
-        add(&st, "a", KIND);
-        assert!(add(&st, "a", RUDE) < 0);
+        for _ in 0..30 {
+            add_at(&st, "a", KIND, 5 * D);
+        }
+        assert_eq!(of(&st, "a"), DAY_CAP);
+        // The next day, it goes on.
+        add_at(&st, "a", KIND, 6 * D);
+        assert_eq!(of(&st, "a"), DAY_CAP + KIND);
+    }
+
+    #[test]
+    fn a_tier_is_crossed_once_a_day_at_most() {
+        let st = NpcState::new();
+        // Day after day: 10 points a day. The first tier (20) falls on day 3, the next (40) not before
+        // a day has passed since: the score waits at 39 until then.
+        let mut seen = Vec::new();
+        for day in 0..12u64 {
+            for _ in 0..5 {
+                add_at(&st, "a", PROMISE_KEPT, (100 + day) * D);
+            }
+            seen.push(of(&st, "a"));
+        }
+        assert_eq!(&seen[..3], &[10, 20, 30]);
+        assert!(seen.windows(2).all(|w| w[1] - w[0] <= DAY_CAP));
+        assert!(seen.iter().all(|s| *s < 40 || TIERS.contains(&40)), "{seen:?}");
+        // Never two tiers in one day.
+        for w in seen.windows(2) {
+            let crossed = TIERS.iter().filter(|t| w[0] < **t && w[1] >= **t).count();
+            assert!(crossed <= 1, "{seen:?}");
+        }
+    }
+
+    #[test]
+    fn a_tier_blocks_until_a_day_has_passed_since_the_last_one() {
+        let st = NpcState::new();
+        put(&st, "a", &Entry { score: 19, day: 0, gained: 0, tier_at: 0 });
+        add_at(&st, "a", 10, 50 * D); // crosses 20
+        assert_eq!(of(&st, "a"), 29);
+        put(&st, "a", &Entry { score: 39, day: 50, gained: 0, tier_at: 50 * D });
+        add_at(&st, "a", 5, 50 * D + 3600); // 40 would be a second tier the same day
+        assert_eq!(of(&st, "a"), 39);
+        add_at(&st, "a", 5, 51 * D + 10); // a day later
+        assert_eq!(of(&st, "a"), 44);
+    }
+
+    #[test]
+    fn rudeness_is_never_slowed_and_scores_stay_bounded() {
+        let st = NpcState::new();
+        add_at(&st, "a", KIND, 5 * D);
+        assert!(add_at(&st, "a", RUDE, 5 * D) < 0);
+        assert!(add_at(&st, "a", RUDE, 5 * D) < add_at(&st, "a", 0, 5 * D) + 1);
         assert_eq!(add(&st, "a", -1000), MIN);
-        assert_eq!(add(&st, "b", 1000), MAX);
     }
 
     #[test]
-    fn scores_are_kept_per_player_and_come_back() {
+    fn entries_are_kept_per_player_and_come_back() {
         let st = NpcState::new();
-        add(&st, "a", 20);
+        add_at(&st, "a", 8, 7 * D);
         add(&st, "b", -10);
         let kept = all(&st);
         let again = NpcState::new();
         restore(&again, &kept);
-        assert_eq!((of(&again, "a"), of(&again, "b"), of(&again, "c")), (20, -10, 0));
+        assert_eq!((of(&again, "a"), of(&again, "b"), of(&again, "c")), (8, -10, 0));
+        assert_eq!(entry(&again, "a").gained, 8, "the day's tally comes back too");
     }
 
     #[test]

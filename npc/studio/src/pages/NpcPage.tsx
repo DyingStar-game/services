@@ -9,7 +9,7 @@ import { Notice, type Message } from '../ui/Notice';
 import { Tabs } from '../ui/Tabs';
 import { moderationLink } from '../admin';
 
-type Tab = 'logs' | 'tasks';
+type Tab = 'logs' | 'tasks' | 'relations';
 type Detail = Awaited<ReturnType<typeof api.npc>>;
 
 /** One NPC (`#/npcs/<id>`): what it does now, what it logs, the tasks given by hand. */
@@ -92,13 +92,70 @@ export default function NpcPage({ id }: { id: string }) {
         tabs={[
           ['logs', t('npc.logs')],
           ['tasks', t('npc.tasks')],
+          ['relations', t('npc.relations')],
         ]}
         value={tab}
         onChange={setTab}
       >
-        {tab === 'logs' ? <Logs id={id} /> : <Tasks id={id} onMessage={setMessage} />}
+        {tab === 'logs' ? (
+          <Logs id={id} />
+        ) : tab === 'tasks' ? (
+          <Tasks id={id} onMessage={setMessage} />
+        ) : (
+          <Relations npc={npc} />
+        )}
       </Tabs>
     </section>
+  );
+}
+
+/** The feeling in words, from the score (same steps as the NPC's own prompt). */
+function feeling(score: number): string {
+  if (score <= -51) return t('npc.feelDistrust');
+  if (score <= -21) return t('npc.feelWary');
+  if (score <= -6) return t('npc.feelGuarded');
+  if (score <= 14) return t('npc.feelNeutral');
+  if (score <= 34) return t('npc.feelFond');
+  if (score <= 69) return t('npc.feelClose');
+  return t('npc.feelTrust');
+}
+
+/** What it feels for each player it has met (`affinity`), with who it knows by name. */
+export function Relations({ npc }: { npc: Detail }) {
+  const today = Math.floor(Date.now() / 86_400_000);
+  const names = new Map<string, string>();
+  const known = (npc.knowledge ?? {}) as { friends?: { id: string; name: string }[] };
+  for (const f of known.friends ?? []) names.set(f.id, f.name);
+  const rows = Object.entries(npc.affinity ?? {}).sort((a, b) => (b[1].score ?? 0) - (a[1].score ?? 0));
+  return (
+    <div className="relations">
+      <p className="muted small">{t('npc.relationsHelp')}</p>
+      {rows.length === 0 ? (
+        <p className="muted">{t('npc.noRelations')}</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>{t('npc.relationPlayer')}</th>
+              <th>{t('npc.relationFeeling')}</th>
+              <th>{t('npc.relationToday')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(([who, e]) => (
+              <tr key={who}>
+                <td title={who}>{names.get(who) ?? who.slice(0, 8)}</td>
+                <td>
+                  <meter min={-100} max={100} value={e.score ?? 0} aria-label={feeling(e.score ?? 0)} /> {e.score ?? 0} ·{' '}
+                  {feeling(e.score ?? 0)}
+                </td>
+                <td>{e.day === today ? (e.gained ?? 0) : 0} / 10</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
   );
 }
 

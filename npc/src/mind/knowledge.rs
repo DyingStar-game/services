@@ -297,6 +297,12 @@ mod tests {
         assert!(is_friend(&st, "a") && !is_friend(&st, "b"));
     }
 
+    /// An affinity already earned (the pacing is tested in `affinity`).
+    fn set_affinity(st: &NpcState, who: &str, score: i64) {
+        let e = crate::mind::affinity::Entry { score, ..Default::default() };
+        crate::mind::affinity::restore(st, &std::collections::HashMap::from([(who.to_string(), e)]));
+    }
+
     #[test]
     fn friendship_is_accepted_only_after_their_request_and_enough_talks() {
         let st = NpcState::new();
@@ -313,11 +319,11 @@ mod tests {
         }
         assert!(!may_accept_friend(&st, "c", 3, 0, 100), "sans demande, jamais : le PNJ ne propose pas");
         assert!(!may_accept_friend(&st, "a", 0, 0, 100), "déjà ami");
-        crate::mind::affinity::add(&st, "c", 60);
+        set_affinity(&st, "c", 60);
         assert!(may_accept_friend(&st, "c", 3, 20, 60), "il aime assez « c » pour proposer lui-même");
         assert!(!may_accept_friend(&st, "c", 3, 20, 80), "pas assez pour proposer, et « c » n'a rien demandé");
         assert!(!may_accept_friend(&st, "b", 3, 20, 100), "assez d'échanges mais pas assez d'affinité");
-        crate::mind::affinity::add(&st, "b", 20);
+        set_affinity(&st, "b", 20);
         assert!(may_accept_friend(&st, "b", 3, 20, 100));
     }
 }

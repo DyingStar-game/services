@@ -186,13 +186,21 @@ tasks:
 ## 4 bis. Affinité par joueur (13 décembre 2026)
 
 Chaque PNJ garde un score de -100 à +100 par joueur (`src/mind/affinity.rs`, table `affinity` du client, effacé avec
-le joueur par `forget_player`). Lent à gagner, rapide à perdre : parler rapporte +1 jusqu'à 15 seulement ; un geste
-aimable +4 (intention `kind` de l'interprète) ; une promesse tenue +10 ; une insulte ou une menace -8 (`rude`).
+le joueur par `forget_player`, visible dans l'onglet « Relations » de la page du PNJ dans le studio). **Le temps limite
+ce qu'un joueur peut obtenir** : le score monte lentement et chute vite.
+
+- Parler rapporte +1 par échange jusqu'à 15 ; un geste aimable +4 (intention `kind` de l'interprète) ; une
+  promesse tenue +10 ; une insulte ou une menace -8 (`rude`, jamais ralentie).
+- **Au plus 10 points gagnés par jour** et par PNJ (jour UTC) : une longue conversation ne vaut pas plus.
+- **Un seul palier par jour** : paliers à 20, 40, 60 et 80 ; quand le score atteint le seuil d'un palier moins
+  d'un jour après le précédent franchi, il attend à seuil - 1.
+- Conséquence : devenir ami (20) prend au moins 2 jours, et se faire proposer l'amitié (60) au moins 6.
+
 Le modèle sait ce qu'il ressent (« tu te méfies de lui », « tu l'apprécies beaucoup »).
 
 | Ce que ça commande | Seuil (réglable dans `llm`) |
 |---|---|
-| Accepter l'amitié (outil `befriend`) | `befriend_min_affinity` 20 et `befriend_min_talks` 5 échanges |
+| Accepter l'amitié (outil `befriend`) | `befriend_min_affinity` 20 (donc 2 jours au moins) et `befriend_min_talks` 5 échanges |
 | Proposer lui-même son amitié, sans demande | `befriend_offer_affinity` 60 |
 | Don d'argent (`pay`) | être ami **et** `pay_min_affinity` 50 |
 

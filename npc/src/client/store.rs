@@ -368,7 +368,7 @@ impl Store {
         let rows: Vec<(String, String)> =
             sqlx::query_as("SELECT npc_id, scores FROM affinity").fetch_all(&self.pool).await.map_err(db_err)?;
         for (npc, scores) in rows {
-            let Ok(mut m) = serde_json::from_str::<std::collections::HashMap<String, i64>>(&scores) else { continue };
+            let Ok(mut m) = serde_json::from_str::<std::collections::HashMap<String, serde_json::Value>>(&scores) else { continue };
             if m.remove(player).is_some() {
                 sqlx::query("UPDATE affinity SET scores = $2 WHERE npc_id = $1")
                     .bind(&npc)
@@ -674,7 +674,7 @@ impl Store {
     }
 
     /// What an NPC feels for each player, by player id (`mind::affinity`).
-    pub async fn affinity(&self, npc: Uuid) -> Result<std::collections::HashMap<String, i64>> {
+    pub async fn affinity(&self, npc: Uuid) -> Result<std::collections::HashMap<String, crate::mind::affinity::Entry>> {
         let v: Option<String> = sqlx::query_scalar("SELECT scores FROM affinity WHERE npc_id = $1")
             .bind(npc.to_string())
             .fetch_optional(&self.pool)
@@ -683,7 +683,7 @@ impl Store {
         Ok(v.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default())
     }
 
-    pub async fn save_affinity(&self, npc: Uuid, scores: &std::collections::HashMap<String, i64>) -> Result<()> {
+    pub async fn save_affinity(&self, npc: Uuid, scores: &std::collections::HashMap<String, crate::mind::affinity::Entry>) -> Result<()> {
         sqlx::query(
             "INSERT INTO affinity (npc_id, scores) VALUES ($1, $2)
              ON CONFLICT (npc_id) DO UPDATE SET scores = excluded.scores",
@@ -941,13 +941,14 @@ mod tests {
         let m = Store::in_memory().await.unwrap();
         let npc = Uuid::new_v4();
         assert!(m.affinity(npc).await.unwrap().is_empty());
-        let scores = std::collections::HashMap::from([("alice".to_string(), 30), ("bob".to_string(), -10)]);
+        let e = |score| crate::mind::affinity::Entry { score, ..Default::default() };
+        let scores = std::collections::HashMap::from([("alice".to_string(), e(30)), ("bob".to_string(), e(-10))]);
         m.save_affinity(npc, &scores).await.unwrap();
         assert_eq!(m.affinity(npc).await.unwrap(), scores);
         m.forget_player("alice").await.unwrap();
         let left = m.affinity(npc).await.unwrap();
         assert_eq!(left.len(), 1);
-        assert_eq!(left["bob"], -10);
+        assert_eq!(left["bob"].score, -10);
     }
 
     #[tokio::test]

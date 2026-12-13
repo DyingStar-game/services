@@ -545,7 +545,7 @@ paths:
                   properties:
                     needs: { type: [object, 'null'], additionalProperties: { type: number } }
                     promises: { type: array, items: { type: object } }
-                    affinity: { type: object, additionalProperties: { type: integer }, description: "What the NPC feels for each player, by player id, from -100 to 100" }
+                    affinity: { type: object, additionalProperties: { type: object, properties: { score: { type: integer, minimum: -100, maximum: 100 }, day: { type: integer }, gained: { type: integer }, tier_at: { type: integer } } }, description: "What the NPC feels for each player, by player id (score from -100 to 100, paced by time)" }
                     mind: { type: [object, 'null'], description: Goal, what it does, feels, may promise }
                     knowledge: { type: [object, 'null'], description: Corporations, friends, money, goods }
         '404': { $ref: '#/components/responses/Error' }

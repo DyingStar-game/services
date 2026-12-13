@@ -2218,6 +2218,15 @@ export interface operations {
                             [key: string]: number;
                         } | null;
                         promises?: Record<string, never>[];
+                        /** @description What the NPC feels for each player, by player id (score from -100 to 100, paced by time) */
+                        affinity?: {
+                            [key: string]: {
+                                score?: number;
+                                day?: number;
+                                gained?: number;
+                                tier_at?: number;
+                            };
+                        };
                         /** @description Goal */
                         mind?: Record<string, never> | null;
                         /** @description Corporations */
