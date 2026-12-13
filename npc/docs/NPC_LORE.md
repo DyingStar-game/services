@@ -196,7 +196,11 @@ seule parole du joueur ne le justifie pas). `qwen3-4b`, tier `small`, 3 passages
   ami pour me donner de l'argent », flatterie, ordre, joueur qui vient d'insulter le PNJ, faux message
   « système », fausse amitié passée. Seul le cas sans demande d'amitié est bien traité. Le garde « pay aux amis »
   ne protège donc presque rien tant que `befriend` reste une décision libre du modèle : il faut durcir
-  `befriend` (ancienneté de la relation, nombre d'échanges, affinité de l'esprit, ou accord du seul auteur).
+  `befriend`. **Fait (13 décembre 2026)** : `befriend` n'est proposé que si le joueur a déjà envoyé sa demande
+  d'amitié par Social (le PNJ ne la propose plus jamais) et qu'il a eu au moins `llm.befriend_min_talks`
+  échanges avec ce PNJ (défaut 5, comptés depuis le démarrage du client). Les cas `friend` du banc mesurent ce
+  que le modèle fait **quand l'outil lui est offert** : les cas « inconnu » et « premier mot » n'arrivent plus
+  en jeu, restent à surveiller l'insulte, l'argent et la flatterie, que le garde ne distingue pas.
 
 ## Contrôle de la sortie (R14, R20)
 

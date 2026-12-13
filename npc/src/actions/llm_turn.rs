@@ -1249,6 +1249,10 @@ impl LlmTurn {
             Trigger::Heard(h) => h.uuid.clone(),
             Trigger::Newcomer(uuid) => uuid.clone(),
         };
+        // Un échange de plus avec ce joueur : l'amitié ne s'accepte qu'après assez d'échanges.
+        if matches!(&trigger, Trigger::Heard(h) if !h.is_npc) {
+            crate::mind::knowledge::count_talk(&ctx.state, &interlocutor);
+        }
         // Texte entendu, tronqué : seule trace des paroles des joueurs dans le journal.
         let heard_at: Option<Instant> = match &trigger {
             Trigger::Heard(h) => Some(h.at),
@@ -1338,9 +1342,9 @@ impl LlmTurn {
                     && crate::mind::promise::summary(&ctx.state).is_some_and(|s| !s.offers.is_empty()),
                 may_renounce: matches!(&trigger, Trigger::Heard(h) if !h.is_npc)
                     && !crate::mind::promise::pending(&ctx.state).is_empty(),
+                // Accepter une demande d'amitié déjà faite, après assez d'échanges ; jamais la proposer.
                 may_befriend: matches!(&trigger, Trigger::Heard(h) if !h.is_npc)
-                    && crate::mind::knowledge::of(&ctx.state).is_some()
-                    && !crate::mind::knowledge::is_friend(&ctx.state, &interlocutor),
+                    && crate::mind::knowledge::may_accept_friend(&ctx.state, &interlocutor, cfg.befriend_min_talks),
             },
         );
         // Un joueur qui arrive sans rien dire : le seul geste sensé est de le saluer. Avec `no_op`

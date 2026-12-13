@@ -158,6 +158,28 @@ pub fn of(state: &NpcState) -> Option<Knowledge> {
     serde_json::from_value(state.get(KEY)?).ok()
 }
 
+const TALKS_PREFIX: &str = "mind:talks:";
+
+/// One more exchange with `who`; returns the count.
+pub fn count_talk(state: &NpcState, who: &str) -> u64 {
+    let n = talks(state, who) + 1;
+    state.set(format!("{TALKS_PREFIX}{who}"), serde_json::json!(n));
+    n
+}
+
+/// Exchanges so far with `who` (since the client started).
+pub fn talks(state: &NpcState, who: &str) -> u64 {
+    state.get(&format!("{TALKS_PREFIX}{who}")).and_then(|v| v.as_u64()).unwrap_or(0)
+}
+
+/// Whether the NPC may accept `who`'s friendship: they asked through Social themselves, and have
+/// talked enough. The NPC never offers friendship first.
+pub fn may_accept_friend(state: &NpcState, who: &str, min_talks: u32) -> bool {
+    !is_friend(state, who)
+        && of(state).is_some_and(|k| k.requests.iter().any(|r| r.from == who))
+        && talks(state, who) >= u64::from(min_talks)
+}
+
 pub fn is_friend(state: &NpcState, who: &str) -> bool {
     of(state).is_some_and(|k| k.friends.iter().any(|f| f.id == who))
 }
@@ -270,5 +292,23 @@ mod tests {
         let st = NpcState::new();
         store(&st, &k());
         assert!(is_friend(&st, "a") && !is_friend(&st, "b"));
+    }
+
+    #[test]
+    fn friendship_is_accepted_only_after_their_request_and_enough_talks() {
+        let st = NpcState::new();
+        store(&st, &k()); // « b » a une demande en attente, « c » non
+        assert!(!may_accept_friend(&st, "b", 3), "pas encore d'échanges");
+        for _ in 0..2 {
+            count_talk(&st, "b");
+        }
+        assert!(!may_accept_friend(&st, "b", 3), "deux échanges sur trois");
+        count_talk(&st, "b");
+        assert!(may_accept_friend(&st, "b", 3));
+        for _ in 0..9 {
+            count_talk(&st, "c");
+        }
+        assert!(!may_accept_friend(&st, "c", 3), "sans demande, jamais : le PNJ ne propose pas");
+        assert!(!may_accept_friend(&st, "a", 0), "déjà ami");
     }
 }

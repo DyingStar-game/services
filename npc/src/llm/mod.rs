@@ -440,6 +440,12 @@ pub struct LlmConfig {
     #[serde(default)]
     pub pay_per_player_day: u64,
 
+    /// Échanges qu'un joueur doit avoir eus avec ce PNJ avant que celui-ci puisse accepter son amitié
+    /// (outil `befriend`). Le PNJ ne propose jamais l'amitié lui-même : il n'accepte qu'une demande
+    /// que le joueur a déjà envoyée par Social.
+    #[serde(default = "default_befriend_min_talks")]
+    pub befriend_min_talks: u32,
+
     /// Ce que ce PNJ connaît du monde : étiquettes et noms de rôles du lore (`config/lore/`).
     /// Vide : seul le lore `public` sans rôle lui est accessible.
     #[serde(default)]
@@ -513,6 +519,7 @@ impl Default for LlmConfig {
             persona: None,
             pay_max: 0,
             pay_per_player_day: 0,
+            befriend_min_talks: default_befriend_min_talks(),
             knowledge: Vec::new(),
             world_facts: true,
             language: None,
@@ -521,6 +528,10 @@ impl Default for LlmConfig {
             busy_lines: Vec::new(),
         }
     }
+}
+
+fn default_befriend_min_talks() -> u32 {
+    5
 }
 
 impl LlmConfig {
