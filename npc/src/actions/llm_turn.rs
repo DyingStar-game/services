@@ -1329,7 +1329,9 @@ impl LlmTurn {
                 // Par la gateway, si le jeton de son client y donne droit (sinon la panne est dite).
                 social: ctx.send.desk().is_some(),
                 economie: ctx.send.desk().is_some(),
+                // Donner : seulement à un ami (amitié Social, donc un fait du jeu et non la parole du joueur).
                 may_pay: cfg.pay_max > 0
+                    && crate::mind::knowledge::is_friend(&ctx.state, &interlocutor)
                     && self.paid.left(cfg.pay_cap_per_player_day(), &interlocutor) > 0
                     && self.last_pay.lock().unwrap().is_none_or(|t| t.elapsed() >= PAY_GAP),
                 may_promise: matches!(&trigger, Trigger::Heard(h) if !h.is_npc)
