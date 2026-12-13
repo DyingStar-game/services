@@ -10,6 +10,9 @@ use crate::{actions::vehicle_access, horizon::messages::Vec3, world::view::World
 const MAX_SAY: usize = 300;
 /// A look is 58 bytes plus 2 per slider moved and 3 per garment worn, in base64url: well under this.
 const MAX_APPEARANCE: usize = 2048;
+/// The emotes of the game's wheel (`EmoteCatalog`) an NPC may play: gestures that say a feeling. Not those that
+/// change its posture (`sit`, `lay`), not the gag ones (`tpose`, `zombie`), not the gameplay ones.
+pub const EMOTES: [&str; 8] = ["yes", "no", "surprise", "celebration", "crying", "rage", "dance", "drink"];
 /// Within reach of a hand (a box, a shelf), with slack for the view's lag.
 pub const REACH_M: f64 = 6.0;
 /// A kiosk is pressed from within its garage.
@@ -69,6 +72,10 @@ pub enum Act {
     SetAppearance {
         appearance: String,
     },
+    /// Play an emote of the game's wheel, seen by everyone around (`key`: one of [`EMOTES`]).
+    Emote {
+        key: String,
+    },
 }
 
 impl Act {
@@ -100,6 +107,7 @@ impl Act {
             "claim_reception" => Self::ClaimReception { depot: text("uuid") },
             "release_reception" => Self::ReleaseReception { depot: text("uuid") },
             "set_appearance" => Self::SetAppearance { appearance: text("appearance") },
+            "emote" => Self::Emote { key: text("key") },
             _ => return None,
         })
     }
@@ -128,6 +136,7 @@ impl Act {
             Self::ClaimReception { depot } => json!({ "action": "claim_reception", "uuid": depot }),
             Self::ReleaseReception { depot } => json!({ "action": "release_reception", "uuid": depot }),
             Self::SetAppearance { appearance } => json!({ "action": "set_appearance", "appearance": appearance }),
+            Self::Emote { key } => json!({ "action": "emote", "key": key }),
             // Never sent to the game.
             Self::Invite { to } => json!({ "action": "npc_invite", "to": to }),
         }
@@ -190,6 +199,11 @@ impl Act {
                     return Err("depot");
                 }
             }
+            Self::Emote { key } => {
+                if !EMOTES.contains(&key.as_str()) {
+                    return Err("emote");
+                }
+            }
             Self::SetAppearance { appearance } => {
                 let url_safe = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
                 if appearance.is_empty() || appearance.len() > MAX_APPEARANCE || !appearance.chars().all(url_safe) {
@@ -249,6 +263,7 @@ mod tests {
             json!({"action": "claim_reception", "uuid": "depot"}),
             json!({"action": "release_reception", "uuid": "depot"}),
             json!({"action": "set_appearance", "appearance": "B2-_x"}),
+            json!({"action": "emote", "key": "dance"}),
         ] {
             let m = json!({"namespace": "player", "event": "client_action", "data": d});
             assert_eq!(Act::from_message(&m).unwrap().to_message("me"), d);

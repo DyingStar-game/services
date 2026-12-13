@@ -22,11 +22,12 @@ pub struct MenuOption {
     pub place_id: Option<String>,
     pub goal: Option<String>,
     pub seat: Option<&'static str>,
+    pub emote: Option<&'static str>,
 }
 
 impl MenuOption {
     fn of(tool: ToolKind) -> Self {
-        Self { tool, place_id: None, goal: None, seat: None }
+        Self { tool, place_id: None, goal: None, seat: None, emote: None }
     }
 
     /// The line the model reads, after its number.
@@ -36,6 +37,7 @@ impl MenuOption {
             .as_deref()
             .or(self.goal.as_deref())
             .or(self.seat)
+            .or(self.emote)
             .map_or_else(String::new, |t| format!(" `{t}`"));
         format!("{}{} : {}", self.tool.name(), target, short(self.tool))
     }
@@ -68,6 +70,9 @@ pub fn options(ctx: &ValidationContext) -> Vec<MenuOption> {
             ToolKind::EnterVehicle => out.extend(
                 ["driver", "passenger"].map(|s| MenuOption { seat: Some(s), ..MenuOption::of(tool) }),
             ),
+            ToolKind::Emote => {
+                out.extend(crate::gateway::act::EMOTES.map(|e| MenuOption { emote: Some(e), ..MenuOption::of(tool) }))
+            }
             ToolKind::Pay if ctx.max_pay == 0 => {}
             _ => out.push(MenuOption::of(tool)),
         }
@@ -138,6 +143,9 @@ pub fn parse_choice(raw: &str, options: &[MenuOption]) -> Result<RawTurn, String
     }
     if let Some(s) = opt.seat {
         fields.insert("seat".into(), json!(s));
+    }
+    if let Some(e) = opt.emote {
+        fields.insert("emote".into(), json!(e));
     }
     serde_json::from_value(Value::Object(fields)).map_err(|e| format!("JSON non conforme : {e}"))
 }

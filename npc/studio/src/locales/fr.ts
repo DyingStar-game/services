@@ -921,6 +921,7 @@ export const fr = {
 
   // tool: the client's ids, worded by `label('tool', id)`
   "tool.befriend": "se faire des amis",
+  "tool.emote": "faire des gestes (oui, non, danse…)",
   "tool.follow": "suivre quelqu’un",
   "tool.go_to_place": "aller à un lieu",
   "tool.no_op": "se taire quand il n’a rien à dire",

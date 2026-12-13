@@ -1069,6 +1069,8 @@ impl LlmTurn {
                 ToolKind::Promise => k.may_promise && !p.nearby.is_empty(),
                 ToolKind::Renounce => k.may_renounce && !p.nearby.is_empty(),
                 ToolKind::Befriend => k.may_befriend && !p.nearby.is_empty(),
+                // Un geste pour un joueur qui lui parle (rien en l'air, rien envers un PNJ).
+                ToolKind::Emote => !p.nearby.is_empty() && k.asks.gesture,
             })
             .collect()
     }
@@ -1379,7 +1381,12 @@ impl LlmTurn {
             allowed_tools.retain(|t| {
                 matches!(
                     t,
-                    ToolKind::Say | ToolKind::Remember | ToolKind::Promise | ToolKind::Renounce | ToolKind::Befriend
+                    ToolKind::Say
+                        | ToolKind::Remember
+                        | ToolKind::Promise
+                        | ToolKind::Renounce
+                        | ToolKind::Befriend
+                        | ToolKind::Emote
                 )
             });
         }
@@ -1652,6 +1659,13 @@ impl LlmTurn {
         }
         match decision.intent {
             Intent::NoOp | Intent::Remember => {}
+            Intent::Emote { emote, say } => {
+                if let Some(text) = say {
+                    self.speak(ctx, &interlocutor, text).await?;
+                }
+                ctx.send.send("player", "client_action", json!({ "action": "emote", "key": emote })).await?;
+                info!(npc = %ctx.npc_name, %emote, "geste");
+            }
             Intent::Befriend { to, say } => {
                 if let Some(text) = say {
                     self.speak(ctx, &interlocutor, text).await?;

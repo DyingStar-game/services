@@ -198,6 +198,19 @@ pub fn validate(turn: &RawTurn, ctx: &ValidationContext) -> Result<Intent, Rejec
                 .ok_or(Rejection::NoPlayerNearby)?;
             Ok(Intent::Befriend { to, say: companion_say(turn, ctx) })
         }
+        ToolKind::Emote => {
+            let emote = turn
+                .emote
+                .as_deref()
+                .map(|e| e.trim().to_lowercase())
+                .filter(|e| !e.is_empty())
+                .ok_or(Rejection::MissingField("emote"))?;
+            let emote = crate::gateway::act::EMOTES
+                .iter()
+                .find(|e| **e == emote)
+                .ok_or_else(|| Rejection::UnknownTool(truncate(&emote, 40)))?;
+            Ok(Intent::Emote { emote: (*emote).to_string(), say: companion_say(turn, ctx) })
+        }
         ToolKind::Renounce => {
             let goal =
                 turn.goal.as_deref().map(str::trim).filter(|g| !g.is_empty()).ok_or(Rejection::MissingField("goal"))?;
@@ -597,5 +610,15 @@ mod tests {
     fn consultations_need_no_arguments() {
         assert_eq!(validate(&turn("social_status"), &ctx()), Ok(Intent::SocialStatus));
         assert_eq!(validate(&turn("wallet"), &ctx()), Ok(Intent::Wallet));
+    }
+
+    #[test]
+    fn an_emote_must_be_one_of_the_wheel_the_gateway_lets_through() {
+        let c = ValidationContext { allowed_tools: vec![ToolKind::Say, ToolKind::Emote], ..ctx() };
+        let emote = |e: Option<&str>| RawTurn { tool: "emote".into(), emote: e.map(str::to_string), ..Default::default() };
+        assert_eq!(validate(&emote(Some(" Dance ")), &c), Ok(Intent::Emote { emote: "dance".into(), say: None }));
+        assert_eq!(validate(&emote(None), &c), Err(Rejection::MissingField("emote")));
+        assert!(validate(&emote(Some("tpose")), &c).is_err(), "a gag emote is not offered");
+        assert!(validate(&emote(Some("lay")), &c).is_err(), "nor one that changes its posture");
     }
 }

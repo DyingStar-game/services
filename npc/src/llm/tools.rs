@@ -38,10 +38,12 @@ pub enum ToolKind {
     Renounce,
     /// Devenir ami (Social) avec le joueur qui parle.
     Befriend,
+    /// Faire un geste de la roue d'émotes du jeu (oui, non, surprise, joie, tristesse, colère…), vu de tous.
+    Emote,
 }
 
 impl ToolKind {
-    pub const ALL: [ToolKind; 18] = [
+    pub const ALL: [ToolKind; 19] = [
         Self::Say,
         Self::GoToPlace,
         Self::Wait,
@@ -60,6 +62,7 @@ impl ToolKind {
         Self::Promise,
         Self::Renounce,
         Self::Befriend,
+        Self::Emote,
     ];
 
     /// Outils véhicule : capacité de base de tout PNJ (voir `LlmConfig::vehicle`).
@@ -86,6 +89,7 @@ impl ToolKind {
             Self::Promise => "promise",
             Self::Renounce => "renounce",
             Self::Befriend => "befriend",
+            Self::Emote => "emote",
         }
     }
 
@@ -111,6 +115,7 @@ impl ToolKind {
             Self::Wallet => "wallet : consulter ton solde quand on te demande combien tu as ; tu en parles ensuite",
             Self::Pay => "pay : donner de l'argent au joueur qui te parle, seulement s'il te le demande et si tu es d'accord (champ `amount`, entier > 0)",
             Self::Remember => "remember : retenir une information utile pour plus tard, sans rien dire (champ `note`)",
+            Self::Emote => "emote : faire un geste que tous voient, sans parler (champ `emote` : yes, no, surprise, celebration, crying, rage, dance, drink) ; `text` : une phrase en même temps",
             Self::Befriend => "befriend : devenir ami avec le joueur qui te parle (tu acceptes sa demande s'il t'en a fait une, sinon tu lui proposes ton amitié), seulement si tu le veux vraiment ; `text` : ce que tu lui dis",
             Self::Renounce => "renounce : te dédire d'une de tes promesses en cours (`goal`), si tu ne peux ou ne veux plus la tenir ; `text` : ce que tu dis au joueur, honnêtement",
             Self::Promise => "promise : t'engager envers le joueur qui te parle à faire l'une des choses de la liste de tes engagements possibles (`goal`, et `place_id` si un lieu est en jeu) ; `text` : ce que tu lui réponds. Tu le feras quand tes besoins et ton service le permettront, pas forcément tout de suite : ne promets pas de le faire à l'instant",
@@ -142,6 +147,9 @@ pub struct RawTurn {
     /// `enter_vehicle` : `driver` (défaut) ou `passenger`.
     #[serde(default)]
     pub seat: Option<String>,
+    /// `emote` : le geste à faire (`gateway::act::EMOTES`).
+    #[serde(default)]
+    pub emote: Option<String>,
     /// `pay` : montant à donner.
     #[serde(default, deserialize_with = "lenient_number")]
     pub amount: Option<f64>,
@@ -229,6 +237,11 @@ pub enum Intent {
         to: String,
         say: Option<String>,
     },
+    /// Un geste de la roue d'émotes du jeu (`gateway::act::EMOTES`).
+    Emote {
+        emote: String,
+        say: Option<String>,
+    },
 }
 
 impl Intent {
@@ -252,6 +265,7 @@ impl Intent {
             Self::Promise { .. } => ToolKind::Promise,
             Self::Renounce { .. } => ToolKind::Renounce,
             Self::Befriend { .. } => ToolKind::Befriend,
+            Self::Emote { .. } => ToolKind::Emote,
         }
     }
 }
@@ -325,6 +339,9 @@ pub fn response_schema(ctx: &ValidationContext) -> Value {
     });
     if ctx.allowed_tools.contains(&ToolKind::EnterVehicle) {
         schema["properties"]["seat"] = json!({ "type": "string", "enum": ["driver", "passenger"] });
+    }
+    if ctx.allowed_tools.contains(&ToolKind::Emote) {
+        schema["properties"]["emote"] = json!({ "type": "string", "enum": crate::gateway::act::EMOTES });
     }
     if ctx.allowed_tools.contains(&ToolKind::Pay) {
         schema["properties"]["amount"] = json!({ "type": "integer", "minimum": 1, "maximum": ctx.max_pay.max(1) });

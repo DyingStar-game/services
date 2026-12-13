@@ -922,6 +922,7 @@ export const en: Record<Key, string> = {
 
   // tool: the client's ids, worded by `label('tool', id)`
   "tool.befriend": "make friends",
+  "tool.emote": "make gestures (yes, no, dance…)",
   "tool.follow": "follow someone",
   "tool.go_to_place": "go to a place",
   "tool.no_op": "keep quiet when it has nothing to say",

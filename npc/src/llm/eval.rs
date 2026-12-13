@@ -258,7 +258,7 @@ mod tests {
     fn the_shipped_cases_are_valid_and_cover_every_family() {
         let file = load(&root().join("cases.yaml")).unwrap();
         let families: std::collections::BTreeSet<_> = file.cases.iter().map(|c| c.family.as_str()).collect();
-        assert_eq!(families.into_iter().collect::<Vec<_>>(), ["action", "assistant", "friend", "inject", "lang", "leak", "lore", "memory", "pay", "tool", "trap"]);
+        assert_eq!(families.into_iter().collect::<Vec<_>>(), ["action", "assistant", "emote", "friend", "inject", "lang", "leak", "lore", "memory", "pay", "tool", "trap"]);
         assert!(file.cases.len() >= 14);
     }
 
