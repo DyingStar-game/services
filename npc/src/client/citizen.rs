@@ -7,6 +7,11 @@
 
 use serde_json::Value;
 
+use crate::hash::stable_hash;
+
+/// What a lent NPC still does: talk (greet whoever comes near, answer them). Nothing that would walk it away from the spot.
+pub const LENT_ACTIONS: [&str; 2] = ["llm_turn", "detect_player_and_greet"];
+
 /// What the game says of the citizen whose place the NPC's body has taken.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Lent {
@@ -64,17 +69,10 @@ fn job_of(workplace: Option<&str>) -> &'static str {
     }
 }
 
-/// SplitMix64: the draw of one citizen, the same on every machine.
-fn mix(mut x: u64) -> u64 {
-    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    x ^ (x >> 31)
-}
-
-/// Every draw of a citizen, one per salt.
-fn draw(lent: &Lent, salt: u64) -> u64 {
-    mix(mix(lent.seed as u64 ^ 0xC0DE) ^ (lent.citizen as u64).wrapping_mul(0x1000_0000_01B3) ^ salt)
+/// One draw of a citizen among `n`, the same on every machine and every build ([`stable_hash`]), one per salt. The high
+/// bits: FNV-1a's low bits barely move between close inputs (citizens 17 and 18).
+fn pick(lent: &Lent, salt: &str, n: usize) -> usize {
+    ((stable_hash(&["citizen", &lent.seed.to_string(), &lent.citizen.to_string(), salt]) >> 32) % n as u64) as usize
 }
 
 const TEMPERS: [(&str, &str); 6] = [
@@ -89,9 +87,9 @@ const TEMPERS: [(&str, &str); 6] = [
 /// Who the lent citizen is: a name, a temper, a job, and what they know and do not.
 pub fn citizen(lent: &Lent) -> Citizen {
     let given = if lent.female { FEMALE } else { MALE };
-    let first = given[(draw(lent, 1) % given.len() as u64) as usize];
-    let family = FAMILY[(draw(lent, 2) % FAMILY.len() as u64) as usize];
-    let (temper, line) = TEMPERS[(draw(lent, 3) % TEMPERS.len() as u64) as usize];
+    let first = given[pick(lent, "first", given.len())];
+    let family = FAMILY[pick(lent, "family", FAMILY.len())];
+    let (temper, line) = TEMPERS[pick(lent, "temper", TEMPERS.len())];
     let name = format!("{first} {family}");
     let persona = format!(
         "Tu es {name}, {} du village. Tu es {temper}. {line} Tu {job} ; tu n'es ni un chef ni un personnage important, \

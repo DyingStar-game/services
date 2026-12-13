@@ -576,7 +576,7 @@ impl Brain {
                     }
                     // Lent to a citizen of the crowd: only talks, in their name, until handed back.
                     if self.lent_tick(l) {
-                        let talk = ["llm_turn", "detect_player_and_greet"].map(String::from).into_iter().collect();
+                        let talk = citizen::LENT_ACTIONS.map(String::from).into_iter().collect();
                         self.think(l, &sender, Some(talk), DepotRole::Uncoordinated);
                         continue;
                     }
