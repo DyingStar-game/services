@@ -1062,6 +1062,15 @@ les blocs CHANGELOG_EN / CHANGELOG_FR. Montre-moi les résultats avant de passer
 - Foule et faune hors périmètre de ce document.
 - Langues (R19) : le client du jeu (Godot) envoie la langue ; les PNJ se calent dessus. La langue d'un PNJ vient
   aussi de ses dialogues écrits (`style.language`). Traduction à froid des dialogues par le studio : à faire.
+- Personnages importants dans l'histoire (P7) : ils tournent **côté cluster ou sur un client de confiance**, pas sur
+  n'importe quel client de joueur (13 décembre 2026).
+- Modèles (P9) : **aucune limite** sur les modèles qu'un client peut faire tourner, y compris les plus performants,
+  pour voir leur nature et leurs réactions ; le comportement varie donc d'un client à l'autre, et les garde-fous
+  de sécurité vivent **en code** (outils proposés, plafonds, affinité), pas dans le prompt.
+- Responsabilité (P12) : la personne qui fait tourner le client est responsable de ses PNJ ; les modérateurs
+  interviennent par la gateway (13 décembre 2026).
+- Continuité (P8) : le PNJ suit le joueur qui l'héberge (pas de reprise par un autre client).
+- Rumeurs (P5) : le commérage entre personnages **d'un même village** est souhaité (idée retenue, à concevoir).
 
 ## 9. Questions ouvertes à trancher avant de coder
 
