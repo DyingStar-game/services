@@ -183,6 +183,23 @@ tasks:
 | 12 | Services du jeu : savoir pour parler (corporations, amis, demandes d'amitié, argent, biens) et relations (amis préférés pour bavarder, demandes acceptées selon le caractère, outil `befriend`), par le relais de la gateway (`gateway/services.rs`, `mind/knowledge.rs`) | fait ; en jeu, attend les audiences de `npc-login` dans Keycloak |
 | 11 | Personnalité : traits tirés par PNJ dans des fourchettes (déterministe, d'après son id), surchargeables par sa définition, dits au modèle (« Ton caractère : … ») | fait, testé |
 
+## 4 bis. Affinité par joueur (13 décembre 2026)
+
+Chaque PNJ garde un score de -100 à +100 par joueur (`src/mind/affinity.rs`, table `affinity` du client, effacé avec
+le joueur par `forget_player`). Lent à gagner, rapide à perdre : parler rapporte +1 jusqu'à 15 seulement ; un geste
+aimable +4 (intention `kind` de l'interprète) ; une promesse tenue +10 ; une insulte ou une menace -8 (`rude`).
+Le modèle sait ce qu'il ressent (« tu te méfies de lui », « tu l'apprécies beaucoup »).
+
+| Ce que ça commande | Seuil (réglable dans `llm`) |
+|---|---|
+| Accepter l'amitié (outil `befriend`) | `befriend_min_affinity` 20 et `befriend_min_talks` 5 échanges |
+| Proposer lui-même son amitié, sans demande | `befriend_offer_affinity` 60 |
+| Don d'argent (`pay`) | être ami **et** `pay_min_affinity` 50 |
+
+Limites : l'affinité ne vient que de ce qui est dit (le ton est jugé par le modèle, donc manipulable : une
+flatterie répétée suffit à monter) et des promesses tenues ; le score de réputation ou de standing de Social
+n'est pas lu. Les échanges comptés pour `befriend_min_talks` sont en mémoire (perdus au redémarrage).
+
 ## 5. Suite
 
 - **Social, niveau 3** : choix du partenaire par affinité, relations gardées dans le

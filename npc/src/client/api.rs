@@ -1013,6 +1013,7 @@ async fn one(State(api): State<Api>, Path(id): Path<Uuid>) -> Result<Json<Value>
     let state = api.shared.board.lives.lock().unwrap().get(&id).cloned();
     v["needs"] = json!(store.needs(id).await?);
     v["promises"] = json!(store.promises(id).await?);
+    v["affinity"] = json!(store.affinity(id).await?);
     v["mind"] = json!(state.as_ref().and_then(|s| crate::mind::promise::summary(s)));
     v["knowledge"] = json!(state.as_ref().and_then(|s| crate::mind::knowledge::of(s)));
     Ok(Json(v))

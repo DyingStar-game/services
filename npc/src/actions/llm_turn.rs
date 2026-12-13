@@ -1298,6 +1298,17 @@ impl LlmTurn {
             Trigger::Heard(h) => self.interpret_line(&ctx.world, h, false).await.unwrap_or_default(),
             Trigger::Newcomer(_) => Asks::default(),
         };
+        // Ce que ce joueur lui inspire : un échange de plus, un mot aimable ou une insulte.
+        if matches!(&trigger, Trigger::Heard(h) if !h.is_npc) {
+            use crate::mind::affinity;
+            affinity::talked(&ctx.state, &interlocutor);
+            if asked.kind {
+                affinity::add(&ctx.state, &interlocutor, affinity::KIND);
+            }
+            if asked.rude {
+                affinity::add(&ctx.state, &interlocutor, affinity::RUDE);
+            }
+        }
         let facts = facts_of(&ctx.world, &perception);
         // À pied : les lieux où marcher. Les destinations où conduire sont calculées
         // seulement si on le demande (chaque route coûte un calcul), depuis le véhicule
@@ -1336,15 +1347,16 @@ impl LlmTurn {
                 // Donner : seulement à un ami (amitié Social, donc un fait du jeu et non la parole du joueur).
                 may_pay: cfg.pay_max > 0
                     && crate::mind::knowledge::is_friend(&ctx.state, &interlocutor)
+                    && crate::mind::affinity::of(&ctx.state, &interlocutor) >= cfg.pay_min_affinity
                     && self.paid.left(cfg.pay_cap_per_player_day(), &interlocutor) > 0
                     && self.last_pay.lock().unwrap().is_none_or(|t| t.elapsed() >= PAY_GAP),
                 may_promise: matches!(&trigger, Trigger::Heard(h) if !h.is_npc)
                     && crate::mind::promise::summary(&ctx.state).is_some_and(|s| !s.offers.is_empty()),
                 may_renounce: matches!(&trigger, Trigger::Heard(h) if !h.is_npc)
                     && !crate::mind::promise::pending(&ctx.state).is_empty(),
-                // Accepter une demande d'amitié déjà faite, après assez d'échanges ; jamais la proposer.
+                // Accepter une demande d'amitié, ou la proposer si l'affinité est forte ; après assez d'échanges.
                 may_befriend: matches!(&trigger, Trigger::Heard(h) if !h.is_npc)
-                    && crate::mind::knowledge::may_accept_friend(&ctx.state, &interlocutor, cfg.befriend_min_talks),
+                    && crate::mind::knowledge::may_accept_friend(&ctx.state, &interlocutor, cfg.befriend_min_talks, cfg.befriend_min_affinity, cfg.befriend_offer_affinity),
             },
         );
         // Un joueur qui arrive sans rien dire : le seul geste sensé est de le saluer. Avec `no_op`
@@ -1392,6 +1404,13 @@ impl LlmTurn {
         if let Some(p) = perception.player(&interlocutor) {
             let name = p.name.clone().unwrap_or_else(|| "le joueur".into());
             situation.push_str(&format!("\nTu t'adresses à {}.", crate::llm::validate::sanitize_text(&name)));
+            if let Some(feel) = crate::mind::affinity::feeling(
+                crate::mind::affinity::of(&ctx.state, &interlocutor),
+                &crate::llm::validate::sanitize_text(&name),
+            ) {
+                situation.push('\n');
+                situation.push_str(&feel);
+            }
         }
         if let Some(line) = map.as_deref().and_then(|wd| crate::llm::geography::orientation_line(&ctx.world, wd)) {
             situation.push('\n');

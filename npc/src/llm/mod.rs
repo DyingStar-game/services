@@ -446,6 +446,19 @@ pub struct LlmConfig {
     #[serde(default = "default_befriend_min_talks")]
     pub befriend_min_talks: u32,
 
+    /// Affinité (`mind::affinity`, -100..100) qu'un joueur doit inspirer pour que le PNJ accepte son amitié.
+    /// Parler seul n'y mène pas (plafond 15) : il faut un geste aimable ou une promesse tenue.
+    #[serde(default = "default_befriend_min_affinity")]
+    pub befriend_min_affinity: i64,
+
+    /// Affinité à partir de laquelle le PNJ propose lui-même son amitié, sans demande du joueur.
+    #[serde(default = "default_befriend_offer_affinity")]
+    pub befriend_offer_affinity: i64,
+
+    /// Affinité requise pour qu'un don d'argent (`pay`) soit proposé, en plus de l'amitié.
+    #[serde(default = "default_pay_min_affinity")]
+    pub pay_min_affinity: i64,
+
     /// Ce que ce PNJ connaît du monde : étiquettes et noms de rôles du lore (`config/lore/`).
     /// Vide : seul le lore `public` sans rôle lui est accessible.
     #[serde(default)]
@@ -520,6 +533,9 @@ impl Default for LlmConfig {
             pay_max: 0,
             pay_per_player_day: 0,
             befriend_min_talks: default_befriend_min_talks(),
+            befriend_min_affinity: default_befriend_min_affinity(),
+            befriend_offer_affinity: default_befriend_offer_affinity(),
+            pay_min_affinity: default_pay_min_affinity(),
             knowledge: Vec::new(),
             world_facts: true,
             language: None,
@@ -532,6 +548,18 @@ impl Default for LlmConfig {
 
 fn default_befriend_min_talks() -> u32 {
     5
+}
+
+fn default_befriend_min_affinity() -> i64 {
+    20
+}
+
+fn default_befriend_offer_affinity() -> i64 {
+    60
+}
+
+fn default_pay_min_affinity() -> i64 {
+    50
 }
 
 impl LlmConfig {

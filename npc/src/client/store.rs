@@ -57,6 +57,10 @@ CREATE TABLE IF NOT EXISTS promises (
     npc_id   TEXT PRIMARY KEY,
     promises TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS affinity (
+    npc_id  TEXT PRIMARY KEY,
+    scores  TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS content (
     kind     TEXT    NOT NULL,
     name     TEXT    NOT NULL,
@@ -359,7 +363,23 @@ impl Store {
     /// of them): the right to be forgotten. How many notes went.
     pub async fn forget_player(&self, player: &str) -> Result<u64> {
         let r = sqlx::query("DELETE FROM memories WHERE subject = $1").bind(player).execute(&self.pool).await;
-        Ok(r.map_err(db_err)?.rows_affected())
+        let mut n = r.map_err(db_err)?.rows_affected();
+        // Ce que chaque PNJ ressent pour lui s'efface aussi.
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT npc_id, scores FROM affinity").fetch_all(&self.pool).await.map_err(db_err)?;
+        for (npc, scores) in rows {
+            let Ok(mut m) = serde_json::from_str::<std::collections::HashMap<String, i64>>(&scores) else { continue };
+            if m.remove(player).is_some() {
+                sqlx::query("UPDATE affinity SET scores = $2 WHERE npc_id = $1")
+                    .bind(&npc)
+                    .bind(serde_json::to_string(&m)?)
+                    .execute(&self.pool)
+                    .await
+                    .map_err(db_err)?;
+                n += 1;
+            }
+        }
+        Ok(n)
     }
 
     pub async fn assignment(&self, npc: Uuid) -> Result<Option<Assignment>> {
@@ -653,6 +673,29 @@ impl Store {
         Ok(())
     }
 
+    /// What an NPC feels for each player, by player id (`mind::affinity`).
+    pub async fn affinity(&self, npc: Uuid) -> Result<std::collections::HashMap<String, i64>> {
+        let v: Option<String> = sqlx::query_scalar("SELECT scores FROM affinity WHERE npc_id = $1")
+            .bind(npc.to_string())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db_err)?;
+        Ok(v.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default())
+    }
+
+    pub async fn save_affinity(&self, npc: Uuid, scores: &std::collections::HashMap<String, i64>) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO affinity (npc_id, scores) VALUES ($1, $2)
+             ON CONFLICT (npc_id) DO UPDATE SET scores = excluded.scores",
+        )
+        .bind(npc.to_string())
+        .bind(serde_json::to_string(scores)?)
+        .execute(&self.pool)
+        .await
+        .map_err(db_err)?;
+        Ok(())
+    }
+
     pub async fn save_needs(&self, npc: Uuid, needs: &std::collections::HashMap<String, f64>) -> Result<()> {
         sqlx::query(
             "INSERT INTO needs (npc_id, needs, at) VALUES ($1, $2, $3)
@@ -891,6 +934,20 @@ mod tests {
         let first = m.assign(npc, Some("M0003"), 5, depot).await.unwrap();
         assert_eq!(m.assign(npc, Some("M0009"), 5, None).await.unwrap(), first, "kept");
         assert_eq!(m.assignment(npc).await.unwrap(), Some(first));
+    }
+
+    #[tokio::test]
+    async fn affinity_is_kept_by_npc_and_forgotten_with_the_player() {
+        let m = Store::in_memory().await.unwrap();
+        let npc = Uuid::new_v4();
+        assert!(m.affinity(npc).await.unwrap().is_empty());
+        let scores = std::collections::HashMap::from([("alice".to_string(), 30), ("bob".to_string(), -10)]);
+        m.save_affinity(npc, &scores).await.unwrap();
+        assert_eq!(m.affinity(npc).await.unwrap(), scores);
+        m.forget_player("alice").await.unwrap();
+        let left = m.affinity(npc).await.unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left["bob"], -10);
     }
 
     #[tokio::test]

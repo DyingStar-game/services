@@ -172,12 +172,15 @@ pub fn talks(state: &NpcState, who: &str) -> u64 {
     state.get(&format!("{TALKS_PREFIX}{who}")).and_then(|v| v.as_u64()).unwrap_or(0)
 }
 
-/// Whether the NPC may accept `who`'s friendship: they asked through Social themselves, and have
-/// talked enough. The NPC never offers friendship first.
-pub fn may_accept_friend(state: &NpcState, who: &str, min_talks: u32) -> bool {
+/// Whether the NPC may become `who`'s friend. Either they asked through Social themselves, or the NPC
+/// likes them enough (`offer_affinity`) to offer its own friendship; both need enough talks and affinity.
+pub fn may_accept_friend(state: &NpcState, who: &str, min_talks: u32, min_affinity: i64, offer_affinity: i64) -> bool {
+    let affinity = super::affinity::of(state, who);
+    let asked = of(state).is_some_and(|k| k.requests.iter().any(|r| r.from == who));
     !is_friend(state, who)
-        && of(state).is_some_and(|k| k.requests.iter().any(|r| r.from == who))
+        && affinity >= min_affinity
         && talks(state, who) >= u64::from(min_talks)
+        && (asked || affinity >= offer_affinity)
 }
 
 pub fn is_friend(state: &NpcState, who: &str) -> bool {
@@ -298,17 +301,23 @@ mod tests {
     fn friendship_is_accepted_only_after_their_request_and_enough_talks() {
         let st = NpcState::new();
         store(&st, &k()); // « b » a une demande en attente, « c » non
-        assert!(!may_accept_friend(&st, "b", 3), "pas encore d'échanges");
+        assert!(!may_accept_friend(&st, "b", 3, 0, 100), "pas encore d'échanges");
         for _ in 0..2 {
             count_talk(&st, "b");
         }
-        assert!(!may_accept_friend(&st, "b", 3), "deux échanges sur trois");
+        assert!(!may_accept_friend(&st, "b", 3, 0, 100), "deux échanges sur trois");
         count_talk(&st, "b");
-        assert!(may_accept_friend(&st, "b", 3));
+        assert!(may_accept_friend(&st, "b", 3, 0, 100));
         for _ in 0..9 {
             count_talk(&st, "c");
         }
-        assert!(!may_accept_friend(&st, "c", 3), "sans demande, jamais : le PNJ ne propose pas");
-        assert!(!may_accept_friend(&st, "a", 0), "déjà ami");
+        assert!(!may_accept_friend(&st, "c", 3, 0, 100), "sans demande, jamais : le PNJ ne propose pas");
+        assert!(!may_accept_friend(&st, "a", 0, 0, 100), "déjà ami");
+        crate::mind::affinity::add(&st, "c", 60);
+        assert!(may_accept_friend(&st, "c", 3, 20, 60), "il aime assez « c » pour proposer lui-même");
+        assert!(!may_accept_friend(&st, "c", 3, 20, 80), "pas assez pour proposer, et « c » n'a rien demandé");
+        assert!(!may_accept_friend(&st, "b", 3, 20, 100), "assez d'échanges mais pas assez d'affinité");
+        crate::mind::affinity::add(&st, "b", 20);
+        assert!(may_accept_friend(&st, "b", 3, 20, 100));
     }
 }

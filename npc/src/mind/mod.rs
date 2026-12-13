@@ -2,6 +2,7 @@
 //! plan by HTN with GOAP for the gaps, all declared as data. Pure: inputs in,
 //! decisions out; carrying them out in game is `exec`'s.
 
+pub mod affinity;
 pub mod agent;
 pub mod bench;
 pub mod exec;

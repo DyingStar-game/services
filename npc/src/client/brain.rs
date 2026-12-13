@@ -387,6 +387,7 @@ impl Brain {
         };
         let mut kept = self.shared.store.needs(npc).await.ok().flatten();
         let mut promised = self.shared.store.promises(npc).await.unwrap_or_default();
+        let mut feelings = self.shared.store.affinity(npc).await.unwrap_or_default();
         let mut clock: Option<Clock> = None;
         let mut activity = None;
         let mut life: Option<Life> = None;
@@ -427,12 +428,14 @@ impl Brain {
                                     kept = Some(m.agent.snapshot());
                                 }
                                 promised = crate::mind::promise::pending(&l.state);
+                                feelings = crate::mind::affinity::all(&l.state);
                             }
                             life = match self.begin(&player_id, vehicles, fields.as_ref(), kept.as_ref()) {
                                 Ok(l) => {
                                     self.shared.board.lives.lock().unwrap().insert(self.npc, Arc::clone(&l.state));
                                     // Its word holds across sessions.
                                     crate::mind::promise::restore(&l.state, &promised);
+                                    crate::mind::affinity::restore(&l.state, &feelings);
                                     Some(l)
                                 }
                                 Err(e) => return End::Refused(e.to_string()),
@@ -880,6 +883,7 @@ impl Brain {
                 if let Some(p) = crate::mind::promise::keep(&l.state, &goal) {
                     info!(%goal, to = ?p.to_name, "promise kept");
                     self.remember_kept(&p, &goal);
+                    crate::mind::affinity::add(&l.state, &p.to, crate::mind::affinity::PROMISE_KEPT);
                 }
             }
         }
@@ -888,7 +892,7 @@ impl Brain {
         }
         if m.saved.elapsed() >= NEEDS_EVERY {
             m.saved = Instant::now();
-            self.keep_mind(m.agent.snapshot(), crate::mind::promise::pending(&l.state));
+            self.keep_mind(m.agent.snapshot(), crate::mind::promise::pending(&l.state), crate::mind::affinity::all(&l.state));
         }
         let hours = m.last.elapsed().as_secs_f64() * time.map_or(1.0, |(_, c)| c.rate()) / 3600.0;
         m.last = Instant::now();
@@ -928,7 +932,7 @@ impl Brain {
         m.urges.into_inputs(&mut senses, Instant::now());
         // Off its hours and home, with nothing under way: out of the game.
         if activity == Some(Activity::Off) && senses.get("at.home") == Some(&1.0) && m.step.is_none() {
-            self.keep_mind(m.agent.snapshot(), crate::mind::promise::pending(&l.state));
+            self.keep_mind(m.agent.snapshot(), crate::mind::promise::pending(&l.state), crate::mind::affinity::all(&l.state));
             return true;
         }
         let before = m.agent.goal().map(str::to_string);
@@ -992,7 +996,12 @@ impl Brain {
     }
 
     /// Its needs and promises, kept in the client's store.
-    fn keep_mind(&self, needs: HashMap<String, f64>, promises: Vec<crate::mind::promise::Promise>) {
+    fn keep_mind(
+        &self,
+        needs: HashMap<String, f64>,
+        promises: Vec<crate::mind::promise::Promise>,
+        affinity: HashMap<String, i64>,
+    ) {
         let (store, npc) = (Arc::clone(&self.shared.store), self.npc);
         tokio::spawn(async move {
             if let Err(e) = store.save_needs(npc, &needs).await {
@@ -1000,6 +1009,9 @@ impl Brain {
             }
             if let Err(e) = store.save_promises(npc, &promises).await {
                 warn!(error = %e, "cannot keep the NPC's promises");
+            }
+            if let Err(e) = store.save_affinity(npc, &affinity).await {
+                warn!(error = %e, "cannot keep the NPC's feelings");
             }
         });
     }
