@@ -1865,7 +1865,7 @@ impl LlmTurn {
                     self.speak(ctx, &interlocutor, text).await?;
                 }
             }
-            Intent::Promise { to, goal, place_id, say } => {
+            Intent::Promise { to, goal, place_id, in_minutes, say } => {
                 let place = place_id.as_ref().and_then(|id| places.iter().find(|p| p.id == *id)).map(|p| {
                     crate::mind::promise::PromisedPlace {
                         id: p.id.to_string(),
@@ -1885,11 +1885,20 @@ impl LlmTurn {
                         place,
                         strength: crate::mind::promise::STRENGTH,
                         until: 0,
+                        not_before: in_minutes.map_or(0, |m| {
+                            std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map_or(0, |d| d.as_secs())
+                                + u64::from(m) * 60
+                        }),
                     },
                 );
                 self.threads.push(
                     &interlocutor,
-                    HistoryLine::Event(format!("tu lui as promis : {goal}")),
+                    HistoryLine::Event(match in_minutes {
+                        Some(m) => format!("tu lui as promis : {goal}, dans {m} minutes"),
+                        None => format!("tu lui as promis : {goal}"),
+                    }),
                     Instant::now(),
                 );
                 if let Some(text) = say {

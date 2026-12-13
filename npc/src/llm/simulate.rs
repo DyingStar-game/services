@@ -191,6 +191,7 @@ pub async fn simulate(
             allow: scenario.allow.clone(),
             places: vec![],
             place: None,
+            delay: None,
         };
         let r = run_case(backend, settings, cfg, lore, file, &case, player).await;
         let lower = r.text.to_lowercase();

@@ -105,7 +105,7 @@ pub fn senses(
         i.extend(super::knowledge::inputs(&k));
     }
     // What it promised (`want.<goal>`), as strong as the promise.
-    for p in super::promise::pending(state) {
+    for p in super::promise::pending(state).into_iter().filter(|p| p.due()) {
         i.insert(format!("want.{}", p.goal), p.strength);
     }
     // What its conversations settled (`has.*`, set by a dialogue's node).

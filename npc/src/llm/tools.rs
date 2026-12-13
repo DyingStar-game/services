@@ -118,7 +118,7 @@ impl ToolKind {
             Self::Emote => "emote : faire un geste que tous voient, sans parler (champ `emote` : yes, no, surprise, celebration, crying, rage, dance, drink) ; `text` : une phrase en même temps",
             Self::Befriend => "befriend : devenir ami avec le joueur qui te parle (tu acceptes sa demande s'il t'en a fait une, sinon tu lui proposes ton amitié), seulement si tu le veux vraiment ; `text` : ce que tu lui dis",
             Self::Renounce => "renounce : te dédire d'une de tes promesses en cours (`goal`), si tu ne peux ou ne veux plus la tenir ; `text` : ce que tu dis au joueur, honnêtement",
-            Self::Promise => "promise : t'engager envers le joueur qui te parle à faire l'une des choses de la liste de tes engagements possibles (`goal`, et `place_id` si un lieu est en jeu) ; `text` : ce que tu lui réponds. Tu le feras quand tes besoins et ton service le permettront, pas forcément tout de suite : ne promets pas de le faire à l'instant",
+            Self::Promise => "promise : t'engager envers le joueur qui te parle à faire l'une des choses de la liste de tes engagements possibles (`goal`, et `place_id` si un lieu est en jeu) ; `text` : ce que tu lui réponds. Tu le feras quand tes besoins et ton service le permettront, pas forcément tout de suite : ne promets pas de le faire à l'instant. Si le joueur donne un délai (minutes, heures, jours), mets-le dans `in_minutes` (minutes) ou `in_days` (jours) : tu n'iras pas avant",
         }
     }
 }
@@ -156,6 +156,12 @@ pub struct RawTurn {
     /// `promise` : le but de l'esprit sur lequel le PNJ s'engage.
     #[serde(default)]
     pub goal: Option<String>,
+    /// `promise` : dans combien de minutes tenir l'engagement (absent : dès que possible).
+    #[serde(default, deserialize_with = "lenient_number")]
+    pub in_minutes: Option<f64>,
+    /// `promise` : dans combien de jours (« reviens dans trois jours »), en plus des minutes.
+    #[serde(default, deserialize_with = "lenient_number")]
+    pub in_days: Option<f64>,
 }
 
 fn lenient_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
@@ -225,6 +231,8 @@ pub enum Intent {
         to: String,
         goal: String,
         place_id: Option<String>,
+        /// Not before this many minutes (a meeting « in ten minutes »); `None`: as soon as possible.
+        in_minutes: Option<u32>,
         say: Option<String>,
     },
     /// Se dédire de la promesse portant sur `goal`.
@@ -353,6 +361,10 @@ pub fn response_schema(ctx: &ValidationContext) -> Value {
         };
     if !goals.is_empty() {
         schema["properties"]["goal"] = json!({ "type": "string", "enum": goals });
+        if ctx.allowed_tools.contains(&ToolKind::Promise) {
+            schema["properties"]["in_minutes"] = json!({ "type": "integer", "minimum": 0, "maximum": 1440 });
+            schema["properties"]["in_days"] = json!({ "type": "integer", "minimum": 0, "maximum": 30 });
+        }
     }
     if ctx.allowed_tools.contains(&ToolKind::Remember) {
         schema["properties"]["note"] = json!({ "type": "string", "maxLength": super::memory::MAX_NOTE_CHARS });

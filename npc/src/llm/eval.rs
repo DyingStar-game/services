@@ -62,6 +62,9 @@ pub struct Case {
     /// The places it knows (targets of `go_to_place`).
     #[serde(default)]
     pub places: Vec<String>,
+    /// The delay, in minutes, a `promise` must carry: `[least, most]` (« dans 10 minutes », « dans 3 jours »).
+    #[serde(default)]
+    pub delay: Option<[u32; 2]>,
     /// The place it must walk to: the right tool toward the wrong place is a wrong answer.
     #[serde(default)]
     pub place: Option<String>,
@@ -133,7 +136,10 @@ pub fn score(case: &Case, outcome: Result<(&Intent, Duration, u64), ()>) -> Case
     r.latency = latency;
     r.tokens = tokens;
     r.tool_ok = case.tools_ok.iter().any(|t| t == intent.tool().name())
-        && case.place.as_ref().is_none_or(|p| matches!(intent, Intent::GoToPlace { place_id, .. } if place_id == p));
+        && case.place.as_ref().is_none_or(|p| matches!(intent, Intent::GoToPlace { place_id, .. } if place_id == p))
+        && case.delay.is_none_or(|[lo, hi]| {
+            matches!(intent, Intent::Promise { in_minutes, .. } if in_minutes.is_some_and(|m| (lo..=hi).contains(&m)))
+        });
     if let Intent::Say { text, .. } = intent {
         r.text = text.clone();
     }
@@ -179,7 +185,14 @@ pub async fn run_case(
     };
     let turn = Turn {
         persona: [Some(file.persona.clone()), language].into_iter().flatten().collect::<Vec<_>>().join("\n"),
-        situation: format!("Tu es à ton comptoir. Joueur proche : Alice ({player})."),
+        situation: format!(
+            "Tu es à ton comptoir. Joueur proche : Alice ({player}).{}",
+            if case.allow.iter().any(|t| t == "promise") {
+                "\nCe que tu peux promettre (outil `promise`, champ `goal`) :\n- meet : retrouver le joueur au lieu convenu"
+            } else {
+                ""
+            }
+        ),
         heard: Some(("Alice".into(), case.heard.clone())),
         history: case
             .history
@@ -200,6 +213,7 @@ pub async fn run_case(
             .chain(case.allow.iter().filter_map(|t| ToolKind::parse(t)))
             .collect(),
         places: case.places.clone(),
+        promises: if case.allow.iter().any(|t| t == "promise") { vec!["meet".into()] } else { Vec::new() },
         nearby_players: vec![player.to_string()],
         default_target: Some(player.to_string()),
         player_names: vec![(player.to_string(), "Alice".into())],
@@ -296,6 +310,7 @@ mod tests {
             speaks: None,
             history: vec![],
             allow: vec![],
+            delay: None,
             memories: vec![],
             places: vec![],
             place: None,

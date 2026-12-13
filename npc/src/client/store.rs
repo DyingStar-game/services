@@ -1106,6 +1106,7 @@ mod tests {
             place: None,
             strength: 0.8,
             until: 99,
+            not_before: 0,
         };
         m.save_promises(npc, std::slice::from_ref(&p)).await.unwrap();
         assert_eq!(m.promises(npc).await.unwrap(), [p]);

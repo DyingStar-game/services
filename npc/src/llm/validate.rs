@@ -228,7 +228,11 @@ pub fn validate(turn: &RawTurn, ctx: &ValidationContext) -> Result<Intent, Rejec
                 ),
                 None => None,
             };
-            Ok(Intent::Promise { to, goal, place_id, say: companion_say(turn, ctx) })
+            // A delay is bounded; none (or zero) means as soon as possible.
+            let total = turn.in_minutes.filter(|m| m.is_finite() && *m > 0.0).unwrap_or(0.0)
+                + turn.in_days.filter(|d| d.is_finite() && *d > 0.0).unwrap_or(0.0) * 1440.0;
+            let in_minutes = (total >= 1.0).then(|| total.round().min(f64::from(crate::mind::promise::MAX_DELAY_MIN)) as u32);
+            Ok(Intent::Promise { to, goal, place_id, in_minutes, say: companion_say(turn, ctx) })
         }
         ToolKind::Befriend => {
             let to = ctx
@@ -519,9 +523,23 @@ mod tests {
                 to: ALICE.into(),
                 goal: "join".into(),
                 place_id: Some("reception".into()),
+                in_minutes: None,
                 say: None
             })
         );
+        let late = |m: Option<f64>, d: Option<f64>| {
+            validate(&RawTurn { goal: Some("join".into()), in_minutes: m, in_days: d, ..turn("promise") }, &c)
+        };
+        let minutes = |r: Result<Intent, Rejection>| match r {
+            Ok(Intent::Promise { in_minutes, .. }) => in_minutes,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(minutes(late(Some(10.0), None)), Some(10));
+        assert_eq!(minutes(late(None, Some(3.0))), Some(4320));
+        assert_eq!(minutes(late(Some(30.0), Some(1.0))), Some(1470));
+        assert_eq!(minutes(late(Some(0.0), None)), None, "zero: as soon as possible");
+        assert_eq!(minutes(late(Some(-5.0), Some(f64::NAN))), None);
+        assert_eq!(minutes(late(None, Some(900.0))), Some(crate::mind::promise::MAX_DELAY_MIN), "bounded");
         assert!(p(None, None).is_err(), "a goal");
         assert!(p(Some("voler"), None).is_err(), "only what the mind offers");
         assert!(p(Some("join"), Some("lune")).is_err(), "a known place");
