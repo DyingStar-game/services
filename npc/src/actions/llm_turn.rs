@@ -56,6 +56,8 @@ const NPC_REPLY_BUDGET: u32 = 3;
 const NPC_COOLOFF: Duration = Duration::from_secs(120);
 /// Délai minimal entre deux réponses au même joueur : coupe les échanges
 /// sans fin avec un autre PNJ (ses répliques sont vues comme celles d'un joueur).
+/// Longest rate at which a waiting player is told to wait again (R29).
+const HOLD_EVERY: Duration = Duration::from_secs(30);
 const REPLY_GAP: Duration = Duration::from_secs(2);
 /// Plafond d'un tour entier, conduite éventuelle comprise (le plus long : marche et modèle
 /// ont leurs propres délais). Plus court, il couperait un trajet en pleine route.
@@ -118,6 +120,8 @@ pub struct LlmTurn {
     world: crate::llm::world::Cache,
     /// Which waiting line comes next.
     busy: std::sync::atomic::AtomicUsize,
+    /// When each player who waited for his turn was last told to wait (R29).
+    held: Mutex<HashMap<String, Instant>>,
 }
 
 /// Ce qui, dans l'état du PNJ et de la réplique, rend un outil pertinent.
@@ -243,6 +247,7 @@ impl LlmTurn {
             paid: Default::default(),
             world: Default::default(),
             busy: Default::default(),
+            held: Mutex::default(),
             last_chat: Mutex::default(),
             npc_chat: Mutex::default(),
         }
@@ -623,6 +628,41 @@ impl LlmTurn {
         };
         self.trace("info", "llm_busy", line.clone(), json!({ "to": to }));
         self.speak(ctx, to, line).await
+    }
+
+    /// R29: while the character answers one player, another who spoke meanwhile is asked to wait, in one
+    /// of the character's own lines (no model), at most once every `HOLD_EVERY`. It marks neither a
+    /// reply nor a thread line: his turn comes next, normally.
+    async fn hold_others(&self, ctx: &ActionContext, cfg: &LlmConfig, current: &str, perception: &Perception) -> Result<()> {
+        let waiting: Vec<String> = {
+            let handled = self.handled.lock().unwrap();
+            let held = self.held.lock().unwrap();
+            perception
+                .heard
+                .iter()
+                .filter(|h| !h.is_npc && h.uuid != current)
+                .filter(|h| handled.get(&h.uuid).is_none_or(|t| h.at > *t))
+                .filter(|h| held.get(&h.uuid).is_none_or(|t| t.elapsed() >= HOLD_EVERY))
+                .map(|h| h.uuid.clone())
+                .collect()
+        };
+        for to in waiting {
+            let written = self.dialogues.lock().unwrap().bark("busy", Instant::now());
+            let line = match written {
+                Some(l) => crate::llm::validate::sanitize_text(&l),
+                None if !cfg.busy_lines.is_empty() => {
+                    let i = self.busy.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % cfg.busy_lines.len();
+                    crate::llm::validate::sanitize_text(&cfg.busy_lines[i])
+                }
+                None => return Ok(()),
+            };
+            self.held.lock().unwrap().insert(to.clone(), Instant::now());
+            self.trace("info", "llm_hold", line.clone(), json!({ "to": to, "current": current }));
+            ctx.send
+                .send("player", "client_action", json!({ "action": "dialog", "to": to, "text": line, "uuid": ctx.world.my_uuid }))
+                .await?;
+        }
+        Ok(())
     }
 
     /// What is going on around, from the game's services through the relay: kept a few minutes,
@@ -1594,6 +1634,9 @@ impl LlmTurn {
             self.wait_line(ctx, cfg, &interlocutor, heard_text.is_some()).await?;
             return Ok(TurnResult::default());
         }
+        if heard_text.is_some() {
+            self.hold_others(ctx, cfg, &interlocutor, &perception).await?;
+        }
         let started = Instant::now();
         let decision = match decide(rt.backend.as_ref(), &rt.settings, cfg, &turn, &vctx).await {
             Ok(d) => d,
@@ -2208,6 +2251,28 @@ mod tests {
         let (mut c, mut rx) = ctx(w);
         a.run(&mut c).await.unwrap();
         assert_eq!(rx.try_recv().unwrap()["data"]["to"], BOB);
+    }
+
+    #[tokio::test]
+    async fn a_second_player_who_speaks_is_told_to_wait_once_while_the_first_is_answered() {
+        const BOB: &str = "3f1c0000-0000-4000-8000-000000000002";
+        let (rt, _) = runtime(&[r#"{"tool":"say","text":"Oui, Alice."}"#, r#"{"tool":"say","text":"Oui, Bob."}"#], true);
+        let a = action(Some(json!({ "busy_lines": ["Un instant, je finis avec lui."] })), Some(rt));
+        let w = world_with_alice(1002.0);
+        at(&w, BOB, 1002.4);
+        say(&w, ALICE, "Tu as des boulons ?");
+        say(&w, BOB, "Et des clous ?");
+        let (mut c, mut rx) = ctx(w);
+        a.run(&mut c).await.unwrap();
+        let sent: Vec<(String, String)> = sent_actions(&mut rx)
+            .into_iter()
+            .filter(|m| m["data"]["action"] == "dialog")
+            .map(|m| (m["data"]["to"].as_str().unwrap().to_string(), m["data"]["text"].as_str().unwrap().to_string()))
+            .collect();
+        let waits: Vec<_> = sent.iter().filter(|(_, t)| t.contains("Un instant")).collect();
+        assert_eq!(waits.len(), 1, "told once: {sent:?}");
+        assert_eq!(waits[0].0, BOB);
+        assert!(sent.iter().any(|(to, t)| to == ALICE && t.contains("Alice")), "Alice is still answered: {sent:?}");
     }
 
     #[tokio::test]
