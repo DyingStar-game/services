@@ -485,6 +485,8 @@ async fn llm_speed(State(api): State<Api>) -> Result<Json<Value>> {
         "tokens": tokens,
         "tokensPerSecond": per_second,
         "repliesPerMinute": 60_000 / ms.max(1),
+        // A character in conversation asks for a reply about every 6 s: what the model can serve at once.
+        "suggestedFree": (60_000 / ms.max(1) / 10).clamp(1, 8),
         "verdict": verdict,
     })))
 }

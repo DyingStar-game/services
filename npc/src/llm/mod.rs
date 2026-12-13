@@ -51,13 +51,43 @@ pub struct LlmRuntime {
     /// Journal des décisions (`npc_events`).
     pub events: crate::events::EventSink,
     pub stats: stats::LlmStats,
+    /// The characters in conversation with the model, and when each last had its turn (`try_free`).
+    free: std::sync::Mutex<std::collections::HashMap<uuid::Uuid, std::time::Instant>>,
     /// What the characters may know of the world (`LLM_LORE_DIR`); `None` = no lore.
     pub lore: Option<std::sync::Arc<dyn lore::LoreStore>>,
     /// Fingerprint of that lore, for the journal (`lore::version`).
     pub lore_version: Option<String>,
 }
 
+/// A character keeps its place in the free mode this long after its last turn with the model.
+pub const FREE_HOLD: Duration = Duration::from_secs(90);
+
 impl LlmRuntime {
+    /// Takes (or keeps) a place in the free mode for `npc`: `false` when `max_free` characters are already
+    /// in conversation, the character then answers from its written dialogues.
+    pub fn try_free(&self, npc: uuid::Uuid) -> bool {
+        self.try_free_at(npc, std::time::Instant::now())
+    }
+
+    pub fn try_free_at(&self, npc: uuid::Uuid, now: std::time::Instant) -> bool {
+        if self.settings.max_free == 0 {
+            return true;
+        }
+        let mut free = self.free.lock().unwrap();
+        free.retain(|_, at| now.saturating_duration_since(*at) < FREE_HOLD);
+        if free.contains_key(&npc) || free.len() < self.settings.max_free {
+            free.insert(npc, now);
+            return true;
+        }
+        false
+    }
+
+    /// How many characters are in conversation with the model now.
+    pub fn free_now(&self) -> usize {
+        let now = std::time::Instant::now();
+        self.free.lock().unwrap().values().filter(|at| now.saturating_duration_since(**at) < FREE_HOLD).count()
+    }
+
     /// The lore lines for what a character just heard: its own scope, the size of its model.
     pub async fn lore_for(&self, cfg: &LlmConfig, heard: &str) -> Vec<lore::Passage> {
         let Some(store) = &self.lore else { return Vec::new() };
@@ -91,7 +121,7 @@ impl LlmRuntime {
         memory: Option<std::sync::Arc<dyn MemoryStore>>,
         events: crate::events::EventSink,
     ) -> Self {
-        Self { settings, backend, memory, events, stats: stats::LlmStats::default(), lore: None, lore_version: None }
+        Self { settings, backend, memory, events, stats: stats::LlmStats::default(), free: Default::default(), lore: None, lore_version: None }
     }
 
     /// `None` quand le LLM est coupé ou que le backend est inutilisable (dans ce
@@ -195,6 +225,10 @@ pub struct LlmSettings {
     /// local ralentit de plus d'un ordre de grandeur dès que deux requêtes se chevauchent
     /// (0,2 s seule, 5,5 s à deux) : le service met les appels en file plutôt que de les superposer.
     pub max_concurrency: usize,
+    /// Personnages qui peuvent parler avec le modèle **en même temps** (mode *Libre*, `LLM_MAX_FREE`, 6 par
+    /// défaut) : au-delà, un personnage de plus répond par ses dialogues écrits jusqu'à ce qu'une place se libère
+    /// (une conversation garde sa place [`FREE_HOLD`] après sa dernière réplique). `0` : sans limite.
+    pub max_free: usize,
     /// Autres serveurs, par nom (`LLM_PROVIDERS`, fichier YAML) : un PNJ en choisit un
     /// avec `llm.provider`.
     pub providers: std::collections::BTreeMap<String, ProviderSettings>,
@@ -297,6 +331,7 @@ impl Default for LlmSettings {
             default_model: String::new(),
             timeout: Duration::from_millis(6_000),
             max_concurrency: 1,
+            max_free: 6,
             providers: Default::default(),
             tiers: Default::default(),
             daily_tokens_per_npc: 0,
@@ -331,6 +366,7 @@ impl LlmSettings {
                 .and_then(|v| v.parse().ok())
                 .filter(|n| *n >= 1)
                 .unwrap_or(d.max_concurrency),
+            max_free: non_empty("LLM_MAX_FREE").and_then(|v| v.parse().ok()).unwrap_or(d.max_free),
             lore_dir: non_empty("LLM_LORE_DIR"),
             lore_language: non_empty("LLM_LORE_LANGUAGE").unwrap_or(d.lore_language),
             weather_body: non_empty("LLM_WEATHER_BODY"),
@@ -665,6 +701,28 @@ impl LlmConfig {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn only_so_many_characters_talk_with_the_model_at_once_and_a_place_frees_up_with_time() {
+        let settings = LlmSettings { max_free: 2, ..LlmSettings::default() };
+        let rt = LlmRuntime::new(settings, std::sync::Arc::new(backend::testing::FakeBackend::new(vec![])), None, crate::events::EventSink::log());
+        let (a, b, c) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        let t0 = std::time::Instant::now();
+        assert!(rt.try_free_at(a, t0) && rt.try_free_at(b, t0));
+        assert!(!rt.try_free_at(c, t0), "a third waits");
+        assert!(rt.try_free_at(a, t0), "one in conversation keeps its place");
+        let later = t0 + FREE_HOLD + Duration::from_secs(1);
+        assert!(rt.try_free_at(c, later), "the conversations ended, a place is free");
+        let unlimited = LlmRuntime::new(
+            LlmSettings { max_free: 0, ..LlmSettings::default() },
+            std::sync::Arc::new(backend::testing::FakeBackend::new(vec![])),
+            None,
+            crate::events::EventSink::log(),
+        );
+        assert!((0..20).all(|_| unlimited.try_free(uuid::Uuid::new_v4())), "0 is no limit");
+    }
+
     #[tokio::test]
     async fn each_npc_is_sent_to_its_own_server() {
         use backend::{ChatMessage, ModelBackend, ModelOutput, ModelRequest, Router};

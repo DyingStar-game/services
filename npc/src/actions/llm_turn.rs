@@ -1513,6 +1513,17 @@ impl LlmTurn {
             self.wait_line(ctx, cfg, &interlocutor, heard_text.is_some()).await?;
             return Ok(TurnResult::default());
         }
+        // Trop de personnages parlent déjà avec le modèle : celui-ci reste sur ses dialogues écrits.
+        if let Some(id) = npc_id.filter(|id| !rt.try_free(*id)) {
+            rt.events.warn(
+                id,
+                "llm_capacity",
+                "too many characters talk with the model: this one answers from its written dialogues",
+                Some(json!({ "limit": rt.settings.max_free })),
+            );
+            self.wait_line(ctx, cfg, &interlocutor, heard_text.is_some()).await?;
+            return Ok(TurnResult::default());
+        }
         let started = Instant::now();
         let decision = match decide(rt.backend.as_ref(), &rt.settings, cfg, &turn, &vctx).await {
             Ok(d) => d,
@@ -2431,6 +2442,25 @@ mod tests {
         );
         assert_eq!(run(json!([]), true).await, None, "no line: he stays quiet as before");
         assert_eq!(run(json!(["Un instant."]), false).await, None, "nobody spoke: nothing to answer");
+    }
+
+    #[tokio::test]
+    async fn when_enough_characters_already_talk_with_the_model_this_one_answers_from_its_lines() {
+        let fake = Arc::new(FakeBackend::replying(&[r#"{"tool":"say","text":"Des boulons ? Au fond."}"#]).with_oracle());
+        let rt = Arc::new(LlmRuntime::new(
+            LlmSettings { enabled: true, default_model: "m".into(), max_free: 1, ..Default::default() },
+            fake.clone(),
+            None,
+            EventSink::disabled(),
+        ));
+        assert!(rt.try_free(uuid::Uuid::new_v4()), "another character holds the only place");
+        let a = action(Some(json!({ "busy_lines": ["Un instant."] })), Some(rt.clone()));
+        let w = world_with_alice(1002.0);
+        say(&w, ALICE, "Tu as des boulons ?");
+        let (mut c, mut out) = ctx(w);
+        a.run(&mut c).await.unwrap();
+        assert_eq!(out.try_recv().ok().map(|m| m["data"]["text"].clone()), Some(json!("Un instant.")));
+        assert!(fake.seen.lock().unwrap().is_empty(), "the model was not asked");
     }
 
     #[tokio::test]

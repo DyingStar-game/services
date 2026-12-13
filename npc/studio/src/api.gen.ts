@@ -1098,6 +1098,8 @@ export interface components {
                 model: string | null;
                 timeoutMs: number | null;
                 maxConcurrency: number | null;
+                /** @description Characters that may talk with the model at once (0 = no limit) */
+                maxFree?: number | null;
                 providers: {
                     [key: string]: components["schemas"]["LlmProviderView"];
                 };
@@ -1111,6 +1113,7 @@ export interface components {
                 model: string | null;
                 timeoutMs: number;
                 maxConcurrency: number;
+                maxFree?: number;
                 providers: {
                     [key: string]: components["schemas"]["LlmProviderView"];
                 };
@@ -1132,6 +1135,7 @@ export interface components {
             model?: string | null;
             timeoutMs?: number | null;
             maxConcurrency?: number | null;
+            maxFree?: number | null;
             /** @description Given whole: a model left out has no declared size */
             modelTiers?: components["schemas"]["ModelTiers"];
             providers?: {
@@ -2033,6 +2037,8 @@ export interface operations {
                         tokens: number;
                         tokensPerSecond?: number | null;
                         repliesPerMinute: number;
+                        /** @description Characters that can talk with the model at once on this machine */
+                        suggestedFree: number;
                         /** @enum {string} */
                         verdict: "fast" | "ok" | "slow";
                     };

@@ -21,7 +21,7 @@ describe('settings', () => {
     mockApi({
       ...answers,
       'GET /api/settings/llm': view(),
-      'POST /api/settings/llm/speed': { model: 'qwen/qwen3-4b', latencyMs: 350, firstCallMs: 900, tokens: 20, tokensPerSecond: 57.1, repliesPerMinute: 171, verdict: 'fast' },
+      'POST /api/settings/llm/speed': { model: 'qwen/qwen3-4b', latencyMs: 350, firstCallMs: 900, tokens: 20, tokensPerSecond: 57.1, repliesPerMinute: 171, suggestedFree: 8, verdict: 'fast' },
     });
     render(<App />);
     await screen.findByText(/vos PNJ parlent sans modèle/);

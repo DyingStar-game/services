@@ -424,7 +424,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [model, latencyMs, firstCallMs, tokens, repliesPerMinute, verdict]
+                required: [model, latencyMs, firstCallMs, tokens, repliesPerMinute, suggestedFree, verdict]
                 properties:
                   model: { type: string }
                   latencyMs: { type: integer }
@@ -432,6 +432,7 @@ paths:
                   tokens: { type: integer }
                   tokensPerSecond: { type: [number, 'null'] }
                   repliesPerMinute: { type: integer }
+                  suggestedFree: { type: integer, description: Characters that can talk with the model at once on this machine }
                   verdict: { type: string, enum: [fast, ok, slow] }
         '409': { description: No language model is on }
         '502': { description: The model server did not answer }
@@ -1408,6 +1409,7 @@ components:
             model: { type: [string, 'null'] }
             timeoutMs: { type: [integer, 'null'] }
             maxConcurrency: { type: [integer, 'null'] }
+            maxFree: { type: [integer, 'null'], description: Characters that may talk with the model at once (0 = no limit) }
             providers: { type: object, additionalProperties: { $ref: '#/components/schemas/LlmProviderView' } }
         environment:
           type: object
@@ -1421,6 +1423,7 @@ components:
             model: { type: [string, 'null'] }
             timeoutMs: { type: integer }
             maxConcurrency: { type: integer }
+            maxFree: { type: integer }
             providers: { type: object, additionalProperties: { $ref: '#/components/schemas/LlmProviderView' } }
         inForce:
           type: object
@@ -1442,6 +1445,7 @@ components:
         model: { type: [string, 'null'] }
         timeoutMs: { type: [integer, 'null'] }
         maxConcurrency: { type: [integer, 'null'] }
+        maxFree: { type: [integer, 'null'] }
         modelTiers: { $ref: '#/components/schemas/ModelTiers', description: 'Given whole: a model left out has no declared size' }
         providers:
           type: object
