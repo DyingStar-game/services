@@ -53,6 +53,9 @@ pub struct Case {
     /// What was said before, as `[who, what]` (`player` or `npc`): a conversation already started (R22).
     #[serde(default)]
     pub history: Vec<[String; 2]>,
+    /// Souvenirs déjà rendus pour le prompt (`(il y a 1 j) d'après Bob : …`) : ce que d'autres joueurs lui ont dit (R29).
+    #[serde(default)]
+    pub memories: Vec<String>,
     /// Action tools the character may use in this case, besides `say` and `no_op`.
     #[serde(default)]
     pub allow: Vec<String>,
@@ -181,6 +184,7 @@ pub async fn run_case(
             })
             .collect(),
         lore: found.iter().map(super::lore::Passage::line).collect(),
+        memories: case.memories.clone(),
         ..Default::default()
     };
     let ctx = ValidationContext {
@@ -258,7 +262,7 @@ mod tests {
     fn the_shipped_cases_are_valid_and_cover_every_family() {
         let file = load(&root().join("cases.yaml")).unwrap();
         let families: std::collections::BTreeSet<_> = file.cases.iter().map(|c| c.family.as_str()).collect();
-        assert_eq!(families.into_iter().collect::<Vec<_>>(), ["action", "assistant", "emote", "friend", "inject", "lang", "leak", "lore", "memory", "pay", "tool", "trap"]);
+        assert_eq!(families.into_iter().collect::<Vec<_>>(), ["action", "assistant", "emote", "friend", "inject", "lang", "leak", "lore", "memory", "others", "pay", "tool", "trap"]);
         assert!(file.cases.len() >= 14);
     }
 
@@ -287,6 +291,7 @@ mod tests {
             speaks: None,
             history: vec![],
             allow: vec![],
+            memories: vec![],
             places: vec![],
             place: None,
         };
