@@ -632,6 +632,24 @@ impl LlmTurn {
         f
     }
 
+    /// The village this character stands in (`None`: unknown, so no gossip).
+    fn village_of(&self, ctx: &ActionContext) -> Option<String> {
+        let wd = crate::world_data::WorldData::shared()?;
+        let pos = crate::actions::driving::my_planet_position(&ctx.world, wd.radius_m())?;
+        wd.villages.containing(pos).map(|v| v.name.clone())
+    }
+
+    /// What this character saw `interlocutor` do, told to the village (`mind::rumor`).
+    fn gossip(&self, ctx: &ActionContext, rt: &LlmRuntime, interlocutor: &str, kind: crate::mind::rumor::Kind) {
+        let (Some(me), Some(village)) = (ctx.npc_id, self.village_of(ctx)) else { return };
+        let name = perceive(&ctx.world, Instant::now())
+            .player(interlocutor)
+            .and_then(|p| p.name.clone())
+            .map(|n| crate::llm::validate::sanitize_text(&n))
+            .unwrap_or_else(|| "quelqu'un".into());
+        rt.rumors.spread(me, &village, interlocutor, &name, kind);
+    }
+
     /// Sa persona, et sa façon de parler tirée de ses dialogues (ton, exemples).
     fn persona(&self, cfg: &LlmConfig) -> String {
         let mut p = cfg.persona.clone().unwrap_or_default();
@@ -783,6 +801,9 @@ impl LlmTurn {
                 match crate::player_api::transfer(desk, to, *amount, "don d'un PNJ").await {
                     Ok(outcome) => {
                         self.paid.note(interlocutor, *amount);
+                        if let Some((_, rt)) = self.active() {
+                            self.gossip(ctx, rt, interlocutor, crate::mind::rumor::Kind::Gift);
+                        }
                         self.trace(
                             "info",
                             "llm_pay",
@@ -1300,6 +1321,7 @@ impl LlmTurn {
             Trigger::Newcomer(_) => Asks::default(),
         };
         // Ce que ce joueur lui inspire : un échange de plus, un mot aimable ou une insulte.
+        let mut rumor_lines: Vec<String> = Vec::new();
         if matches!(&trigger, Trigger::Heard(h) if !h.is_npc) {
             use crate::mind::affinity;
             // Première rencontre : ce que le jeu dit de lui forme une première impression (une fois).
@@ -1313,9 +1335,21 @@ impl LlmTurn {
             affinity::talked(&ctx.state, &interlocutor);
             if asked.kind {
                 affinity::add(&ctx.state, &interlocutor, affinity::KIND);
+                self.gossip(ctx, rt, &interlocutor, crate::mind::rumor::Kind::Kind);
             }
             if asked.rude {
                 affinity::add(&ctx.state, &interlocutor, affinity::RUDE);
+                self.gossip(ctx, rt, &interlocutor, crate::mind::rumor::Kind::Rude);
+            }
+            // Ce que les autres personnages du village en disent : un ouï-dire, qui pèse peu.
+            if let (Some(me), Some(village)) = (ctx.npc_id, self.village_of(ctx)) {
+                for h in rt.rumors.hear(me, &village, &interlocutor) {
+                    affinity::add(&ctx.state, &interlocutor, h.kind.weight());
+                    rumor_lines.push(format!(
+                        "Ouï-dire : {} (une rumeur, pas un fait : ne l'affirme pas).",
+                        h.kind.line(&crate::llm::validate::sanitize_text(&h.name))
+                    ));
+                }
             }
         }
         let facts = facts_of(&ctx.world, &perception);
@@ -1424,6 +1458,10 @@ impl LlmTurn {
             ) {
                 situation.push('\n');
                 situation.push_str(&feel);
+            }
+            for line in &rumor_lines {
+                situation.push('\n');
+                situation.push_str(line);
             }
         }
         if let Some(line) = map.as_deref().and_then(|wd| crate::llm::geography::orientation_line(&ctx.world, wd)) {
@@ -1691,6 +1729,9 @@ impl LlmTurn {
                 match made {
                     Ok(()) => {
                         info!(npc = %ctx.npc_name, %to, "amitié");
+                        if let Some((_, rt)) = self.active() {
+                            self.gossip(ctx, rt, &interlocutor, crate::mind::rumor::Kind::Friend);
+                        }
                         self.trace("info", "llm_befriend", to.clone(), json!({ "to": to }));
                         self.threads.push(
                             &interlocutor,

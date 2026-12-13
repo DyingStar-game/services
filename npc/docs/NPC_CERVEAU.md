@@ -212,6 +212,20 @@ Limites : l'affinité ne vient que de ce qui est dit (le ton est jugé par le mo
 flatterie répétée suffit à monter) et des promesses tenues ; la réputation et le standing de Social ne
 servent qu'à la première impression. Les échanges comptés pour `befriend_min_talks` sont gardés avec le score.
 
+## 4 ter. Rumeurs entre personnages d'un même village (13 décembre 2026)
+
+`src/mind/rumor.rs`, sans modèle, dans un même client (rien ne voyage entre clients). Quand un PNJ voit un joueur
+être aimable (`kind`), agressif (`rude`), se faire un ami ou recevoir un don, il le raconte au village : les
+autres PNJ **du même village** (celui qui contient le PNJ, d'après les données du monde ; sans village connu, pas
+de rumeur) l'apprennent **120 s plus tard**, une fois chacun, deux au plus par tour, et l'oublient après 6 h. Un
+ouï-dire déplace l'affinité de moins d'un tiers de ce que ferait le fait vu (+1 aimable, -2 agressif, +2 ami ou
+don, sous le plafond quotidien) et arrive au modèle comme « Ouï-dire : on raconte au village que… (une rumeur, pas
+un fait : ne l'affirme pas) ». Le PNJ qui a vu la scène ne la réentend pas ; une rumeur plus récente du même
+fait par le même PNJ remplace la précédente ; 100 rumeurs au plus.
+
+Pas fait : la déformation d'une rumeur de bouche en bouche, les rumeurs sur des faits du monde (pas seulement des
+joueurs), et le graphe de relations entre personnages (famille, rival), qui demande les fiches canon.
+
 ## 5. Suite
 
 - **Social, niveau 3** : choix du partenaire par affinité, relations gardées dans le

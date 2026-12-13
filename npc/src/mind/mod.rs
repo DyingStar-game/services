@@ -11,6 +11,7 @@ pub mod model;
 pub mod needs;
 pub mod plan;
 pub mod promise;
+pub mod rumor;
 pub mod rules;
 pub mod social;
 pub mod utility;

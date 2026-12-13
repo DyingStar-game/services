@@ -53,6 +53,8 @@ pub struct LlmRuntime {
     pub stats: stats::LlmStats,
     /// The characters in conversation with the model, and when each last had its turn (`try_free`).
     free: std::sync::Mutex<std::collections::HashMap<uuid::Uuid, std::time::Instant>>,
+    /// What the characters of a village say among themselves of the players (`mind::rumor`).
+    pub rumors: crate::mind::rumor::Rumors,
     /// What the characters may know of the world (`LLM_LORE_DIR`); `None` = no lore.
     pub lore: Option<std::sync::Arc<dyn lore::LoreStore>>,
     /// Fingerprint of that lore, for the journal (`lore::version`).
@@ -121,7 +123,7 @@ impl LlmRuntime {
         memory: Option<std::sync::Arc<dyn MemoryStore>>,
         events: crate::events::EventSink,
     ) -> Self {
-        Self { settings, backend, memory, events, stats: stats::LlmStats::default(), free: Default::default(), lore: None, lore_version: None }
+        Self { settings, backend, memory, events, stats: stats::LlmStats::default(), free: Default::default(), rumors: Default::default(), lore: None, lore_version: None }
     }
 
     /// `None` quand le LLM est coupé ou que le backend est inutilisable (dans ce
@@ -774,8 +776,6 @@ mod tests {
         let lone = LlmConfig { provider: Some("groq".into()), ..Default::default() };
         assert!(lone.validate().is_err(), "a provider goes with its model");
     }
-
-    use super::*;
 
     #[test]
     fn empty_block_takes_defaults() {
