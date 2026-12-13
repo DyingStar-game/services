@@ -103,7 +103,10 @@ export default function NpcPage({ id }: { id: string }) {
         ) : tab === 'tasks' ? (
           <Tasks id={id} onMessage={setMessage} />
         ) : tab === 'relations' ? (
-          <Relations npc={npc} />
+          <>
+            <Relations npc={npc} />
+            <Promises npc={npc} />
+          </>
         ) : (
           <Measures id={id} />
         )}
@@ -177,6 +180,54 @@ function feeling(score: number): string {
   if (score <= 34) return t('npc.feelFond');
   if (score <= 69) return t('npc.feelClose');
   return t('npc.feelTrust');
+}
+
+type Promise_ = { goal: string; to: string; to_name?: string | null; place?: { id: string } | null; until: number; not_before?: number };
+
+/** « 10 min », « 3 h », « 2 j » for a delay in seconds. */
+export function delayText(secs: number): string {
+  if (secs < 5400) return t('npc.delayMinutes', { n: Math.max(1, Math.round(secs / 60)) });
+  if (secs < 129_600) return t('npc.delayHours', { n: Math.round(secs / 3600) });
+  return t('npc.delayDays', { n: Math.round(secs / 86_400) });
+}
+
+/** What it has promised, and when it will keep it (a meeting « in three days » waits for its date). */
+export function Promises({ npc }: { npc: Detail }) {
+  const now = Math.floor(Date.now() / 1000);
+  const list = ((npc as { promises?: unknown[] }).promises ?? []) as Promise_[];
+  return (
+    <div className="promises">
+      <h3>{t('npc.promises')}</h3>
+      {list.length === 0 ? (
+        <p className="muted">{t('npc.noPromises')}</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>{t('npc.promiseTo')}</th>
+              <th>{t('npc.promiseGoal')}</th>
+              <th>{t('npc.promiseWhen')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((p) => {
+              const wait = (p.not_before ?? 0) - now;
+              return (
+                <tr key={p.goal}>
+                  <td title={p.to}>{p.to_name ?? p.to.slice(0, 8)}</td>
+                  <td>
+                    {p.goal}
+                    {p.place ? ` (${p.place.id})` : ''}
+                  </td>
+                  <td>{wait > 60 ? t('npc.promiseIn', { delay: delayText(wait) }) : t('npc.promiseNow')}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
 }
 
 /** What it feels for each player it has met (`affinity`), with who it knows by name. */

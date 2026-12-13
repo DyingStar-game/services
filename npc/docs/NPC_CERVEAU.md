@@ -147,7 +147,7 @@ Le LLM donne la touche réaliste, l'esprit garde la cohérence :
   délai (« dans dix minutes », « reviens dans trois jours ») : le modèle le met dans `in_minutes` et/ou
   `in_days` (au plus 30 jours), le code calcule `not_before` (secondes Unix UTC). Avant cette date la
   promesse ne tire pas (`want.<but>` absent) et le modèle la voit avec son délai (« dans 3 jours ») ;
-  elle vit une heure après sa date, puis est lâchée. Elle est gardée avec le reste de l'esprit, donc
+  elle vit six heures après sa date (un client éteint à l'heure dite la tient encore au retour), puis est lâchée. Elle est gardée avec le reste de l'esprit, donc
   survit à un redémarrage du client. Mesuré (`qwen3-4b`, famille `time` du banc) : 5/5.
 - Les étapes du but promis trouvent le lieu et la personne par `walk_to: promised` et
   `meet: promised`. Tenue, la promesse disparaît et le PNJ s'en souvient (« tu as tenu

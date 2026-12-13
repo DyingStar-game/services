@@ -19,6 +19,8 @@ const PROMISE_PREFIX: &str = "want:";
 pub const STRENGTH: f64 = 0.8;
 /// A promise not kept within this is let go (real seconds).
 pub const LIFETIME_S: u64 = 3600;
+/// A meeting with a date is kept this long after it: a client that was off at the time still honours it.
+pub const MEETING_GRACE_S: u64 = 6 * 3600;
 /// The longest delay of a meeting, in minutes: thirty days.
 pub const MAX_DELAY_MIN: u32 = 30 * 1440;
 /// The place and the person a promise names, for its goal's steps.
@@ -101,7 +103,7 @@ pub fn set_summary(state: &NpcState, s: &Summary) {
 
 /// Make a promise (a new one on the same goal replaces it).
 pub fn give(state: &NpcState, mut p: Promise) {
-    p.until = p.not_before.max(now_s()) + LIFETIME_S;
+    p.until = if p.not_before > now_s() { p.not_before + MEETING_GRACE_S } else { now_s() + LIFETIME_S };
     p.strength = p.strength.clamp(0.0, 1.0);
     if let Ok(v) = serde_json::to_value(&p) {
         state.set(format!("{PROMISE_PREFIX}{}", p.goal), v);
@@ -276,7 +278,7 @@ mod tests {
         give(&st, p);
         let kept = of(&st, "meet").expect("kept");
         assert!(!kept.due(), "not yet");
-        assert!(kept.until > kept.not_before, "it lives past its date, not only an hour from now");
+        assert_eq!(kept.until, kept.not_before + MEETING_GRACE_S, "it lives six hours past its date: a client that was off still honours it");
         let mut due = kept.clone();
         due.not_before = now_s() - 1;
         assert!(due.due());

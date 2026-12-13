@@ -22,7 +22,7 @@ const task = {
 };
 const page = {
   ...answers,
-  'GET /api/npcs/a': { ...(zoe as object), needs: { hunger: 40 }, promises: [], mind: null, knowledge: { friends: [{ id: 'p1', name: 'Alice' }] }, affinity: { p1: { score: 42, gains: [[Math.floor(Date.now() / 1000) - 3600, 6], [Math.floor(Date.now() / 1000) - 90_000, 9]], talks: 8, tier_at: 0, primed: true }, p2zzzzzzzz: { score: -30, gains: [], talks: 1, tier_at: 0, primed: true } } },
+  'GET /api/npcs/a': { ...(zoe as object), needs: { hunger: 40 }, mind: null, knowledge: { friends: [{ id: 'p1', name: 'Alice' }] }, affinity: { p1: { score: 42, gains: [[Math.floor(Date.now() / 1000) - 3600, 6], [Math.floor(Date.now() / 1000) - 90_000, 9]], talks: 8, tier_at: 0, primed: true }, p2zzzzzzzz: { score: -30, gains: [], talks: 1, tier_at: 0, primed: true } }, promises: [{ goal: 'meet', to: 'p1', to_name: 'Alice', place: { id: 'garage' }, until: 9999999999, not_before: Math.floor(Date.now() / 1000) + 3 * 86_400 }] },
   'GET /api/npcs/a/logs': (_: unknown, path: string) =>
     path.includes('since=3')
       ? { items: [], lastSeq: 3 }
@@ -77,13 +77,22 @@ describe("an NPC's page", () => {
     mockApi(page);
     render(<App />);
     fireEvent.click(await screen.findByRole('tab', { name: 'Relations' }));
-    const alice = (await screen.findByText('Alice')).closest('tr') as HTMLElement;
+    const alice = (await screen.findAllByText('Alice'))[0].closest('tr') as HTMLElement;
     expect(within(alice).getByText(/42/)).toBeTruthy();
     expect(within(alice).getByText(/L'apprécie beaucoup/)).toBeTruthy();
     expect(within(alice).getByText('6 / 10')).toBeTruthy();
     const other = screen.getByText('p2zzzzzz').closest('tr') as HTMLElement;
     expect(within(other).getByText(/Méfiant/)).toBeTruthy();
     expect(within(other).getByText('0 / 10')).toBeTruthy();
+  });
+
+  it('shows what it promised and when it will keep it', async () => {
+    mockApi(page);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Relations' }));
+    const row = (await screen.findByText('meet (garage)')).closest('tr') as HTMLElement;
+    expect(within(row).getByText('Alice')).toBeTruthy();
+    expect(within(row).getByText('dans 3 j')).toBeTruthy();
   });
 
   it('shows what its conversations show, by version', async () => {
