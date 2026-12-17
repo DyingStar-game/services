@@ -1,26 +1,34 @@
 name: Dispatch Release to Changelog
 
+# Each service is released on its own, with the tag that builds its production
+# image (build-prod-<service>.yaml): `<service>-vX.Y.Z` cuts the changelog of
+# that service only. A service listed here must be a component of
+# DyingStar-game/changelog's components.json; the others have no changelog yet.
 on:
   push:
     tags:
-      - 'v*'
-
-# This workflow dispatches a release event for ALL tracked services at once.
-# Only use a tag in this repo when releasing all services together.
-# For per-service releases, trigger this workflow manually with a 'component' input,
-# or extend it to detect which service the tag belongs to (e.g. v-monitoring-1.2.3).
+      - "monitoring-v*"
+      - "persistence-v*"
+      - "resourcesdynamic-v*"
 
 jobs:
   dispatch:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        component:
-          - services/monitoring
-          - services/persistence
-          - services/universesimulator
-          - services/resourcesDynamic
     steps:
+      - name: Component and version from the tag
+        id: release
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          case "$TAG" in
+            monitoring-v*)       component=services/monitoring ;;
+            persistence-v*)      component=services/persistence ;;
+            resourcesdynamic-v*) component=services/resourcesDynamic ;;
+            *) echo "::error::No changelog component for tag $TAG"; exit 1 ;;
+          esac
+          echo "component=$component" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#*-v}" >> "$GITHUB_OUTPUT"
+
       - name: Generate GitHub App token
         id: app-token
         uses: actions/create-github-app-token@v2
@@ -33,11 +41,9 @@ jobs:
       - name: Send release dispatch to changelog repo
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          TAG: ${{ github.ref_name }}
-          COMPONENT: ${{ matrix.component }}
+          COMPONENT: ${{ steps.release.outputs.component }}
+          VERSION: ${{ steps.release.outputs.version }}
         run: |
-          VERSION="${TAG#v}"
-          DATE=$(date -u +%Y-%m-%d)
           gh api \
             --method POST \
             -H "Accept: application/vnd.github+json" \
@@ -45,4 +51,4 @@ jobs:
             --field event_type=release \
             --field "client_payload[component]=$COMPONENT" \
             --field "client_payload[version]=$VERSION" \
-            --field "client_payload[date]=$DATE"
+            --field "client_payload[date]=$(date -u +%Y-%m-%d)"
