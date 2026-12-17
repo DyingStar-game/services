@@ -1,0 +1,24 @@
+{{- if .Values.gateway.httpRoute.enabled }}
+# WebSocket of the gateway, and nothing else: the same port serves the admin
+# API, hence the exact path.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ include "service-npc.fullname" . }}-gateway
+  labels:
+    {{- include "service-npc.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    {{- toYaml .Values.gateway.httpRoute.parentRefs | nindent 4 }}
+  hostnames:
+    {{- required "gateway.httpRoute.hostnames is required" .Values.gateway.httpRoute.hostnames | toYaml | nindent 4 }}
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: /gateway/control
+      backendRefs:
+        - name: {{ include "service-npc.fullname" . }}
+          port: {{ .Values.service.port }}
+          weight: 1
+{{- end }}

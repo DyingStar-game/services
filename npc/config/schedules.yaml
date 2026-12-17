@@ -1,0 +1,60 @@
+# Shift schedules of the depot's storekeepers (config/roles.yaml: `storekeeper_{slot}`).
+#
+# A pattern is a grid of PLANETARY hours: one line per rota-day (`days:`), each
+# line EXACTLY 25 characters long (the planet turns in 25 h), one character per
+# planetary hour 0..24, a repeating rota. Only what the game has:
+#   T  at work   — the depot (reception -> temp zone, stocking shelves)
+#   .  off shift — home (-> go_home), then out of the game
+# The 5 storekeepers are spaced so the depot is always staffed.
+
+schedules:
+  storekeeper_1:
+    days:
+      - "TTTTT....TTTTTT.........."   # day 1
+      - "....TTTTTT....TTTTTT....."   # day 2
+      - "....TTTTTT....TTTTTT....."   # day 3
+      - ".........TTTTTT....TTTTTT"   # day 4
+      - "........................."   # day 5
+
+  storekeeper_2:
+    days:
+      - "....TTTTTT....TTTTTT....."   # day 1
+      - "....TTTTTT....TTTTTT....."   # day 2
+      - ".........TTTTTT....TTTTTT"   # day 3
+      - "........................T"   # day 4
+      - "TTTTT....TTTTTT.........."   # day 5
+
+  storekeeper_3:
+    days:
+      - "....TTTTTT....TTTTTT....."   # day 1
+      - ".........TTTTTT....TTTTTT"   # day 2
+      - "........................T"   # day 3
+      - "TTTTT....TTTTTT.........."   # day 4
+      - "....TTTTTT....TTTTTT....."   # day 5
+
+  storekeeper_4:
+    days:
+      - ".........TTTTTT....TTTTTT"   # day 1
+      - "........................T"   # day 2
+      - "TTTTT....TTTTTT.........."   # day 3
+      - "....TTTTTT....TTTTTT....."   # day 4
+      - "....TTTTTT....TTTTTT....."   # day 5
+
+  storekeeper_5:
+    days:
+      - "........................T"   # day 1
+      - "TTTTT....TTTTTT.........."   # day 2
+      - "....TTTTTT....TTTTTT....."   # day 3
+      - "....TTTTTT....TTTTTT....."   # day 4
+      - ".........TTTTTT....TTTTTT"   # day 5
+
+# Activity -> allowed actions (the code defaults, src/schedule.rs). Each NPC's
+# `action_profile` still limits what it can run.
+activity_actions:
+  work:
+    - going_to_work
+    - depot_store_reception_to_temp_area
+    - depot_store_item
+    - reception_players
+  off:
+    - go_home

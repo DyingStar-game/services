@@ -1,0 +1,8 @@
+# Un modèle à part pour certains PNJ (client, NPC_MODELS) : il l'emporte sur le
+# bloc `llm:` de leur rôle (config/roles.yaml) ou de leur définition.
+# Clé : l'id du PNJ ou son nom. `provider` : un serveur de LLM_PROVIDERS
+# (absent = LLM_BASE_URL) ; avec un fournisseur, nommer le modèle.
+# Un PNJ sans voix (pas de bloc `llm:`) n'en reçoit pas une par ce fichier.
+#
+# "Bérengère Chevalier": { provider: openrouter, model: "mistralai/mistral-small-3.2-24b-instruct:free" }
+# 5c95aa9a-8be1-4d1d-b752-a455e2149e34: { model: "qwen/qwen3-8b" }

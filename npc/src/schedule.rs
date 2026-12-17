@@ -1,0 +1,420 @@
+//! Shift schedules: per-NPC grids of planetary hours mapping each hour of the
+//! rotating rota to an [`Activity`], and each activity to the set of actions the
+//! NPC may run during it. Stored in the database (imported from
+//! `config/schedules.yaml`, edited from the admin panel) and hot-swapped through
+//! [`ScheduleStore`].
+//!
+//! The schedule is a *gate layered on top of* the existing `action_profile` +
+//! `can_run` scheduler: at each tick the runtime asks the schedule which actions
+//! are allowed at the current [`PlanetTime`](crate::clock::PlanetTime), and the
+//! [`ActionRegistry`](crate::actions::ActionRegistry) keeps only those.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+use tracing::warn;
+
+use crate::clock::PlanetTime;
+
+/// Grid letters a pattern may use (see `config/schedules.yaml`): `T` at work,
+/// `.` off shift. Only what the game has: work at the depot, or away.
+pub const PATTERN_LETTERS: &str = "T.";
+
+/// What an NPC is meant to be doing during a given planetary hour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Activity {
+    /// `T` — at work (the depot).
+    Work,
+    /// `.` — off shift (home).
+    Off,
+}
+
+impl Activity {
+    /// Map a grid character to an activity. Anything but `T` is off shift.
+    pub fn from_char(c: char) -> Activity {
+        match c {
+            'T' => Activity::Work,
+            _ => Activity::Off,
+        }
+    }
+}
+
+/// A parsed shift pattern: one row of activities per rota-day.
+#[derive(Debug, Clone)]
+pub struct ShiftPattern {
+    days: Vec<Vec<Activity>>,
+}
+
+impl ShiftPattern {
+    fn parse(name: &str, rows: &[String]) -> anyhow::Result<Self> {
+        if rows.is_empty() {
+            anyhow::bail!("schedule '{name}' has no days");
+        }
+        let width = rows[0].chars().count();
+        if width == 0 {
+            anyhow::bail!("schedule '{name}' day 1 is empty");
+        }
+        let mut days = Vec::with_capacity(rows.len());
+        for (i, row) in rows.iter().enumerate() {
+            let n = row.chars().count();
+            if n != width {
+                anyhow::bail!(
+                    "schedule '{name}' day {} has {n} chars, expected {width} (all days must be the same length)",
+                    i + 1
+                );
+            }
+            days.push(row.chars().map(Activity::from_char).collect());
+        }
+        Ok(Self { days })
+    }
+
+    /// Activity at `(day, hour)`, indices wrapped defensively so an out-of-range
+    /// day or hour can never panic.
+    pub fn activity_at(&self, day: u32, hour: u32) -> Activity {
+        let row = &self.days[(day as usize) % self.days.len()];
+        row[(hour as usize) % row.len()]
+    }
+
+    /// Number of rota-days in this pattern.
+    pub fn days(&self) -> usize {
+        self.days.len()
+    }
+
+    /// Planetary hours per rota-day (the row width; SPECS uses 25).
+    pub fn hours_per_day(&self) -> usize {
+        self.days.first().map_or(0, |r| r.len())
+    }
+}
+
+/// All schedules plus the activity → allowed-actions mapping.
+pub struct Schedule {
+    patterns: HashMap<String, ShiftPattern>,
+    activity_actions: HashMap<Activity, Vec<String>>,
+    /// Actions allowed in *every* activity (ambient behaviours, e.g. greeting).
+    always_allowed: Vec<String>,
+}
+
+/// Wire format of `config/schedules.yaml`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct ScheduleFile {
+    #[serde(default)]
+    pub schedules: BTreeMap<String, RawPattern>,
+    /// Optional override of the code-default activity → action-name mapping.
+    /// Keys: `work`, `off`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity_actions: Option<BTreeMap<String, Vec<String>>>,
+    /// Optional override of the always-allowed (ambient) actions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub always_allowed: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct RawPattern {
+    pub days: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// The activities an `activity_actions` mapping may name (`always` = ambient).
+pub const ACTIVITY_KEYS: [&str; 3] = ["work", "off", "always"];
+
+/// Check a pattern grid as the admin panel and the import accept it: 1 to 14
+/// days, all the same width, only [`PATTERN_LETTERS`]. Stricter than the
+/// runtime parser, which reads unknown letters as off-shift.
+pub fn validate_pattern(name: &str, days: &[String]) -> std::result::Result<(), String> {
+    if !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        || name.is_empty()
+        || name.len() > 64
+    {
+        return Err(format!("pattern name '{name}' must match [a-z0-9_]{{1,64}}"));
+    }
+    if days.is_empty() || days.len() > 14 {
+        return Err(format!("pattern '{name}' must have 1 to 14 days, has {}", days.len()));
+    }
+    if let Some(bad) = days.iter().flat_map(|d| d.chars()).find(|c| !PATTERN_LETTERS.contains(*c)) {
+        return Err(format!("pattern '{name}' uses '{bad}'; allowed letters: {PATTERN_LETTERS}"));
+    }
+    ShiftPattern::parse(name, days).map(|_| ()).map_err(|e| e.to_string())
+}
+
+impl Schedule {
+    /// An empty schedule that gates nothing (every pattern lookup misses).
+    pub fn empty() -> Self {
+        Self {
+            patterns: HashMap::new(),
+            activity_actions: default_activity_actions(),
+            always_allowed: default_always_allowed(),
+        }
+    }
+
+    /// Parse a [`ScheduleFile`]. Individual malformed patterns are skipped with a
+    /// warning rather than failing the whole load.
+    pub fn from_file(file: ScheduleFile) -> Self {
+        let mut patterns = HashMap::new();
+        for (name, raw) in file.schedules {
+            match ShiftPattern::parse(&name, &raw.days) {
+                Ok(p) => {
+                    patterns.insert(name, p);
+                }
+                Err(e) => warn!(schedule = %name, error = %e, "skipping malformed schedule"),
+            }
+        }
+
+        let mut activity_actions = default_activity_actions();
+        if let Some(overrides) = file.activity_actions {
+            for (k, v) in overrides {
+                if let Some(act) = parse_activity_key(&k) {
+                    activity_actions.insert(act, v);
+                } else {
+                    warn!(key = %k, "unknown activity key in activity_actions; ignoring");
+                }
+            }
+        }
+
+        Self { patterns, activity_actions, always_allowed: file.always_allowed.unwrap_or_else(default_always_allowed) }
+    }
+
+    /// Parse the YAML text of a schedules file.
+    pub fn from_yaml(text: &str) -> anyhow::Result<Self> {
+        let file: ScheduleFile = serde_yaml::from_str(text)?;
+        Ok(Self::from_file(file))
+    }
+
+    /// Build from database rows: `(name, days)` patterns and `(activity,
+    /// actions)` mapping rows (activity `always` = ambient actions). Activities
+    /// without a row keep their code default.
+    pub fn from_parts(
+        patterns: impl IntoIterator<Item = (String, Vec<String>)>,
+        activity_actions: impl IntoIterator<Item = (String, Vec<String>)>,
+    ) -> Self {
+        let mut file = ScheduleFile::default();
+        for (name, days) in patterns {
+            file.schedules.insert(name, RawPattern { days, description: None });
+        }
+        let mut mapping = BTreeMap::new();
+        for (activity, actions) in activity_actions {
+            if activity == "always" {
+                file.always_allowed = Some(actions);
+            } else {
+                mapping.insert(activity, actions);
+            }
+        }
+        file.activity_actions = Some(mapping);
+        Self::from_file(file)
+    }
+
+    /// The effective activity → actions mapping (`always` = ambient), for the
+    /// admin panel.
+    pub fn activity_actions(&self) -> BTreeMap<String, Vec<String>> {
+        let mut out: BTreeMap<String, Vec<String>> =
+            self.activity_actions.iter().map(|(a, v)| (a.key().to_string(), v.clone())).collect();
+        out.insert("always".into(), self.always_allowed.clone());
+        out
+    }
+
+    /// Whether a pattern by this name is known.
+    pub fn has_pattern(&self, name: &str) -> bool {
+        self.patterns.contains_key(name)
+    }
+
+    /// Current activity for `pattern` at `t`, or `None` if the pattern is
+    /// unknown (caller should then not gate).
+    pub fn activity_at(&self, pattern: &str, t: PlanetTime) -> Option<Activity> {
+        self.patterns.get(pattern).map(|p| p.activity_at(t.day, t.hour))
+    }
+
+    /// Whether `pattern` is on shift at `t`. Unknown
+    /// pattern counts as not working.
+    pub fn is_working(&self, pattern: &str, t: PlanetTime) -> bool {
+        matches!(self.activity_at(pattern, t), Some(Activity::Work))
+    }
+
+    /// Number of consecutive work planetary hours ending at `t`
+    /// (inclusive), walking backwards through the rota with day/hour wrap. `0`
+    /// when `t` is not a work hour or the pattern is unknown. Used to rank
+    /// co-workers by shift-arrival order: the one on shift the longest (largest
+    /// run length) arrived first. Capped at the full rota so an all-work pattern
+    /// cannot loop forever.
+    pub fn work_run_length(&self, pattern: &str, t: PlanetTime) -> u32 {
+        let Some(p) = self.patterns.get(pattern) else {
+            return 0;
+        };
+        let hpd = p.hours_per_day() as i64;
+        let days = p.days() as i64;
+        if hpd == 0 || days == 0 {
+            return 0;
+        }
+        let total = hpd * days;
+        let mut idx = ((t.day as i64 % days) * hpd + (t.hour as i64 % hpd)).rem_euclid(total);
+        let mut count = 0u32;
+        for _ in 0..total {
+            let day = (idx / hpd) as u32;
+            let hour = (idx % hpd) as u32;
+            if matches!(p.activity_at(day, hour), Activity::Work) {
+                count += 1;
+            } else {
+                break;
+            }
+            idx = (idx - 1).rem_euclid(total);
+        }
+        count
+    }
+
+    /// Set of action names allowed for `pattern` at `t`, or `None` if the
+    /// pattern is unknown (caller should then allow all).
+    pub fn allowed_actions_at(&self, pattern: &str, t: PlanetTime) -> Option<HashSet<String>> {
+        let activity = self.activity_at(pattern, t)?;
+        let mut set: HashSet<String> =
+            self.activity_actions.get(&activity).cloned().unwrap_or_default().into_iter().collect();
+        set.extend(self.always_allowed.iter().cloned());
+        Some(set)
+    }
+}
+
+impl Activity {
+    /// Key used in `activity_actions` (YAML and database).
+    pub fn key(&self) -> &'static str {
+        match self {
+            Activity::Work => "work",
+            Activity::Off => "off",
+        }
+    }
+}
+
+fn parse_activity_key(k: &str) -> Option<Activity> {
+    match k.to_lowercase().as_str() {
+        "work" => Some(Activity::Work),
+        "off" => Some(Activity::Off),
+        _ => None,
+    }
+}
+
+/// Code-default mapping.
+fn default_activity_actions() -> HashMap<Activity, Vec<String>> {
+    let work = vec![
+        "going_to_work".to_string(),
+        "depot_store_reception_to_temp_area".to_string(),
+        "depot_store_item".to_string(),
+        "reception_players".to_string(),
+    ];
+    let mut m = HashMap::new();
+    m.insert(Activity::Work, work);
+    m.insert(Activity::Off, vec!["go_home".to_string()]);
+    m
+}
+
+fn default_always_allowed() -> Vec<String> {
+    vec![
+        "detect_player_and_greet".to_string(),
+        // Dialogue par modèle local : éligible à toute heure (inerte sans bloc `llm:`).
+        "llm_turn".to_string(),
+        // Eligible in every activity so a storekeeper can hand its reception claim
+        // back (release) the moment it stops working, not only during Work. `can_run` is edge-triggered, so it stays inert
+        // unless a claim/line/release is actually owed.
+        "depot_reception_coordinator".to_string(),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pt(day: u32, hour: u32) -> PlanetTime {
+        PlanetTime { day, hour, hour_f: hour as f64 }
+    }
+
+    // Day 0: hours 0-8 at work, 9-24 off. Day 1: hours 0-1 at work, rest off.
+    const YAML: &str = r#"
+schedules:
+  storekeeper_1:
+    days:
+      - "TTTTTTTTT................"
+      - "TT......................."
+"#;
+
+    #[test]
+    fn parses_and_reads_activities() {
+        let s = Schedule::from_yaml(YAML).unwrap();
+        assert!(s.has_pattern("storekeeper_1"));
+        assert_eq!(s.activity_at("storekeeper_1", pt(0, 0)), Some(Activity::Work));
+        assert_eq!(s.activity_at("storekeeper_1", pt(0, 8)), Some(Activity::Work));
+        assert_eq!(s.activity_at("storekeeper_1", pt(0, 9)), Some(Activity::Off));
+        assert_eq!(s.activity_at("storekeeper_1", pt(1, 1)), Some(Activity::Work));
+        assert_eq!(s.activity_at("storekeeper_1", pt(1, 2)), Some(Activity::Off));
+        assert_eq!(s.work_run_length("storekeeper_1", pt(0, 3)), 4);
+    }
+
+    #[test]
+    fn unknown_pattern_returns_none() {
+        let s = Schedule::from_yaml(YAML).unwrap();
+        assert_eq!(s.activity_at("nope", pt(0, 0)), None);
+        assert!(s.allowed_actions_at("nope", pt(0, 0)).is_none());
+    }
+
+    #[test]
+    fn allowed_actions_include_activity_set_plus_ambient() {
+        let s = Schedule::from_yaml(YAML).unwrap();
+        let work = s.allowed_actions_at("storekeeper_1", pt(0, 0)).unwrap();
+        assert!(work.contains("depot_store_item"));
+        assert!(work.contains("going_to_work"));
+        assert!(work.contains("detect_player_and_greet")); // ambient
+        assert!(!work.contains("go_home"));
+
+        let off = s.allowed_actions_at("storekeeper_1", pt(0, 24)).unwrap();
+        assert!(off.contains("go_home"));
+        assert!(off.contains("depot_reception_coordinator"), "a claim is handed back off shift");
+        assert!(!off.contains("depot_store_item"));
+    }
+
+    #[test]
+    fn rejects_ragged_day_lengths() {
+        let bad = r#"
+schedules:
+  x:
+    days:
+      - "TTTT"
+      - "TT"
+"#;
+        // Malformed pattern is skipped, so it simply isn't present.
+        let s = Schedule::from_yaml(bad).unwrap();
+        assert!(!s.has_pattern("x"));
+    }
+
+    #[test]
+    fn from_parts_builds_patterns_and_mapping() {
+        let s = Schedule::from_parts(
+            [("p".to_string(), vec!["TTTTT....................".to_string()])],
+            [("work".to_string(), vec!["going_to_work".to_string()]), ("always".to_string(), vec![])],
+        );
+        let work = s.allowed_actions_at("p", pt(0, 0)).unwrap();
+        assert!(work.contains("going_to_work"));
+        assert!(!work.contains("depot_store_item"), "row replaces the code default");
+        assert!(!work.contains("detect_player_and_greet"), "empty `always` row clears ambient");
+        // No `off` row: code default kept.
+        assert!(s.allowed_actions_at("p", pt(0, 8)).unwrap().contains("go_home"));
+        assert!(s.has_pattern("p"));
+    }
+
+    #[test]
+    fn validates_pattern_grids() {
+        let ok = vec!["TTTTT....................".to_string(); 5];
+        assert!(validate_pattern("storekeeper_1", &ok).is_ok());
+        assert!(validate_pattern("Bad-Name", &ok).is_err());
+        assert!(validate_pattern("p", &[]).is_err());
+        assert!(validate_pattern("p", &["TTr".to_string()]).is_err(), "no meal: not in the game");
+        assert!(validate_pattern("p", &["TTT".to_string(), "TT".to_string()]).is_err());
+    }
+
+    #[test]
+    fn unknown_activity_keys_are_ignored() {
+        let s = Schedule::from_parts([], [("meal".to_string(), vec!["x".to_string()])]);
+        assert!(!s.activity_actions().contains_key("meal"));
+    }
+
+    #[test]
+    fn day_and_hour_wrap_defensively() {
+        let s = Schedule::from_yaml(YAML).unwrap();
+        // day 2 wraps to day 0 (pattern has 2 days), hour 25 wraps to hour 0.
+        assert_eq!(s.activity_at("storekeeper_1", pt(2, 25)), Some(Activity::Work));
+    }
+}

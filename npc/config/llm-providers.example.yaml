@@ -1,0 +1,20 @@
+# Serveurs de modèles en plus de LLM_BASE_URL (LLM_PROVIDERS=<ce fichier>), pour le
+# service comme pour les clients. Un PNJ en choisit un : `llm.provider` (définition,
+# rôle) ou config/models.yaml (par PNJ, client).
+# Tous parlent l'API compatible OpenAI (`/v1/chat/completions`) ; la sortie JSON
+# contrainte (`response_format: json_schema`) doit être prise en charge par le modèle.
+# Les clés restent dans l'environnement : on ne nomme ici que la variable.
+providers:
+  openrouter:
+    base_url: https://openrouter.ai/api/v1
+    api_key_env: OPENROUTER_API_KEY
+    max_concurrency: 4
+    timeout_ms: 20000
+  groq:
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    timeout_ms: 10000
+  # Un second serveur local (une autre machine, un autre modèle chargé).
+  ollama-atelier:
+    base_url: http://192.168.1.20:11434/v1
+    max_concurrency: 1

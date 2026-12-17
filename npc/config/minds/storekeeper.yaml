@@ -1,0 +1,30 @@
+# Mind of a storekeeper (docs/NPC_CERVEAU.md): its shift says when to work at
+# the depot and when to go home. The depot's work stays the service's proven
+# arbitration (`routine`), until it is cut into steps. Needs, once the game has
+# some (eating, sleeping), are added here, without code.
+format_version: 1
+traits:
+  friendly:  { min: 0.2, max: 0.9, high: "aimable avec les clients", low: "bourru" }
+  rigor:  { min: 0.3, max: 1.0, high: "méticuleux", low: "un peu brouillon" }
+
+goals:
+  work:
+    consider: [{ input: shift.work }]
+    task: work
+  go_home:
+    consider: [{ input: shift.off }]
+    task: go_home
+
+tasks:
+  work:
+    - do:
+        - routine:
+            actions:
+              - going_to_work
+              - reception_players
+              - depot_reception_coordinator
+              - depot_store_reception_to_temp_area
+              - depot_store_item
+            seconds: 900
+  go_home:
+    - do: [{ walk_to: home }, { wait: 1800 }]

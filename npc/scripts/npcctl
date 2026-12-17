@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Drive the NPCs through the admin API (the adminpanel does the same).
+#
+#   npcctl status            # global switch + counts
+#   npcctl on | off          # global switch: the NPCs may play / none
+#   npcctl list              # login, name, planet, token, in game
+#   npcctl tokens            # the clients' tokens: label, NPCs held / limit, in game
+#
+# NPCs are declared by their clients (`npc-client`), not here.
+#
+# NPC_ADMIN_URL overrides the API base (default http://localhost:9400).
+# NPC_TOKEN: a staff access token (admin/supervisor). Without it, the dev
+# bypass headers are sent (AUTH_DEV_BYPASS=true on the service).
+set -euo pipefail
+
+base="${NPC_ADMIN_URL:-http://localhost:9400}/api/admin"
+
+usage() {
+    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+    exit 1
+}
+
+
+auth=()
+if [[ -n "${NPC_TOKEN:-}" ]]; then
+    auth=(-H "Authorization: Bearer $NPC_TOKEN")
+else
+    auth=(-H "X-Player-Id: 00000000-0000-0000-0000-000000000001" -H "X-Player-Roles: admin")
+fi
+
+call() {
+    curl -sS --fail-with-body -X "$1" "$base$2" "${auth[@]}" \
+        -H 'Content-Type: application/json' ${3:+-d "$3"}
+    echo
+}
+
+case "${1:-}" in
+    status)  call GET /settings ;;
+    on)      call PUT /settings '{"npcsEnabled":true}' ;;
+    off)     call PUT /settings '{"npcsEnabled":false}' ;;
+    list)
+        call GET '/npcs?limit=1000' | python3 -c '
+import json, sys
+for n in json.load(sys.stdin)["items"]:
+    game = "in game" if n["live"]["connected"] else ""
+    print(f"{n['"'"'login'"'"']:14} {n['"'"'displayName'"'"']:24} {n.get('"'"'planet'"'"') or '"'"'-'"'"':10} {(n.get('"'"'tokenId'"'"') or '"'"'-'"'"')[:8]:8} {game}")' ;;
+    tokens)
+        call GET /gateway-tokens | python3 -c '
+import json, sys
+for t in json.load(sys.stdin)["items"]:
+    print(f"{t['"'"'id'"'"'][:8]} {t['"'"'label'"'"']:20} {len(t['"'"'npcs'"'"']):>4}/{t['"'"'maxNpcs'"'"']:<4} in game: {t['"'"'connected'"'"']}")' ;;
+    *) usage ;;
+esac

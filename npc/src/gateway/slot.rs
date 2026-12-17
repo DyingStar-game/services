@@ -1,0 +1,103 @@
+//! What one NPC's runtime shares with the gateway. Lives outside the Horizon
+//! session, so a silence survives a reconnect.
+
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex, RwLock,
+};
+
+use tokio::sync::oneshot;
+
+use super::{
+    mute::{Mute, MuteError, MuteState},
+    now_s,
+    order::OrderKind,
+    Role,
+};
+
+/// How a movement order ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MoveOutcome {
+    Done,
+    Failed(String),
+    Refused(String),
+}
+
+/// A movement order waiting for its runtime. Dropping `done` unanswered means
+/// the order was superseded or the session was lost.
+pub struct Command {
+    pub kind: OrderKind,
+    pub done: oneshot::Sender<MoveOutcome>,
+}
+
+#[derive(Default)]
+pub struct Moderation {
+    mute: RwLock<MuteState>,
+    command: Mutex<Option<Command>>,
+    /// `npc-client` only: the gateway says this NPC may not speak.
+    told_silent: AtomicBool,
+}
+
+impl Moderation {
+    /// May this NPC not speak right now?
+    pub fn is_silenced(&self) -> bool {
+        self.told_silent.load(Ordering::Relaxed) || self.mute.read().unwrap().is_muted(now_s())
+    }
+
+    pub fn set_told_silent(&self, lost: bool) {
+        self.told_silent.store(lost, Ordering::Relaxed);
+    }
+
+    pub fn quiet(
+        &self,
+        role: Role,
+        by: &str,
+        reason: Option<&str>,
+        duration_s: Option<u64>,
+    ) -> Result<Mute, MuteError> {
+        self.mute.write().unwrap().quiet(now_s(), role, by, reason, duration_s, super::mute::MODERATOR_MAX_MUTE_S)
+    }
+
+    pub fn set_mute(&self, mute: Option<Mute>) {
+        *self.mute.write().unwrap() = MuteState::restored(mute);
+    }
+
+    /// Queue a movement order; the last one wins.
+    pub fn command(&self, kind: OrderKind) -> oneshot::Receiver<MoveOutcome> {
+        let (done, rx) = oneshot::channel();
+        *self.command.lock().unwrap() = Some(Command { kind, done });
+        rx
+    }
+
+    pub fn take_command(&self) -> Option<Command> {
+        self.command.lock().unwrap().take()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_last_command_wins_and_the_first_is_told() {
+        let m = Moderation::default();
+        let first = m.command(OrderKind::Stop);
+        let second = m.command(OrderKind::GoHome { hold_s: None });
+        assert!(first.await.is_err(), "superseded");
+        let c = m.take_command().unwrap();
+        assert_eq!(c.kind, OrderKind::GoHome { hold_s: None });
+        c.done.send(MoveOutcome::Done).unwrap();
+        assert_eq!(second.await, Ok(MoveOutcome::Done));
+        assert!(m.take_command().is_none());
+    }
+
+    #[test]
+    fn being_told_silent_leaves_the_mute_alone() {
+        let m = Moderation::default();
+        assert!(!m.is_silenced());
+        m.set_told_silent(true);
+        assert!(m.is_silenced());
+        m.set_told_silent(false);
+        assert!(!m.is_silenced());
+    }
+}

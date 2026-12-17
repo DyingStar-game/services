@@ -1,0 +1,54 @@
+name: Dispatch Release to Changelog
+
+# Each service is released on its own, with the tag that builds its production
+# image (build-prod-<service>.yaml): `<service>-vX.Y.Z` cuts the changelog of
+# that service only. A service listed here must be a component of
+# DyingStar-game/changelog's components.json; the others have no changelog yet.
+on:
+  push:
+    tags:
+      - "monitoring-v*"
+      - "persistence-v*"
+      - "resourcesdynamic-v*"
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Component and version from the tag
+        id: release
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          case "$TAG" in
+            monitoring-v*)       component=services/monitoring ;;
+            persistence-v*)      component=services/persistence ;;
+            resourcesdynamic-v*) component=services/resourcesDynamic ;;
+            *) echo "::error::No changelog component for tag $TAG"; exit 1 ;;
+          esac
+          echo "component=$component" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#*-v}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: DyingStar-game
+          repositories: changelog
+
+      - name: Send release dispatch to changelog repo
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          COMPONENT: ${{ steps.release.outputs.component }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          gh api \
+            --method POST \
+            -H "Accept: application/vnd.github+json" \
+            /repos/DyingStar-game/changelog/dispatches \
+            --field event_type=release \
+            --field "client_payload[component]=$COMPONENT" \
+            --field "client_payload[version]=$VERSION" \
+            --field "client_payload[date]=$(date -u +%Y-%m-%d)"

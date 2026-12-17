@@ -1,0 +1,191 @@
+diff --git a/dyingstar-admin/templates/deployment.yaml b/dyingstar-admin/templates/deployment.yaml
+index f30eec1..aa3af5e 100644
+--- a/dyingstar-admin/templates/deployment.yaml
++++ b/dyingstar-admin/templates/deployment.yaml
+@@ -73,6 +73,15 @@ spec:
+             - name: NPC_URL
+               value: {{ . | quote }}
+             {{- end }}
++            {{- with .Values.services.npcClientUrl }}
++            - name: NPC_CLIENT_URL
++              value: {{ . | quote }}
++            - name: NPC_CLIENT_TOKEN
++              valueFrom:
++                secretKeyRef:
++                  name: {{ $.Values.npcClient.existingSecret }}
++                  key: {{ $.Values.npcClient.key }}
++            {{- end }}
+             {{- with .Values.services.missionUrl }}
+             - name: MISSION_URL
+               value: {{ . | quote }}
+diff --git a/dyingstar-admin/values-dev.yaml b/dyingstar-admin/values-dev.yaml
+index 4be6497..6aace84 100644
+--- a/dyingstar-admin/values-dev.yaml
++++ b/dyingstar-admin/values-dev.yaml
+@@ -27,6 +27,7 @@ services:
+   economieUrl: "http://service-economie:3000"
+   universesimulatorUrl: "http://service-universesimulator:9600"
+   npcUrl: "http://service-npc:9400"
++  npcClientUrl: "http://service-npc-cluster-client:9500"
+   missionUrl: "http://service-mission:3000"
+ 
+ # Issuer of the dev-local Keycloak (`hostname` in
+diff --git a/dyingstar-admin/values.yaml b/dyingstar-admin/values.yaml
+index 3800a66..96d3edb 100644
+--- a/dyingstar-admin/values.yaml
++++ b/dyingstar-admin/values.yaml
+@@ -97,9 +97,19 @@ services:
+   universesimulatorUrl: ""
+   # npc service admin API (chart service-npc, internal only, port 9400).
+   npcUrl: ""
++  # The cluster NPC client's API (chart service-npc, Service
++  # <release>-cluster-client, port 9500): shift patterns, workplaces, manual
++  # tasks, logs of the NPCs it plays. Its token is read from npcClient below.
++  npcClientUrl: ""
+   # mission service API (chart service-mission, port 3000).
+   missionUrl: ""
+ 
++# Token of the cluster NPC client's API: the Secret the service-npc chart creates
++# (`<release>-cluster-client-api`, key `token`, same namespace).
++npcClient:
++  existingSecret: "service-npc-cluster-client-api"
++  key: token
++
+ # Keycloak sign-in: the BFF is the OIDC client `dyingstar-admin`
+ # (confidential, standard flow). The BFF does not start without it.
+ oidc:
+diff --git a/service-npc/templates/_helpers.tpl b/service-npc/templates/_helpers.tpl
+index 26d034d..f30d756 100644
+--- a/service-npc/templates/_helpers.tpl
++++ b/service-npc/templates/_helpers.tpl
+@@ -74,3 +74,11 @@ Secret holding the cluster client's token key (clusterClient).
+ {{- define "service-npc.clusterKeySecret" -}}
+ {{- default (printf "%s-cluster-key" (include "service-npc.fullname" .)) .Values.clusterClient.existingSecret }}
+ {{- end }}
++
++{{/*
++Secret holding the token of the cluster client's API (key `token`): the admin
++panel's BFF reads it too (chart dyingstar-admin, same namespace).
++*/}}
++{{- define "service-npc.clusterApiSecret" -}}
++{{- default (printf "%s-cluster-client-api" (include "service-npc.fullname" .)) .Values.clusterClient.api.existingSecret }}
++{{- end }}
+diff --git a/service-npc/templates/cluster-client-api.yaml b/service-npc/templates/cluster-client-api.yaml
+new file mode 100644
+index 0000000..4bb3a86
+--- /dev/null
++++ b/service-npc/templates/cluster-client-api.yaml
+@@ -0,0 +1,34 @@
++{{- if and .Values.clusterClient.enabled .Values.clusterClient.api.enabled }}
++# The cluster client's API, inside the cluster only: the admin panel's BFF
++# reaches it with the token of the Secret below (shift patterns, workplaces,
++# manual tasks, logs). Never behind a route or a NodePort.
++apiVersion: v1
++kind: Service
++metadata:
++  name: {{ include "service-npc.fullname" . }}-cluster-client
++  labels:
++    {{- include "service-npc.labels" . | nindent 4 }}
++    app.kubernetes.io/component: cluster-client
++spec:
++  type: ClusterIP
++  ports:
++    - port: {{ .Values.clusterClient.api.port }}
++      targetPort: client-api
++      protocol: TCP
++      name: client-api
++  selector:
++    app.kubernetes.io/name: {{ include "service-npc.name" . }}-cluster-client
++    app.kubernetes.io/instance: {{ .Release.Name }}
++{{- if not .Values.clusterClient.api.existingSecret }}
++---
++apiVersion: v1
++kind: Secret
++metadata:
++  name: {{ include "service-npc.clusterApiSecret" . }}
++  labels:
++    {{- include "service-npc.labels" . | nindent 4 }}
++type: Opaque
++stringData:
++  token: {{ required "clusterClient.api.token (16+ characters) or clusterClient.api.existingSecret" .Values.clusterClient.api.token | quote }}
++{{- end }}
++{{- end }}
+diff --git a/service-npc/templates/cluster-client-deployment.yaml b/service-npc/templates/cluster-client-deployment.yaml
+index b6f7a10..0da5a88 100644
+--- a/service-npc/templates/cluster-client-deployment.yaml
++++ b/service-npc/templates/cluster-client-deployment.yaml
+@@ -58,9 +58,38 @@ spec:
+               value: /data
+             - name: RUST_LOG
+               value: {{ .Values.clusterClient.rustLog | quote }}
++            {{- if .Values.clusterClient.api.enabled }}
++            # Its API (shift patterns, workplaces, tasks, logs, its NPCs): for the
++            # admin panel's BFF, in the cluster only (Service ClusterIP, a token).
++            - name: NPC_CLIENT_API_BIND
++              value: "0.0.0.0:{{ .Values.clusterClient.api.port }}"
++            - name: NPC_CLIENT_API_TOKEN
++              valueFrom:
++                secretKeyRef:
++                  name: {{ include "service-npc.clusterApiSecret" . }}
++                  key: token
++            - name: NPC_OPEN_BROWSER
++              value: "0"
++            - name: NPC_LOG_BUFFER_LINES
++              value: {{ .Values.clusterClient.logBufferLines | quote }}
++            {{- else }}
++            - name: NPC_CLIENT_API_BIND
++              value: "off"
++            {{- end }}
+             {{- with .Values.clusterClient.env }}
+             {{- toYaml . | nindent 12 }}
+             {{- end }}
++          {{- if .Values.clusterClient.api.enabled }}
++          ports:
++            - name: client-api
++              containerPort: {{ .Values.clusterClient.api.port }}
++              protocol: TCP
++          readinessProbe:
++            tcpSocket:
++              port: client-api
++            initialDelaySeconds: 5
++            periodSeconds: 10
++          {{- end }}
+           {{- with .Values.clusterClient.resources }}
+           resources:
+             {{- toYaml . | nindent 12 }}
+diff --git a/service-npc/values-dev.yaml b/service-npc/values-dev.yaml
+index 2f79f8e..fbf0211 100644
+--- a/service-npc/values-dev.yaml
++++ b/service-npc/values-dev.yaml
+@@ -89,6 +89,9 @@ gateway:
+ clusterClient:
+   enabled: true
+   key: "npcgw_CUstuj1X_d_zkiA2_XdUXC9Fj_ThOO4yOcu9lqs-7wE"
++  # DEV ONLY: the admin panel reads it from the same Secret.
++  api:
++    token: "npccli_nL2Vzpdqdf9xA-slpIdPT58Wu6yl3Ui7"
+   env:
+     - name: LLM_ENABLED
+       value: "false"
+diff --git a/service-npc/values.yaml b/service-npc/values.yaml
+index 2dbf10a..a9b88ef 100644
+--- a/service-npc/values.yaml
++++ b/service-npc/values.yaml
+@@ -117,6 +117,17 @@ clusterClient:
+     enabled: true
+     size: 1Gi
+     storageClass: ""
++  # Its API, for the admin panel (shift patterns, workplaces, manual tasks, logs):
++  # a ClusterIP Service, never exposed outside the cluster. Token (16+
++  # characters) in `token`, or in existingSecret (key `token`); the admin panel's
++  # BFF reads the same Secret.
++  api:
++    enabled: true
++    port: 9500
++    token: ""
++    existingSecret: ""
++  # Recent log lines kept per NPC (GET /api/npcs/{id}/logs).
++  logBufferLines: 500
+   # The model the NPCs speak with (LLM_ENABLED, LLM_BASE_URL, LLM_MODEL…).
+   env: []
+   resources: {}

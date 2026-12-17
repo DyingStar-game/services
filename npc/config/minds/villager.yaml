@@ -1,0 +1,61 @@
+# Mind of a villager (docs/NPC_CERVEAU.md): it goes to talk to others when it
+# feels alone, answers who comes to talk to it, keeps its promises, strolls
+# otherwise. Only what the game has: walking and talking. A need the game gains
+# later (hunger, once eating is in) is added here, without code.
+format_version: 1
+needs:
+  social:  { start: 60, per_hour: -5, low: "tu te sens seul" }   # 100 = fulfilled
+# Each draws its character within these ranges (always the same for one NPC).
+traits:
+  sociable: { min: 0.15, max: 0.95, high: "bavard et chaleureux", low: "réservé, peu causant" }
+  curious:  { min: 0.2, max: 0.9, high: "curieux de tout", low: "casanier" }
+
+goals:
+  chat:
+    about: discuter avec quelqu'un
+    consider:
+      - { input: need.social, curve: { inverse: { from: 0, to: 100 } } }
+      - { input: nearby.npc, curve: bool }
+      - { input: trait.sociable, curve: linear }
+    task: chat
+  wander:
+    weight: 0.2
+    about: flâner dans le village
+    # A stay-at-home strolls less (never zero: it must do something).
+    consider: [{ input: trait.curious, curve: { linear: { from: -1, to: 1 } } }]
+    task: wander
+  # Another NPC comes to talk to it: it stops to answer.
+  answer:
+    about: répondre à quelqu'un qui vient te parler
+    urgent: true
+    weight: 0.9
+    consider: [{ input: invited }]
+    task: answer
+  # What its model may make it promise (tool `promise`).
+  join:
+    about: retrouver plus tard la personne qui te parle, pour discuter
+    promise: true
+    consider: [{ input: want.join, curve: linear }]
+    task: join
+  visit:
+    about: aller à un lieu pour quelqu'un (y passer, voir ce qui s'y passe)
+    promise: true
+    consider: [{ input: want.visit, curve: linear }]
+    task: visit
+
+tasks:
+  chat:
+    - do: [{ meet: someone }, talk]
+  wander:
+    - do: [{ stroll: 40 }, { wait: 30 }]
+  join:
+    - do: [{ meet: promised }, talk]
+  answer:
+    - do: [{ meet: inviter }, talk]
+  visit:
+    - do: [{ walk_to: promised }, { wait: 60 }]
+
+operators:
+  talk:
+    primitive: { chat: 45 }
+    effects: { need.social: 50 }

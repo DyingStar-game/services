@@ -1,0 +1,3 @@
+# Lines are long in this crate; keep them as written (cargo fmt, checked in PRs).
+max_width = 120
+use_small_heuristics = "Max"

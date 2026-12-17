@@ -1,0 +1,25 @@
+/.vs
+/.vscode
+
+node_modules/
+dist/
+.env
+.pnpm-store/
+
+# will have compiled files and executables
+persistence/debug/
+# Rust build output, in every service
+target/
+
+persistence/.cargo
+persistence/Cargo.lock
+
+# Python bytecode (npc/scripts)
+__pycache__/
+
+# graphify (graphe de connaissance local)
+graphify-out/
+
+# npc-client: the player's settings (its gateway key), kept beside it.
+npc/npc-client.env
+npc/dist/

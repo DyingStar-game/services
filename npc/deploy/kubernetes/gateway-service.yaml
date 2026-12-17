@@ -1,0 +1,22 @@
+{{- if .Values.gateway.webTransport.enabled }}
+# A Service of its own: the main one carries the admin API, which a NodePort
+# would expose.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "service-npc.fullname" . }}-gateway
+  labels:
+    {{- include "service-npc.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.gateway.webTransport.serviceType }}
+  ports:
+    - port: {{ .Values.gateway.webTransport.port }}
+      targetPort: gateway-wt
+      protocol: UDP
+      name: gateway-wt
+      {{- if and (eq .Values.gateway.webTransport.serviceType "NodePort") .Values.gateway.webTransport.nodePort }}
+      nodePort: {{ .Values.gateway.webTransport.nodePort }}
+      {{- end }}
+  selector:
+    {{- include "service-npc.selectorLabels" . | nindent 4 }}
+{{- end }}

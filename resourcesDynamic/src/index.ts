@@ -4,6 +4,7 @@ import * as dotenv from "dotenv";
 import app from "./app";
 import { testConnection } from "./db/connection";
 import { logger } from "./lib/logger";
+import { startMetricsServer } from "./lib/metrics";
 import { createStandaloneWebSocket } from "./websocket/server";
 
 dotenv.config();
@@ -24,6 +25,8 @@ const start = async () => {
 
   // WebSocket standalone
   createStandaloneWebSocket(WS_PORT);
+
+  startMetricsServer();
 
   // API Hono
   serve({

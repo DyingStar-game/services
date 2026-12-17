@@ -1,0 +1,215 @@
+--- a/service-npc/templates/_helpers.tpl
++++ b/service-npc/templates/_helpers.tpl
+@@ -60,3 +60,10 @@
+ {{- default "default" .Values.serviceAccount.name }}
+ {{- end }}
+ {{- end }}
++
++{{/*
++Secret holding the certificate of the gateway's WebTransport listener.
++*/}}
++{{- define "service-npc.gatewaySecret" -}}
++{{- default (printf "%s-gateway-tls" (include "service-npc.fullname" .)) .Values.gateway.webTransport.tlsSecretName }}
++{{- end }}
+--- a/service-npc/templates/deployment.yaml
++++ b/service-npc/templates/deployment.yaml
+@@ -56,6 +56,11 @@
+             - name: http
+               containerPort: {{ .Values.service.port }}
+               protocol: TCP
++            {{- if .Values.gateway.webTransport.enabled }}
++            - name: gateway-wt
++              containerPort: {{ .Values.gateway.webTransport.port }}
++              protocol: UDP
++            {{- end }}
+           env:
+             # The service binds ADMIN_BIND itself: drive it from the single
+             # source of truth so container/Service ports stay aligned.
+@@ -132,6 +137,14 @@
+               value: {{ .Values.resourcesDynamic.httpUrl | quote }}
+             - name: PLANET_INTERNAL_NAME
+               value: {{ .Values.planetInternalName | quote }}
++            {{- if .Values.gateway.webTransport.enabled }}
++            - name: GATEWAY_WT_BIND
++              value: "0.0.0.0:{{ .Values.gateway.webTransport.port }}"
++            - name: GATEWAY_WT_CERT
++              value: /app/gateway-tls/tls.crt
++            - name: GATEWAY_WT_KEY
++              value: /app/gateway-tls/tls.key
++            {{- end }}
+             {{- with .Values.env }}
+             {{- toYaml . | nindent 12 }}
+             {{- end }}
+@@ -151,13 +164,28 @@
+           resources:
+             {{- toYaml . | nindent 12 }}
+           {{- end }}
+-          {{- with .Values.volumeMounts }}
++          {{- if or .Values.volumeMounts .Values.gateway.webTransport.enabled }}
+           volumeMounts:
++            {{- if .Values.gateway.webTransport.enabled }}
++            # A directory, not a subPath: the service reloads a renewed certificate.
++            - name: gateway-tls
++              mountPath: /app/gateway-tls
++              readOnly: true
++            {{- end }}
++            {{- with .Values.volumeMounts }}
+             {{- toYaml . | nindent 12 }}
++            {{- end }}
+           {{- end }}
+-      {{- with .Values.volumes }}
++      {{- if or .Values.volumes .Values.gateway.webTransport.enabled }}
+       volumes:
++        {{- if .Values.gateway.webTransport.enabled }}
++        - name: gateway-tls
++          secret:
++            secretName: {{ include "service-npc.gatewaySecret" . }}
++        {{- end }}
++        {{- with .Values.volumes }}
+         {{- toYaml . | nindent 8 }}
++        {{- end }}
+       {{- end }}
+       {{- with .Values.nodeSelector }}
+       nodeSelector:
+--- /dev/null
++++ b/service-npc/templates/gateway-certificate.yaml
+@@ -0,0 +1,17 @@
++{{- if and .Values.gateway.webTransport.enabled .Values.gateway.webTransport.certificate.enabled }}
++# Terminated by the service itself: QUIC cannot go through Traefik (cf. the
++# horizon chart).
++apiVersion: cert-manager.io/v1
++kind: Certificate
++metadata:
++  name: {{ include "service-npc.fullname" . }}-gateway
++  labels:
++    {{- include "service-npc.labels" . | nindent 4 }}
++spec:
++  secretName: {{ include "service-npc.gatewaySecret" . }}
++  dnsNames:
++    {{- required "gateway.webTransport.certificate.dnsNames is required" .Values.gateway.webTransport.certificate.dnsNames | toYaml | nindent 4 }}
++  issuerRef:
++    name: {{ .Values.gateway.webTransport.certificate.issuerName }}
++    kind: {{ .Values.gateway.webTransport.certificate.issuerKind }}
++{{- end }}
+--- /dev/null
++++ b/service-npc/templates/gateway-httproute.yaml
+@@ -0,0 +1,24 @@
++{{- if .Values.gateway.httpRoute.enabled }}
++# WebSocket of the gateway, and nothing else: the same port serves the admin
++# API, hence the exact path.
++apiVersion: gateway.networking.k8s.io/v1
++kind: HTTPRoute
++metadata:
++  name: {{ include "service-npc.fullname" . }}-gateway
++  labels:
++    {{- include "service-npc.labels" . | nindent 4 }}
++spec:
++  parentRefs:
++    {{- toYaml .Values.gateway.httpRoute.parentRefs | nindent 4 }}
++  hostnames:
++    {{- required "gateway.httpRoute.hostnames is required" .Values.gateway.httpRoute.hostnames | toYaml | nindent 4 }}
++  rules:
++    - matches:
++        - path:
++            type: Exact
++            value: /gateway/control
++      backendRefs:
++        - name: {{ include "service-npc.fullname" . }}
++          port: {{ .Values.service.port }}
++          weight: 1
++{{- end }}
+--- /dev/null
++++ b/service-npc/templates/gateway-service.yaml
+@@ -0,0 +1,22 @@
++{{- if .Values.gateway.webTransport.enabled }}
++# A Service of its own: the main one carries the admin API, which a NodePort
++# would expose.
++apiVersion: v1
++kind: Service
++metadata:
++  name: {{ include "service-npc.fullname" . }}-gateway
++  labels:
++    {{- include "service-npc.labels" . | nindent 4 }}
++spec:
++  type: {{ .Values.gateway.webTransport.serviceType }}
++  ports:
++    - port: {{ .Values.gateway.webTransport.port }}
++      targetPort: gateway-wt
++      protocol: UDP
++      name: gateway-wt
++      {{- if and (eq .Values.gateway.webTransport.serviceType "NodePort") .Values.gateway.webTransport.nodePort }}
++      nodePort: {{ .Values.gateway.webTransport.nodePort }}
++      {{- end }}
++  selector:
++    {{- include "service-npc.selectorLabels" . | nindent 4 }}
++{{- end }}
+--- a/service-npc/values-dev.yaml
++++ b/service-npc/values-dev.yaml
+@@ -65,3 +65,22 @@
+ # Wait for the CloudNativePG database before starting (see values.yaml).
+ waitForDatabase:
+   enabled: true
++
++# NPC gateway: ws://npc.dyingstar.local/gateway/control (plain, dev only), and
++# https://<minikube ip>:30102/gateway/control (self-signed: NPC_GATEWAY_INSECURE=true).
++gateway:
++  httpRoute:
++    enabled: true
++    parentRefs:
++      - name: traefik-gateway
++        namespace: traefik
++        sectionName: web
++    hostnames:
++      - npc.dyingstar.local
++  webTransport:
++    enabled: true
++    nodePort: 30102
++    certificate:
++      issuerName: local-selfsigned-issuer
++      dnsNames:
++        - npc.dyingstar.local
+--- a/service-npc/values.yaml
++++ b/service-npc/values.yaml
+@@ -57,7 +57,8 @@
+   # runAsNonRoot: true
+   # runAsUser: 1000
+ 
+-# Internal only: no Ingress / HTTPRoute. The admin panel BFF (dyingstar-admin,
++# The admin API is internal only (`gateway` below exposes its own path, not the
++# admin one). The admin panel BFF (dyingstar-admin,
+ # `services.npcUrl`) calls the admin REST API in-cluster at
+ # http://<fullname>:<port> (http://service-npc:9400).
+ service:
+@@ -65,6 +66,32 @@
+   # Admin REST API port (axum). The chart injects ADMIN_BIND=0.0.0.0:<port>, so
+   # this single value drives the container port and the Service port.
+   port: 9400
++
++# NPC gateway: where the clients of remote NPCs connect (npc/docs/NPC_GATEWAY.md
++# in the services repo). Needs an image with the gateway. Each transport is off
++# unless enabled.
++gateway:
++  # WebSocket, through Traefik. A client sends its key on it: use a TLS listener
++  # anywhere but in dev.
++  httpRoute:
++    enabled: false
++    parentRefs: []
++    hostnames: []
++  # WebTransport (HTTP/3 over UDP), terminated by the service.
++  webTransport:
++    enabled: false
++    port: 9443
++    serviceType: NodePort
++    # UDP NodePort to expose on each node — set in env overlay
++    nodePort:
++    # Secret with tls.crt and tls.key. Default: <fullname>-gateway-tls.
++    tlsSecretName: ""
++    # cert-manager Certificate creating that secret.
++    certificate:
++      enabled: true
++      issuerName: letsencrypt
++      issuerKind: ClusterIssuer
++      dnsNames: []
+ 
+ resources: {}
+   # limits:

@@ -1,0 +1,17 @@
+{{- if and .Values.clusterClient.enabled .Values.clusterClient.persistence.enabled }}
+# The cluster client's store: the NPCs it declared, the roles it gave, their notes.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "service-npc.fullname" . }}-cluster-client
+  labels:
+    {{- include "service-npc.labels" . | nindent 4 }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with .Values.clusterClient.persistence.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.clusterClient.persistence.size }}
+{{- end }}

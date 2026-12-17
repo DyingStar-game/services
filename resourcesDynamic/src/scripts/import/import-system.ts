@@ -1,6 +1,6 @@
-import { createPlanet, createSystem } from "@db/queries";
-import { createMoon } from "@db/queries/moons";
-import { createStar } from "@db/queries/stars";
+import { upsertPlanet, upsertSystem } from "@db/queries";
+import { upsertMoon } from "@db/queries/moons";
+import { upsertStar } from "@db/queries/stars";
 import type {
   Moon,
   NewMoon,
@@ -31,7 +31,12 @@ const jsonFiles = files.filter((file) => file.endsWith(".json"));
 const MASS_SUN = 1.989e30;
 const MASS_EARTH = 5.972e24;
 const AU = 1.496e11;
-const DISTANCE_FACTOR = 3;
+// System scale. 1 = true 1:1 — real distances AND real radii. It used to be 3, shrinking the whole
+// system (orbital distances + body radii below), masses kept real, so orbits ran faster and bodies were
+// smaller. But the terrain is authored at the real radius, so at 3 the ephemeris (radii, moon distances)
+// disagreed with the ground you walk on — moons ended up far too close to full-size planets. 1:1 makes
+// the served ephemeris match the terrain. Trade-off: orbits now run at their real (imperceptible) period.
+const DISTANCE_FACTOR = 1;
 
 let flatInfo: FlatType;
 
@@ -104,7 +109,7 @@ const importSystemDb = async (system: SystemType) => {
     name: system.name,
     internalName: system.name.toLowerCase(),
   };
-  return await createSystem(newSystem);
+  return await upsertSystem(newSystem);
 };
 
 const importStarDb = async (star: StarType, system: System) => {
@@ -114,7 +119,7 @@ const importStarDb = async (star: StarType, system: System) => {
     massKg: star.mass_Sun * MASS_SUN,
     systemId: system.id,
   };
-  return await createStar(newStar);
+  return await upsertStar(newStar);
 };
 
 const getFlatInfo = (planetNumber: number, flatName: string) => {
@@ -152,7 +157,7 @@ const importPlanetDb = async (
     tidalLocked: planet.tidal_locked,
     tiltRad: convertDegToRad(planet.tilt_deg),
   };
-  return await createPlanet(newPlanet);
+  return await upsertPlanet(newPlanet);
 };
 
 const importMoonDb = async (
@@ -178,7 +183,7 @@ const importMoonDb = async (
     tidalLocked: moon.spin_locked,
     tiltRad: 0, // TODO: Missing data
   };
-  return await createMoon(newMoon);
+  return await upsertMoon(newMoon);
 };
 
 const convertDegToRad = (degree: number): number => {
