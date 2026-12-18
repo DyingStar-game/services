@@ -23,6 +23,7 @@ jobs:
           import json, os
 
           SERVICE_MAP = {
+              'service:chatauth':         'services/chatauth',
               'service:monitoring':       'services/monitoring',
               'service:persistence':      'services/persistence',
               'service:resourcesDynamic': 'services/resourcesDynamic',
