@@ -9,6 +9,8 @@ on:
     tags:
       - "chatauth-v*"
       - "economie-v*"
+      - "inventory-v*"
+      - "mission-v*"
       - "monitoring-v*"
       - "persistence-v*"
       - "resourcesdynamic-v*"
@@ -26,6 +28,8 @@ jobs:
           case "$TAG" in
             chatauth-v*)         component=services/chatauth ;;
             economie-v*)         component=services/economie ;;
+            inventory-v*)        component=services/inventory ;;
+            mission-v*)          component=services/mission ;;
             monitoring-v*)       component=services/monitoring ;;
             persistence-v*)      component=services/persistence ;;
             resourcesdynamic-v*) component=services/resourcesDynamic ;;
