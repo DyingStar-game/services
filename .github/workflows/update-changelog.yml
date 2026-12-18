@@ -26,6 +26,7 @@ jobs:
               'service:chatauth':         'services/chatauth',
               'service:economie':         'services/economie',
               'service:inventory':        'services/inventory',
+              'service:market':           'services/market',
               'service:mission':          'services/mission',
               'service:monitoring':       'services/monitoring',
               'service:persistence':      'services/persistence',
