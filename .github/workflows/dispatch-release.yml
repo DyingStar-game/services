@@ -16,6 +16,7 @@ on:
       - "persistence-v*"
       - "resourcesdynamic-v*"
       - "social-v*"
+      - "universesimulator-v*"
 
 jobs:
   dispatch:
@@ -36,6 +37,7 @@ jobs:
             persistence-v*)      component=services/persistence ;;
             resourcesdynamic-v*) component=services/resourcesDynamic ;;
             social-v*)           component=services/social ;;
+            universesimulator-v*) component=services/universesimulator ;;
             *) echo "::error::No changelog component for tag $TAG"; exit 1 ;;
           esac
           echo "component=$component" >> "$GITHUB_OUTPUT"
