@@ -10,6 +10,7 @@ on:
       - "chatauth-v*"
       - "economie-v*"
       - "inventory-v*"
+      - "market-v*"
       - "mission-v*"
       - "monitoring-v*"
       - "persistence-v*"
@@ -29,6 +30,7 @@ jobs:
             chatauth-v*)         component=services/chatauth ;;
             economie-v*)         component=services/economie ;;
             inventory-v*)        component=services/inventory ;;
+            market-v*)           component=services/market ;;
             mission-v*)          component=services/mission ;;
             monitoring-v*)       component=services/monitoring ;;
             persistence-v*)      component=services/persistence ;;
