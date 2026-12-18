@@ -33,6 +33,7 @@ jobs:
               'service:resourcesDynamic': 'services/resourcesDynamic',
               'service:social':           'services/social',
               'service:universesimulator': 'services/universesimulator',
+              'service:weather':          'services/weather',
           }
           labels = [lbl['name'] for lbl in json.loads(os.environ.get('PR_LABELS', '[]'))]
           component = next((SERVICE_MAP[l] for l in labels if l in SERVICE_MAP), '')
