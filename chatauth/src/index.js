@@ -40,6 +40,9 @@ const SERVICE_CLIENTS = (process.env.CHAT_SERVICE_CLIENTS || "svc-social")
   .filter(Boolean);
 const CACHE_TTL_MS = Number(process.env.CHAT_ACL_CACHE_TTL_SECONDS || 30) * 1000;
 const CACHE_MAX = Number(process.env.CHAT_ACL_CACHE_MAX || 10000);
+// One log line per request is a debugging aid: go-auth calls /acl for every
+// message delivered to every subscriber, so it is off unless asked for.
+const LOG_REQUESTS = /^(1|true|yes|on)$/i.test(process.env.CHAT_LOG_REQUESTS || "");
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -100,12 +103,15 @@ const app = express();
 
 // go-auth logs its own denials but nothing about the calls it makes, so the
 // adapter is a black box whenever a check misbehaves ("api error: " with no
-// detail is the classic symptom). Log one line per request, whatever it is:
-// mounted before the body parsers so requests that never reach a route are
-// still visible, and hooked on `finish` so the status is the one actually sent.
+// detail is the classic symptom). With CHAT_LOG_REQUESTS, log one line per
+// request, whatever it is; otherwise only the requests that failed (5xx or a
+// body that did not parse). Mounted before the body parsers so requests that
+// never reach a route are still visible, and hooked on `finish` so the status
+// is the one actually sent.
 app.use((req, res, next) => {
   const startedAt = process.hrtime.bigint();
   res.on("finish", () => {
+    if (!LOG_REQUESTS && res.statusCode < 500 && !res.locals.bodyParseFailed) return;
     const ms = Number(process.hrtime.bigint() - startedAt) / 1e6;
     const auth = req.headers.authorization || "";
     console.log(
@@ -202,7 +208,8 @@ app.listen(PORT, () => {
   console.log(
     `[chat-auth] listening on :${PORT} | issuer=${ISSUER} | root=${TOPIC_ROOT} | ` +
       `notify=${NOTIFY_ROOT} | services=${SERVICE_CLIENTS.join(",")} | ` +
-      `allowed=${ALLOWED_TOPICS.join(",")} | social=${isSocialConfigured() ? "on" : "OFF"}`
+      `allowed=${ALLOWED_TOPICS.join(",")} | social=${isSocialConfigured() ? "on" : "OFF"} | ` +
+      `request log=${LOG_REQUESTS ? "on" : "off"}`
   );
   if (!isSocialConfigured()) {
     console.warn(

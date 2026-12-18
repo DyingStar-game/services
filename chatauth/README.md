@@ -81,6 +81,7 @@ corporation channels are refused.
 | `CHAT_SOCIAL_SERVICE_CLIENT_SECRET` | *(empty)* | its secret |
 | `CHAT_ACL_CACHE_TTL_SECONDS` | `30` | membership/mute cache TTL |
 | `CHAT_ACL_CACHE_MAX` | `10000` | cache entry cap |
+| `CHAT_LOG_REQUESTS` | *(off)* | `true`: one log line per request (method, path, body with secrets redacted, status, time). Off: only failed requests (5xx, unparsable body). ACL denials are always logged |
 
 ## Development
 
