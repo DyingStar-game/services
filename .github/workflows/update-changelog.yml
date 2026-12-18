@@ -25,6 +25,8 @@ jobs:
           SERVICE_MAP = {
               'service:chatauth':         'services/chatauth',
               'service:economie':         'services/economie',
+              'service:inventory':        'services/inventory',
+              'service:mission':          'services/mission',
               'service:monitoring':       'services/monitoring',
               'service:persistence':      'services/persistence',
               'service:resourcesDynamic': 'services/resourcesDynamic',
