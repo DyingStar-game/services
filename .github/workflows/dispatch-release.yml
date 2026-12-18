@@ -8,6 +8,7 @@ on:
   push:
     tags:
       - "chatauth-v*"
+      - "economie-v*"
       - "monitoring-v*"
       - "persistence-v*"
       - "resourcesdynamic-v*"
@@ -24,6 +25,7 @@ jobs:
         run: |
           case "$TAG" in
             chatauth-v*)         component=services/chatauth ;;
+            economie-v*)         component=services/economie ;;
             monitoring-v*)       component=services/monitoring ;;
             persistence-v*)      component=services/persistence ;;
             resourcesdynamic-v*) component=services/resourcesDynamic ;;
