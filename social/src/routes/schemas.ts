@@ -199,6 +199,8 @@ export const corporationQueryOptional = limitQuery.extend({ corporationId: uuidS
 // ── Corporations ────────────────────────────────────────────────────────────
 
 export const corporationIdParams = z.object({ corporationId: uuidSchema });
+/** `GET /internal/corporations/:corporationId/roster`: the action each member is checked against. */
+export const rosterQuery = z.object({ action: actionSchema });
 /** Attach to a holding company (`parentId`), or detach with `null`. */
 export const corporationParentBody = z.object({ parentId: uuidSchema.nullable() });
 /** Attach the corporation to a political entity (fiscal home), or detach with `null`. */

@@ -12,7 +12,8 @@
  *  6. otherwise                   → `missing_permission`
  */
 import { currentLang } from '../i18n/index.js';
-import { getCorporationMembership } from './corporations.service.js';
+import type { EntityType } from '../db/schema/index.js';
+import { getCorporationMembership, listCorporationRoster } from './corporations.service.js';
 import { getPoliticalMembership } from './politics.service.js';
 import {
   PERMISSION_CATALOG,
@@ -70,6 +71,36 @@ export function evaluateAction(
   }
   if (descriptor?.defaultMember) return { allowed: true, reason: 'allowed' };
   return { allowed: false, reason: 'missing_permission' };
+}
+
+/** A corporation member and whether their rank holds one action (`GET /internal/corporations/:id/roster`). */
+export interface RosterMember {
+  playerId: string;
+  entityType: EntityType;
+  /** Name of the rank held. */
+  role: string;
+  /** True when the rank is the CEO's. */
+  leader: boolean;
+  /** Whether the rank holds the action asked for, by the same rule as `authorize` (evaluateAction). */
+  allowed: boolean;
+}
+
+/**
+ * Every member of a corporation, each with whether they hold `action`: economie pays its payroll by it
+ * (the leader, who holds the treasury, the others) without reading the ranks itself.
+ * @param corporationId - Corporation id.
+ * @param action - Action to evaluate for each member.
+ * @returns Members, highest rank first.
+ */
+export async function corporationRoster(corporationId: string, action: string): Promise<RosterMember[]> {
+  const members = await listCorporationRoster(corporationId);
+  return members.map(({ playerId, entityType, rank }) => ({
+    playerId,
+    entityType,
+    role: rank.name,
+    leader: rank.isCeo,
+    allowed: evaluateAction('corporation', action, rank.permissions ?? [], rank.isCeo).allowed,
+  }));
 }
 
 /**
