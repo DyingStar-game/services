@@ -157,6 +157,42 @@ export async function authorizeAction(input: {
   });
 }
 
+// ── Corporation roster ───────────────────────────────────────────────────────
+
+/** A corporation member as Social lists it, with whether their rank holds the action asked for. */
+export interface RosterMember {
+  playerId: string;
+  entityType: 'player' | 'npc';
+  /** Name of the rank held. */
+  role: string;
+  /** True when the rank is the CEO's. */
+  leader: boolean;
+  allowed: boolean;
+}
+
+/**
+ * Every member of a corporation, as Social (which owns the membership) knows them, each with whether
+ * their rank holds `action`.
+ * @param corporationId - Corporation id.
+ * @param action - Action evaluated for each member.
+ * @returns Members, highest rank first.
+ */
+export async function fetchCorporationRoster(corporationId: string, action: string): Promise<RosterMember[]> {
+  if (!env.social.apiUrl) {
+    throw new HttpError(503, 'SOCIAL_NOT_CONFIGURED', 'SOCIAL_API_URL is not configured');
+  }
+  const params = new URLSearchParams({ action });
+  const res = await fetch(`${env.social.apiUrl}/api/internal/corporations/${corporationId}/roster?${params.toString()}`, {
+    headers: { 'Accept-Language': currentLang(), ...(await authHeaders()) },
+  });
+  if (res.ok) return ((await res.json()) as { items?: RosterMember[] }).items ?? [];
+  const text = await res.text().catch(() => '');
+  throw new HttpError(502, 'SOCIAL_LOOKUP_FAILED', `Social lookup failed (${res.status}): ${text}`, {
+    status: res.status,
+    body: text,
+  });
+}
+
 // ── Player notifications ─────────────────────────────────────────────────────
 
 /** A best-effort push relayed by Social to the player's MQTT channel. */

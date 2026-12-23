@@ -3,7 +3,7 @@
  * configurable internal tax and donations from members. Membership is keyed on the
  * opaque `corporationId` shared with the Social service.
  */
-import { and, count, desc, eq, gte, inArray, lte, or } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, lte, notInArray, or } from 'drizzle-orm';
 import { t } from '../i18n/index.js';
 
 import { env } from '../config/env.js';
@@ -26,7 +26,7 @@ import {
   ensurePlayerAccount,
   getCorporationAccounts,
 } from './accounts.service.js';
-import { authorizeAction, isSocialConfigured } from './social.client.js';
+import { authorizeAction, fetchCorporationRoster, isSocialConfigured, type RosterMember } from './social.client.js';
 import { transfer, type MovementResult } from './transactions.service.js';
 
 const ROLE_RANK: Record<CorporationRole, number> = { member: 1, treasurer: 2, leader: 3 };
@@ -177,6 +177,50 @@ export async function setCorporationMember(
     })
     .returning();
   return row;
+}
+
+/**
+ * The treasury role of a member as Social lists them: the CEO leads, a rank holding the treasury action
+ * (TREASURY_ACTION) is treasurer, everyone else a member. Pure.
+ * @param member - Social's roster entry.
+ * @returns Role in the treasury.
+ */
+export function treasuryRoleOf(member: RosterMember): CorporationRole {
+  if (member.leader) return 'leader';
+  return member.allowed ? 'treasurer' : 'member';
+}
+
+/**
+ * Brings the local `corporation_members` mirror in line with Social, which owns the membership: every
+ * member Social lists is upserted with their treasury role, and a PLAYER the mirror holds who left is
+ * removed (with their salary override). NPC staff only economie knows of stay. The payroll, the primes
+ * and the per-member salaries read the mirror; nothing filled it for players, so the payroll paid nobody
+ * and answered "done" (playtest report 2026-12-19). Without Social (local dev) the mirror stays as it is.
+ * @param corporationId - Corporation id.
+ */
+export async function syncCorporationMembers(corporationId: string): Promise<void> {
+  if (!isSocialConfigured()) return;
+  const roster = await fetchCorporationRoster(corporationId, TREASURY_ACTION);
+  const listed = roster.map((m) => m.playerId);
+  await db.transaction(async (tx) => {
+    for (const member of roster) {
+      const role = treasuryRoleOf(member);
+      const holderType: CorporationMemberHolderType = member.entityType === 'npc' ? 'npc' : 'player';
+      await tx
+        .insert(corporationMembers)
+        .values({ corporationId, playerId: member.playerId, role, holderType })
+        .onConflictDoUpdate({
+          target: [corporationMembers.corporationId, corporationMembers.playerId],
+          set: { role, holderType },
+        });
+    }
+    const leavers = and(
+      eq(corporationMembers.corporationId, corporationId),
+      eq(corporationMembers.holderType, 'player'),
+      listed.length > 0 ? notInArray(corporationMembers.playerId, listed) : undefined,
+    );
+    await tx.delete(corporationMembers).where(leavers);
+  });
 }
 
 /**
