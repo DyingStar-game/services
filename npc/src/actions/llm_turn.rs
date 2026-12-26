@@ -328,14 +328,16 @@ impl LlmTurn {
         let handled = self.handled.lock().unwrap();
         let replied = self.replied.lock().unwrap();
         let npc_chat = self.npc_chat.lock().unwrap();
-        let heard = p.heard.iter().find(|h| {
+        let to_answer = |h: &&Heard| {
             // Un PNJ qui parle à un PNJ : tant que le budget de réponses n'est pas épuisé.
             (!h.is_npc
                 || npc_chat.get(&h.uuid).is_none_or(|(n, last)| *n < NPC_REPLY_BUDGET || last.elapsed() >= NPC_COOLOFF))
                 && handled.get(&h.uuid).is_none_or(|t| h.at > *t)
                 && replied.get(&h.uuid).is_none_or(|t| now.duration_since(*t) >= self.reply_gap)
-        });
-        if let Some(h) = heard {
+        };
+        // A person before another NPC, whoever spoke first: two NPCs chatting never keep a player waiting.
+        let heard = p.heard.iter().filter(|h| !h.is_npc).find(to_answer);
+        if let Some(h) = heard.or_else(|| p.heard.iter().find(to_answer)) {
             return Some(Trigger::Heard(h.clone()));
         }
         let approached = self.approached.lock().unwrap();
@@ -1336,7 +1338,10 @@ impl Action for LlmTurn {
             self.last_chat.lock().unwrap().is_none_or(|t| t.elapsed() >= Duration::from_millis(cfg.cooldown_ms));
         let now = Instant::now();
         let p = perceive(&ctx.world, now);
-        cooled && (self.trigger(&p, now).is_some() || !self.unseen(&p).is_empty())
+        match self.trigger(&p, now) {
+            Some(Trigger::Heard(h)) if !h.is_npc => true,
+            t => cooled && (t.is_some() || !self.unseen(&p).is_empty()),
+        }
     }
 
     /// Répond de vive voix pendant une autre action : interprète (sans jamais s'arrêter :
@@ -1421,17 +1426,21 @@ impl LlmTurn {
                     return Ok(());
                 }
                 let p = perceive(&ctx.world, Instant::now());
-                if !p.heard.is_empty() {
-                    heard = p;
-                }
+                // The line of one does not wipe that of another, not answered yet.
+                heard.heard.retain(|h| p.heard.iter().all(|n| n.uuid != h.uuid));
+                heard.heard.extend(p.heard);
+                heard.heard.sort_by_key(|h| h.at);
                 if self.screen(ctx, true).await? {
                     return Ok(());
                 }
                 // Une nouvelle réplique pendant la marche : on y répond (jamais un
                 // simple « joueur arrivé » : on ne salue pas en marchant).
-                if self.active().is_some() && last_turn.elapsed() >= cooldown {
-                    if let Some(t @ Trigger::Heard(_)) = self.trigger_after(&ctx.world, &heard) {
-                        break t;
+                // The pause between two turns is for the chat of NPCs, a person is answered at once.
+                if self.active().is_some() {
+                    if let Some(Trigger::Heard(h)) = self.trigger_after(&ctx.world, &heard) {
+                        if !h.is_npc || last_turn.elapsed() >= cooldown {
+                            break Trigger::Heard(h);
+                        }
                     }
                 }
                 tokio::time::sleep(Duration::from_millis(250)).await;
@@ -1634,6 +1643,20 @@ impl LlmTurn {
                 situation.push_str(line);
             }
         }
+        // He leads nobody, so no place was listed: the ones he knows by name, or that there is none to name (a mayor
+        // made up a fountain and a square). Whatever was asked: the question is not always understood as one of place.
+        if heard.is_some() && !cfg.tool_kinds().contains(&ToolKind::GoToPlace) {
+            let known: Vec<String> = places
+                .iter()
+                .filter(|p| p.id != "home")
+                .map(|p| format!("\n- {}", crate::llm::validate::sanitize_text(&p.desc)))
+                .collect();
+            situation.push_str(&if known.is_empty() {
+                "\nLieux autour d'ici : tu ne connais que ceux dont parle ton personnage ou ce que tu sais du monde, n'en nomme aucun autre.".to_string()
+            } else {
+                format!("\nLieux que tu connais autour d'ici (n'en nomme aucun autre) :{}", known.concat())
+            });
+        }
         if let Some(line) = map.as_deref().and_then(|wd| crate::llm::geography::orientation_line(&ctx.world, wd)) {
             situation.push('\n');
             situation.push_str(&line);
@@ -1714,7 +1737,11 @@ impl LlmTurn {
         let turn = Turn {
             persona: self.persona(cfg),
             situation,
-            heard_lang: heard.as_ref().and_then(|h| h.lang.clone()),
+            // Of a newcomer who spoke before, the language is known; of the others, not until their first word.
+            heard_lang: match &heard {
+                Some(h) => h.lang.clone(),
+                None => ctx.world.players.get(&interlocutor).and_then(|p| p.conversation_lang.clone()),
+            },
             heard: heard.map(|h| (h.name.unwrap_or_else(|| "inconnu".into()), h.text)),
             history,
             memories,
@@ -2578,6 +2605,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_player_is_answered_before_an_npc_who_spoke_first() {
+        let (rt, _) = runtime(&[], true);
+        let a = action(Some(json!({})), Some(rt));
+        let w = world_with_alice(1002.0);
+        at(&w, "elvis", 1003.0);
+        w.apply(&frame(GorcKind::UpdateProperty, "elvis", json!({ "name": "Elvis", "is_npc": true })));
+        say(&w, "elvis", "Tu vas bien ?");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        say(&w, ALICE, "Où est le garage ?");
+        let now = Instant::now();
+        assert!(matches!(a.trigger(&perceive(&w, now), now), Some(Trigger::Heard(h)) if h.uuid == ALICE));
+        a.handled.lock().unwrap().insert(ALICE.into(), now);
+        assert!(matches!(a.trigger(&perceive(&w, now), now), Some(Trigger::Heard(h)) if h.uuid == "elvis"));
+        // Right after a turn, only a person is answered without a pause.
+        *a.last_chat.lock().unwrap() = Some(now);
+        let (c, _rx) = ctx(w.clone());
+        assert!(!a.chat_while_busy(&c));
+        a.handled.lock().unwrap().remove(ALICE);
+        assert!(a.chat_while_busy(&c));
+    }
+
+    #[tokio::test]
     async fn what_is_said_to_a_neighbour_is_heard_kept_and_used_only_when_he_is_spoken_to() {
         let store = Arc::new(crate::llm::memory::testing::FakeStore::default());
         let (rt, fake) = runtime_with_memory(&[r#"{"tool":"say","text":"Le garage ? Derrière la mine."}"#], store);
@@ -2609,7 +2658,7 @@ mod tests {
         let store = Arc::new(crate::llm::memory::testing::FakeStore::default());
         let (rt, fake) = runtime_with_memory(
             &[
-                r#"{"tool":"say","text":"Je te montrerai.","note":"Alice cherche un véhicule","importance":4}"#,
+                r#"{"tool":"say","text":"Je vais y penser.","note":"Alice cherche un véhicule","importance":4}"#,
                 r#"{"tool":"say","text":"Alors, ce véhicule ?"}"#,
             ],
             store.clone(),
@@ -3359,7 +3408,7 @@ mod tests {
 
     #[tokio::test]
     async fn never_repeats_the_same_sentence_to_the_same_player() {
-        let (rt, _) = runtime(&[r#"{"tool":"say","text":"Suivez-moi !"}"#; 3], true);
+        let (rt, _) = runtime(&[r#"{"tool":"say","text":"Me voilà !"}"#; 3], true);
         let mut a = action(Some(json!({})), Some(rt));
         a.reply_gap = Duration::ZERO;
         let w = world_with_alice(1002.0);

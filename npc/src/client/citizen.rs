@@ -98,10 +98,15 @@ pub fn citizen(lent: &Lent) -> Citizen {
     let (temper, line) = TEMPERS[pick(lent, "temper", TEMPERS.len())];
     let name = format!("{first} {family}");
     let persona = format!(
-        "Tu es {name}, {} du village. Tu es {temper}. {line} Tu {job} ; tu n'es ni un chef ni un personnage important, \
+        "Tu es {name}, {} du village. Tu es {temper}. {line} {gender} Tu {job} ; tu n'es ni un chef ni un personnage important, \
          juste quelqu'un qui vit ici. Tu ne sais rien de ce qui se passe loin du village et tu ne promets rien que tu ne \
          puisses tenir. Tu réponds en une ou deux phrases courtes.",
         if lent.female { "habitante" } else { "habitant" },
+        gender = if lent.female {
+            "Tu es une femme : tu parles de toi au féminin."
+        } else {
+            "Tu es un homme : tu parles de toi au masculin."
+        },
         job = job_of(lent.workplace.as_deref()),
     );
     Citizen { name, persona }
@@ -143,7 +148,7 @@ mod tests {
     fn the_persona_holds_the_name_the_job_and_the_gender() {
         let f = citizen(&Lent { female: true, workplace: Some("mine_site".into()), ..lent(3) });
         assert!(f.persona.contains(&f.name));
-        assert!(f.persona.contains("habitante"));
+        assert!(f.persona.contains("habitante") && f.persona.contains("au féminin"));
         assert!(f.persona.contains("la mine"));
         assert!(citizen(&lent(3)).persona.contains("garage"));
         assert!(citizen(&Lent { workplace: None, ..lent(3) }).persona.contains("ordinaire"));

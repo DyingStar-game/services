@@ -77,7 +77,7 @@ fn last_said(history: &[HistoryLine], n: usize) -> impl Iterator<Item = &String>
 
 /// Version of the prompt's wording, written in each turn's journal: change it with the rules, so
 /// that a better or worse run can be tied to the prompt it was played with.
-pub const PROMPT_VERSION: &str = "2026-12-13.2";
+pub const PROMPT_VERSION: &str = "2026-12-26.1";
 
 const SYSTEM_RULES: &str = "Tu incarnes un personnage non-joueur dans un jeu de science-fiction. \
 Tu réponds TOUJOURS par un unique objet JSON, sans texte autour. \
@@ -243,7 +243,7 @@ pub fn build_messages(
             defang(text)
         ));
     }
-    if let Some(lang) = turn.heard_lang.as_deref().filter(|_| !turn.fixed_language && turn.heard.is_some()) {
+    if let Some(lang) = turn.heard_lang.as_deref().filter(|_| !turn.fixed_language) {
         user.push_str(&format!(
             "\n\nLe jeu de ce joueur est réglé sur la langue « {lang} » : réponds dans cette langue."
         ));
@@ -335,7 +335,12 @@ pub async fn decide(
                 Intent::Say { text, .. } => {
                     let recent: Vec<String> = last_said(&turn.history, 4).cloned().collect();
                     let heard = turn.heard.as_ref().map(|(_, t)| t.as_str()).unwrap_or("");
-                    if attempt == 1 && super::validate::repeats(text, &recent) {
+                    // On foot he goes nowhere for anyone, and no vehicle to drive is at hand.
+                    let stays = !cfg.tool_kinds().contains(&ToolKind::GoToPlace)
+                        && !ctx.allowed_tools.iter().any(|t| matches!(t, ToolKind::DriveTo | ToolKind::EnterVehicle));
+                    if attempt == 1 && stays && super::validate::offers_to_lead(text) {
+                        Err(Rejection::CannotLead)
+                    } else if attempt == 1 && super::validate::repeats(text, &recent) {
                         Err(Rejection::Repeats)
                     } else if attempt == 1
                         && !turn.fixed_language
@@ -480,8 +485,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_a_character_who_can_lead_somebody_offers_it() {
+        let lead = r#"{"tool":"say","text":"Je ne sais pas, mais je peux t'y conduire."}"#;
+        let b = FakeBackend::replying(&[lead, r#"{"tool":"say","text":"Je ne sais pas."}"#]);
+        let stays = LlmConfig { tools: vec!["say".into()], ..Default::default() };
+        assert_eq!(decide(&b, &settings(), &stays, &turn(), &ctx()).await.unwrap().attempts, 2);
+        let b = FakeBackend::replying(&[lead]);
+        let leads = LlmConfig { tools: vec!["say".into(), "go_to_place".into()], ..Default::default() };
+        assert_eq!(decide(&b, &settings(), &leads, &turn(), &ctx()).await.unwrap().attempts, 1);
+    }
+
+    #[tokio::test]
     async fn english_to_a_french_player_is_refused_once_never_twice_and_not_for_a_fixed_language() {
-        let english = r#"{"tool":"say","text":"Follow me, you will see the port."}"#;
+        let english = r#"{"tool":"say","text":"Go down the road and you will see the port."}"#;
         let mut t = turn();
         t.heard = Some(("Alice".into(), "Je cherche le port, tu sais où c'est ?".into()));
         let b = FakeBackend::replying(&[english, english]);

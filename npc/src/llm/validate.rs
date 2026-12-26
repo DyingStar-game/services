@@ -91,6 +91,8 @@ pub enum Rejection {
     Repeats,
     /// The reply is in English while the player spoke another language.
     WrongLanguage,
+    /// The reply offers to lead the player, from a character who cannot move at anyone's request.
+    CannotLead,
     /// A promise made (or taken back) without a word to the player who just spoke.
     SilentAnswer,
 }
@@ -114,6 +116,7 @@ impl fmt::Display for Rejection {
             Self::OutOfCharacter => write!(f, "tu parles comme une IA ou un assistant : reste dans ton personnage"),
             Self::Repeats => write!(f, "tu viens de dire exactement cela : réponds autre chose, en tenant compte de ce que le joueur vient de dire"),
             Self::WrongLanguage => write!(f, "réponds dans la langue du joueur, sans un mot d'une autre langue"),
+            Self::CannotLead => write!(f, "tu ne peux conduire personne ni montrer le chemin : ne le propose pas, dis seulement ce que tu sais"),
             Self::SilentAnswer => write!(f, "le joueur n'entend rien : redonne le même objet JSON en y ajoutant `text`, ta réponse au joueur"),
         }
     }
@@ -144,13 +147,39 @@ pub fn foreign_script(text: &str, lang: Option<&str>) -> bool {
             .any(|c| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}'))
 }
 
+/// Whether a reply offers to take the player somewhere or to show them the way.
+pub fn offers_to_lead(text: &str) -> bool {
+    const OFFERS: [&str; 17] = [
+        "suis-moi",
+        "suivez-moi",
+        "te montrer",
+        "vous montrer",
+        "te le montrer",
+        "vous le montrer",
+        "te la montrer",
+        "vous la montrer",
+        "te conduire",
+        "vous conduire",
+        "t'y conduire",
+        "vous y conduire",
+        "t'emmen",
+        "vous emmen",
+        "follow me",
+        "show you",
+        "take you",
+    ];
+    let said = text.to_lowercase().replace('’', "'").replace("emmèn", "emmen");
+    OFFERS.iter().any(|o| said.contains(o))
+}
+
 /// Whether an English reply suits the player: their game is set to English (`lang`, as their client sent it), or,
 /// when the client did not say, their line is not plainly French. Only English is told from a reply (the drift of the
 /// models), so a player in any other language is answered in it.
 pub fn player_speaks_english(lang: Option<&str>, heard: &str) -> bool {
     match lang {
         Some(l) => l == "en",
-        None => !looks_french(heard),
+        // Nothing heard yet (a greeting): French, as the characters are written.
+        None => !heard.trim().is_empty() && !looks_french(heard),
     }
 }
 
@@ -303,7 +332,9 @@ pub fn validate(turn: &RawTurn, ctx: &ValidationContext) -> Result<Intent, Rejec
             if ctx.nearby_players.is_empty() {
                 return Err(Rejection::NoPlayerNearby);
             }
-            let text = sanitize_text(turn.text.as_deref().ok_or(Rejection::MissingField("text"))?);
+            // Qwen writes the greeting in two words.
+            let text = sanitize_text(turn.text.as_deref().ok_or(Rejection::MissingField("text"))?)
+                .replace("Bon jour", "Bonjour");
             if text.is_empty() {
                 return Err(Rejection::EmptyText);
             }
@@ -450,7 +481,17 @@ mod tests {
     }
 
     #[test]
+    fn an_offer_to_lead_is_told_from_a_plain_answer() {
+        for t in ["Je peux te le montrer.", "Je t’emmène.", "Suivez-moi !", "I can show you the way."] {
+            assert!(offers_to_lead(t), "{t}");
+        }
+        assert!(!offers_to_lead("Le garage est derrière la mine.") && !offers_to_lead("Montre-moi ton permis."));
+    }
+
+    #[test]
     fn valid_say_is_accepted_and_target_normalised() {
+        let two_words = validate(&say("Bon jour, Alice.", Some(BOB)), &ctx()).unwrap();
+        assert_eq!(two_words, Intent::Say { to: BOB.into(), text: "Bonjour, Alice.".into() });
         let up = ALICE.to_uppercase();
         let i = validate(&say("Bonjour !", Some(&up)), &ctx()).unwrap();
         assert_eq!(i, Intent::Say { to: ALICE.into(), text: "Bonjour !".into() });

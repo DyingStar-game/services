@@ -120,7 +120,14 @@ impl Scene {
     }
 
     fn last_line_of(&self, id: &str) -> String {
-        self.log.lock().unwrap().iter().rev().find(|s| s.from == id).map(|s| s.text.clone()).unwrap_or_default()
+        self.log
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|s| s.from == id && s.to == ALICE)
+            .map(|s| s.text.clone())
+            .unwrap_or_default()
     }
 }
 
@@ -149,6 +156,16 @@ fn live(scene: &Arc<Scene>, spec: NpcSpec, rt: &Arc<LlmRuntime>) -> tokio::task:
                     relay.start.elapsed().as_secs_f64(),
                     relay.name_of(&id)
                 ),
+                Some("npc_go_to_position") => {
+                    let (scene, id) = (Arc::clone(&relay), id.clone());
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        let me = scene.bodies.iter().find(|b| b.id == id).and_then(|b| b.world.clone());
+                        if let Some(w) = me {
+                            w.apply(&Scene::frame(GorcKind::UpdateProperty, &id, json!({ "npc_arrived": true })));
+                        }
+                    });
+                }
                 _ => {}
             }
         }
