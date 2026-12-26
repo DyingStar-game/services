@@ -15,8 +15,10 @@ use crate::{
     world::view::WorldView,
 };
 
-/// Au-delà, un joueur n'est ni écouté ni interpellé.
+/// Au-delà, un joueur n'est pas interpellé (ce qu'on entend dépend de la force de la voix).
 pub const TALK_RANGE_M: f64 = 15.0;
+/// Marge (m) sur la portée d'une voix : celui qui parle fait un pas pendant sa phrase.
+const EARSHOT_SLACK_M: f64 = 2.0;
 /// Âge maximal d'une réplique entendue pour encore mériter une réponse.
 pub const HEARD_MAX_AGE: Duration = Duration::from_secs(20);
 /// Joueurs listés dans le prompt (les plus proches) : borne la taille du contexte.
@@ -42,6 +44,8 @@ pub struct Heard {
     pub is_npc: bool,
     /// The language the game client said it in (« fr »), when it told.
     pub lang: Option<String>,
+    /// Said to this very character (not to whoever is around).
+    pub to_me: bool,
 }
 
 /// Un véhicule en vue.
@@ -83,21 +87,26 @@ pub fn perceive(world: &WorldView, now: Instant) -> Perception {
             continue;
         };
         let d = ((there.x - here.x).powi(2) + (there.y - here.y).powi(2) + (there.z - here.z).powi(2)).sqrt();
-        if d > TALK_RANGE_M {
+        // Une phrase dite à quelqu'un d'autre n'est pas pour lui : il ne la traite pas.
+        let line = p
+            .conversation_since
+            .filter(|at| now.saturating_duration_since(*at) <= HEARD_MAX_AGE)
+            .filter(|_| d <= p.voice_range_m() + EARSHOT_SLACK_M && p.speaks_to(&world.my_uuid))
+            .and_then(|at| p.conversation.as_ref().filter(|t| !t.trim().is_empty()).map(|t| (t, at)));
+        if d > TALK_RANGE_M && line.is_none() {
             continue;
         }
         nearby.push(NearbyPlayer { uuid: p.uuid.clone(), name: p.name.clone(), distance_m: d, is_npc: p.is_npc });
-        if let (Some(text), Some(at)) = (&p.conversation, p.conversation_since) {
-            if now.saturating_duration_since(at) <= HEARD_MAX_AGE && !text.trim().is_empty() {
-                heard.push(Heard {
-                    uuid: p.uuid.clone(),
-                    name: p.name.clone(),
-                    text: text.clone(),
-                    at,
-                    is_npc: p.is_npc,
-                    lang: p.conversation_lang.clone().filter(|_| !p.is_npc),
-                });
-            }
+        if let Some((text, at)) = line {
+            heard.push(Heard {
+                uuid: p.uuid.clone(),
+                name: p.name.clone(),
+                text: text.clone(),
+                at,
+                is_npc: p.is_npc,
+                lang: p.conversation_lang.clone().filter(|_| !p.is_npc),
+                to_me: p.conversation_to.is_some(),
+            });
         }
     }
     nearby.sort_by(|a, b| a.distance_m.total_cmp(&b.distance_m));
@@ -314,6 +323,41 @@ mod tests {
         let w = WorldView::new("self".into());
         at(&w, "self", 1000.0);
         w
+    }
+
+    #[test]
+    fn a_line_said_to_someone_else_or_too_far_for_its_voice_is_not_heard() {
+        use crate::world::state::{PlayerState, Voice};
+        let w = WorldView::new("self".into());
+        w.apply(&crate::horizon::messages::GorcFrame {
+            kind: crate::horizon::messages::GorcKind::ZoneEnter,
+            channel: 0,
+            object_id: "self".into(),
+            object_type: "player".into(),
+            player_id: None,
+            timestamp: None,
+            sub_event: None,
+            data: serde_json::json!({ "position": { "x": 0.0, "y": 0.0, "z": 0.0 } }),
+        });
+        let heard = |x: f64, to: Option<&str>, voice: Option<Voice>| {
+            let mut p = PlayerState::new("alice".into());
+            p.position.x = x;
+            p.conversation = Some("Salut".into());
+            p.conversation_since = Some(Instant::now());
+            p.conversation_to = to.map(str::to_string);
+            p.conversation_voice = voice;
+            w.players.insert("alice".into(), p);
+            let p = perceive(&w, Instant::now());
+            (p.heard.first().map(|h| h.to_me), p.nearby.len())
+        };
+        assert_eq!(heard(5.0, Some("self"), Some(Voice::Say)), (Some(true), 1));
+        assert_eq!(heard(5.0, None, Some(Voice::Say)), (Some(false), 1), "said to whoever is around");
+        assert_eq!(heard(5.0, Some("karl"), Some(Voice::Say)), (None, 1), "seen, but not spoken to");
+        assert_eq!(heard(12.0, None, Some(Voice::Say)), (None, 1), "too far for a normal voice");
+        assert_eq!(heard(6.0, None, Some(Voice::Whisper)), (None, 1));
+        assert_eq!(heard(22.0, None, Some(Voice::Shout)), (Some(false), 1), "a shout is heard from further");
+        assert_eq!(heard(22.0, None, Some(Voice::Say)), (None, 0));
+        assert_eq!(heard(14.0, None, None), (Some(false), 1), "an older game server says no loudness: as before");
     }
 
     #[test]

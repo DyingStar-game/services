@@ -1493,7 +1493,7 @@ fn rule_events(world: &WorldView, heard_at: &mut HashMap<String, Instant>) -> cr
             continue;
         }
         ev.players.push(p.uuid.clone());
-        if let (Some(text), Some(at)) = (&p.conversation, p.conversation_at) {
+        if let (Some(text), Some(at), true) = (&p.conversation, p.conversation_at, p.speaks_to(&world.my_uuid)) {
             // A line said before it looked (an old one, at its first look) is not news.
             if heard_at.get(&p.uuid).is_none_or(|t| *t < at) {
                 heard_at.insert(p.uuid.clone(), at);

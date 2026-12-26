@@ -440,6 +440,16 @@ impl LlmTurn {
         ctx.send.act(&Act::Face { frame, position }, &ctx.world.my_uuid).await
     }
 
+    /// Someone just spoke to him, by name so to say: he stops his stroll and looks at them at once, before
+    /// the model reads the line (it may take seconds). A line said to nobody in particular waits for that.
+    async fn show_attention(&self, ctx: &mut ActionContext, p: &Perception) -> Result<()> {
+        let Some(who) = self.unseen(p).into_iter().find(|h| h.to_me && !h.is_npc).map(|h| h.uuid) else {
+            return Ok(());
+        };
+        self.settle_for_conversation(ctx).await?;
+        self.face_speaker(ctx, &who).await
+    }
+
     /// Si le PNJ se promène, il s'arrête sur place pour parler : on ne converse pas avec
     /// quelqu'un qui s'éloigne. Sans effet sur les autres activités.
     async fn settle_for_conversation(&self, ctx: &mut ActionContext) -> Result<()> {
@@ -1323,6 +1333,7 @@ impl LlmTurn {
         let moving = matches!(ctx.state.status(), NpcStatus::Following | NpcStatus::Driving | NpcStatus::Walking)
             || vehicle_access::engine_on(&ctx.world) == Some(true);
         let mut heard = perceive(&ctx.world, Instant::now());
+        self.show_attention(ctx, &heard).await?;
         self.screen(ctx, moving).await?;
         let Some(mut trigger) = self.trigger_after(&ctx.world, &heard) else {
             return Ok(());

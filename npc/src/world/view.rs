@@ -326,7 +326,7 @@ fn apply_player_data(ps: &mut PlayerState, frame: &GorcFrame) {
         ps.rotation = r;
     }
     // A spoken line replicates as `{"conversation": <text>}` on the speaker's
-    // player channel (200 m); `null`/empty clears it once it has been shown.
+    // speech channel (25 m); `null`/empty clears it once it has been shown.
     // Retaining it is what lets an NPC hear a nearby peer.
     if let Some(l) = frame.data.get("conversation_lang") {
         // Two or three lower-case letters, nothing else: it ends up in a prompt.
@@ -334,6 +334,12 @@ fn apply_player_data(ps: &mut PlayerState, frame: &GorcFrame) {
             .as_str()
             .filter(|s| (2..=3).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase()))
             .map(str::to_string);
+    }
+    if let Some(to) = frame.data.get("conversation_to") {
+        ps.conversation_to = to.as_str().filter(|s| !s.is_empty()).map(str::to_string);
+    }
+    if let Some(v) = frame.data.get("conversation_voice") {
+        ps.conversation_voice = v.as_str().and_then(super::state::Voice::parse);
     }
     if let Some(c) = frame.data.get("conversation") {
         match c.as_str() {

@@ -13,7 +13,7 @@ Légende des statuts : **[existant]** = présent dans le code ou la config,
 
 | Canal | Qui entend | Transport | Portée | Statut côté PNJ |
 |---|---|---|---|---|
-| **Dialogue in-world** (bulle au-dessus du personnage) | joueurs et PNJ proches | Horizon GORC, propriété `conversation` sur le channel joueur | ~200 m (commentaire `view.rs`) | émission **[existant]**, réception **[existant]** (lecture seule via `WorldView`) |
+| **Dialogue in-world** (bulle au-dessus du personnage) | joueurs et PNJ proches | Horizon GORC, propriétés `conversation*` sur leur propre channel (zone 3) : la phrase, sa langue, à qui (`conversation_to`), la voix (`conversation_voice`) | chuchoter 3 m, parler 8 m, crier 25 m ; une phrase dite à un autre n'est pas traitée | émission **[existant]**, réception **[existant]** (lecture seule via `WorldView`) |
 | **Chat texte global / DM / groupe / corporation** | abonnés MQTT autorisés | MQTT (Mosquitto) + service `chatauth` + `social` | global, ou ciblé | **[à faire]** : le PNJ n'est pas client MQTT |
 | **Vocal** | participants de la salle LiveKit | WebRTC via LiveKit (`vocal.dyingstar.local`) | abonnements par zone (jeu) | **[mis de côté]** (2026-12) : aucune voix à la fois naturelle et assez rapide ; voir §4 |
 | **Notifications** | un joueur donné | MQTT `notify/{playerId}` (services de confiance seulement) | ciblé | **[à vérifier]** : utile pour des messages système, pas pour parler |
