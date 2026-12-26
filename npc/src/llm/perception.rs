@@ -87,6 +87,24 @@ impl Perception {
     }
 }
 
+/// The language NPCs speak among themselves: the game language of the nearest player who has spoken, who may be
+/// reading them; French, the language they are written in, when there is none.
+fn language_around(world: &WorldView) -> String {
+    let me = world.my_global_position();
+    let far =
+        |p: &crate::world::state::PlayerState| match (me, world.resolve_global(p.position, p.parent_id.as_deref())) {
+            (Some(a), Some(b)) => (a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2),
+            _ => f64::MAX,
+        };
+    world
+        .players
+        .iter()
+        .filter(|p| !p.is_npc && p.conversation_lang.is_some())
+        .min_by(|a, b| far(a).total_cmp(&far(b)))
+        .and_then(|p| p.conversation_lang.clone())
+        .unwrap_or_else(|| "fr".into())
+}
+
 /// Lit le monde. Sans position propre résoluble, ne perçoit personne (comme
 /// `detect_player_and_greet` : jamais de distance mesurée depuis l'origine).
 pub fn perceive(world: &WorldView, now: Instant) -> Perception {
@@ -95,6 +113,7 @@ pub fn perceive(world: &WorldView, now: Instant) -> Perception {
     };
     let mut nearby = Vec::new();
     let mut heard = Vec::new();
+    let around = language_around(world);
     let mut overheard = Vec::new();
     for p in world.players.iter() {
         let Some(there) = world.resolve_global(p.position, p.parent_id.as_deref()) else {
@@ -128,7 +147,7 @@ pub fn perceive(world: &WorldView, now: Instant) -> Perception {
                 text: text.clone(),
                 at,
                 is_npc: p.is_npc,
-                lang: p.conversation_lang.clone().filter(|_| !p.is_npc),
+                lang: if p.is_npc { Some(around.clone()) } else { p.conversation_lang.clone() },
                 to_me: p.conversation_to.is_some(),
             });
         }
@@ -348,6 +367,37 @@ mod tests {
         let w = WorldView::new("self".into());
         at(&w, "self", 1000.0);
         w
+    }
+
+    #[test]
+    fn npcs_speak_among_themselves_the_language_of_the_player_around() {
+        let person = |id: &str, x: f64, npc: bool, lang: Option<&str>| {
+            let mut p = crate::world::state::PlayerState::new(id.into());
+            p.position = Vec3 { x, y: 0.0, z: 0.0 };
+            p.is_npc = npc;
+            p.conversation_lang = lang.map(Into::into);
+            p
+        };
+        let w = WorldView::new("self".into());
+        w.apply(&crate::horizon::messages::GorcFrame {
+            kind: crate::horizon::messages::GorcKind::ZoneEnter,
+            channel: 0,
+            object_id: "self".into(),
+            object_type: "player".into(),
+            player_id: None,
+            timestamp: None,
+            sub_event: None,
+            data: serde_json::json!({ "position": { "x": 0.0, "y": 0.0, "z": 0.0 } }),
+        });
+        let mut karl = person("karl", 2.0, true, None);
+        karl.conversation = Some("Salut".into());
+        karl.conversation_since = Some(Instant::now());
+        w.players.insert("karl".into(), karl);
+        let lang = || perceive(&w, Instant::now()).heard[0].lang.clone();
+        assert_eq!(lang().as_deref(), Some("fr"), "nobody around");
+        w.players.insert("far".into(), person("far", 30.0, false, Some("de")));
+        w.players.insert("near".into(), person("near", 5.0, false, Some("en")));
+        assert_eq!(lang().as_deref(), Some("en"));
     }
 
     #[test]

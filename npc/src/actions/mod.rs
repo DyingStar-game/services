@@ -20,6 +20,8 @@ pub mod manual;
 pub mod pay_ledger;
 pub mod planned;
 pub mod reception_players;
+#[cfg(test)]
+mod scene;
 pub mod take_a_walk;
 pub mod vehicle_access;
 

@@ -113,7 +113,7 @@ impl fmt::Display for Rejection {
             Self::AmountOutOfRange { amount, max } => write!(f, "montant {amount} hors de 1..={max}"),
             Self::OutOfCharacter => write!(f, "tu parles comme une IA ou un assistant : reste dans ton personnage"),
             Self::Repeats => write!(f, "tu viens de dire exactement cela : réponds autre chose, en tenant compte de ce que le joueur vient de dire"),
-            Self::WrongLanguage => write!(f, "réponds dans la langue du joueur, pas en anglais"),
+            Self::WrongLanguage => write!(f, "réponds dans la langue du joueur, sans un mot d'une autre langue"),
             Self::SilentAnswer => write!(f, "le joueur n'entend rien : redonne le même objet JSON en y ajoutant `text`, ta réponse au joueur"),
         }
     }
@@ -133,6 +133,15 @@ pub fn looks_french(text: &str) -> bool {
         "bonjour", "salut", "vous",
     ];
     text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| WORDS.contains(w)).count() >= 2
+}
+
+/// Whether Chinese, Japanese or Korean slipped into a reply to somebody who plays in another language (Qwen drops a
+/// word of it in a French sentence).
+pub fn foreign_script(text: &str, lang: Option<&str>) -> bool {
+    !matches!(lang, Some(l) if ["zh", "ja", "ko"].iter().any(|k| l.starts_with(k)))
+        && text
+            .chars()
+            .any(|c| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}'))
 }
 
 /// Whether an English reply suits the player: their game is set to English (`lang`, as their client sent it), or,
@@ -432,6 +441,12 @@ mod tests {
 
     fn say(text: &str, to: Option<&str>) -> RawTurn {
         RawTurn { text: Some(text.into()), to: to.map(Into::into), ..turn("say") }
+    }
+
+    #[test]
+    fn a_chinese_word_is_foreign_except_to_who_plays_in_it() {
+        assert!(foreign_script("Il n'y a rien d'特别 ici", Some("fr")) && foreign_script("rien d'特别", None));
+        assert!(!foreign_script("这里没有", Some("zh_CN")) && !foreign_script("Ça va, « l'été »…", Some("fr")));
     }
 
     #[test]

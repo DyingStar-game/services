@@ -339,8 +339,9 @@ pub async fn decide(
                         Err(Rejection::Repeats)
                     } else if attempt == 1
                         && !turn.fixed_language
-                        && super::validate::looks_english(text)
-                        && !super::validate::player_speaks_english(turn.heard_lang.as_deref(), heard)
+                        && (super::validate::foreign_script(text, turn.heard_lang.as_deref())
+                            || super::validate::looks_english(text)
+                                && !super::validate::player_speaks_english(turn.heard_lang.as_deref(), heard))
                     {
                         Err(Rejection::WrongLanguage)
                     } else {
