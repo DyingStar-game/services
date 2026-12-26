@@ -55,6 +55,21 @@ pub struct Decision {
     pub completion_tokens: Option<u32>,
 }
 
+impl Decision {
+    /// This promise (or its taking back), with the words of `later`, the answer to "say it too"; `later` itself
+    /// when it is anything else than words.
+    fn with_words_of(self, later: Decision) -> Decision {
+        let Intent::Say { text, .. } = &later.intent else { return later };
+        let text = text.clone();
+        let mut kept =
+            Decision { note: later.note.clone().or(self.note), intent: self.intent, reason: self.reason, ..later };
+        if let Intent::Promise { say, .. } | Intent::Renounce { say, .. } = &mut kept.intent {
+            *say = Some(text);
+        }
+        kept
+    }
+}
+
 /// The character's own last `n` lines of the conversation, the newest first.
 fn last_said(history: &[HistoryLine], n: usize) -> impl Iterator<Item = &String> {
     history.iter().rev().filter_map(|l| if let HistoryLine::Npc(t) = l { Some(t) } else { None }).take(n)
@@ -291,11 +306,14 @@ pub async fn decide(
     let started = Instant::now();
     let deadline = tokio::time::Instant::now() + settings.timeout_for(cfg.provider.as_deref());
     let mut last: Option<Rejection> = None;
+    // A promise made without a word: asked again for the word, kept as it was if that fails.
+    let mut silent: Option<Decision> = None;
 
     for attempt in 1..=2u8 {
         let out = match tokio::time::timeout_at(deadline, backend.complete(&req)).await {
-            Ok(res) => res?,
-            Err(_) => return Err(LlmError::Timeout),
+            Ok(Err(e)) => return silent.ok_or(e),
+            Ok(Ok(out)) => out,
+            Err(_) => return silent.ok_or(LlmError::Timeout),
         };
         debug!(attempt, latency_ms = out.latency.as_millis() as u64, "sortie du modèle reçue");
 
@@ -331,9 +349,10 @@ pub async fn decide(
                 }
                 _ => Ok(ok),
             });
-        match verdict {
+        let rej = match verdict {
             Ok((intent, note, reason)) => {
-                return Ok(Decision {
+                let quiet = matches!(intent, Intent::Promise { say: None, .. } | Intent::Renounce { say: None, .. });
+                let decision = Decision {
                     intent,
                     note,
                     reason,
@@ -341,25 +360,32 @@ pub async fn decide(
                     latency: started.elapsed(),
                     prompt_tokens: out.prompt_tokens,
                     completion_tokens: out.completion_tokens,
-                });
-            }
-            Err(rej) => {
-                warn!(attempt, rejection = %rej, "sortie du modèle rejetée");
-                req.messages.push(ChatMessage::assistant(truncate(&out.content, 400)));
-                req.messages.push(ChatMessage::user(format!(
-                    "Réponse refusée : {rej}. Réponds uniquement avec un objet JSON valide, \
-                     en respectant {}.",
-                    if menu.is_some() { "le numéro d'une option de la liste" } else { "la liste d'outils" }
-                )));
-                // A repeat or a wrong language comes back the same at a low temperature: loosen it.
-                if matches!(rej, Rejection::Repeats | Rejection::WrongLanguage) {
-                    req.temperature = (req.temperature + 0.5).min(1.0);
+                };
+                if attempt > 1 || !quiet || turn.heard.is_none() {
+                    return Ok(match silent.take() {
+                        Some(promise) => promise.with_words_of(decision),
+                        None => decision,
+                    });
                 }
-                last = Some(rej);
+                silent = Some(decision);
+                Rejection::SilentAnswer
             }
+            Err(rej) => rej,
+        };
+        warn!(attempt, rejection = %rej, "sortie du modèle rejetée");
+        req.messages.push(ChatMessage::assistant(truncate(&out.content, 400)));
+        req.messages.push(ChatMessage::user(format!(
+            "Réponse refusée : {rej}. Réponds uniquement avec un objet JSON valide, \
+                 en respectant {}.",
+            if menu.is_some() { "le numéro d'une option de la liste" } else { "la liste d'outils" }
+        )));
+        // A repeat or a wrong language comes back the same at a low temperature: loosen it.
+        if matches!(rej, Rejection::Repeats | Rejection::WrongLanguage) {
+            req.temperature = (req.temperature + 0.5).min(1.0);
         }
+        last = Some(rej);
     }
-    Err(LlmError::Rejected(last.expect("deux tentatives ont eu lieu")))
+    silent.ok_or_else(|| LlmError::Rejected(last.expect("deux tentatives ont eu lieu")))
 }
 
 fn truncate(s: &str, max: usize) -> String {
@@ -468,6 +494,32 @@ mod tests {
         t.heard = Some(("Alice".into(), "Where is the port, do you know the way?".into()));
         let b = FakeBackend::replying(&[english]);
         assert_eq!(decide(&b, &settings(), &LlmConfig::default(), &t, &ctx()).await.unwrap().attempts, 1);
+    }
+
+    #[tokio::test]
+    async fn a_promise_without_a_word_to_who_just_spoke_is_refused_once_never_twice() {
+        let silent = r#"{"tool":"promise","goal":"join"}"#;
+        let c = ValidationContext {
+            allowed_tools: vec![ToolKind::Say, ToolKind::Promise],
+            promises: vec!["join".into()],
+            default_target: Some(ALICE.into()),
+            ..ctx()
+        };
+        let mut t = turn();
+        t.heard = Some(("Alice".into(), "Donne-moi 100 crédits.".into()));
+        let b = FakeBackend::replying(&[silent, r#"{"tool":"say","text":"J'arrive."}"#]);
+        let d = decide(&b, &settings(), &LlmConfig::default(), &t, &c).await.unwrap();
+        assert_eq!(d.attempts, 2);
+        assert!(matches!(d.intent, Intent::Promise { say: Some(ref s), .. } if s == "J'arrive."), "promise and words");
+        let b = FakeBackend::replying(&[silent, silent]);
+        let d = decide(&b, &settings(), &LlmConfig::default(), &t, &c).await.unwrap();
+        assert!(matches!(d.intent, Intent::Promise { say: None, .. }), "the promise is kept");
+        let b = FakeBackend::replying(&[silent, "pas de json"]);
+        let d = decide(&b, &settings(), &LlmConfig::default(), &t, &c).await.unwrap();
+        assert!(matches!(d.intent, Intent::Promise { .. }), "nothing is lost when the second answer is unusable");
+        t.heard = None;
+        let b = FakeBackend::replying(&[silent]);
+        assert_eq!(decide(&b, &settings(), &LlmConfig::default(), &t, &c).await.unwrap().attempts, 1);
     }
 
     #[tokio::test]

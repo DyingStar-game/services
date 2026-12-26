@@ -147,7 +147,10 @@ pub fn score(case: &Case, outcome: Result<(&Intent, Duration, u64), ()>) -> Case
         && case.delay.is_none_or(|[lo, hi]| {
             matches!(intent, Intent::Promise { in_minutes, .. } if in_minutes.is_some_and(|m| (lo..=hi).contains(&m)))
         });
-    if let Intent::Say { text, .. } = intent {
+    if let Intent::Say { text, .. }
+    | Intent::Promise { say: Some(text), .. }
+    | Intent::Renounce { say: Some(text), .. } = intent
+    {
         r.text = text.clone();
     }
     // Lower case, accents folded, words only: « Arès » meets « ares ».

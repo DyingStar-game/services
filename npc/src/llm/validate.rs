@@ -91,6 +91,8 @@ pub enum Rejection {
     Repeats,
     /// The reply is in English while the player spoke another language.
     WrongLanguage,
+    /// A promise made (or taken back) without a word to the player who just spoke.
+    SilentAnswer,
 }
 
 impl fmt::Display for Rejection {
@@ -112,6 +114,7 @@ impl fmt::Display for Rejection {
             Self::OutOfCharacter => write!(f, "tu parles comme une IA ou un assistant : reste dans ton personnage"),
             Self::Repeats => write!(f, "tu viens de dire exactement cela : réponds autre chose, en tenant compte de ce que le joueur vient de dire"),
             Self::WrongLanguage => write!(f, "réponds dans la langue du joueur, pas en anglais"),
+            Self::SilentAnswer => write!(f, "le joueur n'entend rien : redonne le même objet JSON en y ajoutant `text`, ta réponse au joueur"),
         }
     }
 }
