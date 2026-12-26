@@ -256,6 +256,13 @@ impl WorldView {
             GorcKind::ZoneExit => {
                 // GDScript: deletion only on channel 0 for players, 6 for props.
                 if frame.object_type == "player" || frame.object_type == "GorcPlayer" {
+                    // Out of earshot: the end of the line will not come.
+                    if frame.channel == SPEECH_CHANNEL {
+                        if let Some(mut p) = self.players.get_mut(&frame.object_id) {
+                            p.conversation = None;
+                            p.conversation_since = None;
+                        }
+                    }
                     if frame.channel == 0 {
                         self.players.remove(&frame.object_id);
                         return Some(WorldEvent::PlayerLeft(frame.object_id.clone()));
@@ -305,6 +312,9 @@ impl WorldView {
     }
 }
 
+/// The channel of what players and NPCs say (`player_def.json`): they are heard no further than it reaches.
+const SPEECH_CHANNEL: u32 = 3;
+
 fn apply_player_data(ps: &mut PlayerState, frame: &GorcFrame) {
     // Like `parent_id`, `name` only travels on frames that carry it, so an
     // absent key must leave the known value alone rather than clear it.
@@ -326,7 +336,7 @@ fn apply_player_data(ps: &mut PlayerState, frame: &GorcFrame) {
         ps.rotation = r;
     }
     // A spoken line replicates as `{"conversation": <text>}` on the speaker's
-    // speech channel (25 m); `null`/empty clears it once it has been shown.
+    // speech channel (10 m); `null`/empty clears it once it has been shown.
     // Retaining it is what lets an NPC hear a nearby peer.
     if let Some(l) = frame.data.get("conversation_lang") {
         // Two or three lower-case letters, nothing else: it ends up in a prompt.
@@ -337,9 +347,6 @@ fn apply_player_data(ps: &mut PlayerState, frame: &GorcFrame) {
     }
     if let Some(to) = frame.data.get("conversation_to") {
         ps.conversation_to = to.as_str().filter(|s| !s.is_empty()).map(str::to_string);
-    }
-    if let Some(v) = frame.data.get("conversation_voice") {
-        ps.conversation_voice = v.as_str().and_then(super::state::Voice::parse);
     }
     if let Some(c) = frame.data.get("conversation") {
         match c.as_str() {
@@ -479,6 +486,17 @@ mod tests {
         };
         v.apply(&exit);
         assert!(!v.has_other_player());
+    }
+
+    #[test]
+    fn whoever_leaves_earshot_is_still_seen_and_no_longer_speaks() {
+        let v = WorldView::new("me".into());
+        let mut f = enter_player("p1", (1.0, 2.0, 3.0));
+        f.data["conversation"] = json!("Salut");
+        v.apply(&f);
+        assert!(v.players.get("p1").unwrap().conversation.is_some());
+        v.apply(&GorcFrame { kind: GorcKind::ZoneExit, channel: SPEECH_CHANNEL, data: json!({}), ..f });
+        assert!(v.players.get("p1").unwrap().conversation.is_none());
     }
 
     #[test]

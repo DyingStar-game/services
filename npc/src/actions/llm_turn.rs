@@ -2586,11 +2586,7 @@ mod tests {
         at(&w, "elvis", 1003.0);
         w.apply(&frame(GorcKind::UpdateProperty, "elvis", json!({ "name": "Elvis", "is_npc": true })));
         let line = |text: &str, to: &str| {
-            w.apply(&frame(
-                GorcKind::UpdateProperty,
-                ALICE,
-                json!({ "conversation": text, "conversation_to": to, "conversation_voice": "say" }),
-            ));
+            w.apply(&frame(GorcKind::UpdateProperty, ALICE, json!({ "conversation": text, "conversation_to": to })));
         };
         line("Où est le garage ?", "elvis");
         let (mut c, _rx) = ctx(w.clone());

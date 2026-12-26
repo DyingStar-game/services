@@ -14,7 +14,7 @@ use crate::{
     horizon::messages::{GorcFrame, GorcKind, Vec3},
     world::{
         alarm,
-        state::{ObjectState, PlayerState, Voice},
+        state::{ObjectState, PlayerState},
         view::WorldView,
     },
 };
@@ -89,13 +89,11 @@ pub struct Entity {
     pub said_ms_ago: u64,
     /// Changes with each line, even one with the same words.
     pub said_id: u64,
-    /// The language of the line, who it is said to and how loud, when the game told.
+    /// The language of the line, and who it is said to, when the game told.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said_lang: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said_to: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub said_voice: Option<Voice>,
     /// Vehicles only.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub props: Map<String, Value>,
@@ -157,8 +155,6 @@ pub struct Tracker {
     me_latest: Option<Vec3>,
     known: HashMap<String, Known>,
     settled: Option<Instant>,
-    /// The line of each person that was within earshot: it stays heard once it was, whoever walks away.
-    audible: HashMap<String, Instant>,
 }
 
 impl Tracker {
@@ -199,8 +195,7 @@ impl Tracker {
 
         let (people, frames, places) = visible(world, self.vehicles);
         let mut present = HashSet::new();
-        for (d, mut p) in people {
-            self.keep_if_heard(d, &mut p);
+        for p in people {
             let face = Face {
                 parent: p.parent_id.clone(),
                 name: p.name.clone(),
@@ -225,7 +220,6 @@ impl Tracker {
                     said_id: 0,
                     said_lang: p.conversation_lang.clone().filter(|_| p.conversation.is_some()),
                     said_to: p.conversation_to.clone().filter(|_| p.conversation.is_some()),
-                    said_voice: p.conversation_voice.filter(|_| p.conversation.is_some()),
                     props: Map::new(),
                 }
             });
@@ -255,7 +249,6 @@ impl Tracker {
                     said_id: 0,
                     said_lang: None,
                     said_to: None,
-                    said_voice: None,
                     props,
                 }
             });
@@ -285,7 +278,6 @@ impl Tracker {
                     said_id: 0,
                     said_lang: None,
                     said_to: None,
-                    said_voice: None,
                     props,
                 }
             });
@@ -298,27 +290,10 @@ impl Tracker {
             }
             keep
         });
-        self.audible.retain(|id, _| present.contains(id));
 
         let quiet = delta.me.is_none() && delta.seen.is_empty() && delta.gone.is_empty();
         let motion = (!items.is_empty()).then_some(Motion { seq: self.seq, items });
         ((!quiet).then_some(delta), motion)
-    }
-
-    /// A line said too far for its loudness is not told.
-    fn keep_if_heard(&mut self, distance: f64, p: &mut PlayerState) {
-        match p.conversation_since.filter(|_| p.conversation.is_some()) {
-            Some(at) if distance <= p.voice_range_m() || self.audible.get(&p.uuid) == Some(&at) => {
-                self.audible.insert(p.uuid.clone(), at);
-            }
-            Some(_) => {
-                p.conversation = None;
-                p.conversation_since = None;
-            }
-            None => {
-                self.audible.remove(&p.uuid);
-            }
-        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -403,7 +378,7 @@ fn near_props(o: &ObjectState) -> Map<String, Value> {
 /// People nearby, nearest first, the frames needed to place them, and the
 /// structures around with their distance.
 #[allow(clippy::type_complexity)]
-fn visible(world: &WorldView, vehicles: bool) -> (Vec<(f64, PlayerState)>, Vec<ObjectState>, Vec<(f64, ObjectState)>) {
+fn visible(world: &WorldView, vehicles: bool) -> (Vec<PlayerState>, Vec<ObjectState>, Vec<(f64, ObjectState)>) {
     let Some(here) = world.my_position() else { return Default::default() };
     let my_frame = world.my_frame();
     let here_global = world.my_global_position();
@@ -468,7 +443,7 @@ fn visible(world: &WorldView, vehicles: bool) -> (Vec<(f64, PlayerState)>, Vec<O
             frames.insert(id, o);
         }
     }
-    (people, frames.into_values().collect(), places)
+    (people.into_iter().map(|(_, p)| p).collect(), frames.into_values().collect(), places)
 }
 
 /// Client side: rebuilds the world.
@@ -519,7 +494,6 @@ impl Mirror {
                 p.conversation = e.said;
                 p.conversation_lang = e.said_lang;
                 p.conversation_to = e.said_to;
-                p.conversation_voice = e.said_voice;
             }
             p.parent_id = e.parent;
             p.position = e.position;
@@ -621,7 +595,7 @@ mod tests {
         assert_eq!(c.my_property("lent"), None);
     }
 
-    fn says(w: &WorldView, id: &str, x: f64, text: &str, to: Option<&str>, voice: &str) {
+    fn says(w: &WorldView, id: &str, x: f64, text: &str, to: Option<&str>) {
         w.apply(&GorcFrame {
             kind: GorcKind::UpdateProperty,
             channel: 3,
@@ -630,46 +604,21 @@ mod tests {
             player_id: None,
             timestamp: None,
             sub_event: None,
-            data: json!({ "conversation": text, "conversation_lang": "fr", "conversation_to": to.unwrap_or(""),
-                "conversation_voice": voice }),
+            data: json!({ "conversation": text, "conversation_lang": "fr", "conversation_to": to.unwrap_or("") }),
         });
         w.players.get_mut(id).unwrap().position = at(x);
     }
 
     #[test]
-    fn a_line_travels_with_its_addressee_its_language_and_its_loudness() {
+    fn a_line_travels_with_its_addressee_and_its_language() {
         let (w, c) = (world(), WorldView::new("me".into()));
         let (mut t, mut m) = (Tracker::default(), Mirror::default());
-        says(&w, "near", 5.0, "Salut", Some("me"), "say");
+        says(&w, "near", 5.0, "Salut", Some("me"));
         m.delta(&c, t.step(&w, Instant::now()).0.unwrap());
         let p = c.players.get("near").unwrap().value().clone();
         assert_eq!((p.conversation.as_deref(), p.conversation_lang.as_deref()), (Some("Salut"), Some("fr")));
-        assert_eq!((p.conversation_to.as_deref(), p.conversation_voice), (Some("me"), Some(Voice::Say)));
+        assert_eq!(p.conversation_to.as_deref(), Some("me"));
         assert!(p.speaks_to("me") && !p.speaks_to("other"));
-    }
-
-    #[test]
-    fn a_line_is_told_within_earshot_only_and_once_heard_stays_the_same_line() {
-        let (w, c) = (world(), WorldView::new("me".into()));
-        let (mut t, mut m) = (Tracker::default(), Mirror::default());
-        let now = Instant::now();
-        let heard = |c: &WorldView| c.players.get("near").unwrap().conversation.clone();
-        says(&w, "near", 5.0, "psst", None, "whisper");
-        m.delta(&c, t.step(&w, now).0.unwrap());
-        assert_eq!(heard(&c), None, "whispered 5 m away");
-        w.players.get_mut("near").unwrap().position = at(2.0);
-        m.delta(&c, t.step(&w, now).0.expect("now within earshot"));
-        assert_eq!(heard(&c).as_deref(), Some("psst"));
-        let since = c.players.get("near").unwrap().conversation_since;
-        w.players.get_mut("near").unwrap().position = at(6.0);
-        if let Some(d) = t.step(&w, now).0 {
-            m.delta(&c, d);
-        }
-        assert_eq!(heard(&c).as_deref(), Some("psst"), "walking away does not unsay it");
-        assert_eq!(c.players.get("near").unwrap().conversation_since, since, "nor says it again");
-        says(&w, "near", 20.0, "Au secours !", None, "shout");
-        m.delta(&c, t.step(&w, now).0.unwrap());
-        assert_eq!(heard(&c).as_deref(), Some("Au secours !"), "a shout carries 25 m");
     }
 
     #[test]

@@ -15,10 +15,11 @@ use crate::{
     world::view::WorldView,
 };
 
-/// Au-delà, un joueur n'est pas interpellé (ce qu'on entend dépend de la force de la voix).
+/// Au-delà, un joueur n'est pas interpellé (on l'entend de moins loin : [`EARSHOT_M`]).
 pub const TALK_RANGE_M: f64 = 15.0;
-/// Marge (m) sur la portée d'une voix : celui qui parle fait un pas pendant sa phrase.
-const EARSHOT_SLACK_M: f64 = 2.0;
+/// Portée (m) d'une voix : 8 m, et deux de plus pour celui qui fait un pas pendant sa phrase (le canal de
+/// parole d'Horizon, `player_def.json`).
+const EARSHOT_M: f64 = 10.0;
 /// Âge maximal d'une réplique entendue pour encore mériter une réponse.
 pub const HEARD_MAX_AGE: Duration = Duration::from_secs(20);
 /// Joueurs listés dans le prompt (les plus proches) : borne la taille du contexte.
@@ -104,7 +105,7 @@ pub fn perceive(world: &WorldView, now: Instant) -> Perception {
         let line = p
             .conversation_since
             .filter(|at| now.saturating_duration_since(*at) <= HEARD_MAX_AGE)
-            .filter(|_| d <= p.voice_range_m() + EARSHOT_SLACK_M)
+            .filter(|_| d <= EARSHOT_M)
             .and_then(|at| p.conversation.as_ref().filter(|t| !t.trim().is_empty()).map(|t| (t, at)));
         let (line, aside) = if p.speaks_to(&world.my_uuid) { (line, None) } else { (None, line) };
         if let Some((text, at)) = aside {
@@ -350,8 +351,8 @@ mod tests {
     }
 
     #[test]
-    fn a_line_said_to_someone_else_or_too_far_for_its_voice_is_not_heard() {
-        use crate::world::state::{PlayerState, Voice};
+    fn a_line_said_to_someone_else_or_too_far_is_not_heard() {
+        use crate::world::state::PlayerState;
         let w = WorldView::new("self".into());
         w.apply(&crate::horizon::messages::GorcFrame {
             kind: crate::horizon::messages::GorcKind::ZoneEnter,
@@ -363,31 +364,24 @@ mod tests {
             sub_event: None,
             data: serde_json::json!({ "position": { "x": 0.0, "y": 0.0, "z": 0.0 } }),
         });
-        let heard = |x: f64, to: Option<&str>, voice: Option<Voice>| {
+        let heard = |x: f64, to: Option<&str>| {
             let mut p = PlayerState::new("alice".into());
             p.position.x = x;
             p.conversation = Some("Salut".into());
             p.conversation_since = Some(Instant::now());
             p.conversation_to = to.map(str::to_string);
-            p.conversation_voice = voice;
             w.players.insert("alice".into(), p);
             let p = perceive(&w, Instant::now());
             (p.heard.first().map(|h| h.to_me), p.nearby.len())
         };
-        assert_eq!(heard(5.0, Some("self"), Some(Voice::Say)), (Some(true), 1));
-        assert_eq!(heard(5.0, None, Some(Voice::Say)), (Some(false), 1), "said to whoever is around");
-        assert_eq!(heard(5.0, Some("karl"), Some(Voice::Say)), (None, 1), "seen, but not spoken to");
+        assert_eq!(heard(5.0, Some("self")), (Some(true), 1));
+        assert_eq!(heard(5.0, None), (Some(false), 1), "said to whoever is around");
+        assert_eq!(heard(5.0, Some("karl")), (None, 1), "seen, but not spoken to");
         let aside = perceive(&w, Instant::now()).overheard;
         assert_eq!(aside.iter().map(|o| (o.from.as_str(), o.text.as_str())).collect::<Vec<_>>(), [("alice", "Salut")]);
-        heard(5.0, Some("karl"), Some(Voice::Whisper));
-        assert!(perceive(&w, Instant::now()).overheard.len() == 1, "5 m: the slack of a whisper");
-        heard(6.0, Some("karl"), Some(Voice::Whisper));
-        assert!(perceive(&w, Instant::now()).overheard.is_empty(), "whispered to another");
-        assert_eq!(heard(12.0, None, Some(Voice::Say)), (None, 1), "too far for a normal voice");
-        assert_eq!(heard(6.0, None, Some(Voice::Whisper)), (None, 1));
-        assert_eq!(heard(22.0, None, Some(Voice::Shout)), (Some(false), 1), "a shout is heard from further");
-        assert_eq!(heard(22.0, None, Some(Voice::Say)), (None, 0));
-        assert_eq!(heard(14.0, None, None), (Some(false), 1), "an older game server says no loudness: as before");
+        assert_eq!(heard(12.0, Some("karl")), (None, 1), "too far");
+        assert!(perceive(&w, Instant::now()).overheard.is_empty());
+        assert_eq!(heard(12.0, None), (None, 1));
     }
 
     #[test]
