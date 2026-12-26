@@ -825,6 +825,10 @@ impl LlmTurn {
             let name = p.name.clone().unwrap_or_else(|| "le joueur".into());
             situation.push_str(&format!("\nTu t'adresses à {}.", crate::llm::validate::sanitize_text(&name)));
         }
+        if let Some(alarm) = crate::world::alarm::here(&ctx.world) {
+            situation.push('\n');
+            situation.push_str(alarm.told());
+        }
         situation.push_str(&brief);
         let turn = Turn {
             persona: self.persona(cfg),
@@ -1579,6 +1583,11 @@ impl LlmTurn {
         if let Some(line) = map.as_deref().and_then(|wd| crate::llm::geography::orientation_line(&ctx.world, wd)) {
             situation.push('\n');
             situation.push_str(&line);
+        }
+        // La sirène de la tempête, lue à l'instant (les faits du monde, eux, sont gardés 5 minutes).
+        if let Some(alarm) = crate::world::alarm::here(&ctx.world) {
+            situation.push('\n');
+            situation.push_str(alarm.told());
         }
         // Ce que son esprit ressent, fait, a promis et peut promettre.
         if let Some(mind) = crate::mind::promise::render(&ctx.state) {

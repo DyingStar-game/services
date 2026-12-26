@@ -20,6 +20,7 @@ pub mod overrides;
 pub mod politics;
 pub mod routine;
 pub mod service_http;
+pub mod shelter;
 pub mod store;
 pub mod tasks;
 pub mod unheard;
@@ -198,12 +199,17 @@ async fn keep_declared(
         }
     }
     let mut room = (m.max as usize).saturating_sub(m.npcs.len());
+    let mut names: HashSet<String> = m.npcs.iter().map(|n| n.name.clone()).collect();
     let mut wanted: Vec<(String, crate::npc::provision::Declaration)> = Vec::new();
     for d in defs.iter().filter(|d| d.npc.is_none()) {
         let want = d.count.unwrap_or(1) as usize;
         let have = declared.iter().filter(|(_, k)| d.owns(k)).count();
         for _ in have..want {
-            let declaration = if want == 1 {
+            let declaration = if d.numbered {
+                let (first, last) = manage::numbered_name(d.name.trim(), |name| names.contains(name));
+                names.insert(format!("{first} {last}"));
+                crate::npc::provision::Declaration { first_name: Some(first), last_name: Some(last), planet: None }
+            } else if want == 1 {
                 let (first_name, last_name) = manage::split_name(&d.name);
                 crate::npc::provision::Declaration { first_name, last_name, planet: None }
             } else {

@@ -148,6 +148,13 @@ impl Agent {
         self.plan.pop_front()
     }
 
+    /// Something else took the NPC over (a reflex): the plan is dropped, and it chooses afresh when it is back.
+    pub fn interrupt(&mut self) {
+        self.selector.release();
+        self.goal = None;
+        self.plan.clear();
+    }
+
     /// How the step went. The goal it achieved, if it was its last step.
     pub fn done(&mut self, step: &Planned, ok: bool, now: Instant) -> Option<String> {
         if ok {

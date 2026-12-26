@@ -219,7 +219,8 @@ ouvre le canal de gestion, lit la liste des PNJ de son jeton, puis :
 
 - une définition avec `npc:` joue ce PNJ-là (déjà au jeton, réclamé par exemple) ;
 - une définition sans `npc:` garde `count` PNJ (1 par défaut) : le client déclare ceux
-  qui manquent, sous son `name` s'il n'y en a qu'un, avec des noms générés sinon, et
+  qui manquent, sous son `name` s'il n'y en a qu'un, avec des noms générés sinon (ou
+  `numbered: true` : `name` suivi d'une lettre, « Parleur A », « Parleur B »…), et
   retient dans son SQLite lesquels sont à elle ;
 - avec des gabarits de rôles (`NPC_ROLES`), `NPC_POPULATION` dit combien de PNJ il garde
   pour les rôles (magasiniers, villageois) : le client du cluster ;
@@ -354,6 +355,29 @@ Comme un fichier de définition est une donnée fournie par un joueur, il est
 mêmes validateurs (`validate.rs`, `LlmConfig::validate`).
 
 ---
+
+### 5.4 Les parleurs : prêter un corps aux citoyens de la foule
+
+Le jeu prête un PNJ dont le nom commence par `Parleur` au citoyen à qui un joueur parle (`DyingStar/docs/CROWD.md`).
+La définition, à donner au client du cluster (N = conversations à la fois) :
+
+```yaml
+format_version: 1
+name: Parleur
+count: 6
+numbered: true          # « Parleur A »… : sans cela, les noms sont générés et le jeu ne les reconnaît pas
+action_profile: [llm_turn]
+llm:
+  tools: [say, no_op]
+  persona: "Habitant du village, de passage. Parle peu."
+```
+
+Prêté, il prend le nom, le caractère et le métier du citoyen (`client/citizen.rs`), ne fait que parler, et n'écrit ni ne
+relit de souvenirs : ils passeraient d'un citoyen à l'autre. Il faut un modèle actif sur le client, N places de plus au
+jeton (`max_npcs`), aucun droit de véhicule ni de service.
+
+**Reste à faire hors de ce dépôt** : `lent` et `crowd_talk` manquent dans `player_def.json` (jeu et Horizon). Horizon
+écarte ces propriétés : le PNJ ne sait pas qu'il est prêté et le joueur ne reçoit pas la réponse.
 
 ## 6. Studio : l'interface graphique
 

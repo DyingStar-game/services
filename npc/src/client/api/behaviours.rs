@@ -458,6 +458,7 @@ pub(super) async fn mind_catalog(State(api): State<Api>) -> Json<Value> {
             { "prefix": "need", "named": true },
             { "prefix": "trait", "named": true },
             { "prefix": "nearby", "named": true, "names": ["npc", "player"] },
+            { "prefix": "alarm", "named": true, "names": crate::world::alarm::FACTS },
             { "prefix": "invited", "named": false },
             { "prefix": "hour", "named": false },
             { "prefix": "shift", "named": true, "names": ["work", "off"] },

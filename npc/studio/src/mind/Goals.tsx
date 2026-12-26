@@ -34,6 +34,9 @@ export function inputChoices(m: MindForm, catalog: MindCatalog | null): { value:
   for (const n of Object.keys(m.traits ?? {})) out.push({ value: `trait.${n}`, label: t('mind.inputTrait', { n: label('trait', n) }) });
   out.push({ value: 'nearby.npc', label: t('mind.anotherNpcNear') });
   out.push({ value: 'nearby.player', label: t('mind.playerNear') });
+  out.push({ value: 'alarm.on', label: t('mind.alarmOn') });
+  out.push({ value: 'alarm.warning', label: t('mind.alarmWarning') });
+  out.push({ value: 'alarm.during', label: t('mind.alarmDuring') });
   out.push({ value: 'invited', label: t('mind.npcComesTalk') });
   out.push({ value: 'hour', label: t('mind.planetHour') });
   for (const s of ['work', 'off']) out.push({ value: `shift.${s}`, label: t('mind.timetable', { s: label('activity', s) }) });

@@ -46,6 +46,8 @@ pub enum NpcStatus {
     Walking,
     /// Standing at the point a stroll reached, before setting off again.
     WalkPause,
+    /// Going to shelter from a storm, or waiting there for its end (`client::shelter`).
+    Sheltering,
     /// Walking after the player it follows (`follow_player`).
     Following,
 }

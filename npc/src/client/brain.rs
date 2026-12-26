@@ -28,6 +28,7 @@ use super::{
     citizen::{self, Lent},
     definition::Definition,
     routine::{Clock, Routine},
+    shelter::{self, Shelter},
     store::{Assignment, Store},
 };
 use crate::{
@@ -59,7 +60,10 @@ use crate::{
     },
     roles::{Depot, RoleFields, RoleTemplates},
     schedule::{Activity, Schedule},
-    world::view::WorldView,
+    world::{
+        alarm::{self, Alarm},
+        view::WorldView,
+    },
     world_data::WorldData,
 };
 
@@ -80,6 +84,9 @@ const NEEDS_EVERY: Duration = Duration::from_secs(60);
 const KNOW_EVERY: Duration = Duration::from_secs(120);
 /// Friend requests are accepted from this sociability on (`trait.sociable`).
 const ACCEPTS_FRIENDS_FROM: f64 = 0.4;
+
+/// The village's siren is listened for this often.
+const ALARM_EVERY: Duration = Duration::from_secs(1);
 
 /// What the NPC is played on.
 pub enum Source {
@@ -236,6 +243,12 @@ struct Life {
     /// model settings it had before, put back when it is handed back.
     lent: Option<Lent>,
     saved_llm: Option<Option<crate::llm::LlmConfig>>,
+    /// The village's storm alarm, since when, and whether it warned the player it talked with of it.
+    alarm: Option<(Alarm, Instant)>,
+    alarm_read: Instant,
+    warned: bool,
+    /// Sheltering from it (`client::shelter`).
+    shelter: Option<Shelter>,
 }
 
 /// Where a service call's answer goes: `(status, body)`, or why it failed.
@@ -299,6 +312,7 @@ impl MindLife {
 
 impl Life {
     fn halt(&mut self) {
+        self.shelter = None;
         if let Some((_, _, h)) = self.task.take() {
             h.abort();
         }
@@ -574,14 +588,20 @@ impl Brain {
                     if held {
                         continue;
                     }
+                    self.hear_alarm(l);
                     // Lent to a citizen of the crowd: only talks, in their name, until handed back.
                     if self.lent_tick(l) {
+                        self.warn_of_storm(l, &sender).await;
                         let talk = citizen::LENT_ACTIONS.map(String::from).into_iter().collect();
                         self.think(l, &sender, Some(talk), DepotRole::Uncoordinated);
                         continue;
                     }
                     // A task given by hand comes before its own life.
                     if self.manual_task(l, &sender).await {
+                        continue;
+                    }
+                    // The siren of the village too.
+                    if self.shelter_tick(l, &sender).await {
                         continue;
                     }
                     let now = clock.map(|c| c.now());
@@ -688,6 +708,7 @@ impl Brain {
                 _ = state_tick.tick() => {
                     let action = life.as_ref().map(|l| match (&l.task, &l.slot) {
                         (Some((_, label, _)), _) => label.clone(),
+                        _ if l.shelter.is_some() => "shelter".to_string(),
                         (None, Some(r)) => r.name.to_string(),
                         (None, None) => "idle".to_string(),
                     });
@@ -792,6 +813,10 @@ impl Brain {
             task: None,
             lent: None,
             saved_llm: None,
+            alarm: None,
+            alarm_read: Instant::now(),
+            warned: false,
+            shelter: None,
         };
         if matches!(self.source, Source::Assigned) {
             self.settle_in(&mut l);
@@ -1066,7 +1091,8 @@ impl Brain {
         role: DepotRole,
     ) -> ActionContext {
         ActionContext {
-            npc_name: self.name.clone(),
+            // Lent, it answers under the citizen's name.
+            npc_name: l.lent.as_ref().map_or_else(|| self.name.clone(), |c| citizen::citizen(c).name),
             world: Arc::clone(&l.world),
             state: Arc::clone(&l.state),
             send: sender.clone(),
@@ -1168,6 +1194,8 @@ impl Brain {
                 let mut cfg = l.saved_llm.clone().flatten().unwrap_or_default();
                 cfg.enabled = true;
                 cfg.persona = Some(who.persona);
+                // Its notes are the body's: what one citizen was told is not for the next one to know.
+                cfg.tools.retain(|t| t != crate::llm::ToolKind::Remember.name());
                 l.spec.llm = Some(cfg);
             }
             None => {
@@ -1180,6 +1208,97 @@ impl Brain {
         l.lent = wanted;
         l.registry = Arc::new(ActionRegistry::from_spec(&l.spec, self.llm.as_ref()));
         l.lent.is_some()
+    }
+
+    /// Read the village's alarm, and keep it among the NPC's facts.
+    fn hear_alarm(&self, l: &mut Life) {
+        if l.alarm_read.elapsed() < ALARM_EVERY {
+            return;
+        }
+        l.alarm_read = Instant::now();
+        let heard = alarm::here(&l.world);
+        if heard == l.alarm.map(|(a, _)| a) {
+            return;
+        }
+        info!(alarm = ?heard, "storm alarm");
+        alarm::note(&l.state, heard);
+        l.alarm = heard.map(|a| (a, l.alarm.map_or_else(Instant::now, |(_, since)| since)));
+        l.warned &= heard.is_some();
+    }
+
+    /// Tell the player it talks with, once by alarm. True if it did.
+    async fn warn_of_storm(&self, l: &mut Life, sender: &HorizonSender) -> bool {
+        let Some((alarm, _)) = l.alarm.filter(|_| !l.warned && l.state.in_conversation()) else { return false };
+        let Some(to) = nearest_player(&l.world) else { return false };
+        l.warned = true;
+        let lang = l.world.players.get(&to).and_then(|p| p.conversation_lang.clone());
+        let text = shelter::warning(alarm, lang.as_deref());
+        sender
+            .send("player", "client_action", json!({ "action": "dialog", "to": to, "text": text, "uuid": l.me }))
+            .await
+            .is_ok()
+    }
+
+    /// Shelter from the storm (`client::shelter`): true while that holds the NPC, so its own life waits.
+    async fn shelter_tick(&self, l: &mut Life, sender: &HorizonSender) -> bool {
+        let now = Instant::now();
+        if l.shelter.is_none() {
+            let Some((_, since)) = l.alarm else { return false };
+            if l.since.elapsed() < SETTLE || l.world.my_position().is_none() {
+                return false;
+            }
+            remember_home(&l.world, &l.state);
+            if !shelter::free_to_go(&l.world, &l.state, since, now)
+                || shelter::refuges(&l.spec, &l.world, &l.state).is_empty()
+            {
+                return false;
+            }
+            // What it was doing stops; its mind chooses afresh after.
+            l.halt();
+            if let Some(m) = l.mind.as_mut() {
+                m.agent.interrupt();
+                if let Some(s) = crate::mind::promise::summary(&l.state) {
+                    let doing = Some(shelter::DOING.to_string());
+                    let s = crate::mind::promise::Summary { goal: None, doing, ..s };
+                    crate::mind::promise::set_summary(&l.state, &s);
+                }
+            }
+            let warned = self.warn_of_storm(l, sender).await;
+            info!(warned, "taking shelter");
+            l.shelter = Some(Shelter::new(warned, now));
+        }
+        let refuges = shelter::refuges(&l.spec, &l.world, &l.state);
+        let alarm = l.alarm.map(|(a, _)| a);
+        let Some(s) = l.shelter.as_mut() else { return false };
+        match s.step(&l.me, alarm, &refuges, now) {
+            shelter::Step::Hold => {}
+            shelter::Step::Walk(to, from_m) => {
+                let mut ctx = self.context(l, sender, None, DepotRole::Uncoordinated);
+                let (frame, at) = to.clone();
+                let walk = tokio::spawn(
+                    async move {
+                        crate::mind::exec::walk(&mut ctx, &frame, at).await.unwrap_or_else(|e| {
+                            warn!(error = %e, "cannot walk to shelter");
+                            false
+                        })
+                    }
+                    .in_current_span(),
+                );
+                if let Some(s) = l.shelter.as_mut() {
+                    s.going(walk, to, from_m);
+                }
+            }
+            shelter::Step::Over => {
+                info!("the storm is over; out of shelter");
+                l.halt();
+                l.state.set_status(NpcStatus::Idle);
+                return false;
+            }
+        }
+        l.state.set_status(NpcStatus::Sheltering);
+        // Still answers aloud.
+        self.chat_aside(l, sender, None);
+        true
     }
 
     fn think(&self, l: &mut Life, sender: &HorizonSender, allowed: Option<HashSet<String>>, role: DepotRole) {
@@ -1401,4 +1520,135 @@ fn nearest_player(world: &WorldView) -> Option<String> {
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, u)| u)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{horizon::messages::Vec3, world::alarm::tests as world};
+
+    async fn brain(id: Uuid) -> (Brain, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("npc-brain-{id}"));
+        let shared = Shared {
+            store: Arc::new(Store::open(&dir.join("client.sqlite")).await.unwrap()),
+            roles: None,
+            schedule: std::sync::RwLock::new(Arc::new(Schedule::empty())),
+            workforce: Default::default(),
+            minds: Default::default(),
+            dialogues: Default::default(),
+            social: Default::default(),
+            models: Default::default(),
+            board: Default::default(),
+            overrides: Default::default(),
+        };
+        let def = Definition::parse(
+            "format_version: 1\nname: Zoé Vernier\naction_profile: [take_a_walk]\n\
+             home: {uuid: '', position: {x: 100.0, y: 0.0, z: 0.0}}\n",
+        )
+        .unwrap();
+        let source = Source::Defined(Box::new(def));
+        (Brain { npc: id, name: "Zoé Vernier".into(), source, llm: None, shared: Arc::new(shared) }, dir)
+    }
+
+    /// The acts sent since the last look, by name.
+    async fn sent(rx: &mut mpsc::Receiver<Value>) -> Vec<Value> {
+        // The walk is a task of its own.
+        time::sleep(Duration::from_millis(50)).await;
+        std::iter::from_fn(|| rx.try_recv().ok()).map(|m| m["data"].clone()).collect()
+    }
+
+    fn act(sent: &[Value], name: &str) -> Option<Value> {
+        sent.iter().find(|a| a["action"] == name).cloned()
+    }
+
+    /// Decided on 2026-12-26: the work of the warehouse stops for a storm too, the box in hands put down first.
+    #[tokio::test]
+    async fn the_siren_stops_a_warehouse_worker_once_its_box_is_down() {
+        use crate::actions::depot_store_item::SHELF_BOX_IN_HANDS_KEY;
+        let id = Uuid::new_v4();
+        let (b, dir) = brain(id).await;
+        let (tx, _rx) = mpsc::channel(64);
+        let sender = HorizonSender::__test_new(tx);
+        let mut l = b.begin("me", false, None, None).unwrap();
+        l.world = Arc::new(world::standing());
+        l.since = Instant::now() - SETTLE;
+        l.slot = Some(Running { handle: tokio::spawn(std::future::pending()), name: "depot_store_item" });
+        l.state.set(SHELF_BOX_IN_HANDS_KEY, json!("box"));
+        world::village(&l.world, "village", 50.0, 1_000.0, "warning");
+        l.alarm_read = Instant::now() - ALARM_EVERY;
+        b.hear_alarm(&mut l);
+        assert!(!b.shelter_tick(&mut l, &sender).await, "it puts its box down first");
+        assert!(l.slot.is_some());
+
+        l.state.remove(SHELF_BOX_IN_HANDS_KEY);
+        assert!(b.shelter_tick(&mut l, &sender).await);
+        assert!(l.slot.is_none(), "its work stops");
+        assert_eq!(l.state.status(), NpcStatus::Sheltering);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn the_siren_interrupts_a_talk_sends_it_home_and_lets_it_out_after() {
+        let id = Uuid::new_v4();
+        let (b, dir) = brain(id).await;
+        let (tx, mut rx) = mpsc::channel(64);
+        let sender = HorizonSender::__test_new(tx);
+        let mut l = b.begin("me", false, None, None).unwrap();
+        l.world = Arc::new(world::standing());
+        l.since = Instant::now() - SETTLE;
+        let ring = |l: &mut Life, state: &str| {
+            world::village(&l.world, "village", 50.0, 1_000.0, state);
+            l.alarm_read = Instant::now() - ALARM_EVERY;
+            b.hear_alarm(l);
+        };
+        ring(&mut l, "off");
+        assert!(!b.shelter_tick(&mut l, &sender).await, "its own life");
+
+        // It strolls and talks with a player when the siren sounds.
+        let mut alice = crate::world::state::PlayerState::new("alice".into());
+        alice.position = Vec3 { x: 2.0, y: 0.0, z: 0.0 };
+        l.world.players.insert("alice".into(), alice);
+        l.state.talk_for(Duration::from_secs(20));
+        l.slot = Some(Running { handle: tokio::spawn(std::future::pending()), name: "take_a_walk" });
+        ring(&mut l, "warning");
+        assert!(b.shelter_tick(&mut l, &sender).await);
+        assert!(l.slot.is_none(), "its stroll stops");
+        let told = sent(&mut rx).await;
+        assert_eq!(act(&told, "dialog").expect("it warns")["to"], "alice");
+        assert!(act(&told, "npc_go_to_position").is_none(), "and lets it be heard");
+        assert_eq!(l.state.status(), NpcStatus::Sheltering);
+
+        l.shelter = Some(Shelter::new(false, Instant::now() - SETTLE));
+        assert!(b.shelter_tick(&mut l, &sender).await);
+        let way = act(&sent(&mut rx).await, "npc_go_to_position").expect("it goes home");
+        assert_eq!(way["position"]["x"], 100.0);
+        // A task given by hand wins, then the siren again, without a second warning.
+        l.halt();
+        assert!(l.shelter.is_none());
+        assert!(b.shelter_tick(&mut l, &sender).await);
+        assert!(act(&sent(&mut rx).await, "dialog").is_none());
+
+        ring(&mut l, "off");
+        assert!(b.shelter_tick(&mut l, &sender).await, "not out at once");
+        let s = l.shelter.as_mut().unwrap();
+        assert!(matches!(s.stage, shelter::Stage::ComingOut(_)));
+        s.stage = shelter::Stage::ComingOut(Instant::now());
+        assert!(!b.shelter_tick(&mut l, &sender).await, "its own life again");
+        assert_eq!((l.state.status(), l.shelter.is_none(), l.warned), (NpcStatus::Idle, true, false));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_lent_body_warns_and_answers_under_the_citizen_s_name() {
+        let id = Uuid::new_v4();
+        let (b, dir) = brain(id).await;
+        let (tx, _rx) = mpsc::channel(64);
+        let sender = HorizonSender::__test_new(tx);
+        let mut l = b.begin("me", false, None, None).unwrap();
+        assert_eq!(b.context(&l, &sender, None, DepotRole::Uncoordinated).npc_name, "Zoé Vernier");
+        l.lent = Lent::from_value(&json!({ "c": 3, "v": "village", "s": 7, "g": "f" }));
+        let who = citizen::citizen(l.lent.as_ref().unwrap());
+        assert_eq!(b.context(&l, &sender, None, DepotRole::Uncoordinated).npc_name, who.name);
+        std::fs::remove_dir_all(dir).ok();
+    }
 }

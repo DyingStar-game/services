@@ -79,7 +79,8 @@ operators:                              # primitives, avec leurs effets
 ```
 
 Les entrées (`input`) : `need.<nom>`, `trait.<nom>`, `shift.<activité>` (emploi du
-temps), `at.<lieu>`, `role.<rôle>`, `nearby.npc`, `nearby.player`, `hour` (0..1). Une
+temps), `at.<lieu>`, `role.<rôle>`, `nearby.npc`, `nearby.player`, `hour` (0..1),
+`alarm.on`, `alarm.warning`, `alarm.during` (sirène de tempête du village ; aussi pour les conditions des dialogues). Une
 considération rend un nombre dans 0..1 ; le score d'un but est le produit de ses
 considérations (compensé pour ne pas punir les buts qui en ont beaucoup) fois `weight`.
 
@@ -100,6 +101,20 @@ considérations (compensé pour ne pas punir les buts qui en ont beaucoup) fois 
 - **Migration** : un PNJ passe au nouveau cerveau par un champ `mind:` (définition ou
   gabarit de rôle). Les actions existantes deviennent des primitives (`action: <nom>`)
   le temps d'être découpées.
+
+## 3 bis A. La sirène de tempête passe avant l'esprit (`client/shelter.rs`, fait le 2026-12-26)
+
+Quand la sirène du village sonne, le PNJ lâche ce qu'il fait, esprit ou profil d'actions, et va au plus proche de son
+domicile et de son lieu de travail. Il y reste jusqu'à la fin de l'alerte (statut `sheltering`), puis ressort dans la
+minute, chacun à son moment, et son esprit choisit un nouveau but.
+
+- **Les PNJ d'entrepôt aussi** arrêtent leur travail (décision de l'utilisateur, 2026-12-26), une fois leur caisse posée.
+- **Avant de partir** : en conversation, il prévient le joueur (une fois par alerte) et attend 3 s ; à l'abri, il répond
+  encore. Une caisse en main est d'abord posée (60 s au plus). À bord d'un véhicule, il reste dans la cabine.
+- **Passent avant** : la modération, une tâche donnée à la main, un corps prêté à un citoyen (il prévient, sans bouger).
+- **Pendant l'abri, l'esprit et ses règles ne tournent pas** : `alarm.*` y sert surtout aux dialogues, et aux PNJ qui
+  n'ont pas pu s'abriter (à bord, sans abri connu).
+- Il marche à 2 m/s : le jeu ne fait pas encore courir les PNJ.
 
 ## 3 ter. Règles « quand… alors… » (`mind/rules.rs`, fait le 2026-11-29)
 

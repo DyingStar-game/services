@@ -1703,7 +1703,10 @@ mod tests {
         for r in ["storekeeper", "villager"] {
             add("role", r);
         }
-        for i in ["need", "trait", "nearby", "invited", "hour", "shift", "at", "role", "has", "want", "money", "owns"] {
+        for i in [
+            "need", "trait", "nearby", "alarm", "invited", "hour", "shift", "at", "role", "has", "want", "money",
+            "owns",
+        ] {
             add("input", i);
         }
         use crate::npc::state::NpcStatus as S;
@@ -1718,6 +1721,7 @@ mod tests {
             S::Walking,
             S::WalkPause,
             S::Following,
+            S::Sheltering,
         ] {
             add("status", serde_json::to_value(st).unwrap().as_str().unwrap());
         }

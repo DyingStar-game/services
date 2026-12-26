@@ -1907,7 +1907,7 @@ components:
             role: { type: string }
             village: { type: [string, 'null'] }
             slot: { type: [integer, 'null'] }
-        status: { type: [string, 'null'], description: at_work, going_home, walking… }
+        status: { type: [string, 'null'], description: at_work, going_home, walking, sheltering… }
         goal: { type: [string, 'null'] }
         doing: { type: [string, 'null'] }
     Memory:

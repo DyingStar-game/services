@@ -52,9 +52,14 @@ pub struct Definition {
     #[serde(default)]
     pub npc: Option<String>,
     /// How many NPCs the client keeps for this definition when `npc` is absent:
-    /// one by default, declared under `name`; more get names of their own.
+    /// one by default, declared under `name`; more get names of their own, or
+    /// numbered ones (`numbered`).
     #[serde(default)]
     pub count: Option<u32>,
+    /// Its NPCs are declared as `name` and a letter each (`Parleur A`, `Parleur B`…):
+    /// the game knows some of them by the start of their name.
+    #[serde(default)]
+    pub numbered: bool,
     pub name: String,
     pub action_profile: Vec<String>,
     /// Without it, where the NPC appeared.
@@ -145,6 +150,9 @@ impl Definition {
         }
         if self.count.is_some_and(|c| !(1..=crate::db::gateway_tokens::MAX_NPCS as u32).contains(&c)) {
             return bad(format!("count must be within 1..={}", crate::db::gateway_tokens::MAX_NPCS));
+        }
+        if self.numbered && (self.npc.is_some() || name.contains(' ')) {
+            return bad("numbered: for declared NPCs, under a name of one word".into());
         }
         for a in &self.action_profile {
             if !ACTIONS.contains(&a.as_str()) {
@@ -254,6 +262,14 @@ mod tests {
         let llm = s.llm.unwrap();
         assert!(llm.tools == ["say"] && !llm.vehicle, "not granted");
         assert!(Definition::parse(&OK.replace("[say]", "[drive_to]")).is_err(), "NPCs do not drive in the game");
+    }
+
+    #[test]
+    fn numbered_npcs_share_one_word() {
+        let numbered = |more: &str| Definition::parse(&OK.replace("name: Zoé", more));
+        assert!(numbered("name: Parleur\ncount: 6\nnumbered: true").unwrap().numbered);
+        assert!(numbered("name: Zoé Vernier\nnumbered: true").is_err());
+        assert!(numbered("name: Parleur\nnpc: Parleur A\nnumbered: true").is_err());
     }
 
     #[test]

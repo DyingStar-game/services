@@ -244,6 +244,7 @@ fn status_label(s: NpcStatus) -> &'static str {
         NpcStatus::Driving => "tu conduis",
         NpcStatus::GoingHome => "tu rentres chez toi",
         NpcStatus::Walking => "tu te promènes",
+        NpcStatus::Sheltering => "tu te mets à l'abri de la tempête et tu attends la fin de l'alerte",
         NpcStatus::Following => "tu suis un joueur qui t'a intrigué",
         NpcStatus::WalkPause => "tu t'es arrêté pendant ta promenade",
     }

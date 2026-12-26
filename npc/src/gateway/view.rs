@@ -13,6 +13,7 @@ use serde_json::{json, Map, Value};
 use crate::{
     horizon::messages::{GorcFrame, GorcKind, Vec3},
     world::{
+        alarm,
         state::{ObjectState, PlayerState},
         view::WorldView,
     },
@@ -35,7 +36,9 @@ const NOT_PLACES: [&str; 6] = ["player", "GorcPlayer", "vehicle", "planet", "sta
 /// Street furniture: neither a landmark nor worth the bytes.
 const SMALL_PROPS: [&str; 2] = ["/props/furniture/", "/urban/streets/"];
 /// What a client needs of a structure: what it is, its name and its size.
-const PLACE_PROPS: [&str; 8] = ["scenename", "name", "type", "population", "radius_m", "size", "available", "total"];
+/// `alarm`: a village's storm siren, which everyone there hears.
+const PLACE_PROPS: [&str; 9] =
+    ["scenename", "name", "type", "population", "radius_m", "size", "available", "total", alarm::PROP];
 /// A delta is cut under this; what does not fit goes in the next one.
 pub const DELTA_BUDGET: usize = 96 * 1024;
 /// What an NPC sees of an object within reach (`RADIUS_M`), as a player there
@@ -401,11 +404,16 @@ fn visible(world: &WorldView, vehicles: bool) -> (Vec<PlayerState>, Vec<ObjectSt
         for o in world.objects.iter().filter(|o| is_place(o)) {
             let Some(g) = world.resolve_global(o.position, o.parent_id.as_deref()) else { continue };
             let d = dist(me, g);
-            if d <= PLACE_RADIUS_M {
+            let village = o.object_type == alarm::VILLAGE;
+            if d <= PLACE_RADIUS_M || (village && d <= alarm::reach_m(&o)) {
                 places.push((d, o.value().clone()));
             }
         }
-        places.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Villages first: the one the NPC is in may have its centre further than all the buildings around.
+        places.sort_by(|a, b| {
+            let rank = |o: &ObjectState| o.object_type != alarm::VILLAGE;
+            rank(&a.1).cmp(&rank(&b.1)).then(a.0.total_cmp(&b.0))
+        });
         places.truncate(MAX_PLACES);
     }
     let starts: Vec<Option<String>> = people
@@ -611,6 +619,38 @@ mod tests {
         let c = WorldView::new("me".into());
         Mirror::default().delta(&c, Tracker::new(false).step(&w, now).0.unwrap());
         assert!(!c.objects.contains_key("truck"));
+    }
+
+    #[test]
+    fn the_storm_alarm_of_its_village_reaches_every_npc() {
+        let w = world();
+        let mut v = ObjectState::new("village".into(), alarm::VILLAGE.into());
+        // The edge of a large village: its centre is further than the structures sent.
+        v.position = at(2_100.0);
+        v.props.insert("radius_m".into(), json!(2_000.0));
+        v.props.insert("alarm".into(), json!("off"));
+        v.props.insert("alarm_since".into(), json!(12));
+        v.props.insert("crowd_held".into(), json!("3,17"));
+        w.objects.insert("village".into(), v);
+        for i in 0..MAX_PLACES + 20 {
+            let mut o = ObjectState::new(format!("b{i}"), "simple_building".into());
+            o.position = at(10.0 + i as f64);
+            w.objects.insert(format!("b{i}"), o);
+        }
+        let (c, mut m, mut t) = (WorldView::new("me".into()), Mirror::default(), Tracker::default());
+        let mut now = Instant::now();
+        m.delta(&c, t.step(&w, now).0.unwrap());
+        assert_eq!(alarm::here(&c), None);
+        let seen = c.objects.get("village").expect("sent before the buildings").props.clone();
+        assert!(seen.get("alarm_since").is_none() && seen.get("crowd_held").is_none(), "only what is used");
+        for (state, heard) in
+            [("warning", Some(alarm::Alarm::Warning)), ("during", Some(alarm::Alarm::During)), ("off", None)]
+        {
+            w.objects.get_mut("village").unwrap().props.insert("alarm".into(), json!(state));
+            now += SETTLE;
+            m.delta(&c, t.step(&w, now).0.expect("told when it changes"));
+            assert_eq!(alarm::here(&c), heard, "{state}");
+        }
     }
 
     #[test]

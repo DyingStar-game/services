@@ -72,7 +72,7 @@ pub fn place(
 }
 
 /// How far the NPC is from a point of `frame`.
-fn distance_to(world: &WorldView, frame: &str, at: Vec3) -> Option<f64> {
+pub fn distance_to(world: &WorldView, frame: &str, at: Vec3) -> Option<f64> {
     let me = world.my_global_position()?;
     let target = world.resolve_global(at, (!frame.is_empty()).then_some(frame))?;
     Some(dist(me, target))

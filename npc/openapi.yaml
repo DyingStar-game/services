@@ -1002,7 +1002,7 @@ components:
         connected: { type: boolean, description: In game (false while off-shift) }
         status:
           type: [string, 'null']
-          description: What its client reports (idle, at_home, going_to_work, at_work, walking…)
+          description: What its client reports (idle, at_home, going_to_work, at_work, walking, sheltering…)
         currentAction:
           oneOf:
           - $ref: '#/components/schemas/CurrentAction'
