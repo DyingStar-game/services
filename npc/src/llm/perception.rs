@@ -66,6 +66,18 @@ pub struct Perception {
     pub nearby: Vec<NearbyPlayer>,
     /// Répliques récentes des joueurs proches, de la plus ancienne à la plus récente.
     pub heard: Vec<Heard>,
+    /// Répliques entendues mais dites à quelqu'un d'autre : il n'y répond pas, il s'en souvient un moment.
+    pub overheard: Vec<Overheard>,
+}
+
+/// A line said near him to someone else.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Overheard {
+    pub from: String,
+    pub from_name: Option<String>,
+    pub to_name: Option<String>,
+    pub text: String,
+    pub at: Instant,
 }
 
 impl Perception {
@@ -82,6 +94,7 @@ pub fn perceive(world: &WorldView, now: Instant) -> Perception {
     };
     let mut nearby = Vec::new();
     let mut heard = Vec::new();
+    let mut overheard = Vec::new();
     for p in world.players.iter() {
         let Some(there) = world.resolve_global(p.position, p.parent_id.as_deref()) else {
             continue;
@@ -91,8 +104,18 @@ pub fn perceive(world: &WorldView, now: Instant) -> Perception {
         let line = p
             .conversation_since
             .filter(|at| now.saturating_duration_since(*at) <= HEARD_MAX_AGE)
-            .filter(|_| d <= p.voice_range_m() + EARSHOT_SLACK_M && p.speaks_to(&world.my_uuid))
+            .filter(|_| d <= p.voice_range_m() + EARSHOT_SLACK_M)
             .and_then(|at| p.conversation.as_ref().filter(|t| !t.trim().is_empty()).map(|t| (t, at)));
+        let (line, aside) = if p.speaks_to(&world.my_uuid) { (line, None) } else { (None, line) };
+        if let Some((text, at)) = aside {
+            overheard.push(Overheard {
+                from: p.uuid.clone(),
+                from_name: p.name.clone(),
+                to_name: p.conversation_to.as_deref().and_then(|to| world.players.get(to)?.name.clone()),
+                text: text.clone(),
+                at,
+            });
+        }
         if d > TALK_RANGE_M && line.is_none() {
             continue;
         }
@@ -124,7 +147,8 @@ pub fn perceive(world: &WorldView, now: Instant) -> Perception {
         .collect();
     vehicles.sort_by(|a, b| a.distance_m.total_cmp(&b.distance_m));
     vehicles.truncate(3);
-    Perception { nearby, heard, vehicles }
+    overheard.sort_by_key(|o| o.at);
+    Perception { nearby, heard, overheard, vehicles }
 }
 
 /// Un lieu nommé que le PNJ peut rejoindre (`go_to_place`).
@@ -353,6 +377,12 @@ mod tests {
         assert_eq!(heard(5.0, Some("self"), Some(Voice::Say)), (Some(true), 1));
         assert_eq!(heard(5.0, None, Some(Voice::Say)), (Some(false), 1), "said to whoever is around");
         assert_eq!(heard(5.0, Some("karl"), Some(Voice::Say)), (None, 1), "seen, but not spoken to");
+        let aside = perceive(&w, Instant::now()).overheard;
+        assert_eq!(aside.iter().map(|o| (o.from.as_str(), o.text.as_str())).collect::<Vec<_>>(), [("alice", "Salut")]);
+        heard(5.0, Some("karl"), Some(Voice::Whisper));
+        assert!(perceive(&w, Instant::now()).overheard.len() == 1, "5 m: the slack of a whisper");
+        heard(6.0, Some("karl"), Some(Voice::Whisper));
+        assert!(perceive(&w, Instant::now()).overheard.is_empty(), "whispered to another");
         assert_eq!(heard(12.0, None, Some(Voice::Say)), (None, 1), "too far for a normal voice");
         assert_eq!(heard(6.0, None, Some(Voice::Whisper)), (None, 1));
         assert_eq!(heard(22.0, None, Some(Voice::Shout)), (Some(false), 1), "a shout is heard from further");
@@ -494,6 +524,7 @@ mod tests {
     #[test]
     fn situation_text_has_players_places_and_no_raw_control_chars() {
         let p = Perception {
+            overheard: vec![],
             nearby: vec![NearbyPlayer {
                 uuid: "u1".into(),
                 name: Some("Al\nice\u{7}".into()),

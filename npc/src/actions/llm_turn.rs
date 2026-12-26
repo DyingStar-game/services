@@ -51,6 +51,9 @@ const REPEAT_WINDOW: Duration = Duration::from_secs(30);
 /// Une conversation est « en cours » tant que ce délai n'a pas passé depuis la dernière
 /// réplique entendue ou dite : la promenade attend (`NpcState::in_conversation`).
 const CONVERSATION_HOLD: Duration = Duration::from_secs(20);
+/// What he overhears is kept this long, and no more lines than this.
+const OVERHEARD_FOR: Duration = Duration::from_secs(180);
+const OVERHEARD_LINES: usize = 4;
 /// Un PNJ répond au plus ce nombre de fois de suite à un autre PNJ (sans qu'une personne
 /// n'intervienne) : sans cela, deux PNJ LLM se répondent sans fin, saturent le modèle et
 /// finissent par inventer (mesuré : 12 répliques en 100 s, des lieux imaginaires).
@@ -111,6 +114,8 @@ pub struct LlmTurn {
     last_said: Mutex<HashMap<String, (String, Instant)>>,
     /// Réponses données de suite à chaque PNJ interlocuteur : `(nombre, dernière)`.
     npc_chat: Mutex<HashMap<String, (u32, Instant)>>,
+    /// Lines said near him to others, the oldest first.
+    overheard: Mutex<std::collections::VecDeque<crate::llm::perception::Overheard>>,
     /// Dernier tour de réponse « de fond » (pendant qu'une autre action tient l'emplacement).
     last_chat: Mutex<Option<Instant>>,
     /// Quand le PNJ s'est arrêté pour la dernière fois (pour le dire au modèle).
@@ -253,7 +258,40 @@ impl LlmTurn {
             held: Mutex::default(),
             last_chat: Mutex::default(),
             npc_chat: Mutex::default(),
+            overheard: Mutex::default(),
         }
+    }
+
+    /// Keep what is said around him to others: no model, no answer.
+    fn listen(&self, p: &Perception) {
+        let mut kept = self.overheard.lock().unwrap();
+        kept.retain(|o| o.at.elapsed() < OVERHEARD_FOR);
+        for o in &p.overheard {
+            if !kept.iter().any(|k| k.from == o.from && k.at == o.at) {
+                kept.push_back(o.clone());
+            }
+        }
+        while kept.len() > OVERHEARD_LINES {
+            kept.pop_front();
+        }
+    }
+
+    /// What he overheard since he last spoke with `who`, as lines for the prompt.
+    fn overheard_since(&self, who: &str) -> Vec<HistoryLine> {
+        let since = self.replied.lock().unwrap().get(who).copied();
+        let someone = |n: &Option<String>| n.clone().unwrap_or_else(|| "quelqu'un".into());
+        let kept = self.overheard.lock().unwrap();
+        kept.iter()
+            .filter(|o| o.at.elapsed() < OVERHEARD_FOR && since.is_none_or(|t| o.at > t))
+            .map(|o| {
+                HistoryLine::Event(format!(
+                    "tu as entendu {} dire à {} : {}",
+                    someone(&o.from_name),
+                    someone(&o.to_name),
+                    o.text
+                ))
+            })
+            .collect()
     }
 
     async fn speak(&self, ctx: &ActionContext, to: &str, text: String) -> Result<()> {
@@ -301,8 +339,11 @@ impl LlmTurn {
             return Some(Trigger::Heard(h.clone()));
         }
         let approached = self.approached.lock().unwrap();
+        let overheard = self.overheard.lock().unwrap();
         p.nearby
             .iter()
+            // Busy talking with someone else: he does not cut in to greet.
+            .filter(|n| !overheard.iter().any(|o| o.from == n.uuid && now.duration_since(o.at) < CONVERSATION_HOLD))
             .find(|n| {
                 approached.get(&n.uuid).is_none_or(|t| now.duration_since(*t) >= NEWCOMER_COOLDOWN)
                     // Une conversation en cours n'est pas une arrivée.
@@ -1271,6 +1312,7 @@ impl Action for LlmTurn {
         }
         let now = Instant::now();
         let p = perceive(&ctx.world, now);
+        self.listen(&p);
         self.trigger(&p, now).is_some() || !self.unseen(&p).is_empty()
     }
 
@@ -1289,6 +1331,7 @@ impl Action for LlmTurn {
         if ctx.state.get(crate::mind::social::OPEN_KEY).is_some() {
             return true;
         }
+        self.listen(&perceive(&ctx.world, Instant::now()));
         let cooled =
             self.last_chat.lock().unwrap().is_none_or(|t| t.elapsed() >= Duration::from_millis(cfg.cooldown_ms));
         let now = Instant::now();
@@ -1639,7 +1682,8 @@ impl LlmTurn {
         }
         // Mémoire courte : le fil *avant* cette réplique, puis on y ajoute celle-ci
         // (même si le modèle échoue, elle fait partie de la conversation).
-        let history = self.threads.history(&interlocutor, now);
+        let mut history = self.threads.history(&interlocutor, now);
+        history.extend(self.overheard_since(&interlocutor));
         if let Some(h) = &heard {
             self.threads.push(&interlocutor, HistoryLine::Player(h.text.clone()), now);
         }
@@ -2531,6 +2575,37 @@ mod tests {
         assert!(second.contains("Combien ?"));
         let first = fake.seen.lock().unwrap()[0].messages[1].content.clone();
         assert!(!first.contains("Échange récent"), "premier tour : fil vide");
+    }
+
+    #[tokio::test]
+    async fn what_is_said_to_a_neighbour_is_heard_kept_and_used_only_when_he_is_spoken_to() {
+        let store = Arc::new(crate::llm::memory::testing::FakeStore::default());
+        let (rt, fake) = runtime_with_memory(&[r#"{"tool":"say","text":"Le garage ? Derrière la mine."}"#], store);
+        let a = action(remembering(&["say"]), Some(rt));
+        let w = world_with_alice(1002.0);
+        at(&w, "elvis", 1003.0);
+        w.apply(&frame(GorcKind::UpdateProperty, "elvis", json!({ "name": "Elvis", "is_npc": true })));
+        let line = |text: &str, to: &str| {
+            w.apply(&frame(
+                GorcKind::UpdateProperty,
+                ALICE,
+                json!({ "conversation": text, "conversation_to": to, "conversation_voice": "say" }),
+            ));
+        };
+        line("Où est le garage ?", "elvis");
+        let (mut c, _rx) = ctx(w.clone());
+        // Elvis is news to him, Alice is not to be greeted: whoever he turns to, it is not her.
+        a.can_run(&c);
+        let trigger = a.trigger(&perceive(&w, Instant::now()), Instant::now());
+        assert!(!matches!(&trigger, Some(Trigger::Newcomer(u)) if u == ALICE), "he does not cut in to greet");
+        assert!(!matches!(trigger, Some(Trigger::Heard(_))), "it was not said to him");
+        assert!(fake.seen.lock().unwrap().is_empty(), "no model for it");
+        line("Et toi, tu en penses quoi ?", "me");
+        a.run(&mut c).await.unwrap();
+        let seen = fake.seen.lock().unwrap();
+        let user = seen.last().unwrap().messages[1].content.clone();
+        assert!(user.contains("dire à Elvis : Où est le garage ?"), "{user}");
+        assert!(user.contains("Et toi, tu en penses quoi ?"), "{user}");
     }
 
     #[tokio::test]
