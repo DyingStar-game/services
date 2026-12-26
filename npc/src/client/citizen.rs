@@ -12,6 +12,12 @@ use crate::hash::stable_hash;
 /// What a lent NPC still does: talk (greet whoever comes near, answer them). Nothing that would walk it away from the spot.
 pub const LENT_ACTIONS: [&str; 2] = ["llm_turn", "detect_player_and_greet"];
 
+/// Whether the NPC named `name` only lends its body to citizens: the game knows them by this prefix
+/// (`CrowdBorrowServer.PARLEUR_PREFIX`).
+pub fn is_parleur(name: &str) -> bool {
+    name.starts_with("Parleur")
+}
+
 /// What the game says of the citizen whose place the NPC's body has taken.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Lent {
@@ -125,6 +131,12 @@ mod tests {
     fn another_village_gives_another_person() {
         let other = Lent { seed: 7, ..lent(17) };
         assert_ne!(citizen(&lent(17)), citizen(&other));
+    }
+
+    #[test]
+    fn a_parleur_is_known_by_its_name() {
+        assert!(is_parleur("Parleur A"));
+        assert!(!is_parleur("Karl Weber"));
     }
 
     #[test]

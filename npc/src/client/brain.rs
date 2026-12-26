@@ -604,6 +604,10 @@ impl Brain {
                     if self.shelter_tick(l, &sender).await {
                         continue;
                     }
+                    // A parleur nobody borrows has no life of its own: two of them chatted together, for nobody.
+                    if citizen::is_parleur(&self.name) {
+                        continue;
+                    }
                     let now = clock.map(|c| c.now());
                     let mut allowed = None;
                     let mut role = DepotRole::Uncoordinated;
