@@ -109,14 +109,32 @@ pub fn plan(
     steps
 }
 
+/// Who the notable is for the model, by the post they hold. Nothing the game does not have: a mayor grants nothing,
+/// a merchant sells at the village's market, not from hand to hand.
+fn persona_of(post: Option<&str>) -> &'static str {
+    match post {
+        Some("mayor") => {
+            "Maire du village. Tu tiens à tes habitants et tu parles posément. Tu écoutes les demandes, mais tu ne \
+             donnes ni argent, ni passe-droit, ni promesse que tu ne puisses tenir. Tu réponds en une ou deux phrases."
+        }
+        Some("merchant") => {
+            "Marchand du village. Tu connais les prix et tu aimes discuter affaires. Tu ne vends rien de la main à la \
+             main : tout passe par le marché. Tu ne donnes pas d'argent. Tu réponds en une ou deux phrases."
+        }
+        _ => "Personne connue du village. Tu es poli et tu ne promets rien. Tu réponds en une ou deux phrases.",
+    }
+}
+
 /// The definition an embodying NPC is played with: a villager's mind, the notable's character as its traits.
 /// `mind`: the mind to use when the client has one (`config/minds/villager.yaml`).
 pub fn definition_of(w: &Wanted, npc: Uuid, mind: Option<&str>) -> Result<Definition> {
     let character = w.traits.get("character").and_then(|c| c.as_f64()).unwrap_or(0.5).clamp(0.0, 1.0);
     let name = w.post.clone().unwrap_or_else(|| "notable".into());
     let mut yaml = format!(
-        "format_version: 1\nnpc: \"{npc}\"\nname: \"{name}\"\naction_profile: [detect_player_and_greet, take_a_walk]\n\
+        "format_version: 1\nnpc: \"{npc}\"\nname: \"{name}\"\naction_profile: [llm_turn, detect_player_and_greet, take_a_walk]\n\
+         llm: {{ tools: [say, no_op], persona: \"{}\" }}\n\
          traits: {{ sociable: {character:.2}, calm: {:.2} }}\ntake_a_walk: {{ radius_m: 15, pause_s: 20, max_distance_m: 40 }}\n",
+        persona_of(w.post.as_deref()),
         1.0 - character
     );
     if let Some(m) = mind {
@@ -344,6 +362,8 @@ mod tests {
         assert_eq!(d.npc.as_deref(), Some(npc.to_string().as_str()));
         assert!((d.traits["sociable"] - 0.8).abs() < 1e-9 && (d.traits["calm"] - 0.2).abs() < 1e-9);
         assert_eq!(d.key(), format!("notable:{}", Uuid::from_u128(1)));
+        assert!(d.action_profile.iter().any(|a| a == "llm_turn"), "a notable talks with the players");
+        assert!(format!("{:?}", d.llm).contains("Maire du village"));
         let with_mind = definition_of(&w(1, "arriving"), npc, Some("villager")).unwrap();
         assert_eq!(with_mind.mind.as_deref(), Some("villager"));
         // A notable with no post or traits still gets a valid definition.
