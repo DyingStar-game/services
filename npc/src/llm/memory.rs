@@ -121,6 +121,33 @@ pub fn render_memories(memories: &[Memory], now: OffsetDateTime) -> Vec<String> 
         .collect()
 }
 
+/// A note on somebody, told of them as « elle » (the person): « Un inconnu a perdu son badge » -> « elle a perdu son badge ».
+pub fn said_of_her(note: &str) -> String {
+    const WHO: [&str; 10] = [
+        "un inconnu ",
+        "une inconnue ",
+        "l'inconnu ",
+        "un joueur ",
+        "le joueur ",
+        "la joueuse ",
+        "un client ",
+        "une personne ",
+        "la personne ",
+        "quelqu'un ",
+    ];
+    let note = note.trim().trim_end_matches('.');
+    let told = third_person(note).unwrap_or_else(|| note.to_string());
+    let low = told.to_lowercase().replace('’', "'");
+    if let Some(rest) = WHO.iter().find_map(|w| low.starts_with(w).then(|| told.chars().skip(w.chars().count()))) {
+        return format!("elle {}", rest.collect::<String>());
+    }
+    // « cherche un camion rouge »: a verb first; a capital is a name, or a sentence of its own.
+    if told.starts_with(char::is_lowercase) {
+        return format!("elle {told}");
+    }
+    told
+}
+
 /// « je cherche mon camion » as said of someone else: « cherche son camion ». `None` when the verb is not known: most
 /// French verbs in -e are written the same, the usual others are listed.
 fn third_person(note: &str) -> Option<String> {
@@ -172,7 +199,7 @@ fn third_person(note: &str) -> Option<String> {
         .collect();
     // A second « je », or « me »: too much to put right word by word.
     let mine = |w: &&str| ["je", "me"].contains(w) || w.starts_with("j'") || w.starts_with("m'");
-    (!rest.iter().any(|w| mine(&w))).then(|| format!("{before}{verb} {}", rest.join(" ")).trim_end().to_string())
+    (!rest.iter().any(mine)).then(|| format!("{before}{verb} {}", rest.join(" ")).trim_end().to_string())
 }
 
 /// Whether whoever said `note` spoke of themselves, in the languages the game is played in.
@@ -298,6 +325,14 @@ pub(crate) mod testing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_note_is_told_of_the_person_it_is_about() {
+        assert_eq!(said_of_her("Un inconnu a perdu son badge."), "elle a perdu son badge");
+        assert_eq!(said_of_her("cherche un camion rouge"), "elle cherche un camion rouge");
+        assert_eq!(said_of_her("Je cherche mon camion"), "elle cherche son camion");
+        assert_eq!(said_of_her("Alice est pilote"), "Alice est pilote");
+    }
 
     #[test]
     fn age_labels() {

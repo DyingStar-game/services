@@ -65,6 +65,8 @@ const NPC_COOLOFF: Duration = Duration::from_secs(120);
 /// sans fin avec un autre PNJ (ses répliques sont vues comme celles d'un joueur).
 /// Longest rate at which a waiting player is told to wait again (R29).
 const HOLD_EVERY: Duration = Duration::from_secs(30);
+/// A note at least this important goes round the village (`mind::rumor`).
+const WORTH_REPEATING: u8 = 3;
 const REPLY_GAP: Duration = Duration::from_secs(2);
 /// Plafond d'un tour entier, conduite éventuelle comprise (le plus long : marche et modèle
 /// ont leurs propres délais). Plus court, il couperait un trajet en pleine route.
@@ -890,6 +892,11 @@ impl LlmTurn {
         wd.villages.containing(pos).map(|v| v.name.clone())
     }
 
+    /// Who it is in the village: a body lent to a citizen is that citizen, not the one it stood for before.
+    fn one(&self, ctx: &ActionContext) -> Option<uuid::Uuid> {
+        self.cfg.as_ref().and_then(|c| c.remembers_as).or(ctx.npc_id)
+    }
+
     /// The name `who` goes by around here (sanitised), « quelqu'un » when unseen.
     fn name_of(&self, ctx: &ActionContext, who: &str) -> String {
         perceive(&ctx.world, Instant::now())
@@ -901,7 +908,7 @@ impl LlmTurn {
 
     /// What this character saw `interlocutor` do, told to the village (`mind::regard`).
     fn gossip(&self, ctx: &ActionContext, rt: &LlmRuntime, interlocutor: &str, kind: crate::mind::rumor::Kind) {
-        let (Some(me), Some(village)) = (ctx.npc_id, self.village_of(ctx)) else { return };
+        let (Some(me), Some(village)) = (self.one(ctx), self.village_of(ctx)) else { return };
         Village { me, name: &village, rumors: &rt.rumors }.tell(interlocutor, &self.name_of(ctx, interlocutor), kind);
     }
 
@@ -1603,7 +1610,8 @@ impl LlmTurn {
         // Ce que ce joueur lui inspire (`mind::regard`) : un échange de plus, le ton de sa phrase, les ouï-dire.
         let rumor_lines = if matches!(&trigger, Trigger::Heard(h) if !h.is_npc) {
             let village = self.village_of(ctx);
-            let village = village.as_deref().zip(ctx.npc_id).map(|(name, me)| Village { me, name, rumors: &rt.rumors });
+            let village =
+                village.as_deref().zip(self.one(ctx)).map(|(name, me)| Village { me, name, rumors: &rt.rumors });
             let tone = Tone { kind: asked.kind, rude: asked.rude };
             let name = self.name_of(ctx, &interlocutor);
             crate::mind::regard::on_line(&ctx.state, ctx.send.desk(), &interlocutor, &name, tone, village.as_ref())
@@ -1940,6 +1948,10 @@ impl LlmTurn {
                         format!("souvenir (importance {})", note.importance),
                         Some(json!({ "player": interlocutor, "note": note.text, "importance": note.importance })),
                     );
+                    let (me, village) = (self.one(ctx), self.village_of(ctx));
+                    if let (Some(me), Some(v), true) = (me, village, note.importance >= WORTH_REPEATING) {
+                        rt.rumors.repeat(me, &v, &interlocutor, &note.text);
+                    }
                     if let (Some(cfg), Some(store)) = (self.cfg.clone(), rt.memory.clone()) {
                         compact_later(Arc::clone(rt), cfg, store, id, interlocutor.clone(), name.clone());
                     }

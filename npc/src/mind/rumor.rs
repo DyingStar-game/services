@@ -33,6 +33,8 @@ pub enum Kind {
     Friend,
     /// A gift of money.
     Gift,
+    /// Something they said of themselves, worth a note ([`Rumors::repeat`]).
+    Word,
 }
 
 impl Kind {
@@ -43,6 +45,7 @@ impl Kind {
             Self::Rude => -2,
             Self::Friend => 2,
             Self::Gift => 2,
+            Self::Word => 0,
         }
     }
 
@@ -53,6 +56,7 @@ impl Kind {
             Self::Rude => format!("on raconte au village que {who} s'en est pris à quelqu'un"),
             Self::Friend => format!("on raconte au village que {who} s'est fait un ami"),
             Self::Gift => format!("on raconte au village que {who} a reçu un don d'argent"),
+            Self::Word => format!("on a parlé de {who} au village"),
         }
     }
 }
@@ -63,6 +67,8 @@ struct Rumor {
     /// The player it is about, and the name told.
     about: String,
     name: String,
+    /// What is repeated of them ([`Kind::Word`]), else empty.
+    words: String,
     village: String,
     teller: Uuid,
     at: Instant,
@@ -75,6 +81,23 @@ pub struct Heard {
     pub kind: Kind,
     pub about: String,
     pub name: String,
+    pub words: String,
+}
+
+impl Heard {
+    /// The rumor as the model is told it. What somebody said of themselves is only ever repeated to them.
+    pub fn line(&self) -> String {
+        let clean = crate::llm::validate::sanitize_text;
+        if self.kind == Kind::Word {
+            // « elle »: a small model tells it of somebody else otherwise (« on dit qu'un inconnu a perdu son badge »).
+            return format!(
+                "Tu as entendu parler de la personne qui te parle. Un voisin t'a dit : {}.",
+                crate::llm::memory::said_of_her(&clean(&self.words))
+            );
+        }
+        let rumor = self.kind.line(&clean(&self.name));
+        format!("Ouï-dire : {rumor} (une rumeur, pas un fait : ne l'affirme pas).")
+    }
 }
 
 #[derive(Default)]
@@ -86,7 +109,17 @@ impl Rumors {
         self.spread_at(teller, village, about, name, kind, Instant::now());
     }
 
+    /// `teller` repeats what `about` said of themselves, as they noted it.
+    pub fn repeat(&self, teller: Uuid, village: &str, about: &str, words: &str) {
+        self.add(teller, village, about, "", Kind::Word, words, Instant::now());
+    }
+
     pub fn spread_at(&self, teller: Uuid, village: &str, about: &str, name: &str, kind: Kind, now: Instant) {
+        self.add(teller, village, about, name, kind, "", now);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add(&self, teller: Uuid, village: &str, about: &str, name: &str, kind: Kind, words: &str, now: Instant) {
         if village.is_empty() || about.is_empty() {
             return;
         }
@@ -100,6 +133,7 @@ impl Rumors {
             kind,
             about: about.into(),
             name: name.chars().take(40).collect(),
+            words: words.chars().take(160).collect(),
             village: village.into(),
             teller,
             at: now,
@@ -129,7 +163,7 @@ impl Rumors {
                 && now.saturating_duration_since(r.at) >= DELAY
                 && r.heard_by.insert(listener)
             {
-                out.push(Heard { kind: r.kind, about: r.about.clone(), name: r.name.clone() });
+                out.push(Heard { kind: r.kind, about: r.about.clone(), name: r.name.clone(), words: r.words.clone() });
             }
         }
         out
@@ -148,6 +182,18 @@ impl Rumors {
 mod tests {
     use super::*;
 
+    #[test]
+    fn what_somebody_said_of_themselves_is_repeated_to_them_alone() {
+        let (r, t0) = (Rumors::default(), Instant::now());
+        let (karl, mei) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        r.add(karl, "H", "alice", "", Kind::Word, "cherche un camion rouge", t0);
+        let later = t0 + DELAY;
+        assert!(r.hear_at(mei, "H", "bob", later).is_empty(), "nobody else is told of it");
+        let heard = r.hear_at(mei, "H", "alice", later);
+        assert!(heard[0].line().contains("cherche un camion rouge"), "{}", heard[0].line());
+        assert!(r.hear_at(mei, "H", "alice", later).is_empty(), "once");
+    }
+
     fn ids() -> (Uuid, Uuid, Uuid) {
         (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4())
     }
@@ -160,7 +206,10 @@ mod tests {
         r.spread_at(karl, "Halcyon", "alice", "Alice", Kind::Kind, t0);
         assert!(r.hear_at(ana, "Halcyon", "alice", t0 + Duration::from_secs(10)).is_empty(), "news takes time");
         let heard = r.hear_at(ana, "Halcyon", "alice", t0 + DELAY);
-        assert_eq!(heard, vec![Heard { kind: Kind::Kind, about: "alice".into(), name: "Alice".into() }]);
+        assert_eq!(
+            heard,
+            vec![Heard { kind: Kind::Kind, about: "alice".into(), name: "Alice".into(), words: String::new() }]
+        );
         assert!(r.hear_at(ana, "Halcyon", "alice", t0 + DELAY * 2).is_empty(), "once each");
         assert_eq!(r.hear_at(bob, "Halcyon", "alice", t0 + DELAY).len(), 1, "another character hears it too");
     }

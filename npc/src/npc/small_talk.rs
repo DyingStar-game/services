@@ -7,12 +7,13 @@ use super::lines::{pick, Lines};
 pub enum Asked {
     Name,
     Work,
+    News,
     Farewell,
     Greeting,
 }
 
 /// What gives a question away, any language: the first line that matches wins, so a hello that asks a name asks a name.
-const CLUES: [(Asked, &[&str]); 4] = [
+const CLUES: [(Asked, &[&str]); 5] = [
     (
         Asked::Name,
         &[
@@ -53,6 +54,7 @@ const CLUES: [(Asked, &[&str]); 4] = [
             "beruf",
         ],
     ),
+    (Asked::News, &["quoi de neuf", "what's new", "any news", "qué hay de nuevo", "was gibt's neues"]),
     (
         Asked::Farewell,
         &[
@@ -89,6 +91,12 @@ const FAREWELL: &Lines = &[
     ("en", &["See you.", "Take care."]),
     ("es", &["Hasta luego.", "Cuídate."]),
     ("de", &["Bis bald.", "Mach's gut."]),
+];
+const NEWS: &Lines = &[
+    ("fr", &["Pas grand-chose. Le travail, comme tous les jours.", "Rien de spécial, c'est calme."]),
+    ("en", &["Not much. Work, same as every day.", "Nothing special, it's quiet."]),
+    ("es", &["Poca cosa. El trabajo, como siempre.", "Nada especial, está tranquilo."]),
+    ("de", &["Nicht viel. Arbeit, wie jeden Tag.", "Nichts Besonderes, es ist ruhig."]),
 ];
 const GREETING: &Lines = &[
     ("fr", &["Bonjour.", "Salut."]),
@@ -135,6 +143,7 @@ pub fn answer(line: &str, name: &str, workplace: Option<&str>, lang: Option<&str
     let lines = match asked(line)? {
         Asked::Name => NAME,
         Asked::Work => work(workplace),
+        Asked::News => NEWS,
         Asked::Farewell => FAREWELL,
         Asked::Greeting => GREETING,
     };

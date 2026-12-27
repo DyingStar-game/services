@@ -72,10 +72,7 @@ fn felt(state: &NpcState, who: &str, name: &str, tone: Tone, village: Option<&Vi
         .into_iter()
         .map(|h| {
             affinity::add(state, who, h.kind.weight());
-            format!(
-                "Ouï-dire : {} (une rumeur, pas un fait : ne l'affirme pas).",
-                h.kind.line(&crate::llm::validate::sanitize_text(&h.name))
-            )
+            h.line()
         })
         .collect()
 }
