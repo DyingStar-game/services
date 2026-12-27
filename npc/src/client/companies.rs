@@ -17,8 +17,8 @@ use uuid::Uuid;
 
 use super::{service_http::ServiceHttp, settlers::Office};
 
-/// Pause before a failed call about one post is tried again.
-const RETRY: Duration = Duration::from_secs(300);
+/// Pause before a failed call about one post is tried again: a citizen just settled has no profile in social yet.
+const RETRY: Duration = Duration::from_secs(30);
 
 /// Something an NPC may hold in `social`: how it is given and taken back. The statuses beside a call are those that
 /// say there is nothing left to do.
