@@ -1285,7 +1285,7 @@ impl Brain {
                 let mut cfg = l.saved_llm.clone().flatten().unwrap_or_default();
                 cfg.enabled = true;
                 cfg.persona = Some(who.persona);
-                cfg.knowledge = citizen::knowledge_of(lent.workplace.as_deref());
+                cfg.knowledge = citizen::knowledge_of(&lent);
                 // The notes are the citizen's, not the body's: they know who came back, the next one it stands for does not.
                 cfg.remembers_as = Some(citizen::citizen_id(lent));
                 cfg.workplace = lent.workplace.clone();

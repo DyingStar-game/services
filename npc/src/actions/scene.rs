@@ -216,6 +216,7 @@ async fn live_scene() {
         seed: 4242,
         female: true,
         workplace: Some("garage".into()),
+        status: Some(citizen::Status::Itinerant),
         day: None,
     };
     let who = citizen::citizen(&lent);

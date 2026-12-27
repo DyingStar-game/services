@@ -98,7 +98,7 @@ pub fn definition_of(lent: &Lent, npc: Uuid) -> Result<Definition> {
     let mut d = Definition::parse_as(&yaml, &key_of(citizen::citizen_id(lent)))?;
     if let Some(llm) = d.llm.as_mut() {
         llm.persona = Some(who.persona);
-        llm.knowledge = citizen::knowledge_of(lent.workplace.as_deref());
+        llm.knowledge = citizen::knowledge_of(&lent);
         llm.remembers_as = Some(citizen::citizen_id(lent));
     }
     if let Some(day) = &lent.day {
@@ -243,7 +243,15 @@ mod tests {
 
     #[test]
     fn the_npc_is_the_citizen() {
-        let lent = Lent { citizen: 17, village: "v".into(), seed: 4242, female: true, workplace: None, day: None };
+        let lent = Lent {
+            citizen: 17,
+            village: "v".into(),
+            seed: 4242,
+            female: true,
+            workplace: None,
+            status: None,
+            day: None,
+        };
         let d = definition_of(&lent, id(100)).unwrap();
         assert_eq!(d.name, "Sofia Moreno");
         assert_eq!(d.citizen.as_ref(), Some(&lent));

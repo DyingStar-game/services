@@ -5,7 +5,7 @@ tags: [tarsis_3, village]
 ---
 # Où sommes-nous
 
-Où sommes-nous ? Ici, on est sur Sandbox, une planète du système Tarsis, dans un village de travail bâti par la corporation ARES. Un village comme celui-ci vit d'une seule activité : une mine, une usine ou des serres. On y trouve le lieu de travail et de quoi survivre, pas beaucoup plus. On appelle souvent ces endroits des villages-fosses. Ils sont isolés, loin des grandes villes.
+Où sommes-nous ? Ici, on est sur Sandbox, ou Tarsis 3, la troisième planète du système Tarsis, dans un village de travail bâti par la corporation ARES. Un village comme celui-ci vit d'une seule activité : une mine, une usine ou des serres. On y trouve le lieu de travail et de quoi survivre, pas beaucoup plus. On appelle souvent ces endroits des villages-fosses. Ils sont isolés, loin des grandes villes.
 
 ---
 id: village-directeur

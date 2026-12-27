@@ -50,7 +50,9 @@ npc-client lore search config/lore "qui contrôle le port ?" --knowledge ares,vi
 saurait un PNJ de ce périmètre ; « nothing » veut dire qu'il répondrait qu'il ne sait pas.
 
 `config/lore/tarsis_3/` vient de la documentation narrative (developer.dyingstar-game.com, « narrativeDesign », lue le
-27 décembre 2026) : rien n'y est inventé. `secrets.md` reste dans le dépôt mais hors des images (`.dockerignore`). Un
+27 décembre 2026) : rien n'y est inventé. `secrets.md` reste dans le dépôt mais hors des images (`.dockerignore`). La doc
+dit encore « Tarsis IV » pour Sandbox : les deux planètes ont été inversées depuis, ARES est sur Tarsis 3 et Tarsis 4 est
+Gaea (équipe, 27 décembre 2026). Un
 citoyen connaît le village et son métier (`client::citizen::knowledge_of`). Les mots vides d'une question ne comptent pas.
 
 **Pas fait** : service `lore` pour les passages débloquables par progression, embeddings, paquets par

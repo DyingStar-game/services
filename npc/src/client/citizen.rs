@@ -2,7 +2,8 @@
 //! their number alone, so the same citizen is the same person at every meeting, whichever parleur plays them.
 //!
 //! The game server tells the NPC it is lent by setting its `lent` property (relayed by the gateway as `Me.lent`):
-//! `{ "c": number, "v": village id, "s": the village's integer seed, "g": "f"|"m", "k": scene of their workplace }`.
+//! `{ "c": number, "v": village id, "s": the village's integer seed, "g": "f"|"m", "k": scene of their workplace, "r": their
+//! status }`.
 //! Nothing here is stored: the persona is a pure function of those few facts.
 
 use serde_json::{json, Value};
@@ -29,8 +30,76 @@ pub struct Lent {
     pub female: bool,
     /// Scene file name (without extension) of their workplace, if any.
     pub workplace: Option<String>,
+    /// What they are in ARES's order, when the game tells it (`CrowdStatus`).
+    pub status: Option<Status>,
     /// Their day in the crowd's plan, when the game tells it.
     pub day: Option<Day>,
+}
+
+/// A citizen's status in ARES's order, as the lore has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Itinerant,
+    Refugee,
+    Worker,
+    Foreman,
+    Guard,
+    Executive,
+}
+
+impl Status {
+    /// The game's name for each (`crowd_status.gd`).
+    const NAMES: [(Self, &'static str); 6] = [
+        (Self::Itinerant, "itinerant"),
+        (Self::Refugee, "refugee"),
+        (Self::Worker, "worker"),
+        (Self::Foreman, "foreman"),
+        (Self::Guard, "guard"),
+        (Self::Executive, "executive"),
+    ];
+
+    fn from_name(name: &str) -> Option<Self> {
+        Self::NAMES.iter().find(|(_, n)| *n == name).map(|(s, _)| *s)
+    }
+
+    fn name(self) -> &'static str {
+        Self::NAMES.iter().find(|(s, _)| *s == self).map_or("", |(_, n)| n)
+    }
+
+    /// What they say they are, and what it makes them think: facts of the lore, no more.
+    fn told(self, female: bool) -> (&'static str, &'static str) {
+        match (self, female) {
+            (Self::Itinerant, f) => (
+                if f { "ambulante" } else { "ambulant" },
+                "Tu es sans poste fixe : tu es payé à la tâche et ARES te mutera ailleurs d'ici un mois. Tu crains pour ta \
+                 paie et tu rêves d'une place d'ouvrier.",
+            ),
+            (Self::Refugee, f) => (
+                if f { "réfugiée d'Icare" } else { "réfugié d'Icare" },
+                "Tu as fui la catastrophe d'Icare et tu es ici depuis peu, avec un contrat d'ARES. Tu es payé en coupons, \
+                 et tu sens que certains t'en veulent d'être là.",
+            ),
+            (Self::Worker, f) => (
+                if f { "ouvrière titulaire" } else { "ouvrier titulaire" },
+                "Tu as un poste fixe et un salaire à l'heure, et tu as peur de perdre cette place. Tu évites les ennuis.",
+            ),
+            (Self::Foreman, _) => (
+                "contremaître",
+                "Tu réponds des quotas de tes brigades. Tu es un ancien ouvrier, et beaucoup te voient comme un traître : \
+                 tu le sais.",
+            ),
+            (Self::Guard, f) => (
+                if f { "patrouilleuse d'ARES Security" } else { "patrouilleur d'ARES Security" },
+                "Tu gardes le village et tu contrôles les gens. Tu es sec, tu poses les questions et tu ne dis jamais de mal \
+                 d'ARES.",
+            ),
+            (Self::Executive, _) => (
+                "cadre d'ARES",
+                "Tu as un beau logement et des produits importés, et tu tiens à ton rang. Tu défends ARES et tu restes \
+                 poli, un peu distant.",
+            ),
+        }
+    }
 }
 
 /// A citizen's day, as the crowd's plan has it (`CrowdPlan.profile`): places local to the village, hours of a day of 24.
@@ -86,6 +155,7 @@ impl Lent {
             seed: o.get("s")?.as_i64()?,
             female: o.get("g").and_then(Value::as_str) == Some("f"),
             workplace: o.get("k").and_then(Value::as_str).filter(|k| !k.is_empty()).map(str::to_string),
+            status: o.get("r").and_then(Value::as_str).and_then(Status::from_name),
             day: Day::from_lent(o),
         })
     }
@@ -94,6 +164,9 @@ impl Lent {
     pub fn to_value(&self) -> Value {
         let sex = if self.female { "f" } else { "m" };
         let mut v = json!({ "c": self.citizen, "v": self.village, "s": self.seed, "g": sex, "k": self.workplace });
+        if let Some(s) = self.status {
+            v["r"] = json!(s.name());
+        }
         if let Some(d) = &self.day {
             v["h"] = json!([d.home.x, d.home.y, d.home.z]);
             v["w"] = json!([d.work.x, d.work.y, d.work.z]);
@@ -127,11 +200,20 @@ const FAMILY: [&str; 24] = [
 /// How a workplace is told in a persona. Only what the game really has.
 fn job_of(workplace: Option<&str>) -> &'static str {
     match workplace {
-        Some("cargo_depot") => "travaille au dépôt de marchandises du village",
-        Some("garage") => "travaille au garage du village",
-        Some("mine_portal" | "mine_site" | "mine_administration" | "mine_maintenance") => "travaille à la mine",
-        Some("changing_rooms") => "travaille aux vestiaires de la mine",
-        _ => "a un travail ordinaire au village",
+        Some("cargo_depot") => "travailles au dépôt de marchandises du village",
+        Some("garage") => "travailles au garage du village",
+        Some("mine_portal" | "mine_site" | "mine_administration" | "mine_maintenance") => "travailles à la mine",
+        Some("changing_rooms") => "travailles aux vestiaires de la mine",
+        Some("guard_post" | "security_fire_station") => "es de garde au poste de sécurité du village",
+        Some("infirmary") => "soignes les gens à l'infirmerie du village",
+        Some("canteen") => "sers les repas à la cantine du village",
+        Some("bar") => "sers au bar du village",
+        Some("retail_shop") => "vends au magasin du village",
+        Some("school") => "gardes les enfants à l'école du village",
+        Some("municipal_services") => "travailles aux services du village",
+        Some("town_hall") => "tiens les registres à la mairie du village",
+        Some("geology_department") => "suis les plans d'extraction au bureau de géologie",
+        _ => "as un travail ordinaire au village",
     }
 }
 
@@ -163,14 +245,19 @@ pub fn citizen_name(lent: &Lent) -> String {
 }
 
 /// What of the lore they know (`llm::lore`, tags): what is told in the village, and what their work teaches.
-pub fn knowledge_of(workplace: Option<&str>) -> Vec<String> {
-    let work = match workplace {
+pub fn knowledge_of(lent: &Lent) -> Vec<String> {
+    let rank = match lent.status {
+        Some(Status::Guard) => "ares_security",
+        Some(Status::Executive) => "village_direction",
+        _ => "",
+    };
+    let work = match lent.workplace.as_deref() {
         Some("cargo_depot") => "depot",
         Some("garage") => "garage",
         Some(w) if w.starts_with("mine_") || w == "changing_rooms" => "mine",
         _ => "",
     };
-    ["tarsis_3", "village", work].into_iter().filter(|t| !t.is_empty()).map(String::from).collect()
+    ["tarsis_3", "village", work, rank].into_iter().filter(|t| !t.is_empty()).map(String::from).collect()
 }
 
 /// Who the lent citizen is: a name, a temper, a job, and what they know and do not.
@@ -178,8 +265,7 @@ pub fn citizen(lent: &Lent) -> Citizen {
     let name = citizen_name(lent);
     let (temper, line) = TEMPERS[pick(lent, "temper", TEMPERS.len())];
     let persona = format!(
-        "Tu es {name}, {} du village. Tu es {temper}. {line} {gender} Tu {job} ; tu n'es ni un chef ni un personnage important, \
-         juste quelqu'un qui vit ici. Tu ne sais rien de ce qui se passe loin du village et tu ne promets rien que tu ne \
+        "Tu es {name}, {} du village. Tu es {temper}. {line} {gender} Tu {job} ; {rank} Tu ne sais rien de ce qui se passe loin du village et tu ne promets rien que tu ne \
          puisses tenir. Tu réponds en une ou deux phrases courtes.",
         if lent.female { "habitante" } else { "habitant" },
         gender = if lent.female {
@@ -188,6 +274,10 @@ pub fn citizen(lent: &Lent) -> Citizen {
             "Tu es un homme : tu parles de toi au masculin."
         },
         job = job_of(lent.workplace.as_deref()),
+        rank = match lent.status.map(|s| s.told(lent.female)) {
+            Some((what, thinks)) => format!("tu es {what}. {thinks}"),
+            None => "tu n'es ni un chef ni un personnage important, juste quelqu'un qui vit ici.".into(),
+        },
     );
     Citizen { name, persona }
 }
@@ -198,7 +288,15 @@ mod tests {
     use serde_json::json;
 
     fn lent(c: i64) -> Lent {
-        Lent { citizen: c, village: "v".into(), seed: 4242, female: false, workplace: Some("garage".into()), day: None }
+        Lent {
+            citizen: c,
+            village: "v".into(),
+            seed: 4242,
+            female: false,
+            workplace: Some("garage".into()),
+            status: None,
+            day: None,
+        }
     }
 
     #[test]
@@ -243,9 +341,22 @@ mod tests {
 
     #[test]
     fn a_citizen_knows_the_village_and_their_work() {
-        assert_eq!(knowledge_of(Some("garage")), ["tarsis_3", "village", "garage"]);
-        assert_eq!(knowledge_of(Some("mine_portal"))[2], "mine");
-        assert_eq!(knowledge_of(None).len(), 2);
+        let of = |k: Option<&str>, status| knowledge_of(&Lent { workplace: k.map(Into::into), status, ..lent(1) });
+        assert_eq!(of(Some("garage"), None), ["tarsis_3", "village", "garage"]);
+        assert_eq!(of(Some("mine_portal"), None)[2], "mine");
+        assert_eq!(of(None, None).len(), 2);
+        assert_eq!(of(Some("guard_post"), Some(Status::Guard))[2], "ares_security");
+    }
+
+    #[test]
+    fn a_status_is_told_by_the_game_and_shapes_the_persona() {
+        for (status, name) in Status::NAMES {
+            let l = Lent { status: Some(status), female: true, ..lent(3) };
+            assert_eq!(l.to_value()["r"], name);
+            assert_eq!(Lent::from_value(&l.to_value()).unwrap(), l);
+            assert!(citizen(&l).persona.contains(status.told(true).0));
+        }
+        assert_eq!(Lent::from_value(&json!({ "c": 1, "v": "a", "s": 2, "r": "king" })).unwrap().status, None);
     }
 
     #[test]

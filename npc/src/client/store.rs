@@ -1193,7 +1193,15 @@ mod tests {
     #[tokio::test]
     async fn citizens_are_known_by_how_much_they_were_spoken_to() {
         let s = Store::in_memory().await.unwrap();
-        let of = |citizen| Lent { citizen, village: "v".into(), seed: 1, female: false, workplace: None, day: None };
+        let of = |citizen| Lent {
+            citizen,
+            village: "v".into(),
+            seed: 1,
+            female: false,
+            workplace: None,
+            status: None,
+            day: None,
+        };
         for c in [1, 2, 3] {
             s.meet_citizen(&of(c)).await.unwrap();
             s.meet_citizen(&of(c)).await.unwrap();
