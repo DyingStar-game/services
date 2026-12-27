@@ -1,0 +1,80 @@
+/**
+ * Message catalogs (law). Same convention as the other services:
+ * - `en`/`fr`: templates built at construction time through `t()`;
+ * - `frCodeMessages`: French override of an error code whose every site shares one text.
+ * Technical identifiers (codes, kinds, field names) are never translated.
+ */
+import { currentLang, type Lang } from './lang.js';
+
+/** English source templates. */
+export const en = {
+  'not_found.law': 'Law {id} not found',
+  'law.superseded': 'Law {id} was already amended or repealed: change its current version',
+  'law.starts_in_past': 'A law cannot apply to the past: startsAt is before now',
+  'law.ends_before_start': 'endsAt must be after startsAt',
+  'law.fine_too_high': 'A fine cannot exceed {max}',
+  'auth.missing_bearer': 'Missing bearer token',
+  'auth.bad_subject': 'Token has no usable subject',
+  'auth.invalid_token': 'Invalid token',
+  'auth.missing_service_token': 'Missing service token',
+  'auth.invalid_service_token': 'Invalid service token',
+  'auth.not_service': 'Not authenticated as a service',
+  'auth.not_authenticated': 'Not authenticated',
+  'auth.requires_role': 'Requires role {role}',
+  'auth.service_bad_subject': 'Service token has no usable subject',
+  'auth.service_account_token': 'Token is not issued to a service account',
+  'auth.requires_service_role': 'Requires service role {role}',
+} as const;
+
+/** Keys of the catalog (typed from the English source). */
+export type MessageKey = keyof typeof en & string;
+
+/** French pairs: TypeScript enforces full coverage of `en`. */
+export const fr: Record<MessageKey, string> = {
+  'not_found.law': 'Loi {id} introuvable',
+  'law.superseded': 'La loi {id} a déjà été modifiée ou abrogée : changez sa version en vigueur',
+  'law.starts_in_past': "Une loi ne s'applique pas au passé : startsAt est antérieur à maintenant",
+  'law.ends_before_start': 'endsAt doit être après startsAt',
+  'law.fine_too_high': 'Une amende ne peut pas dépasser {max}',
+  'auth.missing_bearer': 'Token Bearer manquant',
+  'auth.bad_subject': "Le token n'a pas de sujet exploitable",
+  'auth.invalid_token': 'Token invalide',
+  'auth.missing_service_token': 'Token de service manquant',
+  'auth.invalid_service_token': 'Token de service invalide',
+  'auth.not_service': 'Non authentifié en tant que service',
+  'auth.not_authenticated': 'Non authentifié',
+  'auth.requires_role': 'Requiert le rôle {role}',
+  'auth.service_bad_subject': "Le token de service n'a pas de sujet exploitable",
+  'auth.service_account_token': "Le token n'est pas émis pour un compte de service",
+  'auth.requires_service_role': 'Requiert le rôle de service {role}',
+};
+
+/** French overrides by error code. */
+export const frCodeMessages: Record<string, string> = {
+  INVALID_JSON: 'Corps JSON mal formé',
+  INTERNAL_ERROR: 'Erreur interne du serveur',
+};
+
+/** Replaces the `{name}` placeholders present in `params`. */
+export function interpolate(template: string, params?: Record<string, string | number>): string {
+  if (!params) return template;
+  return template.replace(/\{(\w+)\}/g, (match, name: string) =>
+    Object.hasOwn(params, name) ? String(params[name]) : match,
+  );
+}
+
+/** Message of a key in the request's language (default `en`). */
+export function t(key: MessageKey, params?: Record<string, string | number>): string {
+  return interpolate(currentLang() === 'fr' ? fr[key] : en[key], params);
+}
+
+/** French override for an error code, or null (none, or the request is not French). */
+export function localizedCodeMessage(
+  lang: Lang | undefined,
+  code: string,
+  params?: Record<string, string | number>,
+): string | null {
+  if (lang !== 'fr') return null;
+  const template = frCodeMessages[code];
+  return template ? interpolate(template, params) : null;
+}
