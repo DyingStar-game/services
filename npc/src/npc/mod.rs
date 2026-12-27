@@ -1,3 +1,4 @@
+pub mod lines;
 pub mod manager;
 pub mod names;
 pub mod provision;

@@ -1,0 +1,136 @@
+//! Which language a phrase is in, told by its commonest words: enough to catch a model that drifts from the player's.
+
+/// `fr` of `fr`, `fr_FR` or `fr-FR`.
+pub fn primary(lang: &str) -> String {
+    lang.split(['-', '_']).next().unwrap_or_default().to_lowercase()
+}
+
+/// Whether two different words of `words` are in `text`. A word with an apostrophe counts whole ("i'll") or by its
+/// parts ("l'est"), once.
+fn two_of(words: &[&str], text: &str) -> bool {
+    let text = text.to_lowercase().replace('’', "'");
+    text.split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter_map(|w| words.iter().find(|k| **k == w || w.split('\'').any(|part| part == **k)))
+        .collect::<std::collections::HashSet<_>>()
+        .len()
+        >= 2
+}
+
+/// Whether a reply is in English: two common English words that are not French too (« but », « me ») are enough.
+pub fn looks_english(text: &str) -> bool {
+    const WORDS: [&str; 14] =
+        ["the", "you", "i", "what", "can't", "and", "with", "your", "follow", "are", "is", "this", "have", "to"];
+    two_of(&WORDS, text)
+}
+
+/// Whether a reply is in Spanish: two common Spanish words that neither French nor English has.
+pub fn looks_spanish(text: &str) -> bool {
+    const WORDS: [&str; 24] = [
+        "el", "los", "pero", "como", "todos", "aquí", "está", "estoy", "eres", "soy", "muy", "qué", "dónde", "hola",
+        "oye", "trabajo", "yo", "del", "esta", "hay", "para", "por", "gracias", "eso",
+    ];
+    two_of(&WORDS, text)
+}
+
+/// The language a reply should have been in, when it plainly is in another (« en français »). The languages the models
+/// drift to, English and Spanish, are told; a player in any other language is answered in it.
+pub fn wrong_language(text: &str, lang: Option<&str>, heard: &str) -> Option<&'static str> {
+    let lang = lang.map(primary);
+    let lang = lang.as_deref();
+    let english = player_speaks_english(lang, heard);
+    let spanish = match lang {
+        Some(l) => l == "es",
+        None => looks_spanish(heard),
+    };
+    if (english || !looks_english(text)) && (spanish || !looks_spanish(text)) {
+        return None;
+    }
+    Some(match lang {
+        Some("fr") => "en français",
+        Some("en") => "en anglais",
+        Some("es") => "en espagnol",
+        None if spanish => "en espagnol",
+        None if heard.trim().is_empty() || looks_french(heard) => "en français",
+        _ => "dans la langue du joueur",
+    })
+}
+
+/// Whether a phrase is French: two common French words.
+pub fn looks_french(text: &str) -> bool {
+    const WORDS: [&str; 19] = [
+        "le", "la", "les", "je", "tu", "de", "des", "un", "une", "est", "que", "pas", "pour", "et", "suis", "ça",
+        "bonjour", "salut", "vous",
+    ];
+    two_of(&WORDS, text)
+}
+
+/// The Chinese, Japanese or Korean word that slipped into a reply to somebody who plays in another language (Qwen drops
+/// one in a French sentence).
+pub fn foreign_word(text: &str, lang: Option<&str>) -> Option<String> {
+    let foreign = |c: &char| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}');
+    if matches!(lang, Some(l) if ["zh", "ja", "ko"].iter().any(|k| l.starts_with(k))) {
+        return None;
+    }
+    let word: String = text.chars().skip_while(|c| !foreign(c)).take_while(foreign).collect();
+    (!word.is_empty()).then_some(word)
+}
+
+/// Whether an English reply suits the player: their game is set to English (`lang`, as their client sent it), or,
+/// when the client did not say, their line is not plainly French. Only English is told from a reply (the drift of the
+/// models), so a player in any other language is answered in it.
+pub fn player_speaks_english(lang: Option<&str>, heard: &str) -> bool {
+    match lang {
+        Some(l) => primary(l) == "en",
+        // Nothing heard yet (a greeting): French, as the characters are written.
+        None => !heard.trim().is_empty() && !looks_french(heard),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chinese_word_is_foreign_except_to_who_plays_in_it() {
+        assert_eq!(foreign_word("Il n'y a rien d'特别 ici", Some("fr")).as_deref(), Some("特别"));
+        assert!(foreign_word("rien d'特别", None).is_some());
+        assert!(foreign_word("这里没有", Some("zh_CN")).or(foreign_word("Ça va, « l'été »…", Some("fr"))).is_none());
+    }
+
+    #[test]
+    fn a_reply_in_another_language_than_the_player_s_is_told_with_the_one_to_use() {
+        let spanish = "Oye, trabajo en las minas, como todos.";
+        assert_eq!(wrong_language(spanish, Some("fr"), "Je travaille."), Some("en français"));
+        assert_eq!(wrong_language(spanish, Some("en"), "Hello"), Some("en anglais"));
+        assert_eq!(wrong_language(spanish, Some("es"), "¿Trabajas?"), None);
+        assert_eq!(wrong_language(spanish, None, "Hola, ¿dónde está el puerto?"), None);
+        assert_eq!(wrong_language("I work in the mines with you.", Some("es"), "¿Trabajas?"), Some("en espagnol"));
+        assert_eq!(wrong_language("I work in the mines with you.", None, ""), Some("en français"));
+        for french in [
+            "Le dépôt est derrière la mairie, tu le verras bien.",
+            "Bien sûr, une minute. Los Angeles ? Connais pas.",
+            "J'ai un pull en laine, et toi ?",
+            "Ça me va, laisse-moi me reposer.",
+            "Le but, c'est de me suivre.",
+        ] {
+            assert_eq!(wrong_language(french, Some("fr"), "Bonjour"), None, "{french}");
+        }
+        assert_eq!(wrong_language("You can follow me.", Some("en"), "Hi"), None);
+        assert_eq!(wrong_language("You can follow me.", Some("en_GB"), "Hi"), None);
+        assert_eq!(wrong_language("You can follow me.", Some("fr_FR"), "Salut"), Some("en français"));
+    }
+
+    #[test]
+    fn english_suits_a_player_whose_game_is_in_english_or_who_does_not_write_french() {
+        assert!(player_speaks_english(Some("en"), "Je cherche le port."), "the game's language comes first");
+        assert!(!player_speaks_english(Some("es"), "Where is the port?"), "a Spanish game is not answered in English");
+        assert!(!player_speaks_english(None, "Je cherche le port, tu sais ?"));
+        assert!(player_speaks_english(None, "Where is the port?"));
+    }
+
+    #[test]
+    fn french_is_told_from_two_common_words() {
+        assert!(looks_french("Je suis prête, suivons-le."));
+        assert!(!looks_french("Hello, where is the port?"));
+    }
+}

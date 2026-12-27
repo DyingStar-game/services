@@ -58,7 +58,7 @@ const TICS: [&str; 7] = [
     "je suis une ia",
 ];
 
-pub use super::validate::looks_english;
+pub use super::language::looks_english;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Exchange {

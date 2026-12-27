@@ -18,6 +18,7 @@ use crate::{
     horizon::messages::Vec3,
     mind::exec,
     npc::{
+        lines,
         spec::NpcSpec,
         state::{NpcState, NpcStatus},
     },
@@ -169,12 +170,11 @@ pub fn free_to_go(world: &WorldView, state: &NpcState, since: Instant, now: Inst
 
 /// What it says before it leaves, in the player's language when the game told it.
 pub fn warning(alarm: Alarm, lang: Option<&str>) -> &'static str {
-    match (alarm, lang.is_some_and(|l| l.starts_with("en"))) {
-        (Alarm::Warning, false) => "La sirène ! Une tempête arrive, il faut s'abriter. On se reparle après.",
-        (Alarm::During, false) => "La tempête est là, ne restons pas dehors ! On se reparle après.",
-        (Alarm::Warning, true) => "The siren! A storm is coming, take shelter. We'll talk later.",
-        (Alarm::During, true) => "The storm is on us, don't stay outside! We'll talk later.",
-    }
+    let said = match alarm {
+        Alarm::Warning => lines::STORM_COMING,
+        Alarm::During => lines::STORM_HERE,
+    };
+    lines::pick(said, lang, 0)
 }
 
 #[cfg(test)]

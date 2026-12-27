@@ -19,6 +19,7 @@ pub mod gate;
 pub mod geography;
 pub mod harness;
 pub mod intent;
+pub mod language;
 pub mod lore;
 pub mod memory;
 pub mod menu;

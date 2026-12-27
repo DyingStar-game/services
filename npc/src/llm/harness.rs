@@ -341,12 +341,12 @@ pub async fn decide(
                     if attempt == 1 && stays && super::validate::offers_to_lead(text) {
                         Err(Rejection::CannotLead)
                     } else if let Some(w) =
-                        super::validate::foreign_word(text, turn.heard_lang.as_deref()).filter(|_| attempt == 1)
+                        super::language::foreign_word(text, turn.heard_lang.as_deref()).filter(|_| attempt == 1)
                     {
                         Err(Rejection::ForeignWord(w))
                     } else if attempt == 1 && super::validate::repeats(text, &recent) {
                         Err(Rejection::Repeats)
-                    } else if let Some(lang) = super::validate::wrong_language(text, turn.heard_lang.as_deref(), heard)
+                    } else if let Some(lang) = super::language::wrong_language(text, turn.heard_lang.as_deref(), heard)
                         .filter(|_| attempt == 1 && !turn.fixed_language)
                     {
                         Err(Rejection::WrongLanguage(lang))
