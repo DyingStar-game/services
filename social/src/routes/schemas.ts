@@ -182,6 +182,13 @@ export const encounterBody = z
   .object({ playerId: uuidSchema, otherPlayerId: uuidSchema })
   .refine((v) => v.playerId !== v.otherPlayerId, { message: 'playerId and otherPlayerId must differ' });
 
+/** The game's id of someone met: a uuid, or `citizen:<village uuid>:<number>`. */
+export const acquaintanceParams = z.object({
+  person: z.string().regex(/^([0-9a-f-]{36}|citizen:[0-9a-f-]{36}:\d{1,7})$/i),
+});
+
+export const acquaintanceBody = z.object({ name: z.string().trim().min(1).max(64) });
+
 export const upsertPlayerBody = z.object({
   displayName: z.string().trim().min(2).max(32),
 });

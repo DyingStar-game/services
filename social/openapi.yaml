@@ -168,6 +168,58 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+  /api/me/acquaintances:
+    get:
+      tags: [me]
+      operationId: listMyAcquaintances
+      summary: People whose name the player knows (latest met first)
+      responses:
+        '200':
+          description: Acquaintances
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [person, name, metAt]
+                      properties:
+                        person: { type: string, description: 'A uuid, or `citizen:<village uuid>:<number>`' }
+                        name: { type: string }
+                        metAt: { type: string, format: date-time }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Sanctioned' }
+
+  /api/me/acquaintances/{person}:
+    put:
+      tags: [me]
+      operationId: rememberAcquaintance
+      summary: Someone gave the player their name
+      parameters:
+        - name: person
+          in: path
+          required: true
+          description: A uuid, or `citizen:<village uuid>:<number>`
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        '204': { description: Remembered }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Sanctioned' }
+
   /api/me/activity:
     get:
       tags: [me]
