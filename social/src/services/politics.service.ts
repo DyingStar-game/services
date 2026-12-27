@@ -190,6 +190,28 @@ export async function requirePoliticalEntity(entityId: string): Promise<Politica
   return rows[0];
 }
 
+/** Whether an entity, or one above it, keeps its offices for NPCs. */
+export async function isNpcOnly(entityId: string): Promise<boolean> {
+  if ((await requirePoliticalEntity(entityId)).npcOnly) return true;
+  return (await listPoliticalAncestors(entityId)).some((e) => e.npcOnly);
+}
+
+/** Refuses a player where the power keeps its offices for NPCs. */
+export async function requireOpenTo(entityId: string, playerId: string): Promise<void> {
+  if ((await isNpcOnly(entityId)) && !(await isNpc(playerId))) throw forbidden(t('forbidden.npc_only_power'));
+}
+
+/** Keeps the offices of an entity and of all under it for NPCs, or opens them. Who holds one keeps it. */
+export async function setNpcOnly(entityId: string, npcOnly: boolean): Promise<PoliticalEntity> {
+  await requirePoliticalEntity(entityId);
+  const [updated] = await db
+    .update(politicalEntities)
+    .set({ npcOnly, updatedAt: new Date() })
+    .where(eq(politicalEntities.id, entityId))
+    .returning();
+  return updated;
+}
+
 /**
  * Membership context of a profile in a given political entity, or null.
  * @param entityId - Entity id.
@@ -649,6 +671,8 @@ export async function setPoliticalEntityParent(
 ): Promise<PoliticalEntity> {
   const child = await requirePoliticalEntity(entityId);
   await requirePoliticalPermission(entityId, actorId, 'manage_hierarchy');
+  // Nobody joins such a power by themselves, with a commune of players.
+  if (parentId) await requireOpenTo(parentId, actorId);
   return linkPoliticalParent(child, actorId, parentId);
 }
 
@@ -846,6 +870,7 @@ export async function addPoliticalMember(
     throw conflict(t('conflict.profile_politics_member'));
   }
   const office = await resolveAssignableOffice(entityId, actor.office, officeId);
+  if (!office.isDefault) await requireOpenTo(entityId, playerId);
   const member = await db.transaction(async (tx) => {
     const [m] = await tx
       .insert(politicalMembers)
@@ -858,18 +883,25 @@ export async function addPoliticalMember(
   return member;
 }
 
+/** An entity's office by its title. */
+async function requireOfficeNamed(entityId: string, name: string): Promise<PoliticalOffice> {
+  const office = (await listPoliticalOffices(entityId)).find((o) => o.name === name);
+  if (!office) throw notFound(t('not_found.office', { id: name }));
+  return office;
+}
+
 /**
  * Adds an NPC to a political entity (game server via the internal API). The NPC can hold any
  * office except the head office (use a head transfer).
  * @param entityId - Entity id.
  * @param playerId - NPC profile id.
- * @param officeId - Optional office (default office when omitted).
+ * @param office - Optional office, by id or by name (default office when omitted).
  * @returns Created membership row.
  */
 export async function addNpcPoliticalMember(
   entityId: string,
   playerId: string,
-  officeId?: number,
+  wanted?: number | string,
 ): Promise<PoliticalMember> {
   await requirePoliticalEntity(entityId);
   await requireProfile(playerId);
@@ -878,8 +910,9 @@ export async function addNpcPoliticalMember(
     throw conflict(t('conflict.npc_politics_member'));
   }
   let office: PoliticalOffice;
-  if (officeId !== undefined) {
-    office = await requirePoliticalOffice(entityId, officeId);
+  if (wanted !== undefined) {
+    office =
+      typeof wanted === 'number' ? await requirePoliticalOffice(entityId, wanted) : await requireOfficeNamed(entityId, wanted);
     if (office.isHead) throw forbidden(t('forbidden.use_head_transfer'));
   } else {
     office = await getDefaultPoliticalOffice(entityId);
@@ -1029,6 +1062,7 @@ export async function setPoliticalMemberOffice(
   if (!actor.office.isHead && office.priority >= actor.office.priority) {
     throw forbidden(t('forbidden.office_outrank'));
   }
+  if (!office.isDefault) await requireOpenTo(entityId, playerId);
   const [updated] = await db
     .update(politicalMembers)
     .set({ officeId })
@@ -1081,6 +1115,7 @@ export async function transferPoliticalHead(
   if (entity.headId !== actorId) throw forbidden(t('forbidden.head_only_transfer'));
   if (playerId === actorId) throw new HttpError(400, 'INVALID_TARGET', t('target.already_head'));
   await requireMemberRow(entityId, playerId);
+  await requireOpenTo(entityId, playerId);
   const offices = await headOffices(entityId);
   const updated = await db.transaction(async (tx) => {
     await setMemberOffice(tx, entityId, playerId, offices.head.id);

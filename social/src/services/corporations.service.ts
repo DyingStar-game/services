@@ -27,7 +27,7 @@ import { page, type Page } from '../lib/pagination.js';
 import { recordActivity } from './activity.service.js';
 import { recordCorporationActivity } from './corporationActivity.service.js';
 import { notifyPlayer } from './notifications.service.js';
-import { requirePoliticalEntity } from './politics.service.js';
+import { requireOpenTo, requirePoliticalEntity } from './politics.service.js';
 import { getPresenceMap } from './presence.service.js';
 import { requireNpc, requireProfile } from './profiles.service.js';
 
@@ -574,7 +574,7 @@ async function requireMemberRow(
  * @param actorId - Player responsible for the join (self, recruiter or inviter).
  */
 export async function addCorporationMember(corporationId: string, playerId: string, actorId: string): Promise<void> {
-  await requireCorporation(corporationId);
+  await requireCompanyOpenTo(await requireCorporation(corporationId), playerId);
   if (await getCorporationMembership(corporationId, playerId)) {
     throw conflict(t('conflict.player_corp_member'));
   }
@@ -740,6 +740,7 @@ export async function transferCorporationCeo(corporationId: string, actorId: str
   const corporation = await requireCorporation(corporationId);
   if (corporation.ceoId !== actorId) throw forbidden(t('forbidden.ceo_only_transfer'));
   if (playerId === actorId) throw new HttpError(400, 'INVALID_TARGET', t('target.already_ceo'));
+  await requireCompanyOpenTo(corporation, playerId);
   await requireMemberRow(corporationId, playerId);
   const ranks = await listCorporationRanks(corporationId);
   const ceoRank = ranks.find((r) => r.isCeo)!;
@@ -763,6 +764,11 @@ export async function transferCorporationCeo(corporationId: string, actorId: str
   });
   await recordActivity(playerId, 'corporation_ceo_received', { corporationId });
   return updated;
+}
+
+/** A company the world founded for a power that keeps its offices for NPCs takes no player. */
+async function requireCompanyOpenTo(corporation: Corporation, playerId: string): Promise<void> {
+  if (corporation.world && corporation.politicalEntityId) await requireOpenTo(corporation.politicalEntityId, playerId);
 }
 
 /** Transfer decided by a service in the CEO's name: never a corporation of players to an NPC. */

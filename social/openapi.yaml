@@ -3449,6 +3449,35 @@ paths:
         '403': { $ref: '#/components/responses/ServiceForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /api/internal/politics/{entityId}/npc-only:
+    parameters:
+      - $ref: '#/components/parameters/politicalEntityId'
+    put:
+      tags: [internal]
+      operationId: internalSetPoliticsNpcOnly
+      summary: Keep the offices and world companies of an entity, and of all under it, for NPCs
+      description: Players may still live there (default office); any other office, the head or a company answers 403.
+      security: [{ serviceAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [npcOnly]
+              properties:
+                npcOnly: { type: boolean }
+      responses:
+        '200':
+          description: The entity
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PoliticalEntity' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ServiceForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /api/internal/politics/{entityId}/parent:
     put:
       tags: [internal]
@@ -3578,7 +3607,7 @@ paths:
       tags: [internal]
       operationId: internalAddNpcToPolitics
       summary: Add an NPC to a political entity
-      description: NPC-only. Uses `officeId` when given, otherwise the entity's default office.
+      description: NPC-only. Uses `officeId` or `office` (its title) when given, otherwise the entity's default office.
       security: [{ serviceAuth: [] }]
       requestBody:
         required: true

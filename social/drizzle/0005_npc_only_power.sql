@@ -1,0 +1,1 @@
+ALTER TABLE "political_entities" ADD COLUMN "npc_only" boolean DEFAULT false NOT NULL;

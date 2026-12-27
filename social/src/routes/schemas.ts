@@ -415,10 +415,16 @@ export const internalPoliticsListQuery = limitQuery.extend({
   name: z.string().trim().min(1).max(64).optional(),
 });
 
-export const npcPoliticalBody = z.object({
-  entityId: uuidSchema,
-  officeId: z.number().int().positive().optional(),
-});
+/** The office by id or by title; the default one without. */
+export const npcPoliticalBody = z
+  .object({
+    entityId: uuidSchema,
+    officeId: z.number().int().positive().optional(),
+    office: z.string().trim().min(1).max(64).optional(),
+  })
+  .refine((b) => b.officeId === undefined || b.office === undefined, 'officeId or office, not both');
+
+export const npcOnlyBody = z.object({ npcOnly: z.boolean() });
 
 export const politicalQueryRequired = z.object({ entityId: uuidSchema });
 /** With `entityId`: one membership; without: a page of them (`limit`/`offset`). */

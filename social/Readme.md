@@ -270,6 +270,7 @@ La **trésorerie**, les **taxes** et l'**émission monétaire** sont gérées pa
 | GET | `/api/internal/politics/:entityId/children?limit=&offset=` | `social:politics:read` | Entités directement rattachées (paginé, `memberCount`) |
 | GET | `/api/internal/politics/:entityId/ancestors` | `social:politics:read` | Ancêtres du parent direct jusqu'à la racine (liste ordonnée, vide si indépendante) |
 | PUT | `/api/internal/politics/:entityId/offices` `{offices}` | `social:politics:write` | Donner à une entité les postes d'un pouvoir qui a ses propres titres (« Directeur de site » chez ARES). Sans effet dès que quelqu'un a modifié ses postes (`adopted: false`) |
+| PUT | `/api/internal/politics/:entityId/npc-only` `{npcOnly}` | `social:politics:write` | Réserver aux PNJ les postes de cette entité, de celles qui en dépendent et de ses entreprises du monde (ARES), ou les ouvrir aux joueurs. Un joueur peut toujours y habiter (office par défaut) ; ailleurs, `403`. Fermé à la création : non |
 | PUT | `/api/internal/politics/:entityId/parent` `{parentId: uuid\|null}` | `social:politics:write` | Rattacher/détacher sans permission de membre (mêmes règles : niveau strictement supérieur `400 INVALID_PARENT_LEVEL`, cycles `409 POLITICAL_CYCLE`) ; journalisé avec un acteur `null` |
 | PATCH | `/api/internal/politics/:entityId` | `social:politics:write` | Modifier (agit comme le chef courant) |
 | DELETE | `/api/internal/politics/:entityId` | `social:politics:write` | Dissoudre (agit comme le chef courant) |

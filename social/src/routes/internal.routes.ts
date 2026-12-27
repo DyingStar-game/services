@@ -50,6 +50,7 @@ import {
   appointNpcPoliticalHead,
   revokeNpcPoliticalHead,
   updatePoliticalEntity,
+  setNpcOnly,
 } from '../services/politics.service.js';
 import { getPresence, setPresence, setPresenceBatch } from '../services/presence.service.js';
 import { addStanding, getStanding } from '../services/standing.service.js';
@@ -87,6 +88,7 @@ import {
   limitQuery,
   memberRankBody,
   npcCorporationBody,
+  npcOnlyBody,
   npcPoliticalBody,
   npcProfileBody,
   notificationBody,
@@ -402,6 +404,17 @@ internalRoutes.post(
   }),
 );
 
+/** PUT /politics/:entityId/npc-only — Keep the offices and companies of a whole power for NPCs, or open them to players. */
+internalRoutes.put(
+  '/politics/:entityId/npc-only',
+  requireServiceRole(SERVICE_ROLES.politicsWrite),
+  validate(politicalEntityIdParams, 'params'),
+  validate(npcOnlyBody),
+  asyncHandler(async (req, res) => {
+    res.json(await setNpcOnly(req.params.entityId, req.body.npcOnly));
+  }),
+);
+
 /** PUT /politics/:entityId/offices — Titles of its own for an entity whose offices nobody has changed: `{ adopted }`. */
 internalRoutes.put(
   '/politics/:entityId/offices',
@@ -551,7 +564,11 @@ internalRoutes.put(
   validate(playerIdParams, 'params'),
   validate(npcPoliticalBody),
   asyncHandler(async (req, res) => {
-    const member = await addNpcPoliticalMember(req.body.entityId, req.params.playerId, req.body.officeId);
+    const member = await addNpcPoliticalMember(
+      req.body.entityId,
+      req.params.playerId,
+      req.body.officeId ?? req.body.office,
+    );
     res.json({
       entityId: member.entityId,
       playerId: member.playerId,
