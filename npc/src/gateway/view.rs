@@ -94,6 +94,9 @@ pub struct Entity {
     pub said_lang: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said_to: Option<String>,
+    /// The line was shouted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shouted: bool,
     /// Vehicles only.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub props: Map<String, Value>,
@@ -220,6 +223,7 @@ impl Tracker {
                     said_id: 0,
                     said_lang: p.conversation_lang.clone().filter(|_| p.conversation.is_some()),
                     said_to: p.conversation_to.clone().filter(|_| p.conversation.is_some()),
+                    shouted: p.shouted && p.conversation.is_some(),
                     props: Map::new(),
                 }
             });
@@ -249,6 +253,7 @@ impl Tracker {
                     said_id: 0,
                     said_lang: None,
                     said_to: None,
+                    shouted: false,
                     props,
                 }
             });
@@ -278,6 +283,7 @@ impl Tracker {
                     said_id: 0,
                     said_lang: None,
                     said_to: None,
+                    shouted: false,
                     props,
                 }
             });
@@ -494,6 +500,7 @@ impl Mirror {
                 p.conversation = e.said;
                 p.conversation_lang = e.said_lang;
                 p.conversation_to = e.said_to;
+                p.shouted = e.shouted;
             }
             p.parent_id = e.parent;
             p.position = e.position;
@@ -618,7 +625,12 @@ mod tests {
         let p = c.players.get("near").unwrap().value().clone();
         assert_eq!((p.conversation.as_deref(), p.conversation_lang.as_deref()), (Some("Salut"), Some("fr")));
         assert_eq!(p.conversation_to.as_deref(), Some("me"));
-        assert!(p.speaks_to("me") && !p.speaks_to("other"));
+        assert!(p.speaks_to("me") && !p.speaks_to("other") && !p.shouted);
+        w.players.get_mut("near").unwrap().shouted = true;
+        says(&w, "near", 5.0, "Au feu !", None);
+        w.players.get_mut("near").unwrap().shouted = true;
+        m.delta(&c, t.step(&w, Instant::now()).0.unwrap());
+        assert!(c.players.get("near").unwrap().shouted);
     }
 
     #[test]

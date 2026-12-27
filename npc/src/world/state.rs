@@ -34,6 +34,8 @@ pub struct PlayerState {
     pub conversation_lang: Option<String>,
     /// Who that line was said to (`conversation_to`, a player or NPC id); `None`: to whoever is around.
     pub conversation_to: Option<String>,
+    /// That line was shouted: heard from farther, said to nobody in particular.
+    pub shouted: bool,
     /// Propriété répliquée `is_npc` : un PNJ (compte du service `npc`) et non une personne.
     /// Faux tant que Horizon ne l'a pas annoncée.
     pub is_npc: bool,
@@ -53,6 +55,7 @@ impl PlayerState {
             conversation_since: None,
             conversation_lang: None,
             conversation_to: None,
+            shouted: false,
             is_npc: false,
             last_seen: Instant::now(),
         }

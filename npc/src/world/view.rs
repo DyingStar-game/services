@@ -257,8 +257,9 @@ impl WorldView {
                 // GDScript: deletion only on channel 0 for players, 6 for props.
                 if frame.object_type == "player" || frame.object_type == "GorcPlayer" {
                     // Out of earshot: the end of the line will not come.
-                    if frame.channel == SPEECH_CHANNEL {
-                        if let Some(mut p) = self.players.get_mut(&frame.object_id) {
+                    if matches!(frame.channel, SPEECH_CHANNEL | SHOUT_CHANNEL) {
+                        let of_shouts = frame.channel == SHOUT_CHANNEL;
+                        if let Some(mut p) = self.players.get_mut(&frame.object_id).filter(|p| p.shouted == of_shouts) {
                             p.conversation = None;
                             p.conversation_since = None;
                         }
@@ -314,6 +315,8 @@ impl WorldView {
 
 /// The channel of what players and NPCs say (`player_def.json`): they are heard no further than it reaches.
 const SPEECH_CHANNEL: u32 = 3;
+/// The channel of what they shout.
+const SHOUT_CHANNEL: u32 = 4;
 
 fn apply_player_data(ps: &mut PlayerState, frame: &GorcFrame) {
     // Like `parent_id`, `name` only travels on frames that carry it, so an
@@ -338,7 +341,7 @@ fn apply_player_data(ps: &mut PlayerState, frame: &GorcFrame) {
     // A spoken line replicates as `{"conversation": <text>}` on the speaker's
     // speech channel (10 m); `null`/empty clears it once it has been shown.
     // Retaining it is what lets an NPC hear a nearby peer.
-    if let Some(l) = frame.data.get("conversation_lang") {
+    if let Some(l) = frame.data.get("shout_lang").or_else(|| frame.data.get("conversation_lang")) {
         // Two or three lower-case letters, nothing else: it ends up in a prompt.
         ps.conversation_lang = l
             .as_str()
@@ -348,9 +351,14 @@ fn apply_player_data(ps: &mut PlayerState, frame: &GorcFrame) {
     if let Some(to) = frame.data.get("conversation_to") {
         ps.conversation_to = to.as_str().filter(|s| !s.is_empty()).map(str::to_string);
     }
-    if let Some(c) = frame.data.get("conversation") {
+    for (key, shouted) in [("conversation", false), ("shout", true)] {
+        let Some(c) = frame.data.get(key) else { continue };
         match c.as_str() {
             Some(text) if !text.is_empty() => {
+                if shouted {
+                    ps.conversation_to = None;
+                }
+                ps.shouted = shouted;
                 if ps.conversation.as_deref() != Some(text) {
                     tracing::debug!(speaker = %ps.uuid, name = ?ps.name, %text, "réplique reçue");
                     ps.conversation_since = Some(Instant::now());
@@ -358,10 +366,12 @@ fn apply_player_data(ps: &mut PlayerState, frame: &GorcFrame) {
                 ps.conversation = Some(text.to_string());
                 ps.conversation_at = Some(Instant::now());
             }
-            _ => {
+            // The end of a line said is not that of one shouted since.
+            _ if ps.shouted == shouted => {
                 ps.conversation = None;
                 ps.conversation_since = None;
             }
+            _ => {}
         }
     }
     ps.last_seen = Instant::now();
@@ -497,6 +507,27 @@ mod tests {
         assert!(v.players.get("p1").unwrap().conversation.is_some());
         v.apply(&GorcFrame { kind: GorcKind::ZoneExit, channel: SPEECH_CHANNEL, data: json!({}), ..f });
         assert!(v.players.get("p1").unwrap().conversation.is_none());
+    }
+
+    #[test]
+    fn a_shout_is_heard_and_ends_on_its_own() {
+        let v = WorldView::new("me".into());
+        let mut f = enter_player("p1", (1.0, 2.0, 3.0));
+        f.data["conversation"] = json!("Salut");
+        f.data["conversation_to"] = json!("karl");
+        v.apply(&f);
+        let tell =
+            |data| v.apply(&GorcFrame { kind: GorcKind::UpdateProperty, channel: SHOUT_CHANNEL, data, ..f.clone() });
+        let line = || {
+            let p = v.players.get("p1").unwrap();
+            (p.conversation.clone(), p.shouted, p.conversation_to.clone())
+        };
+        tell(json!({ "shout": "Au feu !", "shout_lang": "fr", "conversation": null }));
+        assert_eq!(line(), (Some("Au feu !".into()), true, None));
+        v.apply(&GorcFrame { kind: GorcKind::ZoneExit, channel: SPEECH_CHANNEL, data: json!({}), ..f.clone() });
+        assert!(line().0.is_some(), "still within a shout's reach");
+        tell(json!({ "shout": null }));
+        assert!(line().0.is_none());
     }
 
     #[test]

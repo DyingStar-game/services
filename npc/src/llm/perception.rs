@@ -20,6 +20,8 @@ pub const TALK_RANGE_M: f64 = 15.0;
 /// Portée (m) d'une voix : 8 m, et deux de plus pour celui qui fait un pas pendant sa phrase (le canal de
 /// parole d'Horizon, `player_def.json`).
 const EARSHOT_M: f64 = 10.0;
+/// A shout is heard from here (the game's SayMessage.SHOUT_RANGE_M). Past [`EARSHOT_M`] it is known, not answered.
+const SHOUT_M: f64 = 25.0;
 /// Âge maximal d'une réplique entendue pour encore mériter une réponse.
 pub const HEARD_MAX_AGE: Duration = Duration::from_secs(20);
 /// Joueurs listés dans le prompt (les plus proches) : borne la taille du contexte.
@@ -126,9 +128,9 @@ pub fn perceive(world: &WorldView, now: Instant) -> Perception {
         let line = p
             .conversation_since
             .filter(|at| now.saturating_duration_since(*at) <= HEARD_MAX_AGE)
-            .filter(|_| d <= EARSHOT_M)
+            .filter(|_| d <= if p.shouted { SHOUT_M } else { EARSHOT_M })
             .and_then(|at| p.conversation.as_ref().filter(|t| !t.trim().is_empty()).map(|t| (t, at)));
-        let (line, aside) = if p.speaks_to(&world.my_uuid) { (line, None) } else { (None, line) };
+        let (line, aside) = if p.speaks_to(&world.my_uuid) && d <= EARSHOT_M { (line, None) } else { (None, line) };
         if let Some((text, at)) = aside {
             overheard.push(Overheard {
                 from: p.uuid.clone(),
@@ -435,6 +437,10 @@ mod tests {
         assert_eq!(heard(12.0, Some("karl")), (None, 1), "too far");
         assert!(perceive(&w, Instant::now()).overheard.is_empty());
         assert_eq!(heard(12.0, None), (None, 1));
+        w.players.get_mut("alice").unwrap().shouted = true;
+        let far = perceive(&w, Instant::now());
+        assert!(far.heard.is_empty(), "everyone 25 m around does not answer a shout");
+        assert_eq!(far.overheard.len(), 1, "but they know of it");
     }
 
     #[test]

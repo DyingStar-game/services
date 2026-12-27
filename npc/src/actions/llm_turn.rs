@@ -310,12 +310,16 @@ impl LlmTurn {
             .iter()
             .filter(|o| o.at.elapsed() < OVERHEARD_FOR && since.is_none_or(|t| o.at > t))
             .map(|o| {
-                HistoryLine::Event(format!(
-                    "tu étais à côté et tu as bien entendu {} dire à {} : {}",
-                    someone(&o.from_name),
-                    someone(&o.to_name),
-                    o.text
-                ))
+                let from = someone(&o.from_name);
+                // To nobody: shouted, from afar.
+                HistoryLine::Event(match o.to {
+                    Some(_) => format!(
+                        "tu étais à côté et tu as bien entendu {from} dire à {} : {}",
+                        someone(&o.to_name),
+                        o.text
+                    ),
+                    None => format!("tu as entendu {from} crier de loin : {}", o.text),
+                })
             })
             .collect();
         if !lines.is_empty() {
