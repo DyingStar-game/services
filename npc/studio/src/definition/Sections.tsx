@@ -76,6 +76,7 @@ export function Personality({ d, set, catalog }: { d: DefinitionForm; set: (patc
               onChange={(e) => setLlm({ persona: e.target.value || undefined })}
             />
             <small>{t('definition.threeFiveTraitsTone')}</small>
+            <small className="warn">{t('definition.personaIsTold')}</small>
           </label>
           <label>
             {t('definition.onlyLanguage')}

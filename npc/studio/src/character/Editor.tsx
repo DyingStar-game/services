@@ -1,3 +1,4 @@
+import { saveOver } from '../ui/saveOver';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type ContentItem, type DefinitionCatalog, type MindCatalog, type Npc } from '../api';
 import { checkDefinition, type DefinitionForm } from '../definition/model';
@@ -168,12 +169,16 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
         if (moved.length && !(await dialogs.confirm({ title: t('preview.title'), body: movedBody(moved), confirm: t('preview.save') }))) return;
         // A shared mind is left as it is: this character gets its own copy.
         mindName = mind.own ? mind.from : free(name, minds.map((m) => m.name));
-        await api.save('minds', mindName, { form: mind.form, note: note.trim() || undefined });
+        // Its own mind over the version read; a copy under a free name, over none.
+        const kept = await saveOver(dialogs, 'minds', mindName, { form: mind.form, note: note.trim() || undefined }, mind.own ? mindVersion : null);
+        if (!kept) return setMessage({ text: t('conflict.kept'), bad: true });
+        setMindVersion(kept.version);
       }
       const next = { ...d, mind: mindName };
       if (!next.mind) delete next.mind;
       if (dirtyDef || next.mind !== d.mind) {
-        const r = await api.save('definitions', name, { form: next, note: note.trim() || undefined });
+        const r = await saveOver(dialogs, 'definitions', name, { form: next, note: note.trim() || undefined }, version);
+        if (!r) return setMessage({ text: t('conflict.kept'), bad: true });
         setVersion(r.version);
       }
       setNote('');

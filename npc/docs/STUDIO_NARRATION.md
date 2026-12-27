@@ -188,6 +188,8 @@ touche aux missions.
   `src/client/api/mcp.rs` (mêmes droits), `src/auth/mod.rs`, `studio/src/ui/History.tsx`, `studio/src/labels.ts` ; rôle
   Keycloak dans le dépôt `kubernetes`.
 - *Dépendances* : décision sur les droits (question 1).
+- *Fait le 2026-12-27* : auteur de chaque version, conflit signalé avec un choix. *Reste* : voir les différences au moment du
+  conflit, rôle narrateur dans Keycloak, essais ouverts aux lecteurs.
 
 **Lot C. Brouillon, relecture, publication** (gros)
 - *Bénéfice* : on écrit pendant des jours sans rien changer en jeu, puis tout arrive ensemble.

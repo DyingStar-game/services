@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type LogLevel, type LogLine, type NewTask, type Task, type TaskKinds } from '../api';
-import { explain, goal, role, status as statusLabel, label } from '../labels';
+import { explain, goal, role, status as statusLabel, label, postLabel } from '../labels';
 import { fallbackReason, parseWhy, whySentences } from '../why';
 import { t, tx, type Key } from '../i18n';
 import { feelingOf, useDefinitionCatalog } from '../lib/catalog';
@@ -63,6 +63,8 @@ export default function NpcPage({ id }: { id: string }) {
         </button>
         <h1 id="npc-title">{npc.name}</h1>
         {npc.role && <span className="tag">{role(npc.role.role)}</span>}
+        {npc.post && <span className="tag mine">{postLabel(npc.post)}</span>}
+        {npc.citizen && <span className="tag">{t('npc.citizen')}</span>}
         {npc.definition && (
           <a className="tag link-tag" href={href({ page: 'characters', name: npc.definition })} title={t('hub.openCharacter')}>
             {npc.definitionName ?? npc.definition}

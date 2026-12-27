@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { WordsInput } from '../ui/WordsInput';
+import { saveOver } from '../ui/saveOver';
 import {
   Background,
   Controls,
@@ -191,6 +193,7 @@ function EditorInner({ name, fresh, onClose, onDirty, onSaveReady, bound }: Prop
   };
 
   const flowView = useReactFlow();
+  const dialogs = useDialogs();
   /** The cards as drawn (their measured size), for keeping them apart. */
   const boxes = (): Box[] =>
     flowView.getNodes().map((n) => ({
@@ -261,7 +264,11 @@ function EditorInner({ name, fresh, onClose, onDirty, onSaveReady, bound }: Prop
       return false;
     }
     try {
-      const r = await api.save('dialogues', name, { form: clean(d), note: (withNote ?? note).trim() || undefined });
+      const r = await saveOver(dialogs, 'dialogues', name, { form: clean(d), note: (withNote ?? note).trim() || undefined }, version);
+      if (!r) {
+        setMessage({ text: t('conflict.kept'), bad: true });
+        return false;
+      }
       setVersion(r.version);
       setFrom('own');
       setDirty(false);
@@ -434,12 +441,6 @@ function EditorInner({ name, fresh, onClose, onDirty, onSaveReady, bound }: Prop
   );
 }
 
-const words = (s: string) =>
-  s
-    .split(',')
-    .map((w) => w.trim())
-    .filter(Boolean);
-
 function StartPanel({
   d,
   onChange,
@@ -465,7 +466,7 @@ function StartPanel({
       ))}
       <label>
         {t('dialogue.dialogueOpensWhenPlayer')}
-        <input value={(s.match ?? []).join(', ')} placeholder={t('dialogue.helloHi')} onChange={(e) => set({ match: words(e.target.value) })} />
+        <WordsInput value={s.match ?? []} placeholder={t('dialogue.helloHi')} onChange={(w) => set({ match: w })} />
         <small>{t('dialogue.wordsPhrasesSeparatedCommas')}</small>
       </label>
       <label>
@@ -594,7 +595,7 @@ function LinePanel(props: {
         <div key={i} className="choice">
           <label>
             {t('dialogue.ifTheySay')}
-            <input value={(c.match ?? []).join(', ')} placeholder={t('dialogue.yesOkay')} onChange={(e) => setChoice(i, { match: words(e.target.value) })} />
+            <WordsInput value={c.match ?? []} placeholder={t('dialogue.yesOkay')} onChange={(w) => setChoice(i, { match: w })} />
           </label>
           <label>
             {t('dialogue.ifTheyMean')}
@@ -614,7 +615,7 @@ function LinePanel(props: {
             <summary>{t('common.advanced')}</summary>
             <label>
               {t('dialogue.answerPossibleOnlyIf')}
-              <input value={(c.when ?? []).join(', ')} placeholder="has.loyal_customer" onChange={(e) => setChoice(i, { when: words(e.target.value) })} />
+              <WordsInput value={c.when ?? []} placeholder="has.loyal_customer" onChange={(w) => setChoice(i, { when: w })} />
             </label>
           </details>
           <button className="danger small" onClick={() => set({ choices: (n.choices ?? []).filter((_, j) => j !== i) })}>

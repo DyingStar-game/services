@@ -99,6 +99,7 @@ export function History(props: {
               <strong>{t('history.version', { version: v.version })}</strong>{' '}
               <time className="muted small" dateTime={v.at}>
                 {when(v.at)}
+                {v.author && ` · ${t('history.by', { author: v.author })}`}
               </time>
               {v.note && <div className="small">{v.note}</div>}
               {v.deleted && <div className="small warn">{t('history.deleted')}</div>}

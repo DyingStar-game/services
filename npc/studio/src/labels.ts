@@ -77,3 +77,6 @@ export function explain(e: unknown): string {
   if (/Failed to fetch|NetworkError/.test(m)) return t('errors.noAnswer');
   return t('common.error', { m });
 }
+
+/** The office a notable holds: « Greffier · M0001 ». */
+export const postLabel = (p: { title: string; at: string }): string => `${p.title} · ${p.at}`;

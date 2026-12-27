@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, download, live, type Npc, type Status } from '../api';
 import { Dashboard } from './Dashboard';
 import { NewCharacter, createCharacter, templateOf, useTemplates } from '../character/NewCharacter';
-import { explain, goal, label, role, status as statusLabel } from '../labels';
+import { explain, goal, label, role, status as statusLabel, postLabel } from '../labels';
 import { t } from '../i18n';
 import { href, navigate } from '../router';
 import { useDialogs } from '../ui/dialogs';
@@ -152,7 +152,7 @@ export default function Hub({ status }: { status: Status | null }) {
   const words = plain(q).split(/\s+/).filter(Boolean);
   const roles = [...new Set(entries.map((e) => e.npc?.role?.role).filter((r): r is string => !!r))].sort();
   const shown = entries.filter((e) => {
-    const hay = plain(`${e.name} ${e.npc?.definitionName ?? ''} ${e.npc?.role ? role(e.npc.role.role) : ''} ${e.npc?.role?.village ?? ''}`);
+    const hay = plain(`${e.name} ${e.npc?.definitionName ?? ''} ${e.npc?.role ? role(e.npc.role.role) : ''} ${e.npc?.role?.village ?? ''} ${e.npc?.post ? postLabel(e.npc.post) : ''}`);
     if (!words.every((w) => hay.includes(w))) return false;
     if (onOff === 'on' && !(e.npc && !e.npc.paused)) return false;
     if (onOff === 'off' && !e.npc?.paused) return false;
@@ -170,6 +170,8 @@ export default function Hub({ status }: { status: Status | null }) {
       </h2>
       <div className="tags">
         {n?.role && <span className="tag">{role(n.role.role)}</span>}
+        {n?.post && <span className="tag mine">{postLabel(n.post)}</span>}
+        {n?.citizen && <span className="tag">{t('npc.citizen')}</span>}
         {!character && n?.definition && <span className="tag">{n.definitionName ?? n.definition}</span>}
         {n?.paused && <span className="tag warn">{t('hub.paused')}</span>}
         {n && !n.mayPlay && <span className="tag warn">{t('hub.blockedGame')}</span>}

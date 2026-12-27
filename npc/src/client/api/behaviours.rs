@@ -2,6 +2,7 @@
 //! templates), their history, tries and catalogs. Part of the client's API (`super`).
 
 use super::*;
+use crate::client::store::By;
 
 // ─── The studio: behaviours (`client::content`) ──────────────────────────────
 
@@ -147,6 +148,9 @@ pub(super) struct SaveBody {
     form: Option<Value>,
     #[serde(default)]
     note: Option<String>,
+    /// The version it was changed from (0: none of the owner's); absent, not checked.
+    #[serde(default)]
+    base: Option<i64>,
 }
 
 /// A form back to YAML: a dialogue through its own type (its fields in their
@@ -162,7 +166,34 @@ pub(super) fn form_to_yaml(kind: Kind, form: Value) -> Result<String> {
     })
 }
 
+tokio::task_local! {
+    /// Who the request in hand comes from ([`signed`]): written with each version saved.
+    static AUTHOR: Option<String>;
+}
+
+/// Keeps who is signed in for the whole request (the header is set by the client's door, `api::guard`).
+pub(super) async fn signed(req: Request, next: Next) -> Response {
+    let who = crate::client::operator::actor(req.headers());
+    AUTHOR.scope(who, next.run(req)).await
+}
+
+fn by(base: Option<i64>) -> By {
+    By { author: AUTHOR.try_with(Clone::clone).ok().flatten(), base }
+}
+
 pub(super) async fn save(api: &Api, kind: Kind, name: &str, yaml: &str, note: Option<&str>) -> Result<i64> {
+    save_over(api, kind, name, yaml, note, None).await
+}
+
+/// The same over the version its author had read (`base`, 0 for none): refused when another came in meanwhile.
+async fn save_over(
+    api: &Api,
+    kind: Kind,
+    name: &str,
+    yaml: &str,
+    note: Option<&str>,
+    base: Option<i64>,
+) -> Result<i64> {
     if yaml.len() > crate::dialogue::MAX_BYTES {
         return Err(NpcError::BadRequest(format!("larger than {} bytes", crate::dialogue::MAX_BYTES)));
     }
@@ -176,7 +207,7 @@ pub(super) async fn save(api: &Api, kind: Kind, name: &str, yaml: &str, note: Op
         }
     }
     let note = note.map(|n| n.chars().take(200).collect::<String>());
-    let version = api.shared.store.save_version(kind.key(), name, Some(yaml), note.as_deref()).await?;
+    let version = api.shared.store.save_version_by(kind.key(), name, Some(yaml), note.as_deref(), &by(base)).await?;
     content::apply(&api.shared, &api.cfg, kind, name, Some(yaml))?;
     if kind == Kind::Definition {
         // Its NPCs are declared and played at once, not at the next round.
@@ -198,7 +229,7 @@ pub(super) async fn content_save(
         (None, Some(f)) => form_to_yaml(kind, f)?,
         _ => return Err(NpcError::BadRequest("`yaml` or `form`".into())),
     };
-    let version = save(&api, kind, &name, &yaml, b.note.as_deref()).await?;
+    let version = save_over(&api, kind, &name, &yaml, b.note.as_deref(), b.base).await?;
     Ok(Json(json!({ "name": name, "version": version })))
 }
 
@@ -217,7 +248,7 @@ pub(super) async fn content_delete(
     if !template && !users.is_empty() {
         return Err(NpcError::Conflict(format!("still used by: {}", users.join(", "))));
     }
-    api.shared.store.save_version(kind.key(), &name, None, Some("deleted")).await?;
+    api.shared.store.save_version_by(kind.key(), &name, None, Some("deleted"), &by(None)).await?;
     content::apply(&api.shared, &api.cfg, kind, &name, None)?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -233,7 +264,7 @@ pub(super) async fn content_history(
         .history(kind.key(), &name)
         .await?
         .into_iter()
-        .map(|v| json!({ "version": v.version, "at": v.at.format(&time::format_description::well_known::Rfc3339).ok(), "note": v.note, "deleted": v.yaml.is_none() }))
+        .map(|v| json!({ "version": v.version, "at": v.at.format(&time::format_description::well_known::Rfc3339).ok(), "note": v.note, "author": v.author, "deleted": v.yaml.is_none() }))
         .collect();
     Ok(Json(json!({ "items": items })))
 }

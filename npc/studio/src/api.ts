@@ -145,7 +145,7 @@ export const api = {
   content: (kind: string) => call<Reply<'listBehaviours'>>('GET', `/api/content/${kind}`),
   get: <F>(kind: string, name: string, version?: number) =>
     call<BehaviourText<F>>('GET', `${content(kind, name)}${version ? `?version=${version}` : ''}`),
-  save: (kind: string, name: string, body: { yaml?: string; form?: unknown; note?: string }) =>
+  save: (kind: string, name: string, body: { yaml?: string; form?: unknown; note?: string; base?: number }) =>
     call<Reply<'saveBehaviour'>>('PUT', content(kind, name), body),
   remove: (kind: string, name: string) => call<void>('DELETE', content(kind, name)),
   history: (kind: string, name: string) => call<Reply<'behaviourHistory'>>('GET', `${content(kind, name)}/history`),

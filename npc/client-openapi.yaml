@@ -887,9 +887,11 @@ paths:
                 yaml: { type: string }
                 form: { type: object, description: 'Its form instead of `yaml`: a dialogue as written, a mind or a definition as its YAML tree' }
                 note: { type: string, maxLength: 200 }
+                base: { type: integer, description: 'The version it was changed from (0, none of the owner''s): refused (409, « changed meanwhile ») when another is in use by now; absent, not checked' }
       responses:
         '200': { description: Kept, content: { application/json: { schema: { $ref: '#/components/schemas/Saved' } } } }
         '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
     delete:
       operationId: deleteBehaviour
       summary: The owner's version goes (its history stays); its template, if any, is back
@@ -1588,11 +1590,12 @@ components:
         form: { type: [object, 'null'], description: 'A dialogue as written (DialogueFile), with `layout` for the canvas; a mind or a definition as its YAML tree' }
     Version:
       type: object
-      required: [version, at, note, deleted]
+      required: [version, at, note, author, deleted]
       properties:
         version: { type: integer }
         at: { type: string, format: date-time }
         note: { type: [string, 'null'] }
+        author: { type: [string, 'null'], description: Who saved it, when known }
         deleted: { type: boolean }
     TryStep:
       type: object
@@ -1923,7 +1926,7 @@ components:
         version: { type: integer }
     Npc:
       type: object
-      required: [id, name, mayPlay, playing, paused, definition, definitionName, role, status, goal, doing]
+      required: [id, name, mayPlay, playing, paused, definition, definitionName, citizen, post, role, status, goal, doing]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -1932,6 +1935,14 @@ components:
         paused: { type: boolean }
         definition: { type: [string, 'null'], description: The key of the character it is played on }
         definitionName: { type: [string, 'null'], description: That character's name in game }
+        citizen: { type: boolean, description: 'A citizen of the crowd who became an NPC: the game writes their sheet' }
+        post:
+          type: [object, 'null']
+          description: The office they hold (head of a company, clerk of a village)
+          required: [title, at]
+          properties:
+            title: { type: string }
+            at: { type: string, description: The company or the village }
         role:
           type: [object, 'null']
           required: [role, village, slot]

@@ -1,3 +1,4 @@
+import { saveOver } from '../ui/saveOver';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, type DefinitionCatalog, type MindCatalog } from '../api';
 import { checkDefinition, type DefinitionForm } from '../definition/model';
@@ -140,7 +141,8 @@ export default function TemplateEditor({ name, onClose }: { name: string; onClos
 
   const save = async () => {
     try {
-      const r = await api.save('templates', name, { form, note: note.trim() || undefined });
+      const r = await saveOver(dialogs, 'templates', name, { form, note: note.trim() || undefined }, version);
+      if (!r) return setMessage({ text: t('conflict.kept'), bad: true });
       setVersion(r.version);
       setFrom('own');
       setDirty(false);

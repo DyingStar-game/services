@@ -361,6 +361,7 @@ fn router(state: Api) -> Router {
                 cfg: Arc::clone(&state.cfg),
                 shared: Arc::clone(&state.shared),
             }))
+            .layer(middleware::from_fn(behaviours::signed))
             .layer(middleware::from_fn_with_state(state.clone(), auth))
             .with_state(state);
     // The page asks for nothing; the API behind it does.
@@ -750,13 +751,21 @@ async fn suggest_persona(State(api): State<Api>, Json(b): Json<PersonaBody>) -> 
     let system = if english {
         "You write the character sheet of a non-player character in a science-fiction game, for the language model that will play it. \
          In 3 to 5 short sentences, in English, in the second person (\"You are…\"): who it is, its trade, how it speaks, what it \
-         knows or cares about. Concrete, without clichés, without game rules. Answer with a JSON object {\"persona\": \"…\"}."
+         knows or cares about. Concrete, without clichés, without game rules. Invent nothing about the world: a place, a planet or an organisation is only what \
+         \"What is true in this world\" says of it, else leave it unexplained. Answer with a JSON object {\"persona\": \"…\"}."
     } else {
         "Tu écris la fiche de personnage d'un personnage non-joueur d'un jeu de science-fiction, pour le modèle de langage qui le jouera. \
          En 3 à 5 phrases courtes, en français, à la deuxième personne (« Tu es… ») : qui il est, son métier, sa façon de parler, ce qu'il \
-         sait ou ce qui lui tient à cœur. Concret, sans clichés, sans règles de jeu. Réponds par un objet JSON {\"persona\": \"…\"}."
+         sait ou ce qui lui tient à cœur. Concret, sans clichés, sans règles de jeu. N'invente rien du monde : un lieu, une planète ou une organisation n'est que ce qu'en dit \
+         « What is true in this world », sinon ne l'explique pas. Réponds par un objet JSON {\"persona\": \"…\"}."
     };
     let mut user = format!("Name: {name}\nIn a few words: {hint}");
+    // What the world says of it, for the model not to make it up (only what everyone knows).
+    let known = runtime.lore.as_ref().map(|l| l.search(&format!("{hint} {current}"), &[], 3)).unwrap_or_default();
+    if !known.is_empty() {
+        let known: Vec<String> = known.iter().map(crate::llm::lore::Passage::line).collect();
+        user.push_str(&format!("\nWhat is true in this world:\n{}", known.join("\n")));
+    }
     if !current.is_empty() {
         user.push_str(&format!("\nIts current sheet, to improve and keep what is good in: {current}"));
     }
@@ -862,6 +871,9 @@ async fn view(api: &Api, npc: &RosterNpc) -> Result<Value> {
     let defs = api.defs();
     let declared_map: HashMap<Uuid, String> = declared.iter().map(|k| (npc.id, k.clone())).collect();
     let played = super::definition_for(&defs, npc, &declared_map);
+    // A citizen settled for good: the game writes their sheet, there is none to open here.
+    let citizen = played.and_then(|d| d.citizen.as_ref());
+    let post = citizen.and_then(|c| c.head.as_ref()).map(|h| json!({ "title": h.title, "at": h.name }));
     let role = store.assignment(npc.id).await?.map(|a| json!({ "role": a.role, "village": a.village, "slot": a.slot }));
     let state = api.shared.board.lives.lock().unwrap().get(&npc.id).cloned();
     let summary = state.as_ref().and_then(|s| crate::mind::promise::summary(s));
@@ -871,8 +883,10 @@ async fn view(api: &Api, npc: &RosterNpc) -> Result<Value> {
         "mayPlay": npc.may_play,
         "playing": api.shared.board.playing.lock().unwrap().contains(&npc.id),
         "paused": store.paused().await?.contains(&npc.id),
-        "definition": played.map(|d| d.key().to_string()).or(declared),
-        "definitionName": played.map(|d| d.name.clone()),
+        "definition": played.map(|d| d.key().to_string()).or(declared).filter(|_| citizen.is_none()),
+        "definitionName": played.map(|d| d.name.clone()).filter(|_| citizen.is_none()),
+        "citizen": citizen.is_some(),
+        "post": post,
         "role": role,
         "status": state.as_ref().map(|s| s.status()),
         "goal": summary.as_ref().and_then(|s| s.goal.clone()),
@@ -1713,6 +1727,21 @@ mod tests {
         assert_eq!(call("/api/status", None).await.unwrap().status(), StatusCode::UNAUTHORIZED);
         assert_eq!(call("/api/status", Some("not.a.jwt")).await.unwrap().status(), StatusCode::UNAUTHORIZED);
         assert_eq!(call("/api/status", Some("npccli_machine_token_1234")).await.unwrap().status(), StatusCode::OK);
+        // A text saved by someone is kept under their name, and never replaces one they had not read.
+        let save = |who: &str, base: i64| {
+            let dialogue = json!({ "yaml": crate::dialogue::tests::FORGE, "base": base }).to_string();
+            let r = axum::http::Request::builder()
+                .method("PUT")
+                .uri("/api/content/dialogues/forgeron_minerai")
+                .header("authorization", "Bearer npccli_machine_token_1234")
+                .header("content-type", "application/json")
+                .header(super::super::operator::ACTOR, who);
+            router(api.clone()).oneshot(r.body(axum::body::Body::from(dialogue)).unwrap())
+        };
+        assert_eq!(save("nadia", 0).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(save("idris", 0).await.unwrap().status(), StatusCode::CONFLICT);
+        let kept = api.shared.store.history("dialogue", "forgeron_minerai").await.unwrap();
+        assert_eq!(kept.iter().map(|v| v.author.as_deref()).collect::<Vec<_>>(), vec![Some("nadia")]);
         let oidc_only = ApiConfig {
             bind: "0.0.0.0:9500".parse().unwrap(),
             token: None,

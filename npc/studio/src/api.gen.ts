@@ -1236,6 +1236,8 @@ export interface components {
             /** Format: date-time */
             at: string;
             note: string | null;
+            /** @description Who saved it */
+            author: string | null;
             deleted: boolean;
         };
         TryStep: {
@@ -1555,6 +1557,14 @@ export interface components {
             definition: string | null;
             /** @description That character's name in game */
             definitionName: string | null;
+            /** @description A citizen of the crowd who became an NPC: the game writes their sheet */
+            citizen: boolean;
+            /** @description The office they hold (head of a company, clerk of a village) */
+            post: {
+                title: string;
+                /** @description The company or the village */
+                at: string;
+            } | null;
             role: {
                 role: string;
                 village: string | null;
@@ -2899,6 +2909,8 @@ export interface operations {
                     /** @description Its form instead of `yaml`: a dialogue as written, a mind or a definition as its YAML tree */
                     form?: Record<string, never>;
                     note?: string;
+                    /** @description The version it was changed from (0, none of the owner's): refused (409, « changed meanwhile ») when another is in use by now; absent, not checked */
+                    base?: number;
                 };
             };
         };
@@ -2913,6 +2925,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     deleteBehaviour: {

@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS content (
     yaml     TEXT,
     note     TEXT,
     at       TEXT    NOT NULL,
+    author   TEXT,
     PRIMARY KEY (kind, name, version)
 );
 CREATE TABLE IF NOT EXISTS paused (
@@ -270,6 +271,10 @@ impl Store {
         } else {
             sqlx::raw_sql("PRAGMA journal_mode = WAL;").execute(&pool).await.map_err(db_err)?;
             sqlx::raw_sql(SCHEMA).execute(&pool).await.map_err(db_err)?;
+        }
+        // A store of before the versions had an author (2026-12-27).
+        if sqlx::query("SELECT author FROM content WHERE 1 = 0").execute(&pool).await.is_err() {
+            sqlx::raw_sql("ALTER TABLE content ADD COLUMN author TEXT").execute(&pool).await.map_err(db_err)?;
         }
         let store = Self { pool, assigning: Mutex::new(()) };
         store.tasks_interrupted().await?;
@@ -533,6 +538,16 @@ pub struct Version {
     pub note: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub at: OffsetDateTime,
+    /// Who saved it, when the client knows who is signed in.
+    pub author: Option<String>,
+}
+
+/// Who saves a version, and what they had read: see [`Store::save_version_by`].
+#[derive(Debug, Clone, Default)]
+pub struct By {
+    pub author: Option<String>,
+    /// The version they changed (0: none was kept). Another one is in use by now: refused. `None`: not checked.
+    pub base: Option<i64>,
 }
 
 /// Versions kept of each behaviour; older ones go.
@@ -575,7 +590,7 @@ impl Store {
     /// version, `None` for a deletion).
     pub async fn history(&self, kind: &str, name: &str) -> Result<Vec<Version>> {
         let rows = sqlx::query(
-            "SELECT name, version, CASE WHEN yaml IS NULL THEN NULL ELSE '' END AS yaml, note, at
+            "SELECT name, version, CASE WHEN yaml IS NULL THEN NULL ELSE '' END AS yaml, note, at, author
              FROM content WHERE kind = $1 AND name = $2 ORDER BY version DESC",
         )
         .bind(kind)
@@ -588,7 +603,36 @@ impl Store {
 
     /// A new version (`yaml: None` deletes it); the caller checked it. Returns its number.
     pub async fn save_version(&self, kind: &str, name: &str, yaml: Option<&str>, note: Option<&str>) -> Result<i64> {
+        self.save_version_by(kind, name, yaml, note, &By::default()).await
+    }
+
+    /// The same, by someone: refused when another version came in since the one they changed.
+    pub async fn save_version_by(
+        &self,
+        kind: &str,
+        name: &str,
+        yaml: Option<&str>,
+        note: Option<&str>,
+        by: &By,
+    ) -> Result<i64> {
         let mut tx = self.pool.begin().await.map_err(db_err)?;
+        if let Some(base) = by.base {
+            let used: Option<i64> = sqlx::query_scalar(
+                "SELECT version FROM content WHERE kind = $1 AND name = $2 AND yaml IS NOT NULL
+                 AND version = (SELECT MAX(version) FROM content WHERE kind = $3 AND name = $4)",
+            )
+            .bind(kind)
+            .bind(name)
+            .bind(kind)
+            .bind(name)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db_err)?;
+            let used = used.unwrap_or(0);
+            if used != base {
+                return Err(NpcError::Conflict(format!("changed meanwhile: version {used} is in use, not {base}")));
+            }
+        }
         let next: i64 =
             sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) + 1 FROM content WHERE kind = $1 AND name = $2")
                 .bind(kind)
@@ -596,16 +640,19 @@ impl Store {
                 .fetch_one(&mut *tx)
                 .await
                 .map_err(db_err)?;
-        sqlx::query("INSERT INTO content (kind, name, version, yaml, note, at) VALUES ($1, $2, $3, $4, $5, $6)")
-            .bind(kind)
-            .bind(name)
-            .bind(next)
-            .bind(yaml)
-            .bind(note)
-            .bind(now())
-            .execute(&mut *tx)
-            .await
-            .map_err(db_err)?;
+        sqlx::query(
+            "INSERT INTO content (kind, name, version, yaml, note, at, author) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        )
+        .bind(kind)
+        .bind(name)
+        .bind(next)
+        .bind(yaml)
+        .bind(note)
+        .bind(now())
+        .bind(&by.author)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
         sqlx::query("DELETE FROM content WHERE kind = $1 AND name = $2 AND version <= $3")
             .bind(kind)
             .bind(name)
@@ -933,6 +980,7 @@ fn version_of(r: &AnyRow) -> Version {
         yaml: r.get("yaml"),
         note: r.get("note"),
         at: parse_at(r.get::<&str, _>("at")),
+        author: r.get("author"),
     }
 }
 
@@ -1048,6 +1096,47 @@ impl MemoryStore for Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_version_tells_its_author_and_never_replaces_one_its_author_had_not_read() {
+        let s = Store::in_memory().await.unwrap();
+        let by = |who: &str, base: i64| By { author: Some(who.into()), base: Some(base) };
+        assert_eq!(s.save_version_by("definition", "lea", Some("a"), None, &by("nadia", 0)).await.unwrap(), 1);
+        assert_eq!(s.save_version_by("definition", "lea", Some("b"), None, &by("idris", 1)).await.unwrap(), 2);
+        let late = s.save_version_by("definition", "lea", Some("c"), None, &by("nadia", 1)).await;
+        assert!(matches!(late, Err(NpcError::Conflict(m)) if m.starts_with("changed meanwhile: version 2")));
+        let who: Vec<_> = s.history("definition", "lea").await.unwrap().into_iter().map(|v| v.author).collect();
+        assert_eq!(who, vec![Some("idris".to_string()), Some("nadia".to_string())]);
+        // Deleted: nothing is in use, a new one starts from none. Not checked when no base is given.
+        s.save_version("definition", "lea", None, None).await.unwrap();
+        assert!(s.save_version_by("definition", "lea", Some("d"), None, &by("nadia", 0)).await.is_ok());
+        assert!(s.save_version("definition", "lea", Some("e"), None).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_store_of_before_authors_opens_and_keeps_its_versions() {
+        let dir = std::env::temp_dir().join(format!("npc-store-{}", Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let url = format!("sqlite://{}?mode=rwc", dir.join("old.db").display());
+        sqlx::any::install_default_drivers();
+        let old = AnyPoolOptions::new().max_connections(1).connect(&url).await.unwrap();
+        sqlx::raw_sql(
+            "CREATE TABLE content (kind TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL, yaml TEXT,
+             note TEXT, at TEXT NOT NULL, PRIMARY KEY (kind, name, version));
+             INSERT INTO content VALUES ('mind', 'm', 1, 'x', NULL, '2026-12-01T00:00:00Z')",
+        )
+        .execute(&old)
+        .await
+        .unwrap();
+        old.close().await;
+        for _ in 0..2 {
+            let s = Store::open_url(&url).await.unwrap();
+            let v = s.version("mind", "m", None).await.unwrap().unwrap();
+            assert_eq!((v.version, v.author), (1, None));
+            s.pool.close().await;
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[tokio::test]
     async fn everything_about_a_player_can_be_forgotten_across_npcs() {
