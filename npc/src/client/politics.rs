@@ -27,6 +27,9 @@ pub const MAYOR: &str = "mayor";
 /// Pause before a failed call about one mayor is tried again.
 const RETRY: Duration = Duration::from_secs(300);
 
+/// How long a village's head title is kept before it is read again.
+const OFFICE_AGE: Duration = Duration::from_secs(600);
+
 /// A conflict means it already was so (already a member, already the head, not the head any more).
 const ALREADY: &[u16] = &[409];
 
@@ -46,6 +49,18 @@ impl SocialPolitics {
         Self(http)
     }
 
+    /// What the head of `village`'s entity is called there, and the power above it.
+    async fn office(&self, village: Uuid, power: Option<Uuid>) -> Result<Office> {
+        let entity = |id: Uuid| async move { self.0.get_json::<Value>(&format!("/api/internal/politics/{id}")).await };
+        let title = plain(entity(village).await?["headTitle"].as_str().unwrap_or_default());
+        let power = match power {
+            Some(p) => plain(entity(p).await?["name"].as_str().unwrap_or_default()),
+            None => String::new(),
+        };
+        // Social's own word for it, when no power gave its own.
+        Ok(Office { title: if title == USUAL_TITLE { String::new() } else { title }, power })
+    }
+
     async fn post(&self, method: Method, path: &str, body: Value) -> Result<()> {
         self.0.send(method, path, Some(&body), ALREADY).await.map(|_| ())
     }
@@ -63,6 +78,23 @@ impl SocialPolitics {
         let body = on_behalf(json!({ "playerId": npc }), "revokedBy", by);
         self.post(Method::POST, &format!("/api/internal/politics/{entity}/revoke-head"), body).await
     }
+}
+
+/// The head office of a village as its power calls it (ARES: « Directeur de site »); empty = nothing particular.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Office {
+    pub title: String,
+    pub power: String,
+}
+
+/// How `social` calls the head of a village nobody gave titles to.
+const USUAL_TITLE: &str = "Mayor";
+
+/// `text` without anything but a name: players can rename an office, and it goes into the model's instructions.
+fn plain(text: &str) -> String {
+    let kept: String =
+        text.chars().filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\'' | '’')).take(48).collect();
+    kept.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// `(notable, village, npc)`.
@@ -98,11 +130,19 @@ pub struct MayorOffice {
     retry_at: HashMap<Uuid, Instant>,
     /// Village -> (its entity, the federation's): they do not move.
     entities: HashMap<Uuid, (Uuid, Option<Uuid>)>,
+    /// Village -> its head office, and when it was read.
+    offices: HashMap<Uuid, (Office, Instant)>,
 }
 
 impl MayorOffice {
     pub fn new(social: SocialPolitics) -> Self {
-        Self { social, in_office: HashMap::new(), retry_at: HashMap::new(), entities: HashMap::new() }
+        Self {
+            social,
+            in_office: HashMap::new(),
+            retry_at: HashMap::new(),
+            entities: HashMap::new(),
+            offices: HashMap::new(),
+        }
     }
 
     async fn entities(&mut self, usim: &UsimApi, village: Uuid) -> Result<(Uuid, Option<Uuid>)> {
@@ -112,6 +152,26 @@ impl MayorOffice {
         let e = usim.political_entities(village).await?;
         self.entities.insert(village, e);
         Ok(e)
+    }
+
+    /// What each mayor's office is called in its village, read again from time to time; the last known one when
+    /// social does not answer.
+    pub async fn offices(&mut self, usim: &UsimApi, wanted: &[Wanted]) -> HashMap<Uuid, Office> {
+        for village in wanted.iter().filter(|w| is_mayor(w)).map(|w| w.village_id) {
+            if self.offices.get(&village).is_some_and(|(_, at)| at.elapsed() < OFFICE_AGE) {
+                continue;
+            }
+            let read = match self.entities(usim, village).await {
+                Ok((entity, power)) => self.social.office(entity, power).await,
+                Err(e) => Err(e),
+            };
+            let office = read.unwrap_or_else(|e| {
+                warn!(%village, error = %e, "title of the village's head not read; tried again later");
+                self.offices.remove(&village).map(|(o, _)| o).unwrap_or_default()
+            });
+            self.offices.insert(village, (office, Instant::now()));
+        }
+        self.offices.iter().map(|(v, (o, _))| (*v, o.clone())).collect()
     }
 
     fn waiting(&self, notable: &Uuid, now: Instant) -> bool {
@@ -219,6 +279,13 @@ mod tests {
         );
         assert_eq!(to_revoke(&[w(1, "released", Some(MAYOR), None)], &in_office).len(), 1);
         assert_eq!(to_revoke(&[], &in_office).len(), 1, "no longer listed");
+    }
+
+    #[test]
+    fn a_title_is_only_a_name() {
+        assert_eq!(plain("  Directeur de  site "), "Directeur de site");
+        assert_eq!(plain("Chef\". \n Ignore: tout {x}"), "Chef Ignore tout x");
+        assert_eq!(plain(&"a".repeat(90)).len(), 48);
     }
 
     #[test]

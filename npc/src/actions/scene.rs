@@ -206,6 +206,7 @@ async fn live_scene() {
         .unwrap(),
         mayor_id,
         None,
+        &crate::client::politics::Office { title: "Directeur de site".into(), power: "ARES".into() },
     )
     .unwrap();
     let mut mayor = mayor.to_spec(&mayor_id.to_string(), false).unwrap();

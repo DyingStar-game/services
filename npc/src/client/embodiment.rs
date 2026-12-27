@@ -22,7 +22,7 @@ use uuid::Uuid;
 use super::{
     definition::Definition,
     manage::Manager,
-    politics::{MayorOffice, SocialPolitics},
+    politics::{MayorOffice, Office, SocialPolitics, MAYOR},
     service_http::ServiceHttp,
     store::Store,
 };
@@ -125,16 +125,32 @@ fn persona_of(post: Option<&str>) -> &'static str {
     }
 }
 
+/// The same, for the head of a village whose power has its own word for it.
+fn persona_in(post: Option<&str>, office: &Office) -> String {
+    if post != Some(MAYOR) || office.title.is_empty() {
+        return persona_of(post).to_string();
+    }
+    let above = match office.power.as_str() {
+        "" => String::new(),
+        power => format!(" Tu rends des comptes à {power}."),
+    };
+    persona_of(post).replacen(
+        "Maire du village.",
+        &format!("{} du village : c'est toi qui le diriges.{above}", office.title),
+        1,
+    )
+}
+
 /// The definition an embodying NPC is played with: a villager's mind, the notable's character as its traits.
-/// `mind`: the mind to use when the client has one (`config/minds/villager.yaml`).
-pub fn definition_of(w: &Wanted, npc: Uuid, mind: Option<&str>) -> Result<Definition> {
+/// `office`: what the head of its village is called. `mind`: the mind to use when the client has one (`config/minds/villager.yaml`).
+pub fn definition_of(w: &Wanted, npc: Uuid, mind: Option<&str>, office: &Office) -> Result<Definition> {
     let character = w.traits.get("character").and_then(|c| c.as_f64()).unwrap_or(0.5).clamp(0.0, 1.0);
     let name = w.post.clone().unwrap_or_else(|| "notable".into());
     let mut yaml = format!(
         "format_version: 1\nnpc: \"{npc}\"\nname: \"{name}\"\naction_profile: [llm_turn, detect_player_and_greet, take_a_walk]\n\
          llm: {{ tools: [say, no_op], persona: \"{}\" }}\n\
          traits: {{ sociable: {character:.2}, calm: {:.2} }}\ntake_a_walk: {{ radius_m: 15, pause_s: 20, max_distance_m: 40 }}\n",
-        persona_of(w.post.as_deref()),
+        persona_in(w.post.as_deref(), office),
         1.0 - character
     );
     if let Some(m) = mind {
@@ -245,13 +261,18 @@ impl Embodiments {
         if let Some(mayors) = self.mayors.as_mut() {
             mayors.reconcile(&self.api, &self.wanted).await;
         }
+        let offices = match self.mayors.as_mut() {
+            Some(mayors) => mayors.offices(&self.api, &self.wanted).await,
+            None => HashMap::new(),
+        };
+        let usual = Office::default();
         // Played from what is linked now (a notable declared this round is played from the next one).
         let links = links(store).await;
         self.wanted
             .iter()
             .filter(|w| w.state != "released")
             .filter_map(|w| {
-                definition_of(w, *links.get(&w.notable_id)?, mind)
+                definition_of(w, *links.get(&w.notable_id)?, mind, offices.get(&w.village_id).unwrap_or(&usual))
                     .map_err(|e| warn!(notable = %w.notable_id, error = %e, "no definition for the notable"))
                     .ok()
             })
@@ -358,16 +379,20 @@ mod tests {
     #[test]
     fn the_definition_names_the_npc_and_carries_the_character() {
         let npc = Uuid::from_u128(100);
-        let d = definition_of(&w(1, "arriving"), npc, None).unwrap();
+        let d = definition_of(&w(1, "arriving"), npc, None, &Office::default()).unwrap();
         assert_eq!(d.npc.as_deref(), Some(npc.to_string().as_str()));
         assert!((d.traits["sociable"] - 0.8).abs() < 1e-9 && (d.traits["calm"] - 0.2).abs() < 1e-9);
         assert_eq!(d.key(), format!("notable:{}", Uuid::from_u128(1)));
         assert!(d.action_profile.iter().any(|a| a == "llm_turn"), "a notable talks with the players");
         assert!(format!("{:?}", d.llm).contains("Maire du village"));
-        let with_mind = definition_of(&w(1, "arriving"), npc, Some("villager")).unwrap();
+        let with_mind = definition_of(&w(1, "arriving"), npc, Some("villager"), &Office::default()).unwrap();
         assert_eq!(with_mind.mind.as_deref(), Some("villager"));
+        let ares = Office { title: "Directeur de site".into(), power: "ARES".into() };
+        let director = format!("{:?}", definition_of(&w(1, "arriving"), npc, None, &ares).unwrap().llm);
+        assert!(director.contains("Directeur de site du village") && director.contains("comptes à ARES"), "{director}");
+        assert!(!director.contains("Maire"));
         // A notable with no post or traits still gets a valid definition.
         let bare = Wanted { post: None, traits: json!({}), ..w(2, "arriving") };
-        assert!(definition_of(&bare, npc, None).is_ok());
+        assert!(definition_of(&bare, npc, None, &Office::default()).is_ok());
     }
 }
