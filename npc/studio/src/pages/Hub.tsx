@@ -4,9 +4,22 @@ import { Dashboard } from './Dashboard';
 import { NewCharacter, createCharacter, templateOf, useTemplates } from '../character/NewCharacter';
 import { explain, goal, label, role, status as statusLabel, postLabel } from '../labels';
 import { t } from '../i18n';
-import { href, navigate } from '../router';
+import type { DefinitionForm } from '../definition/model';
+import { href, navigate, type Kind } from '../router';
+import { useRights } from '../rights';
 import { useDialogs } from '../ui/dialogs';
 import { Notice, type Message } from '../ui/Notice';
+
+/** What a deleted character leaves behind: its mind and dialogues, when nobody else uses them (and none is shipped). */
+async function dropLeft(mind: string | undefined, dialogues: string[]) {
+  const drop = async (kind: Kind, names: string[]) => {
+    const all = (await api.content(kind)).items;
+    for (const n of names) if (all.some((i) => i.name === n && i.own && !i.template && !i.usedBy.length)) await api.remove(kind, n).catch(() => undefined);
+  };
+  const its = mind ? (await api.get<{ dialogues?: string[] }>('minds', mind).catch(() => null))?.form?.dialogues : undefined;
+  if (mind) await drop('minds', [mind]);
+  await drop('dialogues', [...new Set([...dialogues, ...(its ?? [])])]);
+}
 
 /**
  * My NPCs: each one a character (`#/characters/<key>`), played in game under its name, live;
@@ -17,6 +30,7 @@ export default function Hub({ status }: { status: Status | null }) {
   const [npcs, setNpcs] = useState<Npc[]>([]);
   /** The owner's characters: key and name in game. */
   const [chars, setChars] = useState<{ key: string; name: string }[]>([]);
+  const [proposed, setProposed] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState<Message>(null);
   const [creating, setCreating] = useState(false);
   // Finding one among many: a word, and what it does now.
@@ -25,6 +39,7 @@ export default function Hub({ status }: { status: Status | null }) {
   const [inGame, setInGame] = useState<'all' | 'in' | 'out'>('all');
   const [roleOf, setRoleOf] = useState('');
   const templates = useTemplates();
+  const rights = useRights();
   const importInput = useRef<HTMLInputElement>(null);
   const dialogs = useDialogs();
 
@@ -32,7 +47,13 @@ export default function Hub({ status }: { status: Status | null }) {
     try {
       const [own, all] = await Promise.all([api.content('definitions'), api.definitions()]);
       const mine = new Set(own.items.filter((i) => i.own).map((i) => i.name));
-      setChars(all.items.filter((d) => mine.has(d.key)).map((d) => ({ key: d.key, name: d.name })));
+      const inUse = all.items.filter((d) => mine.has(d.key)).map((d) => ({ key: d.key, name: d.name }));
+      // A narrator's new characters, not in use yet: theirs to go on with.
+      const known = new Set(all.items.map((d) => d.key));
+      const waiting = own.items.filter((i) => i.proposed && !known.has(i.name));
+      const read = await Promise.all(waiting.map(async (i) => ({ key: i.name, name: (await api.get<{ name: string }>('definitions', i.name)).form?.name ?? i.name })));
+      setProposed(new Set(own.items.filter((i) => i.proposed).map((i) => i.name)));
+      setChars([...inUse, ...read]);
     } catch (e) {
       say(explain(e), true);
     }
@@ -89,7 +110,11 @@ export default function Hub({ status }: { status: Status | null }) {
     });
     if (!ok) return;
     await act(async () => {
-      if (character) await api.remove('definitions', character);
+      if (character) {
+        const its = (await api.get<DefinitionForm>('definitions', character).catch(() => null))?.form;
+        await api.remove('definitions', character);
+        await dropLeft(its?.mind, its?.dialogues ?? []);
+      }
       if (npc) await api.release(npc.id);
     }, t('hub.nameDeleted', { name }));
     await loadChars();
@@ -166,13 +191,14 @@ export default function Hub({ status }: { status: Status | null }) {
   const card = (key: string, name: string, n: Npc | undefined, character: string | undefined) => (
     <li key={key} className={`card ${n?.playing ? 'live' : ''}`} aria-labelledby={`npc-${key}`}>
       <h2 id={`npc-${key}`}>
-        <a href={character ? href({ page: 'characters', name: character }) : href({ page: 'npc', id: n!.id })}>{name}</a>
+        {character || rights.oversees ? <a href={character ? href({ page: 'characters', name: character }) : href({ page: 'npc', id: n!.id })}>{name}</a> : name}
       </h2>
       <div className="tags">
         {n?.role && <span className="tag">{role(n.role.role)}</span>}
         {n?.post && <span className="tag mine">{postLabel(n.post)}</span>}
         {n?.citizen && <span className="tag">{t('npc.citizen')}</span>}
         {!character && n?.definition && <span className="tag">{n.definitionName ?? n.definition}</span>}
+        {character && proposed.has(character) && <span className="tag warn">{t('proposals.tag')}</span>}
         {n?.paused && <span className="tag warn">{t('hub.paused')}</span>}
         {n && !n.mayPlay && <span className="tag warn">{t('hub.blockedGame')}</span>}
       </div>
@@ -199,12 +225,13 @@ export default function Hub({ status }: { status: Status | null }) {
             {t('hub.duplicate')}
           </button>
         )}
-        {character && !full && (
+        {character && !full && rights.publishes && (
           <button type="button" aria-label={t('hub.duplicateManyOf', { name })} onClick={() => void duplicateMany(character, name)}>
             {t('hub.duplicateMany')}
           </button>
         )}
         {n &&
+          rights.manages &&
           (n.paused ? (
             <button type="button" aria-label={t('hub.resumeOf', { name })} onClick={() => act(() => api.resume(n.id), t('hub.resumes', { name }))}>
               {t('hub.resume')}
@@ -214,14 +241,16 @@ export default function Hub({ status }: { status: Status | null }) {
               {t('hub.pause')}
             </button>
           ))}
-        {n && (
+        {n && rights.manages && (
           <button type="button" aria-label={t('hub.giveOf', { name })} onClick={() => handOver(n)}>
             {t('hub.give')}
           </button>
         )}
-        <button type="button" className="danger" aria-label={t('hub.deleteOf', { name })} onClick={() => void release(name, n, character)}>
-          {t('common.delete')}
-        </button>
+        {rights.manages && (
+          <button type="button" className="danger" aria-label={t('hub.deleteOf', { name })} onClick={() => void release(name, n, character)}>
+            {t('common.delete')}
+          </button>
+        )}
       </footer>
     </li>
   );
@@ -231,7 +260,7 @@ export default function Hub({ status }: { status: Status | null }) {
       <header className="bar">
         <h1 id="hub-title">{t('common.myNpcs')}</h1>
         <div className="grow" />
-        <button type="button" onClick={() => importInput.current?.click()}>{t('hub.receiveNpc')}</button>
+        {rights.manages && <button type="button" onClick={() => importInput.current?.click()}>{t('hub.receiveNpc')}</button>}
         <input
           ref={importInput}
           type="file"

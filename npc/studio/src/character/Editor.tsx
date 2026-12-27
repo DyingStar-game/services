@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type ContentItem, type DefinitionCatalog, type MindCatalog, type Npc } from '../api';
 import { checkDefinition, type DefinitionForm } from '../definition/model';
 import { Actions, FixedTraits, Places, Schedule, Personality, Who } from '../definition/Sections';
+import { Backstage, Dodges } from '../definition/Narration';
+import { useRights } from '../rights';
 import DialogueEditor from '../dialogue/Editor';
 import { blank, type DialogueFile } from '../dialogue/model';
 import { explain, status as statusLabel } from '../labels';
@@ -61,6 +63,9 @@ type MindState = {
 export default function CharacterEditor({ name, dialogue, onClose }: { name: string; dialogue?: string; onClose: () => void }) {
   const [d, setD] = useState<DefinitionForm | null>(null);
   const [version, setVersion] = useState<number | null>(null);
+  /** A narrator's own version, that a lead has not published yet. */
+  const [proposal, setProposal] = useState<{ comment: string | null } | null>(null);
+  const rights = useRights();
   const [mind, setMind] = useState<MindState | null>(null);
   const [mindVersion, setMindVersion] = useState<number | null>(null);
   const [dirtyDef, setDirtyDef] = useState(false);
@@ -96,6 +101,7 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
       if (!r.form) throw new Error(t('character.unreadable'));
       setD(r.form);
       setVersion(r.version);
+      setProposal(r.proposal ?? null);
       setMinds(all.items);
       setDirtyDef(false);
       setDirtyMind(false);
@@ -186,7 +192,7 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
       for (const id of dropped) await api.remove('dialogues', id).catch(() => undefined);
       setDropped([]);
       await load();
-      setMessage({ text: t('character.saved') });
+      setMessage({ text: rights.publishes ? t('character.saved') : t('proposals.sent') });
     } catch (e) {
       setMessage({ text: explain(e), bad: true });
     }
@@ -313,10 +319,15 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
         </button>
         <input className="note" aria-label={t('editor.note')} placeholder={t('editor.note')} value={note} onChange={(e) => setNote(e.target.value)} />
         <button type="button" className="primary" disabled={!(dirty || dialogueDirty) || blocking.length > 0} title={blocking.map((b) => b.text).join('\n')} onClick={() => void save()}>
-          {t('common.save')}
+          {rights.publishes ? t('common.save') : t('proposals.propose')}
         </button>
       </header>
       <Notice message={message} onClose={() => setMessage(null)} />
+      {proposal && (
+        <p className={`notice ${proposal.comment ? 'bad' : ''}`} role="note">
+          {proposal.comment ? t('proposals.toChange', { comment: proposal.comment }) : t('proposals.waiting')}
+        </p>
+      )}
       {history && (
         <div className="panel wide">
           <History
@@ -364,16 +375,18 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
           ['behaviour', t('character.tabBehaviour') + (dirtyMind ? ' ●' : '')],
           ['dialogues', t('character.tabDialogues') + (dialogueDirty ? ' ●' : '')],
           ['talk', t('talk.tab')],
-          ['live', t('live.tab')],
+          ...(rights.oversees ? ([['live', t('live.tab')]] as [Tab, string][]) : []),
         ]}
         value={tab}
         onChange={(k) => void switchTab(k)}
       >
         {tab === 'who' && (
           <div className="sheet definition">
-            <Who d={d} name="fixed" onRename={() => void renameIt()} />
+            <Who d={d} name="fixed" onRename={rights.publishes ? () => void renameIt() : undefined} />
             <ItsNpcs name={name} />
             <Personality d={d} set={set} catalog={catalog} />
+            <Dodges value={d.dodges ?? []} onChange={(dodges) => set({ dodges })} />
+            <Backstage value={d.backstage} onChange={(backstage) => set({ backstage })} />
           </div>
         )}
         {tab === 'day' && (
@@ -470,7 +483,7 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
             ) : (
               <p className="muted">{t('character.noDialogue')}</p>
             )}
-            {allDialogues.length > 0 && <Unheard name={name} dialogues={allDialogues} dirty={dialogueDirty} onChanged={() => setEditorKey((k) => k + 1)} />}
+            {rights.oversees && allDialogues.length > 0 && <Unheard name={name} dialogues={allDialogues} dirty={dialogueDirty} onChanged={() => setEditorKey((k) => k + 1)} />}
           </div>
         )}
       </Tabs>
@@ -484,6 +497,7 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
  */
 function ItsNpcs({ name }: { name: string }) {
   const [npcs, setNpcs] = useState<Npc[] | null>(null);
+  const { oversees, manages } = useRights();
   useEffect(() => {
     let stop = false;
     const read = () => api.npcs().then((r) => !stop && setNpcs(r.items.filter((n) => n.definition === name)), () => !stop && setNpcs([]));
@@ -505,12 +519,13 @@ function ItsNpcs({ name }: { name: string }) {
         <ul className="its-npcs">
           {npcs.map((n) => (
             <li key={n.id}>
-              <a href={href({ page: 'npc', id: n.id })}>{n.name}</a>{' '}
+              {oversees ? <a href={href({ page: 'npc', id: n.id })}>{n.name}</a> : n.name}{' '}
               <span className="muted small">{n.playing ? statusLabel(n.status) : n.paused ? t('hub.pausedNow') : t('hub.outGame')}</span>{' '}
               <label className="check inline">
                 <input
                   type="checkbox"
                   checked={!n.paused}
+                  disabled={!manages}
                   onChange={async (e) => {
                     const on = e.target.checked;
                     const r = await (on ? api.resume(n.id) : api.pause(n.id)).catch(() => null);

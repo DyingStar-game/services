@@ -94,6 +94,17 @@ CREATE TABLE IF NOT EXISTS content (
     author   TEXT,
     PRIMARY KEY (kind, name, version)
 );
+CREATE TABLE IF NOT EXISTS proposals (
+    kind     TEXT    NOT NULL,
+    name     TEXT    NOT NULL,
+    author   TEXT    NOT NULL,
+    base     INTEGER NOT NULL,
+    yaml     TEXT    NOT NULL,
+    note     TEXT,
+    comment  TEXT,
+    at       TEXT    NOT NULL,
+    PRIMARY KEY (kind, name, author)
+);
 CREATE TABLE IF NOT EXISTS paused (
     npc_id  TEXT PRIMARY KEY
 );
@@ -550,6 +561,21 @@ pub struct By {
     pub base: Option<i64>,
 }
 
+/// A behaviour a narrator wrote, not in use until a lead publishes it (`api::proposals`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Proposal {
+    pub kind: String,
+    pub name: String,
+    pub author: String,
+    /// The version it was written from (0: none).
+    pub base: i64,
+    pub yaml: String,
+    pub note: Option<String>,
+    /// What a lead asks to change.
+    pub comment: Option<String>,
+    pub at: OffsetDateTime,
+}
+
 /// Versions kept of each behaviour; older ones go.
 pub const KEPT_VERSIONS: i64 = 50;
 
@@ -662,6 +688,84 @@ impl Store {
             .map_err(db_err)?;
         tx.commit().await.map_err(db_err)?;
         Ok(next)
+    }
+
+    /// The proposals, or one author's, the oldest first.
+    pub async fn proposals(&self, author: Option<&str>) -> Result<Vec<Proposal>> {
+        let rows =
+            sqlx::query("SELECT * FROM proposals WHERE CAST($1 AS TEXT) IS NULL OR author = $2 ORDER BY at, name")
+                .bind(author)
+                .bind(author)
+                .fetch_all(&self.pool)
+                .await
+                .map_err(db_err)?;
+        let of = |r: &AnyRow| Proposal {
+            kind: r.get("kind"),
+            name: r.get("name"),
+            author: r.get("author"),
+            base: r.get("base"),
+            yaml: r.get("yaml"),
+            note: r.get("note"),
+            comment: r.get("comment"),
+            at: parse_at(r.get::<&str, _>("at")),
+        };
+        Ok(rows.iter().map(of).collect())
+    }
+
+    /// Keep a proposal in place of the author's last one for it; what a lead asked is taken as done.
+    pub async fn propose(
+        &self,
+        kind: &str,
+        name: &str,
+        author: &str,
+        base: i64,
+        yaml: &str,
+        note: Option<&str>,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO proposals (kind, name, author, base, yaml, note, comment, at) VALUES ($1, $2, $3, $4, $5, $6, NULL, $7)
+             ON CONFLICT (kind, name, author) DO UPDATE SET base = excluded.base, yaml = excluded.yaml,
+             note = COALESCE(excluded.note, proposals.note), comment = NULL, at = excluded.at",
+        )
+        .bind(kind)
+        .bind(name)
+        .bind(author)
+        .bind(base)
+        .bind(yaml)
+        .bind(note)
+        .bind(now())
+        .execute(&self.pool)
+        .await
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    pub async fn comment_proposal(&self, kind: &str, name: &str, author: &str, comment: &str) -> Result<()> {
+        sqlx::query("UPDATE proposals SET comment = $1 WHERE kind = $2 AND name = $3 AND author = $4")
+            .bind(comment)
+            .bind(kind)
+            .bind(name)
+            .bind(author)
+            .execute(&self.pool)
+            .await
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// It is published or given up. One written again since `read` stays: nobody has seen it.
+    pub async fn drop_proposal(&self, kind: &str, name: &str, author: &str, read: OffsetDateTime) -> Result<()> {
+        let latest = self.proposals(Some(author)).await?.into_iter().find(|p| p.kind == kind && p.name == name);
+        if latest.is_none_or(|p| p.at != read) {
+            return Ok(());
+        }
+        sqlx::query("DELETE FROM proposals WHERE kind = $1 AND name = $2 AND author = $3")
+            .bind(kind)
+            .bind(name)
+            .bind(author)
+            .execute(&self.pool)
+            .await
+            .map_err(db_err)?;
+        Ok(())
     }
 
     /// The NPCs this client declared for its definitions: `(npc, definition)`.

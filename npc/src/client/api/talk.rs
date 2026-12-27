@@ -66,7 +66,7 @@ struct Answer {
 }
 
 impl Trial {
-    fn open(api: &Api, b: TalkBody) -> Result<Self> {
+    async fn open(api: &Api, b: TalkBody) -> Result<Self> {
         let text = b.text.trim().to_string();
         if text.is_empty() || text.chars().count() > 300 {
             return Err(NpcError::BadRequest("text: 1 to 300 characters".into()));
@@ -76,7 +76,8 @@ impl Trial {
         }
         let def = Definition::parse_as(&serde_yaml::to_string(&b.form)?, "talk")?;
         let lang = b.lang.map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty());
-        let mut t = Trial { dialogues: dialogues_of(api, &def), def, facts: Facts::new(), history: vec![], text, lang };
+        let mut t =
+            Trial { dialogues: dialogues_of(api, &def).await?, def, facts: Facts::new(), history: vec![], text, lang };
         let mut choices = b.choices.into_iter();
         for (who, line) in b.history {
             let line: String = line.chars().take(300).collect();
@@ -192,12 +193,16 @@ impl Trial {
 }
 
 /// Its written dialogues, as the studio holds them: its own and its mind's (`brain::give_dialogues`).
-pub(super) fn dialogues_of(api: &Api, def: &Definition) -> Dialogues {
+pub(super) async fn dialogues_of(api: &Api, def: &Definition) -> Result<Dialogues> {
+    // A narrator's own proposals come first.
+    let proposed = super::proposals::own_dialogues(api).await?;
     let minds = api.shared.minds.read().unwrap();
     let mind = def.mind.as_ref().and_then(|m| minds.get(m));
     let all = api.shared.dialogues.read().unwrap();
     let ids = def.dialogues.iter().chain(mind.iter().flat_map(|m| m.dialogues.iter()));
-    Dialogues::new(ids.filter_map(|id| all.get(id)).map(|d| d.as_ref().clone()).collect())
+    let written = ids.filter_map(|id| proposed.get(id).or_else(|| all.get(id))).map(|d| d.as_ref().clone());
+    let list = crate::client::portrait::dodging(&def.dodges, "own").into_iter().chain(written).collect();
+    Ok(Dialogues::new(list))
 }
 
 /// Its voice with nothing to do but talk, whatever tools it may be given in game.
@@ -216,7 +221,7 @@ fn to_say_only(cfg: &LlmConfig) -> (LlmConfig, ValidationContext) {
 /// Talk to a character without it being in game (see the module).
 pub(super) async fn talk_to_character(State(api): State<Api>, Json(b): Json<TalkBody>) -> Result<Json<Value>> {
     let without_model = b.without_model;
-    let mut trial = Trial::open(&api, b)?;
+    let mut trial = Trial::open(&api, b).await?;
     let settings = api.shared.board.llm.read().unwrap().clone();
     let cfg = trial.def.llm.clone().filter(|c| c.enabled && !without_model);
     let runtime =
@@ -242,7 +247,7 @@ pub(super) async fn talk_to_character(State(api): State<Api>, Json(b): Json<Talk
 /// author to understand an answer (its persona, its tools, the lore found, the size of its model). No model is called
 /// for the preview, except the one that translates a phrase when the character asks for it.
 pub(super) async fn character_prompt(State(api): State<Api>, Json(b): Json<TalkBody>) -> Result<Json<Value>> {
-    let trial = Trial::open(&api, b)?;
+    let trial = Trial::open(&api, b).await?;
     let Some(cfg) = &trial.def.llm else {
         return Err(NpcError::BadRequest("this character has no voice (no `llm`)".into()));
     };

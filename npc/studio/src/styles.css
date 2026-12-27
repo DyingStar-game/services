@@ -305,3 +305,10 @@ fieldset.row { border: 1px solid var(--line); border-radius: 8px; padding: 8px 1
 
 /* In the narrow panels, tabs go to a second row rather than out of sight. */
 .inspector [role='tablist'] { flex-wrap: wrap; overflow: visible; }
+
+/* What the narration writes, and what waits for a lead. */
+.dodge { border: none; padding: 0; margin: 0; align-items: end; }
+.dodge > button { flex: 0 0 auto; }
+.proposals { margin-bottom: 14px; }
+.proposal { border-top: 1px solid var(--line); padding-top: 8px; }
+.proposal .row-buttons { align-items: center; }

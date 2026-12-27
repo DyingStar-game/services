@@ -27,7 +27,7 @@ use uuid::Uuid;
 use super::{
     citizen::{self, Lent, Phase},
     definition::Definition,
-    looks,
+    looks, portrait,
     routine::{Clock, Routine},
     settlers,
     shelter::{self, Shelter},
@@ -267,6 +267,8 @@ struct Life {
     /// model settings it had before, put back when it is handed back.
     lent: Option<Lent>,
     saved_llm: Option<Option<crate::llm::LlmConfig>>,
+    /// Its own dialogues, while it speaks a notable's (their portrait has some).
+    saved_talks: Option<crate::dialogue::Dialogues>,
     /// A citizen for good: when the game gave it their place, and when it was last asked for.
     placed: Option<Instant>,
     place_asked: Option<Instant>,
@@ -860,6 +862,9 @@ impl Brain {
             },
         };
         let mut spec = spec;
+        if let (Source::Defined(d), Some(llm)) = (&self.source, spec.llm.as_mut()) {
+            portrait::tell(llm, &self.portraits(d.post.as_ref(), &self.name));
+        }
         self.shared.models.apply(player_id, &self.name, spec.llm.as_mut());
         if let (Some(p), Some(told)) = (spec.llm.as_mut().and_then(|l| l.persona.as_mut()), looks::told(&self.name)) {
             p.push(' ');
@@ -887,6 +892,7 @@ impl Brain {
             task: None,
             lent: None,
             saved_llm: None,
+            saved_talks: None,
             placed: None,
             place_asked: None,
             names_of: None,
@@ -946,18 +952,24 @@ impl Brain {
         }
     }
 
-    /// Its dialogue trees: its definition's and its mind's.
+    /// What the narration wrote of whoever holds `post` under this name.
+    fn portraits(&self, post: Option<&portrait::Post>, name: &str) -> Vec<Arc<portrait::Portrait>> {
+        portrait::of(self.shared.board.portraits.read().unwrap().values(), post, name)
+    }
+
+    /// Its dialogue trees: its definition's and its mind's, and first the subjects it dodges.
     fn give_dialogues(&self, spec: &mut NpcSpec, mind: Option<&Mind>) {
-        let own = match &self.source {
-            Source::Defined(d) => d.dialogues.as_slice(),
-            Source::Assigned => &[],
+        let (own, dodges, post) = match &self.source {
+            Source::Defined(d) => (d.dialogues.as_slice(), portrait::dodging(&d.dodges, "own"), d.post.as_ref()),
+            Source::Assigned => (&[][..], Vec::new(), None),
         };
         let ids = own.iter().chain(mind.map_or(&[][..], |m| m.dialogues.as_slice()));
         let all = self.shared.dialogues.read().unwrap();
-        let list: Vec<crate::dialogue::Dialogue> =
-            ids.filter_map(|id| all.get(id)).map(|d| d.as_ref().clone()).collect();
+        let written = ids.filter_map(|id| all.get(id)).map(|d| d.as_ref().clone());
+        let list = dodges.into_iter().chain(written).collect();
+        let talks = portrait::talks(&self.portraits(post, &self.name), list, |id| all.get(id).cloned());
         drop(all);
-        spec.dialogues = Arc::new(std::sync::Mutex::new(crate::dialogue::Dialogues::new(list)));
+        spec.dialogues = Arc::new(std::sync::Mutex::new(talks));
         // The studio updates them while it plays (`client::content::apply`).
         if let Ok(id) = spec.uuid.parse() {
             self.shared.board.talks.lock().unwrap().insert(id, Arc::clone(&spec.dialogues));
@@ -1285,6 +1297,17 @@ impl Brain {
                 let mut cfg = l.saved_llm.clone().flatten().unwrap_or_default();
                 cfg.enabled = true;
                 cfg.persona = Some(who.persona);
+                let post = lent.head.as_ref().map(citizen::Head::post);
+                let portraits = self.portraits(post.as_ref(), &who.name);
+                portrait::tell(&mut cfg, &portraits);
+                if let Some(own) = l.saved_talks.take() {
+                    *l.spec.dialogues.lock().unwrap() = own;
+                }
+                if !portraits.is_empty() {
+                    let all = self.shared.dialogues.read().unwrap();
+                    let theirs = portrait::talks(&portraits, Vec::new(), |id| all.get(id).cloned());
+                    l.saved_talks = Some(std::mem::replace(&mut *l.spec.dialogues.lock().unwrap(), theirs));
+                }
                 cfg.knowledge = citizen::knowledge_of(lent);
                 // The notes are the citizen's, not the body's: they know who came back, the next one it stands for does not.
                 cfg.remembers_as = Some(citizen::citizen_id(lent));
@@ -1306,6 +1329,9 @@ impl Brain {
                 info!("handed back");
                 if let Some(saved) = l.saved_llm.take() {
                     l.spec.llm = saved;
+                }
+                if let Some(own) = l.saved_talks.take() {
+                    *l.spec.dialogues.lock().unwrap() = own;
                 }
             }
         }
@@ -1814,6 +1840,42 @@ mod tests {
         l.lent = Lent::from_value(&json!({ "c": 3, "v": "village", "s": 7, "g": "f" }));
         let who = citizen::citizen(l.lent.as_ref().unwrap());
         assert_eq!(b.context(&l, &sender, None, DepotRole::Uncoordinated).npc_name, who.name);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A notable's portrait is theirs, not the body's: told while it is lent to them, taken back after.
+    #[tokio::test]
+    async fn a_body_lent_to_a_notable_speaks_as_their_portrait_and_then_as_itself() {
+        let (b, dir) = brain(Uuid::from_u128(12)).await;
+        let yaml = "format_version: 1\nof: { title: Greffier, at: M0001 }\ntold: Tu connais chacun par son numéro.\n\
+                    dodges: [{ about: [registre], say: Le registre ne sort pas d'ici. }]\nbackstage: { secrets: Il le falsifie. }";
+        let p = Arc::new(portrait::Portrait::parse(yaml).unwrap());
+        b.shared.board.portraits.write().unwrap().insert("greffier".into(), p);
+        let mut l = b.begin("me", false, None, None).unwrap();
+        let own = l.spec.llm.as_ref().and_then(|c| c.persona.clone());
+        let lent = |v: Value| {
+            let f = json!({ "position": { "x": 1.0, "y": 0.0, "z": 0.0 }, "lent": v });
+            crate::horizon::messages::GorcFrame {
+                kind: crate::horizon::messages::GorcKind::ZoneEnter,
+                channel: 0,
+                object_id: "me".into(),
+                object_type: "player".into(),
+                player_id: None,
+                timestamp: None,
+                sub_event: None,
+                data: f,
+            }
+        };
+        l.world.apply(&lent(json!({ "c": 3, "v": "v", "s": 7,
+            "o": { "id": Uuid::from_u128(9), "n": "M0001", "t": "Greffier", "f": true } })));
+        assert!(b.lent_tick(&mut l), "lent");
+        let told = format!("{:?}", l.spec.llm);
+        assert!(told.contains("par son numéro") && !told.contains("falsifie"), "{told}");
+        assert!(l.spec.dialogues.lock().unwrap().has("dodge_portrait0_0"));
+        l.world.apply(&lent(Value::Null));
+        assert!(!b.lent_tick(&mut l), "handed back");
+        assert_eq!(l.spec.llm.as_ref().and_then(|c| c.persona.clone()), own);
+        assert!(!l.spec.dialogues.lock().unwrap().has("dodge_portrait0_0"));
         std::fs::remove_dir_all(dir).ok();
     }
 }

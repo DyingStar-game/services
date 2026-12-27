@@ -81,6 +81,12 @@ pub struct Definition {
     /// Its dialogue trees (`config/dialogues/<id>.yaml`), beside its mind's.
     #[serde(default)]
     pub dialogues: Vec<String>,
+    /// The subjects it does not talk about, and what it says instead: written lines, played first and with no model.
+    #[serde(default)]
+    pub dodges: Vec<super::portrait::Dodge>,
+    /// For the narration only: goes neither to a model nor to a player.
+    #[serde(default)]
+    pub backstage: Option<super::portrait::Backstage>,
     /// Its personality, 0..1, over what its mind would draw (`sociable: 0.9`).
     #[serde(default)]
     pub traits: std::collections::BTreeMap<String, f64>,
@@ -100,6 +106,9 @@ pub struct Definition {
     /// The citizen of the crowd it is for good (`client::settlers`); not written in it.
     #[serde(skip)]
     pub citizen: Option<super::citizen::Lent>,
+    /// The office it holds, for the portraits (`client::portrait`); not written in it.
+    #[serde(skip)]
+    pub post: Option<super::portrait::Post>,
 }
 
 impl Definition {
@@ -161,6 +170,7 @@ impl Definition {
         if self.numbered && (self.npc.is_some() || name.contains(' ')) {
             return bad("numbered: for declared NPCs, under a name of one word".into());
         }
+        super::portrait::check_dodges(&self.dodges)?;
         for a in &self.action_profile {
             if !ACTIONS.contains(&a.as_str()) {
                 return bad(format!("action '{a}' is not available in the client (one of: {})", ACTIONS.join(", ")));

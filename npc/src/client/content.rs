@@ -31,6 +31,8 @@ pub enum Kind {
     Mind,
     Definition,
     Template,
+    /// What the narration writes of a notable the game makes (`client::portrait`).
+    Portrait,
 }
 
 impl Kind {
@@ -40,8 +42,9 @@ impl Kind {
             "minds" | "mind" => Ok(Self::Mind),
             "definitions" | "definition" => Ok(Self::Definition),
             "templates" | "template" => Ok(Self::Template),
+            "portraits" | "portrait" => Ok(Self::Portrait),
             other => Err(NpcError::NotFound(format!(
-                "no behaviours of kind '{other}' (dialogues, minds, definitions, templates)"
+                "no behaviours of kind '{other}' (dialogues, minds, definitions, templates, portraits)"
             ))),
         }
     }
@@ -52,6 +55,7 @@ impl Kind {
             Self::Mind => "mind",
             Self::Definition => "definition",
             Self::Template => "template",
+            Self::Portrait => "portrait",
         }
     }
 }
@@ -87,6 +91,9 @@ pub fn check(kind: Kind, name: &str, yaml: &str) -> Result<()> {
         }
         Kind::Template => {
             TemplateFile::parse(yaml)?.check()?;
+        }
+        Kind::Portrait => {
+            super::portrait::Portrait::parse(yaml)?;
         }
     }
     Ok(())
@@ -167,6 +174,8 @@ pub fn templates(cfg: &ClientConfig, kind: Kind) -> Vec<(String, String)> {
         Kind::Dialogue => cfg.dialogues.clone(),
         Kind::Mind => cfg.minds.clone(),
         Kind::Definition => cfg.definitions.clone(),
+        // None is shipped: they are the narration's.
+        Kind::Portrait => return Vec::new(),
         // One per shipped definition, with its mind and dialogues.
         Kind::Template => {
             return templates(cfg, Kind::Definition)
@@ -187,7 +196,9 @@ pub fn templates(cfg: &ClientConfig, kind: Kind) -> Vec<(String, String)> {
             let yaml = std::fs::read_to_string(&path).ok()?;
             let name = match kind {
                 Kind::Dialogue => Dialogue::parse(&yaml).ok()?.id,
-                Kind::Definition | Kind::Mind | Kind::Template => path.file_stem()?.to_str()?.to_string(),
+                Kind::Definition | Kind::Mind | Kind::Template | Kind::Portrait => {
+                    path.file_stem()?.to_str()?.to_string()
+                }
             };
             Some((name, yaml))
         })
@@ -221,6 +232,21 @@ pub async fn overlay(
         }
     }
     Ok(())
+}
+
+/// The portraits kept, at start.
+pub async fn portraits(store: &Store) -> Result<HashMap<String, Arc<super::portrait::Portrait>>> {
+    let mut out = HashMap::new();
+    for v in store.latest(Kind::Portrait.key()).await? {
+        match v.yaml.as_deref().map(super::portrait::Portrait::parse) {
+            Some(Ok(p)) => {
+                out.insert(v.name, Arc::new(p));
+            }
+            Some(Err(e)) => warn!(portrait = %v.name, error = %e, "kept portrait no longer valid; skipped"),
+            None => {}
+        }
+    }
+    Ok(out)
 }
 
 /// Bring a behaviour just saved (or deleted) into play. A deleted one falls
@@ -262,6 +288,14 @@ pub fn apply(shared: &Shared, cfg: &ClientConfig, kind: Kind, name: &str, yaml: 
             let mut all = shared.minds.write().unwrap();
             match m {
                 Some(m) => all.insert(name.to_string(), Arc::new(m)),
+                None => all.remove(name),
+            };
+        }
+        Kind::Portrait => {
+            let p = text.as_deref().map(super::portrait::Portrait::parse).transpose()?;
+            let mut all = shared.board.portraits.write().unwrap();
+            match p {
+                Some(p) => all.insert(name.to_string(), Arc::new(p)),
                 None => all.remove(name),
             };
         }

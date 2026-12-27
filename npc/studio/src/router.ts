@@ -4,12 +4,16 @@
 import { useEffect, useSyncExternalStore } from 'react';
 
 /** The kinds of behaviours the client keeps. */
-export type Kind = 'dialogues' | 'minds' | 'definitions' | 'templates';
+export type Kind = 'dialogues' | 'minds' | 'definitions' | 'templates' | 'portraits';
 export type Route =
   | { page: 'npcs' }
   | { page: 'npc'; id: string }
   | { page: 'characters'; name: string; dialogue?: string }
   | { page: 'templates'; name?: string }
+  /** What the narration writes of the notables. */
+  | { page: 'portraits'; name?: string }
+  /** What the narrators propose. */
+  | { page: 'proposals' }
   /** The client's settings (its language model). */
   | { page: 'settings' }
   /** The roles' minds (villager, storekeeper), on a client that plays roles. */
@@ -24,6 +28,8 @@ export function parse(hash: string): Route {
   if ((page === 'characters' || page === 'definitions') && arg)
     return sub === 'dialogues' && subArg ? { page: 'characters', name: arg, dialogue: subArg } : { page: 'characters', name: arg };
   if (page === 'templates') return { page: 'templates', name: arg || undefined };
+  if (page === 'portraits') return { page: 'portraits', name: arg || undefined };
+  if (page === 'proposals') return { page: 'proposals' };
   if (page === 'settings') return { page: 'settings' };
   // Minds are inside their characters now; their old addresses lead to the roles'. The
   // characters' and dialogues' lists are My NPCs.
@@ -34,7 +40,7 @@ export function parse(hash: string): Route {
 export function href(r: Route): string {
   const e = encodeURIComponent;
   if (r.page === 'npc') return `#/npcs/${e(r.id)}`;
-  if (r.page === 'npcs' || r.page === 'settings') return `#/${r.page}`;
+  if (r.page === 'npcs' || r.page === 'settings' || r.page === 'proposals') return `#/${r.page}`;
   if (r.page === 'characters')
     return `#/characters/${e(r.name)}${r.dialogue ? `/dialogues/${e(r.dialogue)}` : ''}`;
   return `#/${r.page}${r.name ? `/${e(r.name)}` : ''}`;

@@ -1,8 +1,10 @@
 //! The studio's side of the API (behaviours): the behaviours it edits (dialogues, minds, definitions,
 //! templates), their history, tries and catalogs. Part of the client's API (`super`).
 
+use super::proposals::{self, may_publish, seen, Who};
 use super::*;
 use crate::client::store::By;
+use std::collections::HashSet;
 
 // ─── The studio: behaviours (`client::content`) ──────────────────────────────
 
@@ -14,6 +16,10 @@ pub(super) fn studio(_: Api) -> Router<Api> {
         .route("/api/content/{kind}/{name}/history", get(content_history))
         .route("/api/content/{kind}/{name}/restore", post(content_restore))
         .route("/api/content/{kind}/{name}/export", get(content_export))
+        .route("/api/proposals", get(proposals::list))
+        .route("/api/proposals/publish", post(proposals::publish))
+        .route("/api/proposals/return", post(proposals::send_back))
+        .route("/api/proposals/withdraw", post(proposals::withdraw))
         .route("/api/dialogues/try", post(dialogue_try))
         .route("/api/dialogues/translate", post(dialogue_translate))
         .route("/api/dialogues/translations", post(dialogue_translations))
@@ -45,6 +51,9 @@ pub(super) fn used_by(api: &Api, kind: Kind, name: &str) -> Vec<String> {
                     .filter(|(_, m)| m.dialogues.iter().any(|x| x == name))
                     .map(|(n, _)| format!("mind {n}")),
             );
+            let portraits = api.shared.board.portraits.read().unwrap();
+            let naming = portraits.iter().filter(|(_, p)| p.dialogues.iter().any(|x| x == name));
+            by.extend(naming.map(|(n, _)| format!("portrait {n}")));
         }
         Kind::Mind => {
             by.extend(
@@ -54,27 +63,34 @@ pub(super) fn used_by(api: &Api, kind: Kind, name: &str) -> Vec<String> {
                 by.push(format!("role {name}"));
             }
         }
-        Kind::Definition | Kind::Template => {}
+        Kind::Definition | Kind::Template | Kind::Portrait => {}
     }
     by
 }
 
 /// What a behaviour names must be there: a definition's mind and dialogues, a mind's dialogues.
-pub(super) fn references(api: &Api, kind: Kind, yaml: &str) -> Result<()> {
+pub(super) fn references(
+    api: &Api,
+    kind: Kind,
+    yaml: &str,
+    minds: &HashSet<String>,
+    proposed: &HashSet<String>,
+) -> Result<()> {
     let (mind, dialogues) = match kind {
         Kind::Definition => {
             let d = Definition::parse(yaml)?;
             (d.mind, d.dialogues)
         }
+        Kind::Portrait => (None, crate::client::portrait::Portrait::parse(yaml)?.dialogues),
         Kind::Mind => (None, crate::mind::Mind::parse(yaml)?.dialogues),
         // A template holds its own mind and dialogues.
         Kind::Dialogue | Kind::Template => return Ok(()),
     };
-    if let Some(m) = mind.filter(|m| !api.shared.minds.read().unwrap().contains_key(m)) {
+    if let Some(m) = mind.filter(|m| !minds.contains(m) && !api.shared.minds.read().unwrap().contains_key(m)) {
         return Err(NpcError::BadRequest(format!("no mind '{m}' in this client")));
     }
     let all = api.shared.dialogues.read().unwrap();
-    match dialogues.iter().find(|d| !all.contains_key(*d)) {
+    match dialogues.iter().find(|d| !all.contains_key(*d) && !proposed.contains(*d)) {
         Some(d) => Err(NpcError::BadRequest(format!("no dialogue '{d}' in this client"))),
         None => Ok(()),
     }
@@ -86,6 +102,9 @@ pub(super) async fn content_list(State(api): State<Api>, Path(kind): Path<String
     let templates = content::templates(&api.cfg, kind);
     let mut names: Vec<String> =
         templates.iter().map(|(n, _)| n.clone()).chain(own.iter().map(|v| v.name.clone())).collect();
+    // What this narrator proposes is theirs to go on with, in use or not.
+    let mine_proposed = proposals::own_of(&api, kind).await?;
+    names.extend(mine_proposed.iter().map(|p| p.name.clone()));
     names.sort();
     names.dedup();
     let items: Vec<Value> = names
@@ -94,10 +113,14 @@ pub(super) async fn content_list(State(api): State<Api>, Path(kind): Path<String
             let mine = own.iter().find(|v| v.name == n);
             let template = templates.iter().any(|(t, _)| *t == n);
             let deleted = mine.is_some_and(|v| v.yaml.is_none());
+            let at = |t: time::OffsetDateTime| t.format(&time::format_description::well_known::Rfc3339).ok();
+            let proposed = mine_proposed.iter().find(|p| p.name == n);
+            let kept = mine.filter(|_| !deleted).map(|v| json!({ "version": v.version, "at": at(v.at) }));
             json!({
                 "name": n,
                 "template": template,
-                "own": mine.filter(|_| !deleted).map(|v| json!({ "version": v.version, "at": v.at.format(&time::format_description::well_known::Rfc3339).ok() })),
+                "proposed": proposed.is_some(),
+                "own": kept.or_else(|| proposed.map(|p| json!({ "version": 0, "at": at(p.at) }))),
                 "usedBy": used_by(&api, kind, &n),
             })
         })
@@ -119,13 +142,23 @@ pub(super) async fn content_get(
     Query(q): Query<VersionQuery>,
 ) -> Result<Json<Value>> {
     let kind = Kind::parse(&kind)?;
+    let proposal = match q.version {
+        None => proposals::own(&api, kind, &name).await?,
+        Some(_) => None,
+    };
     let own = api.shared.store.version(kind.key(), &name, q.version).await?.filter(|v| v.yaml.is_some());
     let template = content::templates(&api.cfg, kind).into_iter().find(|(n, _)| *n == name).map(|(_, y)| y);
     let (yaml, version, from) = match (&own, &template) {
+        // Theirs, from the version it was written from: a newer one is told when they save again.
+        _ if proposal.is_some() => {
+            let p = proposal.as_ref().expect("just seen");
+            (p.yaml.clone(), Some(p.base).filter(|b| *b > 0), "own")
+        }
         (Some(v), _) => (v.yaml.clone().unwrap_or_default(), Some(v.version), "own"),
         (None, Some(t)) if q.version.is_none() => (t.clone(), None, "template"),
         _ => return Err(NpcError::NotFound(format!("{} '{name}'", kind.key()))),
     };
+    let yaml = seen(kind, yaml);
     // The form the studio edits: a dialogue as the client writes it; a mind or
     // a definition as its YAML tree.
     let form = match kind {
@@ -133,7 +166,8 @@ pub(super) async fn content_get(
         _ => serde_yaml::from_str::<Value>(&yaml).ok(),
     };
     Ok(Json(
-        json!({ "kind": kind, "name": name, "from": from, "version": version, "template": template.is_some(), "yaml": yaml, "form": form }),
+        json!({ "kind": kind, "name": name, "from": from, "version": version, "template": template.is_some(), "yaml": yaml, "form": form,
+                "proposal": proposal.map(|p| json!({ "comment": p.comment })) }),
     ))
 }
 
@@ -166,26 +200,12 @@ pub(super) fn form_to_yaml(kind: Kind, form: Value) -> Result<String> {
     })
 }
 
-tokio::task_local! {
-    /// Who the request in hand comes from ([`signed`]): written with each version saved.
-    static AUTHOR: Option<String>;
-}
-
-/// Keeps who is signed in for the whole request (the header is set by the client's door, `api::guard`).
-pub(super) async fn signed(req: Request, next: Next) -> Response {
-    let who = crate::client::operator::actor(req.headers());
-    AUTHOR.scope(who, next.run(req)).await
-}
-
-fn by(base: Option<i64>) -> By {
-    By { author: AUTHOR.try_with(Clone::clone).ok().flatten(), base }
-}
-
 pub(super) async fn save(api: &Api, kind: Kind, name: &str, yaml: &str, note: Option<&str>) -> Result<i64> {
     save_over(api, kind, name, yaml, note, None).await
 }
 
-/// The same over the version its author had read (`base`, 0 for none): refused when another came in meanwhile.
+/// The same over the version its author had read (`base`, 0 for none): refused when another came in meanwhile. From who
+/// does not publish, it is kept as a proposal.
 async fn save_over(
     api: &Api,
     kind: Kind,
@@ -194,11 +214,24 @@ async fn save_over(
     note: Option<&str>,
     base: Option<i64>,
 ) -> Result<i64> {
+    let who = Who::now();
+    let yaml = proposals::with_backstage(api, kind, name, yaml).await?;
+    if who.publishes {
+        return save_by(api, kind, name, &yaml, note, By { author: who.name, base }).await;
+    }
+    check(api, kind, name, &yaml).await?;
+    proposals::propose(api, kind, name, &yaml, note, base).await
+}
+
+/// Whether it may be kept: well written, and what it names is there (or proposed by the same author).
+async fn check(api: &Api, kind: Kind, name: &str, yaml: &str) -> Result<()> {
     if yaml.len() > crate::dialogue::MAX_BYTES {
         return Err(NpcError::BadRequest(format!("larger than {} bytes", crate::dialogue::MAX_BYTES)));
     }
     content::check(kind, name, yaml)?;
-    references(api, kind, yaml)?;
+    let minds = proposals::proposed_names(api, Kind::Mind).await?;
+    let dialogues = proposals::proposed_names(api, Kind::Dialogue).await?;
+    references(api, kind, yaml, &minds, &dialogues)?;
     if kind == Kind::Definition {
         // Its name in game is one NPC's name: two characters cannot share it.
         let d = Definition::parse_as(yaml, name)?;
@@ -206,8 +239,14 @@ async fn save_over(
             return Err(NpcError::Conflict(format!("another character is already named '{}'", d.name)));
         }
     }
+    Ok(())
+}
+
+/// In use from now on, by `by`.
+pub(super) async fn save_by(api: &Api, kind: Kind, name: &str, yaml: &str, note: Option<&str>, by: By) -> Result<i64> {
+    check(api, kind, name, yaml).await?;
     let note = note.map(|n| n.chars().take(200).collect::<String>());
-    let version = api.shared.store.save_version_by(kind.key(), name, Some(yaml), note.as_deref(), &by(base)).await?;
+    let version = api.shared.store.save_version_by(kind.key(), name, Some(yaml), note.as_deref(), &by).await?;
     content::apply(&api.shared, &api.cfg, kind, name, Some(yaml))?;
     if kind == Kind::Definition {
         // Its NPCs are declared and played at once, not at the next round.
@@ -230,7 +269,7 @@ pub(super) async fn content_save(
         _ => return Err(NpcError::BadRequest("`yaml` or `form`".into())),
     };
     let version = save_over(&api, kind, &name, &yaml, b.note.as_deref(), b.base).await?;
-    Ok(Json(json!({ "name": name, "version": version })))
+    Ok(Json(json!({ "name": name, "version": version, "proposed": !Who::now().publishes })))
 }
 
 /// The owner's version goes (its history stays); its template, if any, is back.
@@ -238,6 +277,7 @@ pub(super) async fn content_delete(
     State(api): State<Api>,
     Path((kind, name)): Path<(String, String)>,
 ) -> Result<StatusCode> {
+    may_publish()?;
     let kind = Kind::parse(&kind)?;
     let own = api.shared.store.version(kind.key(), &name, None).await?.filter(|v| v.yaml.is_some());
     if own.is_none() {
@@ -248,7 +288,10 @@ pub(super) async fn content_delete(
     if !template && !users.is_empty() {
         return Err(NpcError::Conflict(format!("still used by: {}", users.join(", "))));
     }
-    api.shared.store.save_version_by(kind.key(), &name, None, Some("deleted"), &by(None)).await?;
+    api.shared
+        .store
+        .save_version_by(kind.key(), &name, None, Some("deleted"), &By { author: Who::now().name, base: None })
+        .await?;
     content::apply(&api.shared, &api.cfg, kind, &name, None)?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -281,6 +324,7 @@ pub(super) async fn content_restore(
     Path((kind, name)): Path<(String, String)>,
     Json(b): Json<RestoreBody>,
 ) -> Result<Json<Value>> {
+    may_publish()?;
     let kind = Kind::parse(&kind)?;
     let old = api
         .shared
@@ -330,7 +374,7 @@ pub(super) async fn content_import(
         (_, Some(n)) => n,
         (Kind::Dialogue, None) => crate::dialogue::Dialogue::parse(&b.yaml)?.id,
         (Kind::Definition, None) => Definition::parse(&b.yaml)?.name.replace(' ', "_"),
-        (Kind::Mind | Kind::Template, None) => {
+        (Kind::Mind | Kind::Template | Kind::Portrait, None) => {
             return Err(NpcError::BadRequest(format!("a {} needs a `name`", kind.key())))
         }
     };
@@ -482,7 +526,10 @@ pub(super) async fn mind_catalog(State(api): State<Api>) -> Json<Value> {
     let spec = crate::npc::spec::NpcSpec::bare("", "");
     let actions: Vec<&str> = crate::actions::ActionRegistry::catalogue(&spec, None).iter().map(|a| a.name()).collect();
     let mut dialogues: Vec<String> = api.shared.dialogues.read().unwrap().keys().cloned().collect();
+    // A narrator's own proposals may be named too.
+    dialogues.extend(proposals::proposed_names(&api, Kind::Dialogue).await.unwrap_or_default());
     dialogues.sort();
+    dialogues.dedup();
     Json(json!({
         // Ids only: the studio words them in its language (`input.<prefix>`).
         "inputs": [
@@ -511,9 +558,14 @@ pub(super) async fn mind_catalog(State(api): State<Api>) -> Json<Value> {
 /// servers are named, never their keys.
 pub(super) async fn definition_catalog(State(api): State<Api>) -> Json<Value> {
     let mut minds: Vec<String> = api.shared.minds.read().unwrap().keys().cloned().collect();
-    minds.sort();
     let mut dialogues: Vec<String> = api.shared.dialogues.read().unwrap().keys().cloned().collect();
-    dialogues.sort();
+    // A narrator's own proposals may be named too.
+    minds.extend(proposals::proposed_names(&api, Kind::Mind).await.unwrap_or_default());
+    dialogues.extend(proposals::proposed_names(&api, Kind::Dialogue).await.unwrap_or_default());
+    for names in [&mut minds, &mut dialogues] {
+        names.sort();
+        names.dedup();
+    }
     let mut places: Vec<&str> = crate::llm::geography::place_names().collect();
     places.sort();
     places.dedup();

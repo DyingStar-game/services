@@ -8,6 +8,7 @@
 
 mod behaviours;
 mod mcp;
+mod proposals;
 mod talk;
 
 use std::{collections::HashMap, net::SocketAddr, sync::Arc};
@@ -361,7 +362,7 @@ fn router(state: Api) -> Router {
                 cfg: Arc::clone(&state.cfg),
                 shared: Arc::clone(&state.shared),
             }))
-            .layer(middleware::from_fn(behaviours::signed))
+            .layer(middleware::from_fn(proposals::signed))
             .layer(middleware::from_fn_with_state(state.clone(), auth))
             .with_state(state);
     // The page asks for nothing; the API behind it does.
@@ -557,19 +558,20 @@ async fn auth(State(api): State<Api>, mut req: Request, next: Next) -> std::resu
         return Ok(next.run(req).await);
     }
     // A staff member signed in with the game's Keycloak: reads with a moderation
-    // role, changes with `admin` or `supervisor`, as on the admin panel.
+    // role, changes with `admin` or `supervisor`, as on the admin panel; the narration
+    // writes behaviours (`proposals::door`).
     if let Some(o) = &api.oidc {
         if given.is_empty() {
             return Err(StatusCode::UNAUTHORIZED);
         }
         let caller = o.1.caller(req.headers()).await.map_err(|_| StatusCode::UNAUTHORIZED)?;
-        let reads = matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD);
         // The MCP server (one POST route for reads and changes alike) checks each tool
         // itself: staff read, only `admin` or `supervisor` change.
         let mcp = req.uri().path() == "/mcp";
-        if !caller.is_staff() || (!reads && !mcp && caller.require_admin().is_err()) {
+        let Some(who) = proposals::door(&caller, req.method(), req.uri().path()) else {
             return Err(StatusCode::FORBIDDEN);
-        }
+        };
+        req.extensions_mut().insert(who);
         if mcp && caller.require_admin().is_err() {
             req.extensions_mut().insert(mcp::Access::ReadOnly);
         }
@@ -668,7 +670,7 @@ async fn character_bench(State(api): State<Api>, Json(b): Json<BenchBody>) -> Re
     }
     let file = crate::llm::eval::EvalFile {
         // As in game: with the tone and the language of its written dialogues.
-        persona: cfg.persona_with(&talk::dialogues_of(&api, &def)),
+        persona: cfg.persona_with(&talk::dialogues_of(&api, &def).await?),
         knowledge: cfg.knowledge.clone(),
         cases: Vec::new(),
     };
@@ -813,6 +815,7 @@ async fn rename_character(
     Path(key): Path<String>,
     Json(b): Json<RenameBody>,
 ) -> Result<Json<Value>> {
+    proposals::may_publish()?;
     let name = b.name.split_whitespace().collect::<Vec<_>>().join(" ");
     let kept = api
         .shared
@@ -900,7 +903,9 @@ async fn status(State(api): State<Api>) -> Result<Json<Value>> {
         let l = api.shared.board.llm.read().unwrap();
         l.enabled.then(|| l.default_model.clone())
     };
+    let who = proposals::Who::now();
     Ok(Json(json!({
+        "rights": { "name": who.name, "narrates": who.narrates, "publishes": who.publishes, "oversees": who.oversees, "manages": who.manages },
         "gateway": {
             "urls": api.cfg.gateway_urls,
             "reachable": !api.shared.board.unreachable.load(std::sync::atomic::Ordering::Relaxed),
@@ -1118,14 +1123,14 @@ async fn import(State(api): State<Api>, Json(b): Json<ImportBody>) -> Result<(St
 /// nothing leaves the client: no transfer code, nobody is moved.
 async fn backup(State(api): State<Api>) -> Result<Response> {
     let mut content = serde_json::Map::new();
-    for kind in [Kind::Dialogue, Kind::Mind, Kind::Template, Kind::Definition] {
+    for kind in [Kind::Dialogue, Kind::Mind, Kind::Template, Kind::Definition, Kind::Portrait] {
         let items: Vec<Value> = api
             .shared
             .store
             .latest(kind.key())
             .await?
             .into_iter()
-            .filter_map(|v| v.yaml.map(|y| json!({ "name": v.name, "yaml": y })))
+            .filter_map(|v| v.yaml.map(|y| json!({ "name": v.name, "yaml": proposals::seen(kind, y) })))
             .collect();
         content.insert(kind.key().into(), Value::Array(items));
     }
@@ -1184,7 +1189,7 @@ async fn restore(State(api): State<Api>, Json(b): Json<Restore>) -> Result<Json<
     let mut restored = 0usize;
     let mut skipped: Vec<Value> = Vec::new();
     // What the others name comes first: dialogues, minds, templates, then the characters.
-    for kind in [Kind::Dialogue, Kind::Mind, Kind::Template, Kind::Definition] {
+    for kind in [Kind::Dialogue, Kind::Mind, Kind::Template, Kind::Definition, Kind::Portrait] {
         for c in b.content.get(kind.key()).into_iter().flatten() {
             match save(&api, kind, &c.name, &c.yaml, Some("restored from a backup")).await {
                 Ok(_) => restored += 1,

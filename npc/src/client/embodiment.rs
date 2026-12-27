@@ -158,7 +158,12 @@ pub fn definition_of(w: &Wanted, npc: Uuid, mind: Option<&str>, office: &Office)
     if let Some(m) = mind {
         yaml.push_str(&format!("mind: {m}\n"));
     }
-    Definition::parse_as(&yaml, &key_of(w.notable_id))
+    let mut d = Definition::parse_as(&yaml, &key_of(w.notable_id))?;
+    // The narration's portraits name an office as the game does (« Directeur de site »), else by its kind (« mayor »).
+    let title = if w.post.as_deref() == Some(MAYOR) { office.title.clone() } else { String::new() };
+    let title = if title.is_empty() { w.post.clone().unwrap_or_default() } else { title };
+    d.post = Some(super::portrait::Post { title, at: String::new() });
+    Ok(d)
 }
 
 /// universesimulator's routes for the notables, called with the client's service account.

@@ -13,7 +13,7 @@ use crate::{hash::stable_hash, horizon::messages::Vec3};
 
 /// What a lent NPC still does: talk, once spoken to. Nothing that would walk it away from the spot: only NPCs of their
 /// own (notables, `client::settlers`) go with a player.
-pub const LENT_ACTIONS: [&str; 1] = ["llm_turn"];
+pub const LENT_ACTIONS: [&str; 2] = ["llm_turn", "dialogue"];
 
 /// Whether the NPC named `name` only lends its body to citizens: the game knows them by this prefix
 /// (`CrowdBorrowServer.PARLEUR_PREFIX`).
@@ -50,6 +50,13 @@ pub struct Head {
     pub title: String,
     /// Holds an office of the village, and heads no company.
     pub officer: bool,
+}
+
+impl Head {
+    /// As the narration's portraits name it.
+    pub fn post(&self) -> super::portrait::Post {
+        super::portrait::Post { title: self.title.clone(), at: self.name.clone() }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

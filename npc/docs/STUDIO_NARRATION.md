@@ -164,6 +164,19 @@ dirigeants des filiales locales, ce que le studio et les données respectent. L'
 Taille relative : petit, moyen, gros. Chaque lot se livre seul, sauf dépendance indiquée. Rien ne va dans la gateway, ni ne
 touche aux missions.
 
+> **Fait le 2026-12-27** (à voir en vrai avec une nouvelle image `npc-client`) :
+> - **Rôles** (lot C) : `narrator` écrit et essaie, `narration_lead` publie (Keycloak, dev seulement). Ni l'un ni l'autre n'a les
+>   réglages, la mémoire des PNJ ou la modération. `src/client/api/proposals.rs` (`door`).
+> - **Proposer, relire, publier** (lot C) : ce qu'un narrateur enregistre est une proposition, à lui, jouée dans son essai
+>   mais pas en jeu. Page « À relire » : ce qui change, publier (dialogues d'abord), demander une correction, retirer.
+> - **Coulisses** (lot G, en partie) : histoire, secrets, notes ; ôtés de toute lecture pour qui n'est pas de la narration.
+> - **Ce qu'il esquive** (lot G, en partie) : sujets et réponses écrites, joués en premier, même sans modèle.
+> - **Portraits de notables** (lot E) : par fonction, fonction et lieu, ou personne (`src/client/portrait.rs`). Limite : le
+>   directeur d'un village incarné par le service social n'est reconnu que par sa fonction ou son nom, pas par son lieu.
+> - **Dialogues orphelins** (M1) : supprimer un personnage emporte son comportement et ses dialogues que personne d'autre n'utilise.
+>
+> Reste : révéler un secret (relation par joueur, fait de monde), l'arc d'un personnage, les lots D, F, H, I, J.
+
 ### Priorité 1 : pouvoir s'en servir sans danger
 
 **Lot A. Un essai fidèle, et « muet sans modèle » signalé** (moyen)

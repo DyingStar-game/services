@@ -79,4 +79,4 @@ export function explain(e: unknown): string {
 }
 
 /** The office a notable holds: « Greffier · M0001 ». */
-export const postLabel = (p: { title: string; at: string }): string => `${p.title} · ${p.at}`;
+export const postLabel = (p: { title: string; at: string }): string => [p.title, p.at].filter(Boolean).join(' · ');

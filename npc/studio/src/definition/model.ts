@@ -15,6 +15,16 @@ export type Llm = {
   language?: string;
   [k: string]: unknown;
 };
+/** A subject a character does not talk about, and what it says instead. */
+export type Dodge = { about: string[]; say: string };
+/** For the narration only. */
+export type Backstage = { story?: string; secrets?: string; notes?: string };
+
+/** What a dodge lacks: the client refuses it. */
+export function checkDodges(dodges: Dodge[] | undefined): Issue[] {
+  return (dodges ?? []).some((d) => !d.about.length || !d.say.trim()) ? [{ text: t('narration.dodgeIncomplete'), blocking: true }] : [];
+}
+
 export type DefinitionForm = {
   format_version: number;
   npc?: string;
@@ -28,6 +38,8 @@ export type DefinitionForm = {
   dialogues?: string[];
   traits?: Record<string, number>;
   llm?: Llm;
+  dodges?: Dodge[];
+  backstage?: Backstage;
   [k: string]: unknown;
 };
 
@@ -64,7 +76,7 @@ export type Issue = { text: string; blocking: boolean };
 export type Around = { modelOn?: boolean; dialogues?: string[] };
 
 export function checkDefinition(d: DefinitionForm, around: Around = {}): Issue[] {
-  const out: Issue[] = [];
+  const out: Issue[] = checkDodges(d.dodges);
   if (!d.name.trim() || d.name.length > 64) out.push({ text: t('definition.name164Characters'), blocking: true });
   if (!d.npc && d.count !== undefined && (d.count < 1 || d.count > 500)) out.push({ text: t('definition.countHint'), blocking: true });
   if (!d.action_profile.length && !d.mind) out.push({ text: t('definition.withoutMindSkillsNpc'), blocking: false });

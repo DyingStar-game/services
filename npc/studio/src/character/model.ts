@@ -91,6 +91,8 @@ export function toTemplate(
   // A template makes new NPCs: not one already held, one at a time.
   delete def.npc;
   delete def.count;
+  // One character's story is not the next one's.
+  delete def.backstage;
   const t: TemplateForm = { format_version: 1, title, definition: def, dialogues: dialogues.map((d) => structuredClone(d)) };
   if (definition.llm?.persona) t.description = definition.llm.persona;
   if (mind) t.mind = structuredClone(mind);

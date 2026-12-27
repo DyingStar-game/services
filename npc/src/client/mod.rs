@@ -20,6 +20,7 @@ pub mod models;
 pub mod operator;
 pub mod overrides;
 pub mod politics;
+pub mod portrait;
 pub mod routine;
 pub mod service_http;
 pub mod settlers;
@@ -334,6 +335,7 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
         board: Default::default(),
         overrides: std::sync::RwLock::new(store.overrides().await?),
     });
+    *shared.board.portraits.write().unwrap() = content::portraits(&store).await?;
     *shared.board.llm.write().unwrap() = cfg.llm.clone();
     let runtime = |s: &LlmSettings| {
         LlmRuntime::from_settings(s, Some(Arc::clone(&store) as Arc<dyn crate::llm::MemoryStore>), EventSink::log())
@@ -563,6 +565,8 @@ pub struct Board {
     /// The definitions it plays with now: those it was started with, and the
     /// studio's (`content`), read again at every round.
     pub defs: std::sync::RwLock<Arc<Vec<Definition>>>,
+    /// The narration's portraits of the notables, by name (`portrait`).
+    pub portraits: std::sync::RwLock<HashMap<String, Arc<portrait::Portrait>>>,
     /// The NPCs with an open manual task (`tasks`): their brains look for it.
     pub tasks: std::sync::Mutex<HashSet<Uuid>>,
     /// Tasks cancelled while running: their brains stop them.

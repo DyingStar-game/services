@@ -106,9 +106,9 @@ pub fn characters(prominent: &[Uuid], village_of: &HashMap<Uuid, String>, settle
 /// What they do at that time of their day; talking comes with all of it.
 pub fn actions_of(phase: Phase) -> &'static [&'static str] {
     match phase {
-        Phase::Work => &["llm_turn", "detect_player_and_greet", "going_to_work"],
-        Phase::Evening => &["llm_turn", "detect_player_and_greet", "take_a_walk"],
-        Phase::Night => &["llm_turn", "go_home"],
+        Phase::Work => &["llm_turn", "dialogue", "detect_player_and_greet", "going_to_work"],
+        Phase::Evening => &["llm_turn", "dialogue", "detect_player_and_greet", "take_a_walk"],
+        Phase::Night => &["llm_turn", "dialogue", "go_home"],
     }
 }
 
@@ -133,6 +133,7 @@ pub fn definition_of(lent: &Lent, npc: Uuid, character: bool) -> Result<Definiti
         d.action_profile.extend(["going_to_work", "go_home"].map(String::from));
     }
     d.action_profile.push("follow_player".into());
+    d.post = lent.head.as_ref().map(citizen::Head::post);
     d.citizen = Some(lent.clone());
     Ok(d)
 }
@@ -385,7 +386,9 @@ mod tests {
         let spec = worker.to_spec("me", false).unwrap();
         assert_eq!(spec.place_where_work.map(|p| (p.uuid, p.position.x)), Some(("v".into(), 9.0)));
         for phase in [Phase::Work, Phase::Evening, Phase::Night] {
-            assert!(actions_of(phase).iter().all(|a| worker.action_profile.iter().any(|p| p == a)), "{phase:?}");
+            // `dialogue` is always at hand (`ActionRegistry::from_spec`): no profile names it.
+            let known = |a: &&str| *a == "dialogue" || worker.action_profile.iter().any(|p| p == a);
+            assert!(actions_of(phase).iter().all(known), "{phase:?}");
         }
         let llm = d.llm.unwrap();
         assert!(llm.persona.unwrap().contains("Sofia Moreno"));

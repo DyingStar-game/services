@@ -578,12 +578,83 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What waits for a narration lead (theirs only, for a narrator) */
+        get: operations["listProposals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/proposals/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * In use from now on, under their author's name (narration lead)
+         * @description Dialogues first, then minds, then characters. One that cannot be published stays, with why; the others are.
+         */
+        post: operations["publishProposals"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/proposals/return": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Back to its author, with what to change (narration lead) */
+        post: operations["returnProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/proposals/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Given up by its author, or dropped by a lead */
+        post: operations["withdrawProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/content/{kind}": {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
             };
             cookie?: never;
@@ -603,7 +674,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
             };
             cookie?: never;
@@ -623,7 +694,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -649,7 +720,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -670,7 +741,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -691,7 +762,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -1168,6 +1239,18 @@ export interface components {
             };
         };
         Status: {
+            /** @description What the caller may do (Keycloak roles; the owner of a client, all) */
+            rights?: {
+                name: string | null;
+                /** @description Writes, and reads the backstage */
+                narrates: boolean;
+                /** @description What they save is in use at once; publishes the others' proposals */
+                publishes: boolean;
+                /** @description Reads what the NPCs live and heard */
+                oversees: boolean;
+                /** @description Settings, NPCs in game */
+                manages: boolean;
+            };
             /** @description First run: no gateway yet (the only field then; see /api/setup) */
             setup?: boolean;
             gateway: {
@@ -1207,6 +1290,24 @@ export interface components {
             dialogues: string[];
             actionProfile: string[];
         };
+        ProposalKey: {
+            /** @enum {string} */
+            kind: "dialogue" | "mind" | "definition" | "template" | "portrait";
+            name: string;
+            author: string;
+        };
+        Proposal: components["schemas"]["ProposalKey"] & {
+            note: string | null;
+            /** Format: date-time */
+            at: string;
+            /** @description What a lead asked to change */
+            comment: string | null;
+            yaml: string;
+            /** @description The text it would replace */
+            inUse: string | null;
+            /** @description Another version came in since it was written */
+            outdated: boolean;
+        };
         BehaviourItem: {
             name: string;
             /** @description A template ships with the client */
@@ -1218,18 +1319,25 @@ export interface components {
             } | null;
             /** @description Who names it: definitions, minds, roles */
             usedBy: string[];
+            /** @description The caller proposes one (version 0 when none is in use) */
+            proposed?: boolean;
         };
         BehaviourText: {
             /** @enum {string} */
-            kind: "dialogue" | "mind" | "definition" | "template";
+            kind: "dialogue" | "mind" | "definition" | "template" | "portrait";
             name: string;
             /** @enum {string} */
             from: "own" | "template";
             version: number | null;
             template: boolean;
             yaml: string;
-            /** @description A dialogue as written (DialogueFile), with `layout` for the canvas; a mind or a definition as its YAML tree */
+            /** @description A dialogue as written (DialogueFile), with `layout` for the canvas; a mind or a definition as its YAML tree. Without its `backstage` for who is not of the narration */
             form: Record<string, never> | null;
+            /** @description It is the caller's own proposal, not in use yet */
+            proposal?: {
+                /** @description What a lead asks to change */
+                comment: string | null;
+            } | null;
         };
         Version: {
             version: number;
@@ -1544,6 +1652,8 @@ export interface components {
         Saved: {
             name: string;
             version: number;
+            /** @description Kept for a narration lead to publish, not in use (`version`: the one it was written from) */
+            proposed?: boolean;
         };
         Npc: {
             /** Format: uuid */
@@ -1621,8 +1731,8 @@ export interface components {
     };
     parameters: {
         id: string;
-        /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
-        kind: "dialogues" | "minds" | "definitions" | "templates";
+        /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
+        kind: "dialogues" | "minds" | "definitions" | "templates" | "portraits";
         name: string;
         /** @description Who makes the change (the admin panel's BFF sets it) */
         actor: string;
@@ -2807,12 +2917,126 @@ export interface operations {
             404: components["responses"]["Error"];
         };
     };
+    listProposals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Proposal"][];
+                    };
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    publishProposals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    items: components["schemas"]["ProposalKey"][];
+                    /** @description Even over a version that came in since they were written */
+                    over?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        published: {
+                            kind: string;
+                            name: string;
+                            version: number;
+                        }[];
+                        refused: {
+                            kind: string;
+                            name: string;
+                            why: string;
+                        }[];
+                    };
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    returnProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposalKey"] & {
+                    comment: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Told */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    withdrawProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposalKey"];
+            };
+        };
+        responses: {
+            /** @description Gone */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
     listBehaviours: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
             };
             cookie?: never;
@@ -2837,7 +3061,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
             };
             cookie?: never;
@@ -2871,7 +3095,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -2896,7 +3120,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -2933,7 +3157,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -2958,7 +3182,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -2984,7 +3208,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -3015,7 +3239,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };

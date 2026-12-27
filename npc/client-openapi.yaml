@@ -827,6 +827,80 @@ paths:
       responses:
         '204': { description: Forgotten }
         '404': { $ref: '#/components/responses/Error' }
+  /api/proposals:
+    get:
+      operationId: listProposals
+      summary: What waits for a narration lead (theirs only, for a narrator)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Proposal' } }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/proposals/publish:
+    post:
+      operationId: publishProposals
+      summary: In use from now on, under their author's name (narration lead)
+      description: Dialogues first, then minds, then characters. One that cannot be published stays, with why; the others are.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items: { type: array, items: { $ref: '#/components/schemas/ProposalKey' } }
+                over: { type: boolean, description: Even over a version that came in since they were written }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [published, refused]
+                properties:
+                  published:
+                    type: array
+                    items: { type: object, required: [kind, name, version], properties: { kind: { type: string }, name: { type: string }, version: { type: integer } } }
+                  refused:
+                    type: array
+                    items: { type: object, required: [kind, name, why], properties: { kind: { type: string }, name: { type: string }, why: { type: string } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/proposals/return:
+    post:
+      operationId: returnProposal
+      summary: Back to its author, with what to change (narration lead)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/ProposalKey'
+                - { type: object, required: [comment], properties: { comment: { type: string, maxLength: 1000 } } }
+      responses:
+        '204': { description: Told }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/proposals/withdraw:
+    post:
+      operationId: withdrawProposal
+      summary: Given up by its author, or dropped by a lead
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ProposalKey' } } }
+      responses:
+        '204': { description: Gone }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
   /api/content/{kind}:
     parameters: [{ $ref: '#/components/parameters/kind' }]
     get:
@@ -1441,7 +1515,7 @@ components:
     bearer: { type: http, scheme: bearer }
   parameters:
     id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
-    kind: { name: kind, in: path, required: true, schema: { type: string, enum: [dialogues, minds, definitions, templates] }, description: 'A template: a whole character to start from (definition, mind, dialogues), never played' }
+    kind: { name: kind, in: path, required: true, schema: { type: string, enum: [dialogues, minds, definitions, templates, portraits] }, description: 'A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes' }
     name: { name: name, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' } }
     actor: { name: X-Npc-Actor, in: header, required: false, schema: { type: string, maxLength: 128 }, description: Who makes the change (the admin panel's BFF sets it) }
   responses:
@@ -1533,6 +1607,16 @@ components:
       type: object
       required: [gateway, npcs, paused, definitions, roles, population, model, remembered]
       properties:
+        rights:
+          type: object
+          description: What the caller may do (Keycloak roles; the owner of a client, all)
+          required: [name, narrates, publishes, oversees, manages]
+          properties:
+            name: { type: [string, 'null'] }
+            narrates: { type: boolean, description: 'Writes, and reads the backstage' }
+            publishes: { type: boolean, description: 'What they save is in use at once; publishes the others'' proposals' }
+            oversees: { type: boolean, description: Reads what the NPCs live and heard }
+            manages: { type: boolean, description: 'Settings, NPCs in game' }
         setup: { type: boolean, description: 'First run: no gateway yet (the only field then; see /api/setup)' }
         gateway:
           type: object
@@ -1566,6 +1650,25 @@ components:
         mind: { type: [string, 'null'] }
         dialogues: { type: array, items: { type: string } }
         actionProfile: { type: array, items: { type: string } }
+    ProposalKey:
+      type: object
+      required: [kind, name, author]
+      properties:
+        kind: { type: string, enum: [dialogue, mind, definition, template, portrait] }
+        name: { type: string }
+        author: { type: string }
+    Proposal:
+      allOf:
+        - $ref: '#/components/schemas/ProposalKey'
+        - type: object
+          required: [note, at, comment, yaml, inUse, outdated]
+          properties:
+            note: { type: [string, 'null'] }
+            at: { type: string, format: date-time }
+            comment: { type: [string, 'null'], description: What a lead asked to change }
+            yaml: { type: string }
+            inUse: { type: [string, 'null'], description: The text it would replace }
+            outdated: { type: boolean, description: Another version came in since it was written }
     BehaviourItem:
       type: object
       required: [name, template, own, usedBy]
@@ -1577,17 +1680,23 @@ components:
           required: [version, at]
           properties: { version: { type: integer }, at: { type: string, format: date-time } }
         usedBy: { type: array, items: { type: string }, description: 'Who names it: definitions, minds, roles' }
+        proposed: { type: boolean, description: The caller proposes one (version 0 when none is in use) }
     BehaviourText:
       type: object
       required: [kind, name, from, version, template, yaml, form]
       properties:
-        kind: { type: string, enum: [dialogue, mind, definition, template] }
+        kind: { type: string, enum: [dialogue, mind, definition, template, portrait] }
         name: { type: string }
         from: { type: string, enum: [own, template] }
         version: { type: [integer, 'null'] }
         template: { type: boolean }
         yaml: { type: string }
-        form: { type: [object, 'null'], description: 'A dialogue as written (DialogueFile), with `layout` for the canvas; a mind or a definition as its YAML tree' }
+        form: { type: [object, 'null'], description: 'A dialogue as written (DialogueFile), with `layout` for the canvas; a mind or a definition as its YAML tree. Without its `backstage` for who is not of the narration' }
+        proposal:
+          type: [object, 'null']
+          description: It is the caller's own proposal, not in use yet
+          required: [comment]
+          properties: { comment: { type: [string, 'null'], description: What a lead asks to change } }
     Version:
       type: object
       required: [version, at, note, author, deleted]
@@ -1924,6 +2033,7 @@ components:
       properties:
         name: { type: string }
         version: { type: integer }
+        proposed: { type: boolean, description: 'Kept for a narration lead to publish, not in use (`version`: the one it was written from)' }
     Npc:
       type: object
       required: [id, name, mayPlay, playing, paused, definition, definitionName, citizen, post, role, status, goal, doing]
