@@ -6,27 +6,53 @@
 //! désigné, sans en changer même si un autre passe plus près ; si ce joueur sort de la zone,
 //! il attend qu'il revienne.
 //!
+//! Un **citoyen** ([`LEASH_KEY`]) a sa vie : on le sème (plus de `LOST_M` pendant `LOST_AFTER`), et il s'en
+//! retourne quand on ne lui dit plus rien. Il peut aussi faire quelques pas derrière un joueur qui part sans
+//! répondre à sa question ([`INSIST_KEY`]), une fois, puis laisse tomber.
+//!
 //! Action scriptée, sans LLM : elle avance par petits pas (une relance par `STEP_INTERVAL`),
 //! donc `llm_turn` (couche `Goal`) peut la couper pour parler et elle reprend ensuite. Les
 //! autres PNJ du monde sont vus comme des joueurs (Horizon ne les distingue pas ici).
 
 use std::{
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Mutex,
+    },
     time::{Duration, Instant},
 };
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
-use tracing::debug;
+use tracing::{debug, info};
 
 use super::{Action, ActionContext, ActionTiming};
-use crate::{error::Result, horizon::messages::Vec3, npc::state::NpcStatus};
+use crate::{
+    error::Result,
+    gateway::act::Act,
+    horizon::messages::Vec3,
+    npc::{lines, state::NpcStatus},
+};
 
 /// Clé du blackboard : UUID du joueur suivi.
 pub const FOLLOW_TARGET_KEY: &str = "follow_target";
 /// Clé du blackboard : `true` quand on a demandé au PNJ d'arrêter de suivre
 /// (réflexe d'arrêt ou outil `stop`) ; effacée par l'outil `follow`.
 pub const FOLLOW_HALTED_KEY: &str = "follow_halted";
+/// Blackboard: `true` for a citizen, who may be lost and goes back to their day.
+pub const LEASH_KEY: &str = "follow_leash";
+/// Blackboard: `{ "to", "until" (unix ms), "going" }`, the player who owes an answer.
+pub const INSIST_KEY: &str = "awaits_answer";
+/// A leashed follower loses the player beyond this (m), for this long.
+const LOST_M: f64 = 12.0;
+const LOST_AFTER: Duration = Duration::from_secs(5);
+/// And goes back this long after the end of the last talk (under the server's `CrowdBorrows.IDLE_S`, hold included).
+const QUIET: Duration = Duration::from_secs(40);
+/// Who leaves without answering is this far (m)...
+const LEAVING_M: std::ops::Range<f64> = 4.0..10.0;
+/// ...within this long of the question, and is followed this long.
+pub const ANSWER_WITHIN: Duration = Duration::from_secs(25);
+const INSIST_FOR: Duration = Duration::from_secs(7);
 /// Distance à laquelle le PNJ s'arrête devant le joueur (m).
 const KEEP_DISTANCE_M: f64 = 2.0;
 /// Écart (m) à partir duquel il se remet en marche (légère hystérésis avec
@@ -41,6 +67,28 @@ const STEP_INTERVAL: Duration = Duration::from_millis(700);
 pub struct FollowPlayer {
     /// Dernier point ordonné (global) et quand, pour ne pas inonder le serveur.
     last_order: Mutex<Option<(Vec3, Instant)>>,
+    /// The followed player is out of reach since then.
+    far_since: Mutex<Option<Instant>>,
+    lines_said: AtomicUsize,
+}
+
+/// Why a citizen stops following.
+#[derive(Debug, PartialEq)]
+enum Enough {
+    Lost,
+    Quiet,
+    /// No answer came.
+    Unanswered,
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// `question` was asked to `to`: should they leave without a word, the asker insists.
+pub fn await_answer(ctx: &ActionContext, to: &str) {
+    let until = unix_ms() + ANSWER_WITHIN.as_millis() as u64;
+    ctx.state.set(INSIST_KEY, json!({ "to": to, "until": until, "going": false }));
 }
 
 fn dist(a: Vec3, b: Vec3) -> f64 {
@@ -52,10 +100,78 @@ impl FollowPlayer {
     /// est en vue. `None` : personne à suivre (aucun ordre, ou il est parti).
     fn target(&self, ctx: &ActionContext, _here: Vec3) -> Option<(String, Vec3)> {
         // Seulement le joueur désigné par un ordre explicite : jamais « le premier venu ».
-        let uuid = ctx.state.get(FOLLOW_TARGET_KEY).and_then(|v| v.as_str().map(str::to_string))?;
+        let asked = ctx.state.get(FOLLOW_TARGET_KEY).and_then(|v| v.as_str().map(str::to_string));
+        let uuid = asked.or_else(|| Self::owing(ctx).filter(|(_, going, _)| *going).map(|(to, _, _)| to))?;
         let p = ctx.world.players.get(&uuid)?;
         let g = ctx.world.resolve_global(p.position, p.parent_id.as_deref())?;
         Some((uuid, g))
+    }
+
+    /// The player who owes an answer: (uuid, whether they are being followed for it, whether time is up).
+    fn owing(ctx: &ActionContext) -> Option<(String, bool, bool)> {
+        let v = ctx.state.get(INSIST_KEY)?;
+        let up = v["until"].as_u64().is_none_or(|t| unix_ms() >= t);
+        Some((v["to"].as_str()?.to_string(), v["going"] == json!(true), up))
+    }
+
+    /// A question left unanswered by who walks away: time to insist.
+    fn insists(ctx: &ActionContext) -> Option<String> {
+        let (to, going, up) = Self::owing(ctx)?;
+        if going || up || ctx.state.get(FOLLOW_TARGET_KEY).is_some() {
+            return None;
+        }
+        LEAVING_M.contains(&Self::apart(ctx, &to)?).then_some(to)
+    }
+
+    fn apart(ctx: &ActionContext, player: &str) -> Option<f64> {
+        let p = ctx.world.players.get(player)?;
+        let there = ctx.world.resolve_global(p.position, p.parent_id.as_deref())?;
+        Some(dist(ctx.world.my_global_position()?, there))
+    }
+
+    /// Whether a citizen has followed enough.
+    fn enough(&self, ctx: &ActionContext) -> Option<Enough> {
+        if let Some((_, true, true)) = Self::owing(ctx) {
+            return Some(Enough::Unanswered);
+        }
+        if ctx.state.get(LEASH_KEY) != Some(json!(true)) {
+            return None;
+        }
+        let target = ctx.state.get(FOLLOW_TARGET_KEY)?;
+        let lost = Self::apart(ctx, target.as_str()?).is_none_or(|d| d > LOST_M);
+        let mut since = self.far_since.lock().unwrap();
+        *since = lost.then(|| since.unwrap_or_else(Instant::now));
+        if since.is_some_and(|t| t.elapsed() >= LOST_AFTER) {
+            return Some(Enough::Lost);
+        }
+        ctx.state.quiet_for().is_some_and(|q| q >= QUIET).then_some(Enough::Quiet)
+    }
+
+    async fn say(&self, ctx: &ActionContext, to: &str, lines: &'static lines::Lines) -> Result<()> {
+        let lang = ctx.world.players.get(to).and_then(|p| p.conversation_lang.clone());
+        let text = lines::pick(lines, lang.as_deref(), self.lines_said.fetch_add(1, Ordering::Relaxed)).to_string();
+        ctx.send.act(&Act::Say { to: to.into(), text }, &ctx.world.my_uuid).await
+    }
+
+    /// Stands there, following nobody any more.
+    async fn give_up(&self, ctx: &mut ActionContext, why: Enough) -> Result<()> {
+        info!(npc = %ctx.npc_name, ?why, "stops following");
+        let target = ctx.state.get(FOLLOW_TARGET_KEY).and_then(|v| v.as_str().map(str::to_string));
+        ctx.state.remove(FOLLOW_TARGET_KEY);
+        ctx.state.remove(INSIST_KEY);
+        *self.far_since.lock().unwrap() = None;
+        *self.last_order.lock().unwrap() = None;
+        if let (Enough::Quiet, Some(to)) = (&why, target) {
+            self.say(ctx, &to, lines::MUST_GO_BACK).await?;
+        }
+        let frame = ctx.world.my_parent().unwrap_or_default();
+        ctx.send.send("player", "client_action", ack(&frame)).await?;
+        ctx.world.clear_arrived();
+        if let Some(position) = ctx.world.my_position() {
+            ctx.send.act(&Act::GoTo { frame, position }, &ctx.world.my_uuid).await?;
+        }
+        ctx.state.set_status(NpcStatus::Idle);
+        Ok(())
     }
 
     /// Faut-il (re)partir maintenant ? Point visé : à `KEEP_DISTANCE_M` du joueur,
@@ -107,12 +223,22 @@ impl Action for FollowPlayer {
     }
 
     fn can_run(&self, ctx: &ActionContext) -> bool {
-        self.plan(ctx).is_some()
+        self.enough(ctx).is_some()
+            || Self::insists(ctx).is_some()
+            || self.plan(ctx).is_some()
             // Arrivé : on acquitte et on repasse au repos.
             || (ctx.state.status() == NpcStatus::Following && ctx.world.npc_arrived())
     }
 
     async fn run(&self, ctx: &mut ActionContext) -> Result<()> {
+        if let Some(why) = self.enough(ctx) {
+            return self.give_up(ctx, why).await;
+        }
+        if let Some(to) = Self::insists(ctx) {
+            let until = unix_ms() + INSIST_FOR.as_millis() as u64;
+            ctx.state.set(INSIST_KEY, json!({ "to": to, "until": until, "going": true }));
+            self.say(ctx, &to, lines::NO_ANSWER).await?;
+        }
         let frame = ctx.world.my_parent().unwrap_or_default();
         let Some((uuid, _, goal)) = self.plan(ctx) else {
             // Rien à viser : arrivé près du joueur.
@@ -323,5 +449,52 @@ mod tests {
         a.run(&mut c).await.unwrap();
         assert_eq!(drain(&mut rx)[0]["data"]["action"], "npc_arrived_ack");
         assert_eq!(c.state.status(), NpcStatus::Idle);
+    }
+
+    #[tokio::test]
+    async fn a_citizen_is_lost_by_who_runs_and_goes_back_when_nothing_is_said() {
+        let w = world();
+        at(&w, "p", 1005.0);
+        let (mut c, mut rx) = following(Arc::clone(&w), "p");
+        c.state.set(LEASH_KEY, json!(true));
+        let a = FollowPlayer::default();
+        assert!(a.enough(&c).is_none());
+        at(&w, "p", 1030.0);
+        assert!(a.enough(&c).is_none(), "a moment to catch up");
+        *a.far_since.lock().unwrap() = Instant::now().checked_sub(LOST_AFTER);
+        assert_eq!(a.enough(&c), Some(Enough::Lost));
+        a.run(&mut c).await.unwrap();
+        assert_eq!((c.state.get(FOLLOW_TARGET_KEY), c.state.status()), (None, NpcStatus::Idle));
+        assert!(drain(&mut rx).iter().all(|m| m["data"]["action"] != "dialog"), "too far to be told");
+
+        at(&w, "p", 1003.0);
+        c.state.set(FOLLOW_TARGET_KEY, json!("p"));
+        c.state.set(crate::npc::state::CONVERSATION_UNTIL_KEY, json!(unix_ms() - 60_000));
+        assert_eq!(a.enough(&c), Some(Enough::Quiet));
+        a.run(&mut c).await.unwrap();
+        assert!(drain(&mut rx).iter().any(|m| m["data"]["action"] == "dialog"), "takes their leave");
+        c.state.remove(LEASH_KEY);
+        c.state.set(FOLLOW_TARGET_KEY, json!("p"));
+        assert!(a.enough(&c).is_none(), "another NPC follows as long as asked");
+    }
+
+    #[tokio::test]
+    async fn who_leaves_without_answering_is_followed_a_few_steps_once() {
+        let w = world();
+        at(&w, "p", 1002.0);
+        let (mut c, mut rx) = ctx(Arc::clone(&w));
+        let a = FollowPlayer::default();
+        await_answer(&c, "p");
+        assert!(!a.can_run(&c), "still there");
+        at(&w, "p", 1005.0);
+        assert!(a.can_run(&c));
+        a.run(&mut c).await.unwrap();
+        let sent = drain(&mut rx);
+        assert!(sent.iter().any(|m| m["data"]["action"] == "dialog"));
+        assert!(sent.iter().any(|m| m["data"]["action"] == "npc_go_to_position"));
+        c.state.set(INSIST_KEY, json!({ "to": "p", "until": 1, "going": true }));
+        assert_eq!(a.enough(&c), Some(Enough::Unanswered));
+        a.run(&mut c).await.unwrap();
+        assert!(!a.can_run(&c), "lets it go");
     }
 }

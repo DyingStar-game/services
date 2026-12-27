@@ -21,6 +21,22 @@ pub const ONE_MOMENT: &Lines = &[
     ("de", &["Einen Moment.", "Warte, ich bin gleich fertig.", "Ich bin gleich bei dir."]),
 ];
 
+/// The player walks off without an answer to what they were asked.
+pub const NO_ANSWER: &Lines = &[
+    ("fr", &["Hé, attends ! Tu ne m'as pas répondu.", "Tu t'en vas ? Je t'ai posé une question."]),
+    ("en", &["Hey, wait! You didn't answer me.", "Leaving? I asked you something."]),
+    ("es", &["¡Eh, espera! No me has contestado.", "¿Te vas? Te he hecho una pregunta."]),
+    ("de", &["Hey, warte! Du hast mir nicht geantwortet.", "Du gehst? Ich habe dich etwas gefragt."]),
+];
+
+/// They followed the player for a while with nothing said.
+pub const MUST_GO_BACK: &Lines = &[
+    ("fr", &["Bon, je dois y retourner.", "Je te laisse, on m'attend."]),
+    ("en", &["Well, I have to get back.", "I'll leave you here, I'm expected."]),
+    ("es", &["Bueno, tengo que volver.", "Te dejo, me esperan."]),
+    ("de", &["So, ich muss zurück.", "Ich lass dich hier, man wartet auf mich."]),
+];
+
 /// The siren sounds: said to the player before leaving for shelter.
 pub const STORM_COMING: &Lines = &[
     ("fr", &["La sirène ! Une tempête arrive, il faut s'abriter. On se reparle après."]),

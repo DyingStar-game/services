@@ -105,6 +105,7 @@ pub fn definition_of(lent: &Lent, npc: Uuid) -> Result<Definition> {
         (d.home, d.work_place) = (at(day.home), at(day.work));
         d.action_profile.extend(["going_to_work", "go_home"].map(String::from));
     }
+    d.action_profile.push("follow_player".into());
     d.citizen = Some(lent.clone());
     Ok(d)
 }

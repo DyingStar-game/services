@@ -21,7 +21,7 @@ use tracing::{debug, info, warn};
 
 use super::{
     drive_to_factory::{brake_truck, drive_truck_to, DriveEnd},
-    follow_player::{FOLLOW_HALTED_KEY, FOLLOW_TARGET_KEY},
+    follow_player::{FOLLOW_HALTED_KEY, FOLLOW_TARGET_KEY, INSIST_KEY, LEASH_KEY},
     vehicle_access::{self, SeatPref, ENTER_RANGE_M},
     Action, ActionContext, ActionTiming,
 };
@@ -354,8 +354,25 @@ impl LlmTurn {
             .await?;
         info!(npc = %ctx.npc_name, %to, %text, "dialog envoyé à Horizon");
         self.replied.lock().unwrap().insert(to.to_string(), Instant::now());
+        // Some citizens do not let a question go unanswered (`follow_player`); never of another NPC.
+        let asks = text.trim_end().ends_with('?') && ctx.world.players.get(to).is_some_and(|p| !p.is_npc);
+        if asks && self.insistent() && !self.is_passing() {
+            super::follow_player::await_answer(ctx, to);
+        } else {
+            ctx.state.remove(INSIST_KEY);
+        }
         self.threads.push(to, HistoryLine::Npc(text), Instant::now());
         Ok(())
+    }
+
+    /// A citizen for the time of a talk: they stay where they are.
+    fn is_passing(&self) -> bool {
+        self.cfg.as_ref().is_some_and(|c| c.lets_speak_first)
+    }
+
+    /// One citizen out of two, always the same.
+    fn insistent(&self) -> bool {
+        self.cfg.as_ref().and_then(|c| c.remembers_as).is_some_and(|id| id.as_u128() % 2 == 0)
     }
 
     fn active(&self) -> Option<(&LlmConfig, &Arc<LlmRuntime>)> {
@@ -490,6 +507,7 @@ impl LlmTurn {
         let p = perceive(&ctx.world, Instant::now());
         for h in self.unseen(&p) {
             ctx.state.talk_for(CONVERSATION_HOLD);
+            ctx.state.remove(INSIST_KEY);
             let asks = self.interpret_line(&ctx.world, &h, busy).await;
             let stop = match asks {
                 Some(a) => a.stop,
@@ -502,9 +520,14 @@ impl LlmTurn {
             // Réflexe, comme l'arrêt : une demande de suivi est exécutée dès qu'elle est comprise.
             // Attendre que le modèle de décision choisisse `follow` la perdait : un petit modèle
             // répond « je peux te suivre » sans bouger, et la phrase expirait pendant la marche.
-            if asks.is_some_and(|a| a.follow) && !h.is_npc && vehicle_access::aboard(&ctx.world).is_none() {
+            let follow = asks.is_some_and(|a| a.follow) && !h.is_npc && vehicle_access::aboard(&ctx.world).is_none();
+            if follow && self.is_passing() {
+                let stays = "il te demande de le suivre ; tu refuses gentiment : tu as à faire ici";
+                self.threads.push(&h.uuid, HistoryLine::Event(stays.into()), Instant::now());
+            } else if follow {
                 ctx.state.remove(FOLLOW_HALTED_KEY);
                 ctx.state.set(FOLLOW_TARGET_KEY, json!(h.uuid));
+                ctx.state.set(LEASH_KEY, json!(self.is_citizen()));
                 self.threads.push(&h.uuid, HistoryLine::Event("tu te mets à le suivre".into()), Instant::now());
             }
         }

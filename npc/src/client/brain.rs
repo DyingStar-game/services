@@ -34,7 +34,10 @@ use super::{
     store::{Assignment, Store},
 };
 use crate::{
-    actions::{ActionContext, ActionRegistry},
+    actions::{
+        follow_player::{FOLLOW_TARGET_KEY, INSIST_KEY},
+        ActionContext, ActionRegistry,
+    },
     depot::{DepotRole, DepotWorkforce},
     gateway::{
         act::Act,
@@ -679,7 +682,8 @@ impl Brain {
                                 let phase = day.phase(t.now().hour_f, t.rotation_h());
                                 // In talk, whatever the hour: nobody walks out on somebody.
                                 let talking = l.state.in_conversation();
-                                let may = if talking { &["llm_turn"][..] } else { settlers::actions_of(phase) };
+                                let busy = talking || l.state.get(FOLLOW_TARGET_KEY).is_some();
+                                let may = if busy { &["llm_turn", "follow_player"][..] } else { settlers::actions_of(phase) };
                                 allowed = Some(may.iter().map(|a| a.to_string()).collect());
                                 let home = phase == Phase::Night && l.state.status() == NpcStatus::AtHome;
                                 if home && !talking && !player_within(&l.world, WATCHED_M) {
@@ -1268,6 +1272,9 @@ impl Brain {
         }
         l.halt();
         l.state.set_status(NpcStatus::Idle);
+        for led in [FOLLOW_TARGET_KEY, INSIST_KEY] {
+            l.state.remove(led);
+        }
         match &wanted {
             Some(lent) => {
                 let who = citizen::citizen(lent);
@@ -1374,6 +1381,9 @@ impl Brain {
         }
         info!(alarm = ?heard, "storm alarm");
         alarm::note(&l.state, heard);
+        if heard.is_some() {
+            l.state.remove(FOLLOW_TARGET_KEY); // everyone for themselves
+        }
         l.alarm = heard.map(|a| (a, l.alarm.map_or_else(Instant::now, |(_, since)| since)));
         l.warned &= heard.is_some();
     }

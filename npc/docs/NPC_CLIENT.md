@@ -242,6 +242,9 @@ ouvre le canal de gestion, lit la liste des PNJ de son jeton, puis :
 - les **noms** : un PNJ ne connaît le nom d'un joueur que si celui-ci l'a dit devant lui (`WorldView::meet`, table
   `names`) ; avant, le modèle ne le reçoit pas. Un citoyen qu'on aborde se tourne, fait signe et laisse parler. Sans
   modèle, il répond par écrit à ce qu'on demande à n'importe qui (`npc/small_talk.rs` : nom, métier, nouvelles, bonjour, au revoir) ;
+- **suivre un joueur** (`actions/follow_player.rs`) : sur demande, pour un notable ou un citoyen promu ; un citoyen prêté le
+  temps d'une conversation refuse et reste sur place. On sème un citoyen (plus de 12 m pendant 5 s) ; il s'en retourne après
+  une minute sans un mot, ou à la sirène. Un sur deux fait quelques pas derrière qui part sans répondre à sa question ;
 - le **bouche-à-oreille** (`mind/rumor.rs`, `Kind::Word`) : ce qu'un PNJ note d'important sur un joueur est répété aux
   autres du village après deux minutes, et n'est jamais redit qu'à ce joueur ; en mémoire du client, perdu s'il redémarre ;
 - l'**apparence** (`client/looks.rs`) : le champ `appearance` de la définition (un aspect tel que le créateur de

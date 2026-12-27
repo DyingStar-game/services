@@ -92,6 +92,12 @@ impl NpcState {
         self.get(CONVERSATION_UNTIL_KEY).and_then(|v| v.as_u64()).is_some_and(|t| unix_ms() < t)
     }
 
+    /// How long ago the last conversation was over (its hold included); `None` during one, or without any yet.
+    pub fn quiet_for(&self) -> Option<std::time::Duration> {
+        let until = self.get(CONVERSATION_UNTIL_KEY)?.as_u64()?;
+        unix_ms().checked_sub(until).map(std::time::Duration::from_millis)
+    }
+
     /// Read a blackboard value, or `None` if unset.
     pub fn get(&self, key: &str) -> Option<Value> {
         self.board.get(key).map(|v| v.clone())

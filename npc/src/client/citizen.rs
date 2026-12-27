@@ -10,7 +10,8 @@ use uuid::Uuid;
 
 use crate::{hash::stable_hash, horizon::messages::Vec3};
 
-/// What a lent NPC still does: talk, once spoken to. Nothing that would walk it away from the spot.
+/// What a lent NPC still does: talk, once spoken to. Nothing that would walk it away from the spot: only NPCs of their
+/// own (notables, `client::settlers`) go with a player.
 pub const LENT_ACTIONS: [&str; 1] = ["llm_turn"];
 
 /// Whether the NPC named `name` only lends its body to citizens: the game knows them by this prefix
