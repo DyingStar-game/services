@@ -20,7 +20,26 @@
     "freightRatePerTkm": 50.0,
     "urgencyMax": 1.0,
     "minerShare": 0.6,
-    "legBaseReward": 2000
+    "legBaseReward": 2000,
+    "offices": {
+      "commune": [
+        { "name": "Directeur de site", "isHead": true },
+        { "name": "Second", "priority": 50, "permissions": ["manage_members"] },
+        { "name": "Géomètre", "priority": 20 },
+        { "name": "Technologiste", "priority": 20 },
+        { "name": "Logisticien", "priority": 20 },
+        { "name": "Greffier", "priority": 20 },
+        { "name": "Résident", "isDefault": true }
+      ],
+      "federation": [
+        { "name": "Secrétaire général", "isHead": true },
+        { "name": "Doyen", "priority": 80 },
+        { "name": "Directeurissime", "priority": 60 },
+        { "name": "Généralissime", "priority": 50 },
+        { "name": "Maréchal", "priority": 40 },
+        { "name": "Employé", "isDefault": true }
+      ]
+    }
   },
   "resources": [
     {

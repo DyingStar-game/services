@@ -138,6 +138,9 @@ The planet is found in the world by its name (`planetInternalName`, the scene `t
 environment gives it its own uuid, so the seed names none. A `planetPoiUuid` in a world file is only
 tried when the world holds no such planet.
 
+`federation.offices` gives each level of political entity the titles of its power (ARES: a « directeur de site » at the
+head of a village); a level left out keeps `social`'s usual ones, and offices changed by hand are never touched.
+
 `seeds/tarsis_3-ares.json` imports every village of SandBox that has a
 cargo_depot attached through `poi_uuid`, with profiles per village type (`mining`, `factory`)
 scaled by population (profile chosen by the village `type`, else by its name prefix: `M` →

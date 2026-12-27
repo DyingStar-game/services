@@ -27,6 +27,8 @@ pub struct FakeMission {
 #[derive(Default)]
 pub struct FakeState {
     pub entities: HashMap<Uuid, PoliticalEntity>,
+    /// Offices given to an entity (the usual ones otherwise).
+    pub offices: HashMap<Uuid, Vec<Office>>,
     pub stacks: HashMap<(Holder, String), i64>,
     pub holds: HashMap<Uuid, FakeHold>,
     pub missions: HashMap<Uuid, FakeMission>,
@@ -161,6 +163,10 @@ impl SocialClient for FakeWorld {
             e.parent_id = parent_id;
             Ok(())
         })
+    }
+
+    async fn adopt_offices(&self, id: Uuid, offices: &[Office]) -> Result<bool> {
+        Ok(self.with(|s| s.offices.insert(id, offices.to_vec()).is_none()))
     }
 
     async fn ancestors(&self, id: Uuid) -> Result<Vec<PoliticalEntity>> {

@@ -300,3 +300,13 @@ Réponses aux questions d'affinage de la 2e passe (ce sont des **orientations**,
   joueurs**. Pas encore écrit.
 - **Proposé, à écrire ici plutôt que sur le serveur de jeu** : convois de réfugiés (la part monte, puis se résorbe),
   visite du capo, couvre-feu ; le jeu ne ferait que les montrer.
+- **Fait (politique)** : le moteur de `social` reste ouvert, chaque pouvoir donne ses titres dans son fichier de monde
+  (`federation.offices`, par niveau). ARES : directeur de site, second, géomètre, technologiste, logisticien, greffier ;
+  secrétaire général, doyens, directeurissimes, généralissimes, maréchaux. Un niveau non décrit garde les titres
+  habituels, et des postes modifiés à la main ne sont jamais repris. Le PNJ à la tête du village porte ce titre.
+- **À décider (politique)** : les dix filiales d'ARES en corporations (`social` exige un dirigeant : un PNJ ou un poste
+  vacant à permettre) ; les adjoints du directeur en vrais postes tenus par des notables ; les régions des maréchaux.
+- **Demandé (utilisateur)** : des citoyens en décor **dans les mines d'ARES**. Aujourd'hui, ceux qui y travaillent
+  disparaissent à l'entrée. Piste : les montrer au fond (stations et galeries déjà creusées, `MineLayout`), dessinés
+  par le seul client qui y est, tirés de la graine du village et de celle de la mine : rien pour le serveur de jeu ni
+  le réseau. Ils sont de poste aux heures de travail, jamais devant un front de taille qu'un joueur exploite.

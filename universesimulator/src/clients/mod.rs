@@ -29,12 +29,30 @@ pub struct PoliticalEntity {
     pub parent_id: Option<Uuid>,
 }
 
+/// One office of a political entity, as `social` takes it. The head gets every permission.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Office {
+    pub name: String,
+    #[serde(default)]
+    pub priority: i32,
+    #[serde(default)]
+    pub permissions: Vec<String>,
+    #[serde(default)]
+    pub is_head: bool,
+    /// The office of whoever joins the entity.
+    #[serde(default)]
+    pub is_default: bool,
+}
+
 #[async_trait]
 pub trait SocialClient: Send + Sync {
     async fn get_entity(&self, id: Uuid) -> Result<Option<PoliticalEntity>>;
     async fn find_entity_by_name(&self, name: &str) -> Result<Option<PoliticalEntity>>;
     async fn create_entity(&self, entity_type: &str, name: &str, description: Option<&str>) -> Result<PoliticalEntity>;
     async fn set_parent(&self, id: Uuid, parent_id: Option<Uuid>) -> Result<()>;
+    /// Gives an entity these offices, unless somebody has changed its own. Whether they were replaced.
+    async fn adopt_offices(&self, id: Uuid, offices: &[Office]) -> Result<bool>;
     /// Ancestors from the direct parent up to the root.
     async fn ancestors(&self, id: Uuid) -> Result<Vec<PoliticalEntity>>;
     /// Tells a player something (`{type, data}`), while they are online; not delivered is no error.

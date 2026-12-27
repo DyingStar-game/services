@@ -107,7 +107,8 @@ fn world_json(initial_treasury: i64) -> String {
     json!({
         "federation": {
             "code": "ARES", "name": "ARES", "kind": "corporation", "planetInternalName": "tarsis_3", "planetPoiUuid": id(PLANET),
-            "initialTreasury": initial_treasury, "treasuryFloor": 0, "mintBatch": 100000, "elasticity": 1.0
+            "initialTreasury": initial_treasury, "treasuryFloor": 0, "mintBatch": 100000, "elasticity": 1.0,
+            "offices": { "commune": [{ "name": "Directeur de site", "isHead": true }, { "name": "Résident", "isDefault": true }] }
         },
         "resources": [
             { "code": "water", "name": "Water", "category": "water", "unit": "l", "inventoryGoodType": "water", "massPerUnitKg": 1.0, "basePrice": 2.0 },
@@ -186,6 +187,11 @@ async fn import_builds_villages_from_persistence(pool: PgPool) {
     let ares = fake.with(|s| s.entities.values().find(|e| e.name == "ARES").cloned()).unwrap();
     assert_eq!(commune.entity_type, "commune");
     assert_eq!(commune.parent_id, Some(ares.id));
+    // Each level has the offices the file gives it; one it leaves out keeps the usual ones.
+    let head = |e: Uuid| fake.with(|s| s.offices.get(&e).and_then(|l| l.iter().find(|o| o.is_head)).map(|o| o.name.clone()));
+    assert_eq!(head(commune.id).as_deref(), Some("Directeur de site"));
+    assert_eq!(head(ares.id), None);
+    assert_eq!(r.offices_adopted, 3);
 
     // Idempotent; admin changes survive a re-import (defaults only fill what is missing).
     let water_id = city_policy.resource_id;

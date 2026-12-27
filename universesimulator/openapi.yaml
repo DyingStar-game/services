@@ -3229,6 +3229,7 @@ components:
       - politicalEntityId
       - entitiesCreated
       - entitiesFound
+      - officesAdopted
       - resources
       - villages
       - warehouses
@@ -3248,6 +3249,9 @@ components:
           $ref: '#/components/schemas/Uuid'
         entitiesCreated:
           type: integer
+        officesAdopted:
+          type: integer
+          description: Entities that took the offices of the world file (`federation.offices`).
         entitiesFound:
           type: integer
         resources:

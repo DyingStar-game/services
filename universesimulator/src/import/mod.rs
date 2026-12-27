@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 use uuid::Uuid;
 
-use crate::clients::{Holder, PoiItem, PoliticalEntity};
+use crate::clients::{Holder, Office, PoiItem, PoliticalEntity};
 use crate::db::{catalog::{self, Federation, FederationInput, Resource, ResourceInput}, history, world::{self, CachedEntity, FlowInput, MineralSourceInput, PoiCache, VillageInput, VillagePolicy}};
 use crate::error::{AppError, Result};
 use crate::state::AppState;
@@ -53,6 +53,11 @@ pub struct FederationFile {
     /// Minted once when the treasury is empty.
     #[serde(default)]
     pub initial_treasury: i64,
+    /// The offices of this power, by level of political entity (`commune`, `federation`…): each people names its own
+    /// (a mayor here, a « directeur de site » there). A level left out keeps social's usual ones, and an entity whose
+    /// offices somebody has changed keeps them.
+    #[serde(default)]
+    pub offices: BTreeMap<String, Vec<Office>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -187,6 +192,8 @@ pub struct ImportReport {
     pub political_entity_id: Uuid,
     pub entities_created: usize,
     pub entities_found: usize,
+    /// Entities that took the offices of the world file.
+    pub offices_adopted: usize,
     pub resources: usize,
     pub villages: usize,
     pub warehouses: usize,
@@ -207,6 +214,24 @@ pub struct ImportReport {
     pub villages_gone: Vec<String>,
     /// Villages turned on again: their depots are back.
     pub villages_back: Vec<String>,
+}
+
+/// Every list has one head and one default office, or social would refuse it halfway through the import.
+fn check_offices(offices: &BTreeMap<String, Vec<Office>>) -> Result<()> {
+    for (level, list) in offices {
+        let one = |of: fn(&Office) -> bool| list.iter().filter(|o| of(o)).count() == 1;
+        if !one(|o| o.is_head) || !one(|o| o.is_default) || list.iter().any(|o| o.is_head && o.is_default) {
+            return Err(AppError::BadRequest(format!("federation.offices.{level}: exactly one head and one default office, not the same")));
+        }
+    }
+    Ok(())
+}
+
+async fn give_offices(st: &AppState, entity: &PoliticalEntity, offices: &BTreeMap<String, Vec<Office>>, report: &mut ImportReport) -> Result<()> {
+    if let Some(list) = offices.get(&entity.entity_type) {
+        report.offices_adopted += usize::from(st.clients.social.adopt_offices(entity.id, list).await?);
+    }
+    Ok(())
 }
 
 async fn find_or_create(st: &AppState, name: &str, entity_type: &str, description: Option<&str>, report: &mut ImportReport) -> Result<PoliticalEntity> {
@@ -362,6 +387,7 @@ pub async fn replay(st: &AppState, fed: &Federation) -> Result<Option<ImportRepo
 }
 
 pub async fn import(st: &AppState, file: WorldFile) -> Result<ImportReport> {
+    check_offices(&file.federation.offices)?;
     let mut report = ImportReport::default();
     let mut settings = file.federation.settings;
     let fed_name = settings.name.clone().ok_or_else(|| AppError::BadRequest("federation.name is required".into()))?;
@@ -383,6 +409,7 @@ pub async fn import(st: &AppState, file: WorldFile) -> Result<ImportReport> {
 
     // 1. Social and simulator: the federation.
     let fed_entity = find_or_create(st, &fed_name, "federation", None, &mut report).await?;
+    give_offices(st, &fed_entity, &file.federation.offices, &mut report).await?;
     settings.political_entity_id = Some(fed_entity.id);
     let fed = catalog::upsert_federation(&st.pool, None, &settings).await?;
     report.federation_id = fed.id;
@@ -419,6 +446,7 @@ pub async fn import(st: &AppState, file: WorldFile) -> Result<ImportReport> {
         let village_type = item.data["type"].as_str().map(str::to_string);
         let population = item.data["population"].as_i64().unwrap_or(0);
         let entity = find_or_create(st, &snap.name, "commune", None, &mut report).await?;
+        give_offices(st, &entity, &file.federation.offices, &mut report).await?;
         if entity.parent_id != Some(fed_entity.id) && entity.parent_id.is_none() {
             st.clients.social.set_parent(entity.id, Some(fed_entity.id)).await?;
         }
@@ -607,6 +635,16 @@ mod tests {
             let crates = (truckload(r.crate_kg, load, r.mass_per_unit_kg) as f64 / r.crate_kg).round();
             assert!(crates >= 1.0 && crates * load <= TRUCK_PAYLOAD_KG, "{}: {crates} crates of {load} kg", r.code);
         }
+    }
+
+    #[test]
+    fn the_seed_names_the_offices_of_ares() {
+        let file: WorldFile = serde_json::from_str(include_str!("../../seeds/tarsis_3-ares.json")).unwrap();
+        let mut offices = file.federation.offices;
+        check_offices(&offices).unwrap();
+        assert!(offices["commune"].iter().any(|o| o.is_head && o.name == "Directeur de site"));
+        offices.get_mut("commune").unwrap().retain(|o| !o.is_head);
+        assert!(check_offices(&offices).is_err(), "nobody heads it");
     }
 
     #[test]
