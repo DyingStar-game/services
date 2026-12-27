@@ -53,6 +53,14 @@ pub const STORM_HERE: &Lines = &[
     ("de", &["Der Sturm ist da, bleib nicht draußen! Wir reden später."]),
 ];
 
+/// Said on their own to a player who comes near.
+pub const HELLO: &Lines = &[
+    ("fr", &["Bonjour.", "Salut."]),
+    ("en", &["Hello.", "Hi."]),
+    ("es", &["Hola.", "Buenas."]),
+    ("de", &["Hallo.", "Guten Tag."]),
+];
+
 /// The `turn`-th variant of `lines`, in turn, in the language `lang` (`fr` or `fr-FR`).
 pub fn pick(lines: &Lines, lang: Option<&str>, turn: usize) -> &'static str {
     let lang = lang.map(primary).unwrap_or_default();
