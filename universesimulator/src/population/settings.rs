@@ -72,9 +72,10 @@ const DEFAULTS: &[(&str, f64)] = &[
     // An officer's visit: one in each period of that many real days (0 = never), and how long it lasts
     ("event_inspection_every_days", 7.0),
     ("event_inspection_hours", 12.0),
-    // A convoy of refugees: the same, what it adds to `status_refugee_share`, and how long until its people are settled
+    // A convoy of refugees: the same; the share of the production's posts whose people it takes away and replaces (on top of
+    // `status_refugee_share`); and how long (days) the village talks of it
     ("event_convoy_every_days", 14.0),
-    ("event_convoy_share", 0.1),
+    ("event_convoy_share", 0.04),
     ("event_convoy_fade_days", 4.0),
     // Couplage: the population acts on the economy (0 = no)
     ("couple_economy", 0.0),

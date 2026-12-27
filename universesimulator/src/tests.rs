@@ -1459,10 +1459,17 @@ async fn the_game_reads_the_facts_of_a_village_and_says_where_players_are(pool: 
     assert_eq!(res["drawCap"], 900, "set for one village, it is read by the game");
     db::delete_setting(&st.pool, "village", &id(V1).to_string(), "crowd_draw_cap").await.unwrap();
     // Its mix of statuses: the lore's by default, more refugees where some are taken in.
-    assert_eq!(res["statuses"], json!({ "refugee": 0.05, "worker": 0.03, "foreman": 0.03 }));
+    assert_eq!(res["statuses"], json!({ "refugee": 0.09, "worker": 0.03, "foreman": 0.03 }));
+    let convoy = &res["events"]["convoy"];
+    assert_eq!(convoy["share"], 0.04);
+    assert!(convoy["number"].as_u64() > Some(0) && convoy["until"].as_i64() > convoy["at"].as_i64(), "{convoy}");
     db::put_setting(&st.pool, "village", &id(V1).to_string(), "status_refugee_share", 0.4).await.unwrap();
     let (_, res) = call(&st, "GET", &path, &player, None).await;
-    assert_eq!(res["statuses"]["refugee"], 0.4);
+    assert_eq!(res["statuses"]["refugee"], 0.44);
+    db::put_setting(&st.pool, "village", &id(V1).to_string(), "event_convoy_every_days", 0.0).await.unwrap();
+    let (_, res) = call(&st, "GET", &path, &player, None).await;
+    assert_eq!((&res["statuses"]["refugee"], &res["events"]["convoy"]), (&json!(0.4), &json!(null)), "no convoy, nobody from one");
+    db::delete_setting(&st.pool, "village", &id(V1).to_string(), "event_convoy_every_days").await.unwrap();
     db::delete_setting(&st.pool, "village", &id(V1).to_string(), "status_refugee_share").await.unwrap();
     // Unknown village.
     let (status, _) = call(&st, "GET", &format!("/api/villages/{}/population", Uuid::from_u128(0xdead)), &player, None).await;

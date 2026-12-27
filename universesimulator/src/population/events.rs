@@ -9,12 +9,26 @@ pub struct Events {
     /// An officer of the power's police is there with their patrols, or is about to come: from and to, in hours since
     /// the epoch. Told [`AHEAD_H`] before, so that every machine changes the village's day at the same moment.
     pub inspection: Option<(f64, f64)>,
-    /// How recent the last convoy of refugees is: 1 when it arrives, 0 once its people are of the village.
-    pub convoy: f64,
+    /// The last convoy of refugees, or the next one from [`CONVOY_AHEAD_H`] before it.
+    pub convoy: Option<Convoy>,
+}
+
+/// It brings people to the village and takes as many away: those who came with the one before.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Convoy {
+    /// Hours since the epoch. The game has it pass at a fixed hour of the village's day that this moment is in.
+    pub at: f64,
+    /// Its rank since the epoch: who it brought are known by it.
+    pub number: u64,
+    /// Until then the village talks of it (hours since the epoch).
+    pub until: f64,
 }
 
 /// How long before it (hours) an inspection is told.
 pub const AHEAD_H: f64 = 2.0;
+
+/// The same for a convoy: more than a day of any village, whose people live that whole day otherwise.
+pub const CONVOY_AHEAD_H: f64 = 48.0;
 
 /// When the last event of this kind began, `ahead_h` hours from now at the latest. There is one in each window of `every_h`
 /// hours, at a moment of its own.
@@ -30,14 +44,27 @@ fn last(seed: i64, village: u128, salt: u128, now_h: f64, every_h: f64, ahead_h:
         .find(|from| *from <= now_h + ahead_h)
 }
 
+/// The last convoy, or the one about to come. Each is in the first half of its window: two never come so close that one
+/// would be told before the other has passed.
+fn convoy(seed: i64, village: u128, now_h: f64, s: &Settings) -> Option<Convoy> {
+    let every_h = s.get("event_convoy_every_days") * 24.0;
+    if every_h <= 0.0 {
+        return None;
+    }
+    let ahead_h = CONVOY_AHEAD_H.min(every_h / 4.0);
+    let window = ((now_h + ahead_h) / every_h).floor();
+    let moment = |w: f64| (w + Rng::for_step(seed, village ^ 0x0c04_0000, w as u64).unit() / 2.0) * every_h;
+    let w = [window, window - 1.0].into_iter().filter(|w| *w >= 0.0).find(|w| moment(*w) <= now_h + ahead_h)?;
+    let at = moment(w);
+    Some(Convoy { at, number: w as u64, until: at + s.get("event_convoy_fade_days").max(0.0) * 24.0 })
+}
+
 /// `now_h`: hours since the epoch.
 pub fn at(seed: i64, village: u128, now_h: f64, s: &Settings) -> Events {
     let inspection = last(seed, village, 0x0ca9_0000, now_h, s.get("event_inspection_every_days") * 24.0, AHEAD_H);
-    let convoy = last(seed, village, 0x0c04_0000, now_h, s.get("event_convoy_every_days") * 24.0, 0.0);
-    let fades = s.get("event_convoy_fade_days").max(0.01) * 24.0;
     Events {
         inspection: inspection.map(|from| (from, from + s.get("event_inspection_hours"))).filter(|(_, to)| now_h < *to),
-        convoy: convoy.map_or(0.0, |from| (1.0 - (now_h - from) / fades).max(0.0)),
+        convoy: convoy(seed, village, now_h, s),
     }
 }
 
@@ -63,11 +90,17 @@ mod tests {
     }
 
     #[test]
-    fn a_convoy_fades_until_the_next() {
+    fn convoys_come_one_after_the_other_and_are_told_ahead() {
         let s = settings(&[("event_convoy_every_days", 10.0), ("event_convoy_fade_days", 3.0)]);
-        let all: Vec<f64> = (0..24 * 60).map(|h| at(1, 3, h as f64, &s).convoy).collect();
-        assert!(all.iter().any(|c| *c > 0.95) && all.contains(&0.0));
-        assert!(all.windows(2).all(|w| w[1] <= w[0] || w[1] > 0.95), "it only grows when one arrives");
+        let all: Vec<(f64, Convoy)> =
+            (24 * 20..24 * 400).filter_map(|h| Some((h as f64, at(1, 3, h as f64, &s).convoy?))).collect();
+        for w in all.windows(2) {
+            let ((h, a), (_, b)) = (w[0], w[1]);
+            assert!(a.at <= h + CONVOY_AHEAD_H && a.until == a.at + 72.0);
+            assert!(b.number == a.number || (b.number == a.number + 1 && b.at - h > 40.0 && a.at < h), "{a:?} {b:?}");
+        }
+        assert!(all.last().unwrap().1.number - all[0].1.number >= 36, "none is left out");
+        assert_ne!(at(1, 3, 5000.0, &s).convoy, at(1, 4, 5000.0, &s).convoy, "not everywhere at once");
     }
 
     #[test]

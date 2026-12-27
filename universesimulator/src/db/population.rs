@@ -565,7 +565,23 @@ const SHORT_WORK: f64 = 0.7;
 pub struct VillageEvents {
     /// From and to, unix seconds; told two hours ahead.
     pub inspection: Option<[i64; 2]>,
-    pub convoy: bool,
+    pub convoy: Option<Convoy>,
+}
+
+/// The last convoy of refugees, or the next one from two days before it.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Convoy {
+    /// Unix seconds; the game has it pass at a fixed hour of the village's day this is in.
+    pub at: i64,
+    pub number: u64,
+    /// The share of the production's posts whose people it changes (counted in `statuses.refugee`).
+    pub share: f64,
+    /// The village talks of it until then (unix seconds).
+    pub until: i64,
+}
+
+fn unix_s(hours: f64) -> i64 {
+    (hours * 3600.0).round() as i64
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -575,12 +591,16 @@ pub struct Statuses {
     pub foreman: f64,
 }
 
+/// Nobody when no convoy ever comes.
+fn convoy_share(s: &crate::population::Settings) -> f64 {
+    if s.get("event_convoy_every_days") > 0.0 { s.get("event_convoy_share").clamp(0.0, 1.0) } else { 0.0 }
+}
+
 impl Statuses {
     /// Never negative, never more than everybody.
-    /// `convoy`: how recent the last convoy of refugees is (1 = just arrived).
-    fn of(s: &crate::population::Settings, convoy: f64) -> Self {
+    fn of(s: &crate::population::Settings) -> Self {
         let share = |k: &str| s.get(k).clamp(0.0, 1.0);
-        let (refugee, worker, foreman) = ((s.get("status_refugee_share") + s.get("event_convoy_share") * convoy).clamp(0.0, 1.0), share("status_worker_share"), share("status_foreman_share"));
+        let (refugee, worker, foreman) = ((share("status_refugee_share") + convoy_share(s)).min(1.0), share("status_worker_share"), share("status_foreman_share"));
         let over = (refugee + worker + foreman).max(1.0);
         Self { refugee: refugee / over, worker: worker / over, foreman: foreman / over }
     }
@@ -628,7 +648,7 @@ pub async fn village_facts(pool: &PgPool, village: &crate::db::world::Village) -
         notables,
         crowd: crowd_size(c.total(), notables),
         draw_cap: settings.get("crowd_draw_cap").round().max(0.0) as i64,
-        statuses: Statuses::of(&settings, events.convoy),
+        statuses: Statuses::of(&settings),
         heads,
         officers: offices.into_iter().map(|title| Officer { entity_id: village.political_entity_id, name: village.name.clone(), title }).collect(),
         work_is_short: settings.get("crowd_economy") >= 1.0 && activity.is_some_and(|a| a < SHORT_WORK),
@@ -636,7 +656,10 @@ pub async fn village_facts(pool: &PgPool, village: &crate::db::world::Village) -
         kept,
         curfew_hour: settings.get("crowd_curfew_hour").clamp(0.0, 24.0),
         hour_shift: settings.get("crowd_hour_shift").clamp(-24.0, 24.0),
-        events: VillageEvents { inspection: events.inspection.map(|(from, to)| [from, to].map(|h| (h * 3600.0).round() as i64)), convoy: events.convoy > 0.0 },
+        events: VillageEvents {
+            inspection: events.inspection.map(|(from, to)| [from, to].map(unix_s)),
+            convoy: events.convoy.map(|c| Convoy { at: unix_s(c.at), number: c.number, share: convoy_share(&settings), until: unix_s(c.until) }),
+        },
         revision,
         identity_seed: format!("{}:{}", state.seed, village.id),
         players_present: players.unwrap_or(0),

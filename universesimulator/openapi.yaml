@@ -3102,8 +3102,24 @@ components:
               minItems: 2
               maxItems: 2
             convoy:
-              type: boolean
-              description: A convoy of refugees arrived lately (counted in statuses.refugee)
+              type: [object, 'null']
+              description: >-
+                The last convoy of refugees, or the next one from two days before it. It brings people and takes away those
+                who came with the one before (counted in statuses.refugee)
+              required: [at, number, share, until]
+              properties:
+                at:
+                  type: integer
+                  description: Unix seconds; the game has it pass at a fixed hour of the village's day this moment is in
+                number:
+                  type: integer
+                  description: Its rank since the epoch; whom it brought are known by it
+                share:
+                  type: number
+                  description: The share of the production's posts it changes the people of
+                until:
+                  type: integer
+                  description: The village talks of it until then (unix seconds)
         revision:
           type: integer
           description: The simulation step these figures belong to (0 while not live). The same revision means the same figures for everyone; the figures and the revision are read in one snapshot
