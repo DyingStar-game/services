@@ -40,6 +40,7 @@ use crate::{
         ActionContext, ActionRegistry,
     },
     depot::{DepotRole, DepotWorkforce},
+    dialogue::story,
     gateway::{
         act::Act,
         body::remember_home,
@@ -626,6 +627,7 @@ impl Brain {
                     }
                     self.hear_alarm(l);
                     self.know_names(l).await;
+                    self.know_stories(l).await;
                     // Lent to a citizen of the crowd: only talks, in their name, until handed back.
                     let lent = self.lent_tick(l);
                     if lent && citizen::is_parleur(&self.name) {
@@ -975,9 +977,9 @@ impl Brain {
 
     /// Its dialogue trees: its definition's and its mind's, and first the subjects it dodges.
     fn give_dialogues(&self, spec: &mut NpcSpec, mind: Option<&Mind>) {
-        let (own, dodges, post) = match &self.source {
-            Source::Defined(d) => (d.dialogues.as_slice(), portrait::dodging(&d.dodges, "own"), d.post.as_ref()),
-            Source::Assigned => (&[][..], Vec::new(), None),
+        let (own, dodges, arc, post) = match &self.source {
+            Source::Defined(d) => (d.dialogues.as_slice(), &d.dodges[..], &d.arc[..], d.post.as_ref()),
+            Source::Assigned => (&[][..], &[][..], &[][..], None),
         };
         let ids = own.iter().chain(mind.map_or(&[][..], |m| m.dialogues.as_slice()));
         let all = self.shared.dialogues.read().unwrap();
@@ -987,8 +989,8 @@ impl Brain {
             Source::Assigned => None,
         };
         let known = place.map(|(village, me)| self.who_answers(village, me)).unwrap_or_default();
-        let list = dodges.into_iter().chain(written).chain(known).collect();
-        let talks = portrait::talks(&self.portraits(post, &self.name), list, |id| all.get(id).cloned());
+        let list = portrait::dodging(dodges, "own").into_iter().chain(written).chain(known).collect();
+        let talks = portrait::talks(&self.portraits(post, &self.name), list, (dodges, arc), |id| all.get(id).cloned());
         drop(all);
         spec.dialogues = Arc::new(std::sync::Mutex::new(talks));
         // The studio updates them while it plays (`client::content::apply`).
@@ -1345,7 +1347,7 @@ impl Brain {
                     own.retain(|d| !d.id.starts_with("who_"));
                     own.extend(known);
                     let all = self.shared.dialogues.read().unwrap();
-                    let theirs = portrait::talks(&portraits, own, |id| all.get(id).cloned());
+                    let theirs = portrait::talks(&portraits, own, (&[], &[]), |id| all.get(id).cloned());
                     l.saved_talks = Some(std::mem::replace(&mut *l.spec.dialogues.lock().unwrap(), theirs));
                 }
                 cfg.knowledge = citizen::knowledge_of(lent);
@@ -1399,6 +1401,42 @@ impl Brain {
             info!(%player, "somebody gave it their name");
             if let Err(e) = self.shared.store.meet(me, &player).await {
                 warn!(error = %e, "a name learnt is not kept");
+            }
+        }
+    }
+
+    /// Its story with each player around (`dialogue::story`): read when they come, kept as it goes, forgotten from
+    /// memory when they leave. A secret told is known to be known by whoever else is with that player.
+    async fn know_stories(&self, l: &mut Life) {
+        let Some(me) = l.spec.llm.as_ref().and_then(|c| c.remembers_as).or(l.id) else { return };
+        let here: Vec<String> = l.world.players.iter().filter(|p| !p.is_npc).map(|p| p.uuid.clone()).collect();
+        let world = self.shared.board.world.read().unwrap().clone();
+        let (learnt, new) = {
+            let mut d = l.spec.dialogues.lock().unwrap();
+            let learnt = d.story.take_learnt();
+            d.story.plays(Some(me));
+            d.story.world = world;
+            d.story.keep_only(|p| here.iter().any(|h| h == p));
+            for p in &here {
+                d.story.note(p, story::TRUST, crate::mind::affinity::of(&l.state, p) as f64);
+            }
+            (learnt, here.into_iter().filter(|p| !d.story.knows_of(p)).collect::<Vec<_>>())
+        };
+        for (whose, player, fact, v) in learnt {
+            if let Err(e) = self.shared.store.keep_story(whose.unwrap_or(me), &player, &fact, v).await {
+                warn!(error = %e, "a step of its story is not kept");
+            }
+            if fact.starts_with(story::KNOWS) {
+                info!(%player, %fact, "a secret is told");
+                for talks in self.shared.board.talks.lock().unwrap().values() {
+                    talks.lock().unwrap().story.note(&player, &fact, v);
+                }
+            }
+        }
+        for player in new {
+            match self.shared.store.story(me, &player).await {
+                Ok(kept) => l.spec.dialogues.lock().unwrap().story.restore(&player, kept),
+                Err(e) => warn!(error = %e, "cannot read its story with a player"),
             }
         }
     }
@@ -1925,8 +1963,25 @@ mod tests {
         assert!(format!("{:?}", l.spec.llm).contains(&format!("{clerk} (Greffier")), "whom the neighbour knows");
         assert!(l.spec.dialogues.lock().unwrap().has("who_0"), "and names with no model");
         assert!(!l.spec.dialogues.lock().unwrap().has("dodge_portrait0_0"));
+        // What it lives with a player is kept for that citizen, and read again when the player comes back.
+        let player = "3f1c0000-0000-4000-8000-000000000001";
+        let mut near = lent(Value::Null);
+        near.object_id = player.into();
+        near.data = json!({ "position": { "x": 2.0, "y": 0.0, "z": 0.0 } });
+        l.world.apply(&near);
+        b.know_stories(&mut l).await;
+        assert!(l.spec.dialogues.lock().unwrap().story.knows_of(player));
+        let _ = l.spec.dialogues.lock().unwrap().heard(player, "bonjour", Instant::now(), &Default::default());
+        b.know_stories(&mut l).await;
+        let whose = l.spec.llm.as_ref().and_then(|c| c.remembers_as).unwrap();
+        assert_eq!(b.shared.store.story(whose, player).await.unwrap()["days"], 1.0);
         l.world.apply(&lent(Value::Null));
         assert!(!b.lent_tick(&mut l), "handed back");
+        b.know_stories(&mut l).await;
+        assert!(
+            l.spec.dialogues.lock().unwrap().story.of(player).get("days").is_none(),
+            "that citizen's, not the body's"
+        );
         assert_eq!(l.spec.llm.as_ref().and_then(|c| c.persona.clone()), own);
         assert!(!l.spec.dialogues.lock().unwrap().has("dodge_portrait0_0"));
         assert!(!l.spec.dialogues.lock().unwrap().has("who_0"));

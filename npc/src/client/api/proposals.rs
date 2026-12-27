@@ -81,8 +81,10 @@ pub(super) fn door(c: &Caller, method: &axum::http::Method, path: &str) -> Optio
             | "/api/dialogues/try"
             | "/api/dialogues/translations"
             | "/api/minds/try"
+            | "/api/lore/search"
     );
-    let behaviours = ["/api/content/", "/api/proposals"].iter().any(|p| path.starts_with(p));
+    // The story's writes are a lead's: the handlers see to it.
+    let behaviours = ["/api/content/", "/api/proposals", "/api/story"].iter().any(|p| path.starts_with(p));
     // The live list is the list of the NPCs, every second.
     let live = path == "/api/live/ticket";
     let helps = matches!(path, "/api/characters/persona" | "/api/characters/bench" | "/api/dialogues/translate");
@@ -95,6 +97,7 @@ pub(super) fn door(c: &Caller, method: &axum::http::Method, path: &str) -> Optio
                 | "/api/definitions"
                 | "/api/definitions/catalog"
                 | "/api/minds/catalog"
+                | "/api/lore"
         )
         || path.starts_with("/api/names/");
     let staff = c.is_staff();
@@ -123,19 +126,31 @@ fn backstage(kind: Kind, form: &mut serde_yaml::Value) -> Option<&mut serde_yaml
     }
 }
 
-/// The text as this reader may see it: without the backstage for who is not of the narration.
+/// What is for the narration alone, taken out of `form`: the backstage, the story to come, the secrets behind the
+/// dodges (by the words that bring them up). Empty: it had none.
+fn hidden(kind: Kind, form: &mut serde_yaml::Value) -> Vec<(serde_yaml::Value, serde_yaml::Value)> {
+    let Some(m) = backstage(kind, form) else { return Vec::new() };
+    let mut out: Vec<_> = ["backstage", "arc"].iter().filter_map(|k| Some(((*k).into(), m.remove(*k)?))).collect();
+    for d in m.get_mut("dodges").and_then(|d| d.as_sequence_mut()).into_iter().flatten() {
+        let about = d.get("about").cloned().unwrap_or_default();
+        out.extend(d.as_mapping_mut().and_then(|d| d.remove("reveal")).map(|r| (about, r)));
+    }
+    out
+}
+
+/// The text as this reader may see it: without the backstage nor the secrets for who is not of the narration.
 pub(super) fn seen(kind: Kind, yaml: String) -> String {
     if Who::now().narrates {
         return yaml;
     }
     let Ok(mut form) = serde_yaml::from_str::<serde_yaml::Value>(&yaml) else { return String::new() };
-    match backstage(kind, &mut form).and_then(|m| m.remove("backstage")) {
-        Some(_) => serde_yaml::to_string(&form).unwrap_or_default(),
-        None => yaml,
+    match hidden(kind, &mut form).is_empty() {
+        true => yaml,
+        false => serde_yaml::to_string(&form).unwrap_or_default(),
     }
 }
 
-/// Saved by someone who does not see it, the backstage stays as it was.
+/// Saved by someone who does not see it, what is for the narration stays as it was.
 pub(super) async fn with_backstage(api: &Api, kind: Kind, name: &str, yaml: &str) -> Result<String> {
     if Who::now().narrates {
         return Ok(yaml.to_string());
@@ -143,11 +158,23 @@ pub(super) async fn with_backstage(api: &Api, kind: Kind, name: &str, yaml: &str
     let Some(old) = api.shared.store.version(kind.key(), name, None).await?.and_then(|v| v.yaml) else {
         return Ok(yaml.to_string());
     };
-    let mut old: serde_yaml::Value = serde_yaml::from_str(&old)?;
-    let Some(kept) = backstage(kind, &mut old).and_then(|m| m.remove("backstage")) else { return Ok(yaml.to_string()) };
+    let kept = hidden(kind, &mut serde_yaml::from_str(&old)?);
+    if kept.is_empty() {
+        return Ok(yaml.to_string());
+    }
     let mut new: serde_yaml::Value = serde_yaml::from_str(yaml)?;
     if let Some(m) = backstage(kind, &mut new) {
-        m.insert("backstage".into(), kept);
+        for (whose, v) in kept {
+            if whose.is_string() {
+                m.insert(whose, v);
+                continue;
+            }
+            // A secret goes back behind the subject it was behind; with the subject, it goes.
+            let dodges = m.get_mut("dodges").and_then(|d| d.as_sequence_mut()).into_iter().flatten();
+            if let Some(d) = dodges.filter(|d| d.get("about") == Some(&whose)).find_map(|d| d.as_mapping_mut()) {
+                d.insert("reveal".into(), v);
+            }
+        }
     }
     Ok(serde_yaml::to_string(&new)?)
 }
@@ -199,10 +226,39 @@ pub(super) async fn own_of(api: &Api, kind: Kind) -> Result<Vec<Proposal>> {
     Ok(all.into_iter().filter(|p| p.kind == kind.key()).collect())
 }
 
-/// The dialogues this narrator proposes: a trial plays them as if they were in use.
-pub(super) async fn own_dialogues(api: &Api) -> Result<HashMap<String, Arc<Dialogue>>> {
-    let mine = own_of(api, Kind::Dialogue).await?;
-    Ok(mine.into_iter().filter_map(|p| Some((p.name, Arc::new(Dialogue::parse(&p.yaml).ok()?)))).collect())
+/// What a trial plays as if it were in use: a narrator's own proposals, or for a lead those of `author`, whose
+/// character they try before publishing it.
+#[derive(Default)]
+pub(super) struct Tried {
+    pub dialogues: HashMap<String, Arc<Dialogue>>,
+    pub minds: HashMap<String, Arc<crate::mind::model::Mind>>,
+}
+
+pub(super) async fn tried(api: &Api, author: Option<&str>) -> Result<Tried> {
+    let who = Who::now();
+    let author = match author {
+        Some(a) if who.publishes || a == who.author() => a.to_string(),
+        Some(_) => return Err(NpcError::Forbidden("these proposals are somebody else's".into())),
+        None if who.publishes => return Ok(Tried::default()),
+        None => who.author(),
+    };
+    let mut out = Tried::default();
+    for p in api.shared.store.proposals(Some(&author)).await? {
+        match Kind::parse(&p.kind)? {
+            Kind::Dialogue => {
+                if let Ok(d) = Dialogue::parse(&p.yaml) {
+                    out.dialogues.insert(p.name, Arc::new(d));
+                }
+            }
+            Kind::Mind => {
+                if let Ok(m) = crate::mind::model::Mind::parse(&p.yaml) {
+                    out.minds.insert(p.name, Arc::new(m));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
 }
 
 /// Those to publish (all of them), or one's own.
@@ -217,14 +273,16 @@ pub(super) async fn list(State(api): State<Api>) -> Result<Json<Value>> {
     for p in all {
         let kind = Kind::parse(&p.kind)?;
         let used = api.shared.store.version(kind.key(), &p.name, None).await?.filter(|v| v.yaml.is_some());
+        let yaml = seen(kind, p.yaml);
         items.push(json!({
+            "form": serde_yaml::from_str::<Value>(&yaml).ok(),
             "kind": kind.key(),
             "name": p.name,
             "author": p.author,
             "note": p.note,
             "at": p.at.format(&time::format_description::well_known::Rfc3339).ok(),
             "comment": p.comment,
-            "yaml": seen(kind, p.yaml),
+            "yaml": yaml,
             "inUse": used.as_ref().and_then(|v| v.yaml.clone()).map(|y| seen(kind, y)),
             // Someone published another version since: to look at before publishing this one over it.
             "outdated": used.map_or(0, |v| v.version) != p.base,
@@ -474,6 +532,81 @@ mod tests {
         .await;
         let kept = read("definitions", "lea").await.unwrap()["yaml"].to_string();
         assert!(kept.contains("saboté") && kept.contains("fatigué"));
+    }
+
+    /// A lead tries what a narrator proposes before it is in use; the secret behind a dodge is the narration's; once
+    /// found out, a lead makes it known to all.
+    #[tokio::test]
+    async fn a_proposal_is_tried_and_its_secret_goes_from_one_player_to_the_world() {
+        let api = api().await;
+        let as_ = |name: &str, role: &str| Who::staff(&caller(name, &[role]));
+        let line = |say: &str| {
+            format!("format_version: 1\nid: puits\nstart: {{ match: [pompe], node: a }}\nnodes: {{ a: {{ say: {say}, end: true }} }}\n")
+        };
+        save(&api, Kind::Dialogue, "puits", &line("Ancienne."), None).await.unwrap();
+        WHO.scope(as_("nadia", NARRATOR), save(&api, Kind::Dialogue, "puits", &line("Nouvelle."), None)).await.unwrap();
+        let form = json!({ "format_version": 1, "name": "Léa Morel", "action_profile": ["take_a_walk"],
+            "dialogues": ["puits"],
+            "dodges": [{ "about": ["puits 7"], "say": "Connais pas.",
+                "reveal": { "id": "puits_7", "when": ["trust >= 40"], "say": "C'était moi." } }] });
+        let talk = |text: &str, more: Value| {
+            let mut b = json!({ "form": form, "text": text });
+            b.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            talk_to_character(State(api.clone()), Json(serde_json::from_value(b).unwrap()))
+        };
+        WHO.scope(as_("line", LEAD), async {
+            assert_eq!(talk("La pompe ?", json!({})).await.unwrap().0["say"], "Ancienne.");
+            let theirs = json!({ "proposalsOf": "nadia" });
+            assert_eq!(talk("La pompe ?", theirs).await.unwrap().0["say"], "Nouvelle.");
+            assert_eq!(list(State(api.clone())).await.unwrap().0["items"][0]["form"]["id"], "puits");
+            let friend = talk("Le puits 7 ?", json!({ "story": { "trust": 50 } })).await.unwrap().0;
+            assert_eq!((&friend["say"], &friend["story"]["knows.puits_7"]), (&json!("C'était moi."), &json!(1.0)));
+        })
+        .await;
+        WHO.scope(as_("paul", NARRATOR), async {
+            assert!(talk("La pompe ?", json!({ "proposalsOf": "nadia" })).await.is_err(), "somebody else's");
+        })
+        .await;
+        // In use, a moderator does not read the secret, and saving the sheet for somebody does not lose it.
+        let portrait = |say: &str| {
+            json!({ "format_version": 1, "of": { "title": "Second" }, "arc": [{ "title": "Se méfie" }],
+                "dodges": [{ "about": ["puits 7"], "say": say,
+                    "reveal": { "id": "puits_7", "when": ["trust >= 40"], "say": "C'était moi." } }] })
+        };
+        let yaml = serde_yaml::to_string(&portrait("Connais pas.")).unwrap();
+        save(&api, Kind::Portrait, "second", &yaml, None).await.unwrap();
+        let read = seen(Kind::Portrait, yaml.clone());
+        assert_eq!(read, yaml);
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(crate::client::operator::ACTOR, "someone".parse().unwrap());
+        WHO.scope(Who::owner(&headers), async {
+            let read = seen(Kind::Portrait, yaml.clone());
+            assert!(!read.contains("moi") && !read.contains("arc") && read.contains("Connais pas."), "{read}");
+            let back = with_backstage(&api, Kind::Portrait, "second", &read.replace("Connais pas.", "Non.")).await;
+            let back: Value = serde_yaml::from_str(&back.unwrap()).unwrap();
+            assert_eq!(back, portrait("Non."));
+            assert!(super::super::story::read(State(api.clone())).await.is_err());
+        })
+        .await;
+        // Told to one player; then a lead makes it known to all, and only a lead.
+        api.shared.store.keep_story(Uuid::new_v4(), "alice", "knows.puits_7", 1.0).await.unwrap();
+        let publish_it = || {
+            let b = serde_json::from_value(json!({ "text": "Le puits 7, c'était un sabotage.", "about": ["puits 7"] }));
+            super::super::story::tell_all(State(api.clone()), Path("puits_7".into()), Json(b.unwrap()))
+        };
+        assert!(WHO.scope(as_("nadia", NARRATOR), publish_it()).await.is_err());
+        let _ = WHO.scope(as_("line", LEAD), publish_it()).await.unwrap();
+        let Json(s) = WHO.scope(as_("nadia", NARRATOR), super::super::story::read(State(api.clone()))).await.unwrap();
+        let secret = &s["secrets"][0];
+        assert_eq!((&secret["players"], &secret["public"]), (&json!(1), &json!(true)), "{s}");
+        assert_eq!(secret["of"][0]["title"], "Second");
+        let anybody = json!({ "form": { "format_version": 1, "name": "Zoé Vernier", "action_profile": ["take_a_walk"] },
+            "text": "Et le puits 7 ?" });
+        let b = serde_json::from_value(anybody).unwrap();
+        let Json(v) = talk_to_character(State(api.clone()), Json(b)).await.unwrap();
+        assert_eq!((&v["say"], &v["source"]), (&json!("Le puits 7, c'était un sabotage."), &json!("written")));
+        super::super::story::untell(State(api.clone()), Path("puits_7".into())).await.unwrap();
+        assert!(api.shared.board.world.read().unwrap().facts.is_empty());
     }
 
     /// Another version came in since the proposal was written: the lead is told, and says so to publish over it.

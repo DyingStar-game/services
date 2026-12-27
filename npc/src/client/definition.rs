@@ -87,6 +87,9 @@ pub struct Definition {
     /// For the narration only: goes neither to a model nor to a player.
     #[serde(default)]
     pub backstage: Option<super::portrait::Backstage>,
+    /// How its story goes with a player, step by step.
+    #[serde(default)]
+    pub arc: Vec<crate::dialogue::story::StageDef>,
     /// Its personality, 0..1, over what its mind would draw (`sociable: 0.9`).
     #[serde(default)]
     pub traits: std::collections::BTreeMap<String, f64>,
@@ -174,6 +177,7 @@ impl Definition {
             return bad("numbered: for declared NPCs, under a name of one word".into());
         }
         super::portrait::check_dodges(&self.dodges)?;
+        crate::dialogue::story::check(&self.arc)?;
         for a in &self.action_profile {
             if !ACTIONS.contains(&a.as_str()) {
                 return bad(format!("action '{a}' is not available in the client (one of: {})", ACTIONS.join(", ")));

@@ -7,8 +7,10 @@
 //! (`NPC_CLIENT_API_TOKEN`) is required as soon as it listens elsewhere.
 
 mod behaviours;
+mod lore;
 mod mcp;
 mod proposals;
+mod story;
 mod talk;
 
 use std::{collections::HashMap, net::SocketAddr, sync::Arc};
@@ -354,6 +356,10 @@ fn router(state: Api) -> Router {
             .route("/api/npcs/{id}/unheard", get(unheard).delete(forget_unheard))
             .route("/api/npcs/{id}/unheard/{key}", axum::routing::delete(forget_one_unheard))
             .route("/api/import", post(import))
+            .route("/api/lore", get(lore::read))
+            .route("/api/lore/search", post(lore::search))
+            .route("/api/story", get(story::read))
+            .route("/api/story/world/{id}", axum::routing::put(story::tell_all).delete(story::untell))
             .route("/api/backup", get(backup))
             .route("/api/backup/restore", post(restore))
             .merge(studio(state.clone()))
@@ -670,7 +676,7 @@ async fn character_bench(State(api): State<Api>, Json(b): Json<BenchBody>) -> Re
     }
     let file = crate::llm::eval::EvalFile {
         // As in game: with the tone and the language of its written dialogues.
-        persona: cfg.persona_with(&talk::dialogues_of(&api, &def).await?),
+        persona: cfg.persona_with(&talk::dialogues_of(&api, &def, None).await?),
         knowledge: cfg.knowledge.clone(),
         cases: Vec::new(),
     };
@@ -1134,6 +1140,7 @@ async fn backup(State(api): State<Api>) -> Result<Response> {
             .collect();
         content.insert(kind.key().into(), Value::Array(items));
     }
+    let world = api.shared.store.world_facts().await?;
     let mut npcs = Vec::new();
     for n in roster(&api).0 {
         let p = api.shared.store.package(n.id, &n.name, "").await?;
@@ -1142,8 +1149,10 @@ async fn backup(State(api): State<Api>) -> Result<Response> {
         );
     }
     let at = time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).unwrap_or_default();
-    let body = serde_json::to_vec_pretty(&json!({ "formatVersion": 1, "at": at, "content": content, "npcs": npcs }))
-        .map_err(|e| NpcError::Config(e.to_string()))?;
+    let body = serde_json::to_vec_pretty(
+        &json!({ "formatVersion": 1, "at": at, "content": content, "world": world, "npcs": npcs }),
+    )
+    .map_err(|e| NpcError::Config(e.to_string()))?;
     Response::builder()
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::CONTENT_DISPOSITION, "attachment; filename=\"npc-client-backup.json\"")
@@ -1157,6 +1166,9 @@ struct Restore {
     format_version: u32,
     #[serde(default)]
     content: std::collections::BTreeMap<String, Vec<RestoredContent>>,
+    /// What everybody knows (absent before 2026-12-27).
+    #[serde(default)]
+    world: Vec<crate::dialogue::story::WorldFact>,
     #[serde(default)]
     npcs: Vec<RestoredNpc>,
 }
@@ -1195,6 +1207,12 @@ async fn restore(State(api): State<Api>, Json(b): Json<Restore>) -> Result<Json<
                 Ok(_) => restored += 1,
                 Err(e) => skipped.push(json!({ "kind": kind.key(), "name": c.name, "why": e.to_string() })),
             }
+        }
+    }
+    for f in b.world {
+        match story::keep(&api, &f).await {
+            Ok(()) => restored += 1,
+            Err(e) => skipped.push(json!({ "kind": "world", "name": f.id, "why": e.to_string() })),
         }
     }
     let mut remembered = 0usize;

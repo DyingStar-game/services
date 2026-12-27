@@ -8,6 +8,7 @@
 //! caller's (`actions::llm_turn`).
 
 pub mod classify;
+pub mod story;
 pub mod translate;
 
 use std::{
@@ -196,8 +197,7 @@ pub struct Choice {
 /// conversations set (`dialogue_facts`). Absent = 0.
 pub type Facts = HashMap<String, f64>;
 
-/// A condition: `has.x`, `!has.x`, `need.hunger > 60`; `done.<dialogue>` is
-/// whether this player went through that dialogue to its end.
+/// What is this player's alone (`done.<dialogue>`, `knows.<secret>`, `stage`…): see [`story`].
 /// A condition on facts: `has.x`, `!has.x`, `need.hunger > 60`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cond {
@@ -228,8 +228,8 @@ impl Cond {
         } else {
             (t, Cmp::Ne, 0.0)
         };
-        let done = name.strip_prefix("done.").is_some_and(|r| !r.is_empty());
-        if !done {
+        let done = name.strip_prefix(story::DONE).is_some_and(|r| !r.is_empty());
+        if !done && !story::is_told(name) {
             crate::mind::model::check_input(name).map_err(|e| bad(format!("condition '{text}': {e}")))?;
         }
         Ok(Self { name: name.to_string(), cmp, value })
@@ -295,9 +295,16 @@ pub struct Dialogue {
     /// The same dialogue in each language of its reviewed translations (same nodes, same order): the
     /// player's game language picks one (`Dialogues::heard_in`). A draft is never played.
     variants: HashMap<String, Dialogue>,
+    /// One line the client made (a dodge, who is who): having heard it is no part of a story.
+    passing: bool,
 }
 
 impl Dialogue {
+    pub fn passing(mut self) -> Self {
+        self.passing = true;
+        self
+    }
+
     /// The same dialogue as it is played for whoever plays in `lang`: same nodes, same order.
     pub fn in_language(mut self, lang: &str, d: Dialogue) -> Self {
         self.variants.insert(lang.into(), d);
@@ -400,12 +407,10 @@ impl Dialogue {
                 None => None,
             };
             for (k, v) in &n.effects {
-                let ok_name = k
-                    .strip_prefix("has.")
-                    .is_some_and(|r| !r.is_empty() && r.chars().all(|c| c.is_alphanumeric() || c == '_'));
+                let ok_name = ["has.", story::KNOWS].iter().any(|p| k.strip_prefix(p).is_some_and(story::valid_id));
                 if !ok_name || !(v.is_bool() || v.is_i64()) {
                     return Err(bad(format!(
-                        "node '{name}': effect on '{k}': a fact `has.…` set to true, false or a number"
+                        "node '{name}': effect on '{k}': a fact `has.…` (or a secret told, `knows.…`) set to true, false or a number"
                     )));
                 }
             }
@@ -468,6 +473,7 @@ impl Dialogue {
             once: f.start.once,
             nodes,
             variants: HashMap::new(),
+            passing: false,
         })
     }
 }
@@ -657,8 +663,8 @@ pub struct Dialogues {
     /// When each bark was last said (the line itself).
     barked: HashMap<String, Instant>,
     talks: HashMap<String, Talk>,
-    /// `(player, dialogue)` already played, for `once`.
-    done: std::collections::HashSet<(String, String)>,
+    /// What it lived with each player (dialogues done, secrets told, the step of its arc), and what all know.
+    pub story: story::Story,
     /// The game language each player plays in, as their client sent it with their last line ([`Dialogues::heard_in`]):
     /// picks the reviewed translation their dialogue is played in; none = as written.
     langs: HashMap<String, String>,
@@ -747,11 +753,9 @@ impl Dialogues {
 
     fn holds(&self, player: &str, when: &[Cond], facts: &Facts) -> bool {
         when.iter().all(|c| {
-            let v = match c.name.strip_prefix("done.") {
-                Some(id) => f64::from(u8::from(self.done.contains(&(player.to_string(), id.to_string())))),
-                None => facts.get(&c.name).copied().unwrap_or(0.0),
-            };
-            c.holds(v)
+            // A player's own first; `facts` may stand for it (a trial « as if »).
+            let v = self.story.fact(player, &c.name).or_else(|| facts.get(&c.name).copied());
+            c.holds(v.unwrap_or(0.0))
         })
     }
 
@@ -769,6 +773,7 @@ impl Dialogues {
             None => self.langs.remove(player),
         };
         self.talks.retain(|_, t| now.duration_since(t.at) < IDLE);
+        self.go_on(player, facts);
         let norm = normalize(text);
         let said: Vec<&str> = norm.split(' ').filter(|w| !w.is_empty()).collect();
         if let Some(t) = self.talks.get(player).cloned() {
@@ -795,6 +800,22 @@ impl Dialogues {
         if let Some(d) = open.iter().copied().find(|d| matches(&said, &self.view(*d, player).start_words)) {
             let start = self.view(d, player).start;
             return self.enter(player, d, start, now);
+        }
+        // What the whole world knows by now, whoever is asked.
+        if let Some(f) = self.story.world.about(&said) {
+            return Outcome::Reply {
+                dialogue: "world".into(),
+                node: f.id.clone(),
+                line: Line::Brief {
+                    brief: "Dis avec tes mots ce que tout le monde sait maintenant à ce sujet, sans rien y ajouter"
+                        .into(),
+                    facts: vec![f.text.clone()],
+                    fallback: Some(f.text.clone()),
+                },
+                effects: Vec::new(),
+                emote: None,
+                ended: true,
+            };
         }
         let with_intent: Vec<usize> =
             open.into_iter().filter(|d| self.view(*d, player).start_intent.is_some()).collect();
@@ -839,7 +860,23 @@ impl Dialogues {
 
     fn may_open(&self, player: &str, d: usize) -> bool {
         let x = &self.list[d];
-        !(x.once && self.done.contains(&(player.to_string(), x.id.clone())))
+        !(x.once && self.story.fact(player, &format!("{}{}", story::DONE, x.id)).is_some())
+    }
+
+    /// One more line of `player`: the days they met, and the steps of the story it brings.
+    fn go_on(&mut self, player: &str, facts: &Facts) {
+        let mut s = std::mem::take(&mut self.story);
+        s.met(player, crate::clock::unix_s() / 86_400);
+        let at = s.fact(player, story::STAGE).or_else(|| facts.get(story::STAGE).copied()).unwrap_or(0.0);
+        s.go_on(player, at.max(0.0) as usize, |s, when| {
+            when.iter().all(|c| c.holds(s.fact(player, &c.name).or_else(|| facts.get(&c.name).copied()).unwrap_or(0.0)))
+        });
+        self.story = s;
+    }
+
+    /// It has nothing written to say, whatever it hears.
+    pub fn is_mute(&self) -> bool {
+        self.list.is_empty() && self.story.world.facts.is_empty()
     }
 
     fn otherwise(&mut self, player: &str, t: Talk, now: Instant) -> Outcome {
@@ -873,21 +910,30 @@ impl Dialogues {
     }
 
     fn enter(&mut self, player: &str, d: usize, node: usize, now: Instant) -> Outcome {
-        // Field by field (not `view`): `talks` and `done` are written below while `n` is still read.
+        // Field by field (not `view`): `talks` and `story` are written below while `n` is still read.
         let base = &self.list[d];
         let n = &played(base, self.langs.get(player).map(String::as_str)).nodes[node];
         let id = base.id.clone();
         if n.end {
             self.talks.remove(player);
-            self.done.insert((player.to_string(), id.clone()));
+            // The lines the client writes itself (a dodge, who is who) are said again and again.
+            if !base.passing {
+                self.story.learn(player, &format!("{}{id}", story::DONE), 1.0);
+            }
         } else {
             self.talks.insert(player.into(), Talk { dialogue: d, node, at: now, asked: None });
+        }
+        // What is this player's alone is not a fact of the NPC, common to all.
+        let (theirs, effects): (Vec<_>, Vec<_>) =
+            n.effects.iter().cloned().partition(|(k, _)| k.starts_with(story::KNOWS));
+        for (k, v) in &theirs {
+            self.story.learn(player, k, fact_value(v));
         }
         Outcome::Reply {
             dialogue: id,
             node: n.name.clone(),
             line: n.line.clone(),
-            effects: n.effects.clone(),
+            effects,
             emote: n.emote.clone(),
             ended: n.end,
         }

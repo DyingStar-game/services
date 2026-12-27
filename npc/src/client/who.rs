@@ -89,7 +89,7 @@ fn answer(id: String, fr: (Vec<String>, String), en: (Vec<String>, String)) -> O
             "start": { "match": words, "node": "who" },
             "nodes": { "who": { "say": say, "end": true } },
         });
-        serde_json::from_value(file).ok().and_then(|f| Dialogue::from_file(f).ok())
+        serde_json::from_value(file).ok().and_then(|f| Dialogue::from_file(f).ok()).map(Dialogue::passing)
     };
     Some(of(fr)?.in_language("en", of(en)?))
 }

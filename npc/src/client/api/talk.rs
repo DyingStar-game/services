@@ -38,6 +38,12 @@ pub(super) struct TalkBody {
     /// As if no model were on: what players hear when it is off.
     #[serde(default)]
     without_model: bool,
+    /// With what this narrator proposes in place of what is in use: a lead's trial before publishing.
+    #[serde(default)]
+    proposals_of: Option<String>,
+    /// As if the player had come this far with it (`trust`, `days`, `stage`, `knows.…`).
+    #[serde(default)]
+    story: Facts,
 }
 
 /// A trial about to be answered: the character, and its dialogues where the talk left them.
@@ -76,8 +82,15 @@ impl Trial {
         }
         let def = Definition::parse_as(&serde_yaml::to_string(&b.form)?, "talk")?;
         let lang = b.lang.map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty());
-        let mut t =
-            Trial { dialogues: dialogues_of(api, &def).await?, def, facts: Facts::new(), history: vec![], text, lang };
+        let mut t = Trial {
+            dialogues: dialogues_of(api, &def, b.proposals_of.as_deref()).await?,
+            def,
+            facts: b.story,
+            history: vec![],
+            text,
+            lang,
+        };
+        t.dialogues.story.as_if(PLAYER, &t.facts);
         let mut choices = b.choices.into_iter();
         for (who, line) in b.history {
             let line: String = line.chars().take(300).collect();
@@ -123,7 +136,7 @@ impl Trial {
             None => Some(("Vous".to_string(), self.text.clone())),
         };
         Turn {
-            persona: cfg.persona_with(&self.dialogues),
+            persona: cfg.persona_with(&self.dialogues) + &self.dialogues.story.told(PLAYER),
             situation,
             heard,
             history,
@@ -193,16 +206,21 @@ impl Trial {
 }
 
 /// Its written dialogues, as the studio holds them: its own and its mind's (`brain::give_dialogues`).
-pub(super) async fn dialogues_of(api: &Api, def: &Definition) -> Result<Dialogues> {
-    // A narrator's own proposals come first.
-    let proposed = super::proposals::own_dialogues(api).await?;
+pub(super) async fn dialogues_of(api: &Api, def: &Definition, proposals_of: Option<&str>) -> Result<Dialogues> {
+    let world = api.shared.board.world.read().unwrap().clone();
+    // The proposals tried come first.
+    let tried = super::proposals::tried(api, proposals_of).await?;
+    let proposed = &tried.dialogues;
     let minds = api.shared.minds.read().unwrap();
-    let mind = def.mind.as_ref().and_then(|m| minds.get(m));
+    let mind = def.mind.as_ref().and_then(|m| tried.minds.get(m).or_else(|| minds.get(m)));
     let all = api.shared.dialogues.read().unwrap();
     let ids = def.dialogues.iter().chain(mind.iter().flat_map(|m| m.dialogues.iter()));
     let written = ids.filter_map(|id| proposed.get(id).or_else(|| all.get(id))).map(|d| d.as_ref().clone());
     let list = crate::client::portrait::dodging(&def.dodges, "own").into_iter().chain(written).collect();
-    Ok(Dialogues::new(list))
+    let mut talks = Dialogues::new(list);
+    talks.story = crate::client::portrait::story(&def.arc, def.dodges.iter());
+    talks.story.world = world;
+    Ok(talks)
 }
 
 /// Its voice with nothing to do but talk, whatever tools it may be given in game.
@@ -235,6 +253,8 @@ pub(super) async fn talk_to_character(State(api): State<Api>, Json(b): Json<Talk
         "dialogue": dialogue,
         "node": node,
         "ended": a.ended,
+        // Where their story is: the step, the days, the secrets told.
+        "story": trial.dialogues.story.of(PLAYER),
         "choice": a.choice,
         // A secret page is never shown, even here: moderators read the studio too.
         "lore": a.lore.iter().filter(|p| p.shippable()).map(|p| json!({ "id": p.id, "text": p.text })).collect::<Vec<_>>(),

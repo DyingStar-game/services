@@ -595,6 +595,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/story": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The characters' secrets, how many players were told each, and what everybody knows (narration) */
+        get: operations["story"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/story/world/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Make something known to all the NPCs, a secret found out or an event (narration lead)
+         * @description Every NPC answers it when its words come up; the condition `world.<id>` holds from then on.
+         */
+        put: operations["tellTheWorld"];
+        post?: never;
+        /** No longer known to all; who was told a secret still knows it (narration lead) */
+        delete: operations["untellTheWorld"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the characters may know of the world, page by page, and who knows it (read only, no secret page) */
+        get: operations["lore"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lore/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What a character of this knowledge would find to answer a player, as in game */
+        post: operations["searchLore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/proposals/publish": {
         parameters: {
             query?: never;
@@ -1290,6 +1364,38 @@ export interface components {
             dialogues: string[];
             actionProfile: string[];
         };
+        Secret: {
+            id: string;
+            /** @description What the character says when it tells it */
+            say: string;
+            about: string[];
+            /** @description Who has it */
+            of: {
+                /** @enum {string} */
+                kind: "definition" | "portrait";
+                name: string;
+                title: string;
+            }[];
+            /** @description How many players were told */
+            players: number;
+            /** @description Known to all */
+            public: boolean;
+        };
+        WorldFact: {
+            id: string;
+            /** @description What anybody says of it */
+            text: string;
+            /** @description The words that bring it up */
+            about: string[];
+        };
+        LorePage: {
+            id: string;
+            /** @enum {string} */
+            level: "public" | "local" | "hearsay";
+            tags: string[];
+            roles: string[];
+            text: string;
+        };
         ProposalKey: {
             /** @enum {string} */
             kind: "dialogue" | "mind" | "definition" | "template" | "portrait";
@@ -1297,6 +1403,10 @@ export interface components {
             author: string;
         };
         Proposal: components["schemas"]["ProposalKey"] & {
+            /** @description The same as a tree */
+            form: {
+                [key: string]: unknown;
+            } | null;
             note: string | null;
             /** Format: date-time */
             at: string;
@@ -1835,6 +1945,12 @@ export interface operations {
                     lang?: string;
                     /** @description As if no model were on */
                     withoutModel?: boolean;
+                    /** @description With what this narrator proposes in place of what is in use (narration lead) */
+                    proposalsOf?: string;
+                    /** @description As if the player had come this far with it (`trust`, `days`, `stage`, `knows.…`) */
+                    story?: {
+                        [key: string]: number;
+                    };
                 };
             };
         };
@@ -1858,6 +1974,10 @@ export interface operations {
                         node: string | null;
                         /** @description The written dialogue is over */
                         ended: boolean;
+                        /** @description Where its story with the player is: `stage`, `days`, `knows.<secret>`, `done.<dialogue>` */
+                        story: {
+                            [key: string]: number;
+                        };
                         /** @description The branch the model picked; to send back in `choices` */
                         choice: number | null;
                         /** @description The passages of lore the model was given (never a secret one) */
@@ -1908,6 +2028,12 @@ export interface operations {
                     lang?: string;
                     /** @description As if no model were on */
                     withoutModel?: boolean;
+                    /** @description With what this narrator proposes in place of what is in use (narration lead) */
+                    proposalsOf?: string;
+                    /** @description As if the player had come this far with it (`trust`, `days`, `stage`, `knows.…`) */
+                    story?: {
+                        [key: string]: number;
+                    };
                 };
             };
         };
@@ -2680,6 +2806,7 @@ export interface operations {
                     "application/json": {
                         formatVersion: number;
                         at?: string;
+                        world?: components["schemas"]["WorldFact"][];
                         content: {
                             [key: string]: {
                                 name: string;
@@ -2938,6 +3065,141 @@ export interface operations {
                 };
             };
             403: components["responses"]["Error"];
+        };
+    };
+    story: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        secrets: components["schemas"]["Secret"][];
+                        world: components["schemas"]["WorldFact"][];
+                    };
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    tellTheWorld: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    text: string;
+                    about: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Known */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldFact"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    untellTheWorld: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Taken back */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    lore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: (components["schemas"]["LorePage"] & {
+                            knownBy: {
+                                key: string;
+                                name: string;
+                            }[];
+                        })[];
+                    };
+                };
+            };
+        };
+    };
+    searchLore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    text: string;
+                    /** @description The character's `llm.knowledge` */
+                    knowledge?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The best pages first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["LorePage"][];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
         };
     };
     publishProposals: {

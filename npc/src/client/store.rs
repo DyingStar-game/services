@@ -145,6 +145,21 @@ CREATE TABLE IF NOT EXISTS unheard (
     last_at   TEXT NOT NULL,
     PRIMARY KEY (npc_id, key)
 );
+CREATE TABLE IF NOT EXISTS stories (
+    npc_id  TEXT NOT NULL,
+    player  TEXT NOT NULL,
+    fact    TEXT NOT NULL,
+    value   DOUBLE PRECISION NOT NULL,
+    PRIMARY KEY (npc_id, player, fact)
+);
+CREATE INDEX IF NOT EXISTS stories_player ON stories (player, fact);
+CREATE TABLE IF NOT EXISTS world_facts (
+    id      TEXT PRIMARY KEY,
+    text    TEXT NOT NULL,
+    about   TEXT NOT NULL,
+    author  TEXT,
+    at      TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS workplaces (
     village         TEXT PRIMARY KEY,
     warehouse_id    TEXT NOT NULL,
@@ -441,6 +456,8 @@ impl Store {
         let mut n = r.map_err(db_err)?.rows_affected();
         // Ce que chaque PNJ ressent pour lui s'efface aussi.
         let gone = sqlx::query("DELETE FROM conversations WHERE player = $1").bind(player).execute(&self.pool).await;
+        n += gone.map_err(db_err)?.rows_affected();
+        let gone = sqlx::query("DELETE FROM stories WHERE player = $1").bind(player).execute(&self.pool).await;
         n += gone.map_err(db_err)?.rows_affected();
         let gone = sqlx::query("DELETE FROM names WHERE player = $1").bind(player).execute(&self.pool).await;
         n += gone.map_err(db_err)?.rows_affected();
@@ -848,6 +865,7 @@ impl Store {
         for table in [
             "memories",
             "names",
+            "stories",
             "assignments",
             "needs",
             "promises",
@@ -969,6 +987,86 @@ impl Store {
             .await
             .map_err(db_err)?;
         Ok(())
+    }
+
+    /// What `npc` lived with a player (`dialogue::story`), and the secrets any other told them.
+    pub async fn story(&self, npc: Uuid, player: &str) -> Result<crate::dialogue::Facts> {
+        let rows: Vec<(String, f64)> = sqlx::query_as(
+            "SELECT fact, MAX(value) FROM stories WHERE player = $1 AND (npc_id = $2 OR fact LIKE 'knows.%')
+             GROUP BY fact",
+        )
+        .bind(player)
+        .bind(npc.to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_err)?;
+        Ok(rows.into_iter().collect())
+    }
+
+    /// A story only goes on: a lower value is not kept.
+    pub async fn keep_story(&self, npc: Uuid, player: &str, fact: &str, value: f64) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO stories (npc_id, player, fact, value) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (npc_id, player, fact) DO UPDATE SET value = excluded.value
+             WHERE excluded.value > stories.value",
+        )
+        .bind(npc.to_string())
+        .bind(player)
+        .bind(fact)
+        .bind(value)
+        .execute(&self.pool)
+        .await
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// How many players were told each secret, by its name.
+    pub async fn told_to(&self) -> Result<std::collections::HashMap<String, i64>> {
+        let rows: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT fact, COUNT(DISTINCT player) FROM stories WHERE fact LIKE 'knows.%' AND value > 0 GROUP BY fact",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_err)?;
+        let id = |f: String| f.strip_prefix(crate::dialogue::story::KNOWS).map(str::to_string);
+        Ok(rows.into_iter().filter_map(|(f, n)| Some((id(f)?, n))).collect())
+    }
+
+    /// What a lead made known to all, the oldest first.
+    pub async fn world_facts(&self) -> Result<Vec<crate::dialogue::story::WorldFact>> {
+        let rows: Vec<(String, String, String)> =
+            sqlx::query_as("SELECT id, text, about FROM world_facts ORDER BY at, id")
+                .fetch_all(&self.pool)
+                .await
+                .map_err(db_err)?;
+        let of = |(id, text, about): (String, String, String)| crate::dialogue::story::WorldFact {
+            id,
+            text,
+            about: serde_json::from_str(&about).unwrap_or_default(),
+        };
+        Ok(rows.into_iter().map(of).collect())
+    }
+
+    pub async fn keep_world_fact(&self, f: &crate::dialogue::story::WorldFact, author: Option<&str>) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO world_facts (id, text, about, author, at) VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (id) DO UPDATE SET text = excluded.text, about = excluded.about, author = excluded.author",
+        )
+        .bind(&f.id)
+        .bind(&f.text)
+        .bind(serde_json::to_string(&f.about)?)
+        .bind(author)
+        .bind(now())
+        .execute(&self.pool)
+        .await
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// Whether there was one.
+    pub async fn drop_world_fact(&self, id: &str) -> Result<bool> {
+        let q = sqlx::query("DELETE FROM world_facts WHERE id = $1").bind(id);
+        Ok(q.execute(&self.pool).await.map_err(db_err)?.rows_affected() > 0)
     }
 
     /// A citizen of the crowd was lent a body: who they are, to know them again.
@@ -1455,6 +1553,36 @@ mod tests {
         }
         assert_eq!(s.prominent(3, 3).await.unwrap(), vec![citizen_id(&of(1))]);
         assert_eq!(s.prominent(1, 3).await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_story_goes_on_a_secret_is_known_everywhere_and_goes_with_the_player() {
+        let m = Store::in_memory().await.unwrap();
+        let (lea, max) = (Uuid::new_v4(), Uuid::new_v4());
+        for (npc, player, fact, v) in [
+            (lea, "alice", "stage", 2.0),
+            (lea, "alice", "stage", 1.0),
+            (lea, "alice", "knows.puits_7", 1.0),
+            (max, "alice", "knows.puits_7", 1.0),
+            (max, "bob", "days", 3.0),
+        ] {
+            m.keep_story(npc, player, fact, v).await.unwrap();
+        }
+        let of = |npc, player| m.story(npc, player);
+        assert_eq!(of(lea, "alice").await.unwrap()["stage"], 2.0, "never back");
+        let third = of(Uuid::new_v4(), "alice").await.unwrap();
+        assert_eq!(third, [("knows.puits_7".to_string(), 1.0)].into(), "the secret, not the story");
+        assert_eq!(m.told_to().await.unwrap(), [("puits_7".to_string(), 1)].into());
+        m.forget_player("alice").await.unwrap();
+        assert!(of(lea, "alice").await.unwrap().is_empty() && !of(max, "bob").await.unwrap().is_empty());
+        m.drop_npc(max).await.unwrap();
+        assert!(of(max, "bob").await.unwrap().is_empty());
+        let mut f = crate::dialogue::story::WorldFact { id: "x".into(), text: "A".into(), about: vec!["puits".into()] };
+        m.keep_world_fact(&f, Some("line")).await.unwrap();
+        f.text = "B".into();
+        m.keep_world_fact(&f, None).await.unwrap();
+        assert_eq!(m.world_facts().await.unwrap(), vec![f]);
+        assert!(m.drop_world_fact("x").await.unwrap() && !m.drop_world_fact("x").await.unwrap());
     }
 
     #[tokio::test]

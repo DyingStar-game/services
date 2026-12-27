@@ -111,6 +111,8 @@ paths:
                   items: { type: [integer, 'null'] }
                 lang: { type: string, description: The language of the player's game (« fr »); absent, not known }
                 withoutModel: { type: boolean, description: As if no model were on }
+                proposalsOf: { type: string, description: With what this narrator proposes in place of what is in use (narration lead) }
+                story: { type: object, additionalProperties: { type: number }, description: 'As if the player had come this far with it (`trust`, `days`, `stage`, `knows.…`)' }
       responses:
         '200':
           description: 'What it says (null, it keeps quiet) and where the line comes from'
@@ -118,7 +120,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [say, source, dialogue, node, ended, choice, lore, model, latencyMs]
+                required: [say, source, dialogue, node, ended, choice, lore, model, latencyMs, story]
                 properties:
                   say: { type: [string, 'null'] }
                   source:
@@ -131,6 +133,7 @@ paths:
                   dialogue: { type: [string, 'null'], description: The written dialogue that answered }
                   node: { type: [string, 'null'], description: The step it is at }
                   ended: { type: boolean, description: The written dialogue is over }
+                  story: { type: object, additionalProperties: { type: number }, description: 'Where its story with the player is: `stage`, `days`, `knows.<secret>`, `done.<dialogue>`' }
                   choice: { type: [integer, 'null'], description: The branch the model picked; to send back in `choices` }
                   lore:
                     type: array
@@ -174,6 +177,8 @@ paths:
                   items: { type: [integer, 'null'] }
                 lang: { type: string, description: The language of the player's game (« fr »); absent, not known }
                 withoutModel: { type: boolean, description: As if no model were on }
+                proposalsOf: { type: string, description: With what this narrator proposes in place of what is in use (narration lead) }
+                story: { type: object, additionalProperties: { type: number }, description: 'As if the player had come this far with it (`trust`, `days`, `stage`, `knows.…`)' }
       responses:
         '200':
           description: The messages that would be sent
@@ -708,6 +713,7 @@ paths:
                 properties:
                   formatVersion: { type: integer }
                   at: { type: string }
+                  world: { type: array, items: { $ref: '#/components/schemas/WorldFact' } }
                   content: { type: object, additionalProperties: { type: array, items: { type: object, required: [name, yaml], properties: { name: { type: string }, yaml: { type: string } } } } }
                   npcs: { type: array, items: { type: object, additionalProperties: true } }
   /api/backup/restore:
@@ -842,6 +848,95 @@ paths:
                 properties:
                   items: { type: array, items: { $ref: '#/components/schemas/Proposal' } }
         '403': { $ref: '#/components/responses/Error' }
+  /api/story:
+    get:
+      operationId: story
+      summary: The characters' secrets, how many players were told each, and what everybody knows (narration)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [secrets, world]
+                properties:
+                  secrets: { type: array, items: { $ref: '#/components/schemas/Secret' } }
+                  world: { type: array, items: { $ref: '#/components/schemas/WorldFact' } }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/story/world/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+    put:
+      operationId: tellTheWorld
+      summary: Make something known to all the NPCs, a secret found out or an event (narration lead)
+      description: Every NPC answers it when its words come up; the condition `world.<id>` holds from then on.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text, about]
+              properties:
+                text: { type: string, maxLength: 300 }
+                about: { type: array, minItems: 1, items: { type: string } }
+      responses:
+        '200': { description: Known, content: { application/json: { schema: { $ref: '#/components/schemas/WorldFact' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: untellTheWorld
+      summary: No longer known to all; who was told a secret still knows it (narration lead)
+      responses:
+        '204': { description: Taken back }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/lore:
+    get:
+      operationId: lore
+      summary: What the characters may know of the world, page by page, and who knows it (read only, no secret page)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: '#/components/schemas/LorePage'
+                        - type: object
+                          required: [knownBy]
+                          properties:
+                            knownBy: { type: array, items: { type: object, required: [key, name], properties: { key: { type: string }, name: { type: string } } } }
+  /api/lore/search:
+    post:
+      operationId: searchLore
+      summary: What a character of this knowledge would find to answer a player, as in game
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties:
+                text: { type: string, maxLength: 300 }
+                knowledge: { type: array, items: { type: string }, description: The character's `llm.knowledge` }
+      responses:
+        '200':
+          description: The best pages first
+          content:
+            application/json:
+              schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/LorePage' } } } }
+        '400': { $ref: '#/components/responses/Error' }
   /api/proposals/publish:
     post:
       operationId: publishProposals
@@ -1650,6 +1745,38 @@ components:
         mind: { type: [string, 'null'] }
         dialogues: { type: array, items: { type: string } }
         actionProfile: { type: array, items: { type: string } }
+    Secret:
+      type: object
+      required: [id, say, about, of, players, public]
+      properties:
+        id: { type: string }
+        say: { type: string, description: What the character says when it tells it }
+        about: { type: array, items: { type: string } }
+        of:
+          type: array
+          description: Who has it
+          items:
+            type: object
+            required: [kind, name, title]
+            properties: { kind: { type: string, enum: [definition, portrait] }, name: { type: string }, title: { type: string } }
+        players: { type: integer, description: How many players were told }
+        public: { type: boolean, description: Known to all }
+    WorldFact:
+      type: object
+      required: [id, text, about]
+      properties:
+        id: { type: string }
+        text: { type: string, description: What anybody says of it }
+        about: { type: array, items: { type: string }, description: The words that bring it up }
+    LorePage:
+      type: object
+      required: [id, level, tags, roles, text]
+      properties:
+        id: { type: string }
+        level: { type: string, enum: [public, local, hearsay] }
+        tags: { type: array, items: { type: string } }
+        roles: { type: array, items: { type: string } }
+        text: { type: string }
     ProposalKey:
       type: object
       required: [kind, name, author]
@@ -1661,8 +1788,9 @@ components:
       allOf:
         - $ref: '#/components/schemas/ProposalKey'
         - type: object
-          required: [note, at, comment, yaml, inUse, outdated]
+          required: [note, at, comment, yaml, form, inUse, outdated]
           properties:
+            form: { type: [object, 'null'], additionalProperties: true, description: The same as a tree }
             note: { type: [string, 'null'] }
             at: { type: string, format: date-time }
             comment: { type: [string, 'null'], description: What a lead asked to change }

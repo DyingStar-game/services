@@ -746,6 +746,7 @@ impl LlmTurn {
         }
         let Outcome::Reply { dialogue, node, line, effects, emote, ended } = outcome else { return Ok(false) };
         info!(npc = %ctx.npc_name, %dialogue, %node, ended, "dialogue");
+        crate::mind::affinity::talked(&ctx.state, &h.uuid);
         for (fact, v) in effects {
             ctx.state.set(format!("fact:{fact}"), serde_json::to_value(v).unwrap_or_default());
         }
@@ -948,9 +949,10 @@ impl LlmTurn {
         Village { me, name: &village, rumors: &rt.rumors }.tell(interlocutor, &self.name_of(ctx, interlocutor), kind);
     }
 
-    /// Sa persona, et sa façon de parler tirée de ses dialogues (ton, exemples).
-    fn persona(&self, cfg: &LlmConfig) -> String {
-        cfg.persona_with(&self.dialogues.lock().unwrap())
+    /// Sa persona, sa façon de parler tirée de ses dialogues (ton, exemples), et où en est son histoire avec `player`.
+    fn persona(&self, cfg: &LlmConfig, player: &str) -> String {
+        let d = self.dialogues.lock().unwrap();
+        cfg.persona_with(&d) + &d.story.told(player)
     }
 
     /// Une réplique que le modèle formule d'après `brief`, avec sa persona, pour
@@ -982,7 +984,7 @@ impl LlmTurn {
         }
         situation.push_str(&brief);
         let turn = Turn {
-            persona: self.persona(cfg),
+            persona: self.persona(cfg, interlocutor),
             situation,
             history: self.threads.history(interlocutor, Instant::now()),
             fixed_language: self.fixed_language(cfg),
@@ -1848,7 +1850,7 @@ impl LlmTurn {
         };
         let lore = lore_hits.iter().map(crate::llm::lore::Passage::line).collect();
         let turn = Turn {
-            persona: self.persona(cfg),
+            persona: self.persona(cfg, &interlocutor),
             situation,
             // Of a newcomer who spoke before, the language is known; of the others, not until their first word.
             heard_lang: match &heard {
@@ -4818,11 +4820,11 @@ mod tests {
             counter_examples: vec!["Bien sûr ! Comment puis-je vous aider ?".into()],
             ..Default::default()
         };
-        let p = a.persona(&cfg);
+        let p = a.persona(&cfg, ALICE);
         assert!(p.starts_with("Karl, magasinier."));
         assert!(p.contains("par exemple : « Hm. Au fond. » ; « Tu paies ou tu pars. »"), "{p}");
         assert!(p.contains("Tu ne dis jamais des choses comme : « Bien sûr ! Comment puis-je vous aider ? »"), "{p}");
-        assert_eq!(a.persona(&LlmConfig { persona: Some("Karl.".into()), ..Default::default() }), "Karl.");
+        assert_eq!(a.persona(&LlmConfig { persona: Some("Karl.".into()), ..Default::default() }, ALICE), "Karl.");
     }
 
     fn on_clone(k: &ToolCtx) -> ToolCtx {

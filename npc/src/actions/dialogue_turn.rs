@@ -77,7 +77,7 @@ impl DialogueTurn {
 
     /// A player's line not answered yet.
     fn next(&self, ctx: &ActionContext) -> Option<Heard> {
-        if self.model_plays() || ctx.send.is_silenced() || self.talks.lock().unwrap().list.is_empty() {
+        if self.model_plays() || ctx.send.is_silenced() || self.talks.lock().unwrap().is_mute() {
             return None;
         }
         let handled = self.handled.lock().unwrap();
@@ -112,6 +112,8 @@ impl DialogueTurn {
             }
         }
         let Outcome::Reply { dialogue, node, line, effects, emote, ended } = outcome else { return Ok(()) };
+        // A written conversation brings them closer too.
+        crate::mind::affinity::talked(&ctx.state, &h.uuid);
         for (fact, v) in effects {
             ctx.state.set(format!("fact:{fact}"), serde_json::to_value(v).unwrap_or_default());
         }

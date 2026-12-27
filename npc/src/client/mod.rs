@@ -337,6 +337,7 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
         overrides: std::sync::RwLock::new(store.overrides().await?),
     });
     *shared.board.portraits.write().unwrap() = content::portraits(&store).await?;
+    *shared.board.world.write().unwrap() = Arc::new(crate::dialogue::story::World::new(store.world_facts().await?));
     *shared.board.llm.write().unwrap() = cfg.llm.clone();
     let runtime = |s: &LlmSettings| {
         LlmRuntime::from_settings(s, Some(Arc::clone(&store) as Arc<dyn crate::llm::MemoryStore>), EventSink::log())
@@ -585,6 +586,8 @@ pub struct Board {
     pub defs: std::sync::RwLock<Arc<Vec<Definition>>>,
     /// The narration's portraits of the notables, by name (`portrait`).
     pub portraits: std::sync::RwLock<HashMap<String, Arc<portrait::Portrait>>>,
+    /// What the whole world knows by now (`dialogue::story`).
+    pub world: std::sync::RwLock<Arc<crate::dialogue::story::World>>,
     /// Who is who in the villages, as everybody there knows (`who`).
     pub who: std::sync::RwLock<who::Directory>,
     /// The NPCs with an open manual task (`tasks`): their brains look for it.
