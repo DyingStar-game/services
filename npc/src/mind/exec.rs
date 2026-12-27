@@ -248,7 +248,8 @@ pub async fn run(
             if has_voice && !spoken_to {
                 ctx.state.set(super::social::OPEN_KEY, json!(who));
                 let deadline = Instant::now() + OPEN_WAIT;
-                while Instant::now() < deadline && ctx.state.get(super::social::OPEN_KEY).is_some() {
+                while Instant::now() < deadline && ctx.state.get(super::social::OPEN_KEY).is_some_and(|v| v.is_string())
+                {
                     time::sleep(POLL).await;
                 }
                 opened = ctx.state.remove(super::social::OPEN_KEY).is_none();

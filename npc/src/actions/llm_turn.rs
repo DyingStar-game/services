@@ -431,6 +431,9 @@ impl LlmTurn {
         let approached = self.approached.lock().unwrap();
         p.nearby
             .iter()
+            // Another NPC is no newcomer: after a restart a whole village would greet itself, one model turn each,
+            // and players would wait behind. NPCs go and talk to each other by their mind (`mind::social`).
+            .filter(|n| !n.is_npc)
             // Busy talking with someone else: he does not cut in to greet.
             .filter(|n| !overheard.iter().any(|o| o.from == n.uuid && now.duration_since(o.at) < CONVERSATION_HOLD))
             .find(|n| {
@@ -946,7 +949,11 @@ impl LlmTurn {
     /// What this character saw `interlocutor` do, told to the village (`mind::regard`).
     fn gossip(&self, ctx: &ActionContext, rt: &LlmRuntime, interlocutor: &str, kind: crate::mind::rumor::Kind) {
         let (Some(me), Some(village)) = (self.one(ctx), self.village_of(ctx)) else { return };
-        Village { me, name: &village, rumors: &rt.rumors, close: &[] }.tell(interlocutor, &self.name_of(ctx, interlocutor), kind);
+        Village { me, name: &village, rumors: &rt.rumors, close: &[] }.tell(
+            interlocutor,
+            &self.name_of(ctx, interlocutor),
+            kind,
+        );
     }
 
     /// Sa persona, sa façon de parler tirée de ses dialogues (ton, exemples), et où en est son histoire avec `player`.
@@ -1430,7 +1437,7 @@ impl Action for LlmTurn {
             return false;
         }
         // A conversation its mind wants opened.
-        if ctx.state.get(crate::mind::social::OPEN_KEY).is_some() {
+        if ctx.state.get(crate::mind::social::OPEN_KEY).is_some_and(|v| v.is_string()) {
             return true;
         }
         self.listen(&perceive(&ctx.world, Instant::now()));
@@ -1452,6 +1459,9 @@ impl Action for LlmTurn {
         if let Some(to) = ctx.state.get(crate::mind::social::OPEN_KEY).and_then(|v| v.as_str().map(str::to_string)) {
             if self.open_talk(ctx, &to).await? {
                 ctx.state.remove(crate::mind::social::OPEN_KEY);
+            } else {
+                // Not again: the mind says a written line at once.
+                ctx.state.set(crate::mind::social::OPEN_KEY, crate::mind::social::OPEN_FAILED);
             }
             return Ok(());
         }
@@ -1624,8 +1634,12 @@ impl LlmTurn {
         // Ce que ce joueur lui inspire (`mind::regard`) : un échange de plus, le ton de sa phrase, les ouï-dire.
         let rumor_lines = if matches!(&trigger, Trigger::Heard(h) if !h.is_npc) {
             let village = self.village_of(ctx);
-            let village =
-                village.as_deref().zip(self.one(ctx)).map(|(name, me)| Village { me, name, rumors: &rt.rumors, close: &cfg.close });
+            let village = village.as_deref().zip(self.one(ctx)).map(|(name, me)| Village {
+                me,
+                name,
+                rumors: &rt.rumors,
+                close: &cfg.close,
+            });
             let tone = Tone { kind: asked.kind, rude: asked.rude };
             let name = self.name_of(ctx, &interlocutor);
             crate::mind::regard::on_line(&ctx.state, ctx.send.desk(), &interlocutor, &name, tone, village.as_ref())
@@ -2654,6 +2668,27 @@ mod tests {
         assert!(c.state.get(crate::mind::social::OPEN_KEY).is_none(), "done: no written line on top");
         let user = fake.seen.lock().unwrap()[0].messages[1].content.clone();
         assert!(user.contains("Engage la conversation"), "{user}");
+    }
+
+    #[tokio::test]
+    async fn a_model_that_fails_to_open_a_conversation_is_asked_once() {
+        let (rt, _) = runtime(&["?", "?", "?", "?"], true);
+        let a = action(Some(json!({})), Some(rt));
+        let (mut c, _rx) = ctx(world_with_alice(1002.0));
+        c.state.set(crate::mind::social::OPEN_KEY, json!(ALICE));
+        a.run_chat(&mut c).await.unwrap();
+        assert_eq!(c.state.get(crate::mind::social::OPEN_KEY), Some(crate::mind::social::OPEN_FAILED));
+    }
+
+    #[tokio::test]
+    async fn another_npc_is_no_newcomer() {
+        let (rt, fake) = runtime(&[r#"{"tool":"say","text":"Salut."}"#], true);
+        let a = action(Some(json!({})), Some(rt));
+        let w = world_with_alice(1002.0);
+        w.players.get_mut(ALICE).unwrap().is_npc = true;
+        let (c, _rx) = ctx(w);
+        assert!(!a.can_run(&c));
+        assert_eq!(fake.calls(), 0);
     }
 
     #[tokio::test]
