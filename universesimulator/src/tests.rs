@@ -1583,8 +1583,49 @@ async fn the_crowd_earns_and_spends_only_when_switched_on(pool: PgPool) {
     let on = three_hours_later().await;
     assert!(on.wages_paid > 0 && on.spent > 0, "{on:?}");
     assert_eq!(on.fund + on.spent + on.imported, on.wages_paid, "money is moved, never made");
+    let books = db::power_books(&st.pool).await.unwrap().remove(0);
+    assert_eq!((books.wages_paid, books.returned, books.unaccounted), (on.wages_paid, on.spent, 0), "{books:?}");
     let other = db::list_economy(&st.pool, Some(id(V2))).await.unwrap().remove(0);
     assert_eq!(other.wages_paid, 0, "one village at a time");
     let later = three_hours_later().await;
     assert!(later.wages_paid > on.wages_paid, "the ledger is read back: {later:?}");
+}
+
+/// The world file of ARES as it ships: its economy balances to the credit, and what players do not deliver has a cost.
+#[sqlx::test(migrations = "./migrations")]
+async fn every_credit_of_the_shipped_world_is_accounted_for(pool: PgPool) {
+    use crate::db::population as db;
+    let shipped: import::WorldFile = serde_json::from_str(include_str!("../seeds/tarsis_3-ares.json")).unwrap();
+    let fake = Arc::new(FakeWorld::new());
+    populate(&fake);
+    let st = state(pool, fake.clone(), Config { sim_time_scale: 1.0, ..config() });
+    let mut file = world_file(1_000_000);
+    (file.federation.population, file.federation.citizen_offices) = (shipped.federation.population, shipped.federation.citizen_offices);
+    (file.federation.offices, file.federation.npc_only) = (shipped.federation.offices, shipped.federation.npc_only);
+    let r = import::import(&st, file).await.unwrap();
+    assert!(r.settings_proposed > 10);
+    let fed = catalog::list_federations(&st.pool).await.unwrap().remove(0);
+    assert!(fake.with(|s| s.npc_only.contains(&fed.political_entity_id)));
+    // V1's work takes far more than it has.
+    sqlx::query("UPDATE village_flows SET source = 'industry', rate_per_hour = -5000 WHERE village_id = $1").bind(id(V1)).execute(&st.pool).await.unwrap();
+    db::set_enabled(&st.pool, true).await.unwrap();
+    simulation::tick(&st, true).await.unwrap();
+    for _ in 0..4 {
+        sqlx::query("UPDATE population_state SET last_step_at = now() - interval '12 hours 5 minutes'").execute(&st.pool).await.unwrap();
+        let r = simulation::tick(&st, true).await.unwrap();
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+    }
+    let books = db::power_books(&st.pool).await.unwrap().remove(0);
+    assert!(books.wages_paid > 0 && books.returned > 0 && books.held > 0 && books.abroad > books.convoys, "{books:?}");
+    assert!(books.convoys > 0, "goods nobody delivered are bought: {books:?}");
+    assert_eq!(books.unaccounted, 0, "{books:?}");
+    let v1 = world::get_village(&st.pool, id(V1)).await.unwrap().unwrap();
+    let facts = db::village_facts(&st.pool, &v1).await.unwrap();
+    assert!(facts.work_is_short);
+    assert_eq!(facts.officers.iter().map(|o| o.title.as_str()).collect::<Vec<_>>(), ["Second", "Greffier"]);
+    // What somebody set since is theirs.
+    db::put_setting(&st.pool, "default", "", "pay_itinerant_day", 80.0).await.unwrap();
+    let mut again = world_file(1_000_000);
+    again.federation.population = serde_json::from_value(serde_json::json!({ "defaults": { "pay_itinerant_day": 60 } })).unwrap();
+    assert_eq!(import::import(&st, again).await.unwrap().settings_proposed, 0);
 }

@@ -63,6 +63,19 @@ pub async fn list_settings(pool: &PgPool) -> Result<Vec<SettingRow>> {
     Ok(sqlx::query_as("SELECT scope, scope_key, key, value FROM population_settings ORDER BY scope, scope_key, key").fetch_all(pool).await?)
 }
 
+/// A setting the world file proposes: what somebody has set since stays.
+pub async fn propose_setting(pool: &PgPool, scope: &str, scope_key: &str, key: &str, value: f64) -> Result<bool> {
+    Ok(sqlx::query("INSERT INTO population_settings (scope, scope_key, key, value) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING")
+        .bind(scope)
+        .bind(scope_key)
+        .bind(key)
+        .bind(value)
+        .execute(pool)
+        .await?
+        .rows_affected()
+        > 0)
+}
+
 pub async fn put_setting(pool: &PgPool, scope: &str, scope_key: &str, key: &str, value: f64) -> Result<()> {
     sqlx::query(
         "INSERT INTO population_settings (scope, scope_key, key, value) VALUES ($1, $2, $3, $4)
@@ -321,6 +334,7 @@ pub struct EconomyRow {
     pub wages_paid: i64,
     pub spent: i64,
     pub imported: i64,
+    pub convoys: i64,
     pub coupons_issued: i64,
     pub coupons_spent: i64,
     pub activity: f64,
@@ -329,10 +343,46 @@ pub struct EconomyRow {
 
 pub async fn list_economy(pool: &PgPool, village: Option<Uuid>) -> Result<Vec<EconomyRow>> {
     Ok(sqlx::query_as(
-        "SELECT village_id, anonymous_share AS fund, coupons, wages_paid, spent, imported, coupons_issued, coupons_spent, activity, hardship
+        "SELECT village_id, anonymous_share AS fund, coupons, wages_paid, spent, imported, convoys, coupons_issued, coupons_spent, activity, hardship
          FROM village_funds WHERE ($1::UUID IS NULL OR village_id = $1) ORDER BY village_id",
     )
     .bind(village)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// The accounts of a power with its crowd, in credits: every one that left it is somewhere.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PowerBooks {
+    pub federation_id: Uuid,
+    pub code: String,
+    /// What it paid out: the wages, and the goods its convoys brought.
+    pub wages_paid: i64,
+    pub convoys: i64,
+    /// What came back: lodging and its shops.
+    pub returned: i64,
+    /// What it must issue or earn elsewhere: paid out less returned.
+    pub to_issue: i64,
+    /// Where that is: off the planet, or with the inhabitants (and what they left to their village).
+    pub abroad: i64,
+    pub held: i64,
+    /// `to_issue - abroad - held`: 0, or somebody made or lost money.
+    pub unaccounted: i64,
+}
+
+pub async fn power_books(pool: &PgPool) -> Result<Vec<PowerBooks>> {
+    Ok(sqlx::query_as(
+        "SELECT *, to_issue - abroad - held AS unaccounted FROM (
+            SELECT f.id AS federation_id, f.code, sum(v.wages_paid)::BIGINT AS wages_paid, sum(v.convoys)::BIGINT AS convoys,
+                   sum(v.spent)::BIGINT AS returned, sum(v.wages_paid + v.convoys - v.spent)::BIGINT AS to_issue,
+                   sum(v.imported + v.convoys)::BIGINT AS abroad,
+                   sum(v.anonymous_share + v.to_commune + COALESCE(n.wealth, 0))::BIGINT AS held
+            FROM village_funds v JOIN villages w ON w.id = v.village_id JOIN federations f ON f.id = w.federation_id
+            LEFT JOIN (SELECT village_id, sum(wealth_share) AS wealth FROM notables WHERE died_years IS NULL GROUP BY village_id) n
+                   ON n.village_id = v.village_id
+            GROUP BY f.id, f.code) b ORDER BY code",
+    )
     .fetch_all(pool)
     .await?)
 }
@@ -347,6 +397,7 @@ pub async fn load_purses(pool: &PgPool) -> Result<HashMap<Uuid, Purse>> {
                 wages: r.wages_paid,
                 spent: r.spent,
                 imported: r.imported,
+                convoys: r.convoys,
                 coupons_issued: r.coupons_issued,
                 coupons_spent: r.coupons_spent,
                 activity: r.activity,
@@ -362,9 +413,9 @@ pub async fn save_purses(db: &mut sqlx::PgConnection, purses: &HashMap<Uuid, Pur
     let (ids, p): (Vec<Uuid>, Vec<&Purse>) = purses.iter().map(|(id, p)| (*id, p)).unzip();
     sqlx::query(
         "UPDATE village_funds f SET coupons = t.coupons, wages_paid = t.wages, spent = t.spent, imported = t.imported,
-            coupons_issued = t.issued, coupons_spent = t.used, activity = t.activity, hardship = t.hardship
-         FROM UNNEST($1::UUID[], $2::BIGINT[], $3::BIGINT[], $4::BIGINT[], $5::BIGINT[], $6::BIGINT[], $7::BIGINT[], $8::DOUBLE PRECISION[], $9::DOUBLE PRECISION[])
-              AS t(id, coupons, wages, spent, imported, issued, used, activity, hardship)
+            coupons_issued = t.issued, coupons_spent = t.used, activity = t.activity, hardship = t.hardship, convoys = t.convoys
+         FROM UNNEST($1::UUID[], $2::BIGINT[], $3::BIGINT[], $4::BIGINT[], $5::BIGINT[], $6::BIGINT[], $7::BIGINT[], $8::DOUBLE PRECISION[], $9::DOUBLE PRECISION[], $10::BIGINT[])
+              AS t(id, coupons, wages, spent, imported, issued, used, activity, hardship, convoys)
          WHERE f.village_id = t.id",
     )
     .bind(ids)
@@ -376,6 +427,7 @@ pub async fn save_purses(db: &mut sqlx::PgConnection, purses: &HashMap<Uuid, Pur
     .bind(p.iter().map(|p| p.coupons_spent).collect::<Vec<_>>())
     .bind(p.iter().map(|p| p.activity).collect::<Vec<_>>())
     .bind(p.iter().map(|p| p.hardship).collect::<Vec<_>>())
+    .bind(p.iter().map(|p| p.convoys).collect::<Vec<_>>())
     .execute(db)
     .await?;
     Ok(())
@@ -466,6 +518,10 @@ pub struct VillageFacts {
     pub statuses: Statuses,
     /// Who heads a company of the power and lives here, in the order of their tickers (`companies`).
     pub heads: Vec<CompanyHead>,
+    /// The offices of the village that citizens hold, in the order of the power's world file.
+    pub officers: Vec<Officer>,
+    /// Its work lacks goods: those paid by the task feel it.
+    pub work_is_short: bool,
     /// Real days an itinerant worker stays at most (0 = no transfers), and the citizens who are not transferred.
     pub transfer_days: f64,
     pub kept: Vec<i64>,
@@ -489,6 +545,18 @@ pub struct CompanyHead {
     pub name: String,
     pub title: String,
 }
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Officer {
+    /// The village's political entity in `social`.
+    pub entity_id: Uuid,
+    pub name: String,
+    pub title: String,
+}
+
+/// Below that share of its work, a village's people talk of it.
+const SHORT_WORK: f64 = 0.7;
 
 /// What the village lives through right now (`population::events`).
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -527,6 +595,8 @@ pub async fn village_facts(pool: &PgPool, village: &crate::db::world::Village) -
     let players: Option<i32> = sqlx::query_scalar("SELECT players FROM village_presence WHERE village_id = $1 AND seen_at > now() - interval '5 minutes'").bind(village.id).fetch_optional(&mut *tx).await?;
     let heads: Vec<CompanyHead> = sqlx::query_as("SELECT corporation_id, name, head_title AS title FROM companies WHERE seat_village_id = $1 AND head_title IS NOT NULL ORDER BY ticker").bind(village.id).fetch_all(&mut *tx).await?;
     let kept: Vec<i64> = sqlx::query_scalar("SELECT citizen FROM village_kept WHERE village_id = $1 ORDER BY citizen").bind(village.id).fetch_all(&mut *tx).await?;
+    let offices: Vec<String> = sqlx::query_scalar::<_, Vec<String>>("SELECT citizen_offices FROM federations WHERE id = $1").bind(village.federation_id).fetch_one(&mut *tx).await?;
+    let activity: Option<f64> = sqlx::query_scalar("SELECT activity FROM village_funds WHERE village_id = $1").bind(village.id).fetch_optional(&mut *tx).await?;
     tx.commit().await?;
     let (live, c) = if rows.is_empty() {
         (false, Cohorts::initial(village.population, &crate::population::Settings::default()))
@@ -558,6 +628,8 @@ pub async fn village_facts(pool: &PgPool, village: &crate::db::world::Village) -
         draw_cap: settings.get("crowd_draw_cap").round().max(0.0) as i64,
         statuses: Statuses::of(&settings, events.convoy),
         heads,
+        officers: offices.into_iter().map(|title| Officer { entity_id: village.political_entity_id, name: village.name.clone(), title }).collect(),
+        work_is_short: settings.get("crowd_economy") >= 1.0 && activity.is_some_and(|a| a < SHORT_WORK),
         transfer_days: settings.get("crowd_transfer_days").max(0.0),
         kept,
         curfew_hour: settings.get("crowd_curfew_hour").clamp(0.0, 24.0),

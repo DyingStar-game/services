@@ -84,6 +84,12 @@ impl SocialClient for HttpSocial {
         Ok(answer.is_some_and(|a| a["adopted"] == true))
     }
 
+    async fn set_npc_only(&self, id: Uuid, npc_only: bool) -> Result<()> {
+        // No such route in a social from before it: left as it was.
+        let _: Option<Value> = optional(self.0.put(&format!("/politics/{id}/npc-only"), &json!({ "npcOnly": npc_only })).await)?;
+        Ok(())
+    }
+
     async fn ensure_company(&self, company: &WorldCompany) -> Result<Uuid> {
         #[derive(Deserialize)]
         struct Created {

@@ -31,6 +31,8 @@ pub struct FakeState {
     pub companies: HashMap<String, (Uuid, WorldCompany)>,
     /// The account has not the role to found them.
     pub refuses_companies: bool,
+    /// The powers whose offices are kept for NPCs.
+    pub npc_only: std::collections::HashSet<Uuid>,
     /// Tickers players took first.
     pub players_tickers: Vec<String>,
     /// Offices given to an entity (the usual ones otherwise).
@@ -173,6 +175,11 @@ impl SocialClient for FakeWorld {
 
     async fn adopt_offices(&self, id: Uuid, offices: &[Office]) -> Result<bool> {
         Ok(self.with(|s| s.offices.insert(id, offices.to_vec()).is_none()))
+    }
+
+    async fn set_npc_only(&self, id: Uuid, npc_only: bool) -> Result<()> {
+        self.with(|s| if npc_only { s.npc_only.insert(id) } else { s.npc_only.remove(&id) });
+        Ok(())
     }
 
     async fn ensure_company(&self, company: &WorldCompany) -> Result<Uuid> {

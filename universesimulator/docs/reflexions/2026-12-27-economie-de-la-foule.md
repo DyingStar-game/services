@@ -229,14 +229,23 @@ Le moteur ne connaît que des statuts, des paies, un logement et un magasin. Rie
 propres valeurs, par type de village ou par village. Il manque un étage « par pouvoir » dans les réglages : à ajouter quand
 le deuxième pouvoir arrivera.
 
-## 9. Questions pour toi
+## 9. Décisions (27 décembre 2026)
 
-1. **Usines sans joueurs :** ARES garde-t-elle un minimum de travail ? Je propose 0,4. Ou faut-il plutôt baisser leur
-   consommation ?
-2. **La foule des mines extrait-elle vraiment du minerai ?** Aujourd'hui non, seuls les joueurs remplissent les dépôts. Si
-   oui, elle fait concurrence aux missions de minage.
-3. **Les montants :** un joueur gagne-t-il vraiment en une mission plus qu'un ambulant en un mois ?
-4. **Les importations des cadres :** cet argent disparaît-il, ou revient-il par l'exportation ?
-5. **Les rations :** seront-elles une marchandise à transporter ? Quelle part apportent les convois d'ARES ?
-6. **Les dettes** (outils, soins, prothèses) : le lore y tient. Faut-il les compter, ou seulement en parler ?
-7. **Les coupons :** un joueur pourra-t-il un jour en recevoir ou en échanger ?
+**Principe :** une économie poussée et réaliste, sans argent magique. Chaque crédit a un payeur et un receveur. Seule ARES
+en crée, par une émission enregistrée : les fondations sont de grands pays.
+
+1. **Usines sans joueurs :** ARES garantit 40 % du travail. Les marchandises qui manquent viennent par convoi : elles sont
+   comptées, au prix de base, et payées hors de la planète (`convoys`). *Fait.*
+2. **Minerai :** la foule n'en extrait pas ; les joueurs seuls remplissent les dépôts. *Fait (rien à changer).*
+3. **Montants :** ceux du §5 ; une mission en solo (environ 2 200 crédits) paie plus qu'un mois d'ambulant. Ils sont dans le
+   fichier de monde d'ARES (`federation.population`). *Fait.*
+4. **Importations des cadres :** l'argent quitte la planète, et c'est compté. *Fait.*
+5. **Rations :** une marchandise à transporter, plus tard ; au début les convois d'ARES apportent tout. *À faire (lot 3).*
+6. **Dettes :** les PNJ en parlent, on ne les compte pas. *Fait.*
+7. **Coupons :** pas pour les joueurs aujourd'hui, la porte reste ouverte.
+8. **Postes de village :** le Second et le Greffier sont des habitants, qui deviennent PNJ quand on leur parle. *Fait.*
+9. **ARES est fermée aux joueurs** pour le moment : ses postes et ses entreprises vont à la foule et aux PNJ. *Fait.*
+10. **Régions :** aucune sur Tarsis ; le moteur reste ouvert.
+
+**Ce qui reste en observation :** l'argent de la foule est compté, mais aucun compte d'`economie` ne bouge. Les vrais
+comptes (lot 5) attendent les rations (lot 3), comme décidé le 10 décembre.

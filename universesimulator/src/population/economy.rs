@@ -55,6 +55,8 @@ pub struct Purse {
     pub wages: i64,
     pub spent: i64,
     pub imported: i64,
+    /// What the power brought for the work nobody supplied, bought off the planet.
+    pub convoys: i64,
     pub coupons_issued: i64,
     pub coupons_spent: i64,
     /// Share of its work the village could do at the last step (0..1): what pay by the task follows.
@@ -73,17 +75,25 @@ pub struct Moved {
     pub coupons_spent: i64,
 }
 
-/// Share of its work a village can do: the least supplied of the goods its industry consumes, as
-/// `(available, consumed per hour)`, over the `hours` to come. A village that consumes none works fully; none works
-/// less than its `crowd_activity_floor`, what the power supplies whether players deliver or not.
-pub fn activity(needs: impl IntoIterator<Item = (i64, f64)>, hours: f64, s: &Settings) -> f64 {
+/// A good the industry of a village consumes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Need {
+    pub available: i64,
+    pub per_hour: f64,
+    /// Base price, in credits a unit.
+    pub price: f64,
+}
+
+/// What a village can do over the `hours` to come: the share of its work, that of the least supplied of its goods (one
+/// that consumes none works fully, none works less than its `crowd_activity_floor`); and what the power pays for the
+/// goods it brings to that end, in credits. Work is never done with goods nobody brought.
+pub fn activity(needs: &[Need], hours: f64, s: &Settings) -> (f64, i64) {
     let floor = s.get("crowd_activity_floor").clamp(0.0, 1.0);
-    let supplied = needs
-        .into_iter()
-        .filter(|(_, per_hour)| *per_hour * hours > 0.0)
-        .map(|(available, per_hour)| (available.max(0) as f64 / (per_hour * hours)).min(1.0))
-        .fold(1.0, f64::min);
-    floor + (1.0 - floor) * supplied
+    let used: Vec<(&Need, f64)> = needs.iter().map(|n| (n, n.per_hour * hours)).filter(|(_, u)| *u > 0.0).collect();
+    let supplied = |n: &Need, used: f64| (n.available.max(0) as f64 / used).min(1.0);
+    let activity = used.iter().map(|(n, u)| supplied(n, *u)).fold(1.0, f64::min).max(floor);
+    let brought = used.iter().map(|(n, u)| (activity - supplied(n, *u)).max(0.0) * u * n.price.max(0.0)).sum();
+    (activity, whole(brought))
 }
 
 /// Whole credits; a setting out of range (negative, not a number) moves nothing.
@@ -218,15 +228,18 @@ mod tests {
     #[test]
     fn activity_follows_the_least_supplied_input() {
         let s = Settings::default();
-        assert_eq!(activity([], 1.0, &s), 1.0);
-        assert_eq!(activity([(500, 500.0)], 1.0, &s), 1.0);
-        assert_eq!(activity([(250, 500.0)], 1.0, &s), 0.5);
-        assert_eq!(activity([(500, 500.0)], 4.0, &s), 0.25, "a catch-up of four hours needs four hours of goods");
-        assert_eq!(activity([(9_999, 1.0), (0, 500.0)], 1.0, &s), 0.0);
-        assert_eq!(activity([(-3, 1.0)], 1.0, &s), 0.0);
+        let need = |available, per_hour| Need { available, per_hour, price: 12.0 };
+        assert_eq!(activity(&[], 1.0, &s), (1.0, 0));
+        assert_eq!(activity(&[need(500, 500.0)], 1.0, &s), (1.0, 0));
+        assert_eq!(activity(&[need(250, 500.0)], 1.0, &s), (0.5, 0));
+        assert_eq!(activity(&[need(500, 500.0)], 4.0, &s).0, 0.25, "a catch-up of four hours needs four hours of goods");
+        assert_eq!(activity(&[need(9_999, 1.0), need(0, 500.0)], 1.0, &s).0, 0.0);
+        assert_eq!(activity(&[need(-3, 1.0)], 1.0, &s).0, 0.0);
         let floored = with(&[("crowd_activity_floor", 0.4)]);
-        assert_eq!(activity([(0, 500.0)], 1.0, &floored), 0.4);
-        assert_eq!(activity([(500, 500.0)], 1.0, &floored), 1.0);
+        assert_eq!(activity(&[need(0, 500.0)], 1.0, &floored), (0.4, 2_400), "200 units brought at 12");
+        assert_eq!(activity(&[need(100, 500.0)], 1.0, &floored), (0.4, 1_200), "players brought half of it");
+        assert_eq!(activity(&[need(300, 500.0)], 1.0, &floored), (0.6, 0), "above the floor the power brings nothing");
+        assert_eq!(activity(&[need(500, 500.0)], 1.0, &floored), (1.0, 0));
     }
 
     #[test]

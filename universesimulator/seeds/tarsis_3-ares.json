@@ -21,6 +21,26 @@
     "urgencyMax": 1.0,
     "minerShare": 0.6,
     "legBaseReward": 2000,
+    "npcOnly": true,
+    "citizenOffices": ["Second", "Greffier"],
+    "population": {
+      "defaults": {
+        "crowd_economy": 1,
+        "crowd_activity_floor": 0.4,
+        "pay_itinerant_day": 60,
+        "pay_refugee_day": 60,
+        "pay_refugee_coupon_share": 0.5,
+        "pay_worker_hour": 12,
+        "pay_foreman_hour": 18,
+        "pay_executive_day": 900,
+        "executive_import_share": 0.6,
+        "lodging_itinerant_night": 15,
+        "lodging_refugee_month": 600,
+        "lodging_resident_month": 1200,
+        "crowd_spend_share_day": 0.25
+      },
+      "byType": { "factory": { "service_worker_share": 0.03, "service_executive_share": 0.009 } }
+    },
     "companies": [
       { "ticker": "ARES", "name": "ARES", "description": "La mégacorporation qui exploite Sandbox. Dix filiales, une seule direction : la Chambre." },
       { "ticker": "AMIN", "name": "ARES Mining", "description": "Extrait et raffine le minerai.", "parent": "ARES", "headTitle": "Généralissime" },

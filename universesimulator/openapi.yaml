@@ -1480,11 +1480,16 @@ paths:
                 type: object
                 required:
                 - items
+                - powers
                 properties:
                   items:
                     type: array
                     items:
                       $ref: '#/components/schemas/VillageEconomy'
+                  powers:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PowerBooks'
   /api/admin/simulation:
     get:
       tags:
@@ -2998,6 +3003,8 @@ components:
       - drawCap
       - statuses
       - heads
+      - officers
+      - workIsShort
       - transferDays
       - kept
       - curfewHour
@@ -3052,6 +3059,22 @@ components:
                 type: string
               title:
                 type: string
+        officers:
+          type: array
+          description: Offices of the village its citizens hold; the game gives each a citizen
+          items:
+            type: object
+            required: [entityId, name, title]
+            properties:
+              entityId:
+                $ref: '#/components/schemas/Uuid'
+              name:
+                type: string
+              title:
+                type: string
+        workIsShort:
+          type: boolean
+          description: The village lacks goods to work (only with crowd_economy)
         transferDays:
           type: number
           description: Real days an itinerant worker stays at most before another takes their place (0 = never)
@@ -3164,7 +3187,7 @@ components:
     VillageEconomy:
       type: object
       description: fund + spent + imported - wagesPaid only moves with the estates of notables. Totals since the switch was turned on.
-      required: [villageId, fund, coupons, wagesPaid, spent, imported, couponsIssued, couponsSpent, activity, hardship]
+      required: [villageId, fund, coupons, wagesPaid, spent, imported, convoys, couponsIssued, couponsSpent, activity, hardship]
       properties:
         villageId:
           $ref: '#/components/schemas/Uuid'
@@ -3186,6 +3209,10 @@ components:
           type: integer
           format: int64
           description: Left the planet (goods executives import)
+        convoys:
+          type: integer
+          format: int64
+          description: What the power bought off the planet for the work nobody supplied (crowd_activity_floor)
         couponsIssued:
           type: integer
           format: int64
@@ -3198,6 +3225,40 @@ components:
         hardship:
           type: number
           description: Share of their lodging that those paid by the task could not pay at the last step (0 to 1)
+    PowerBooks:
+      type: object
+      description: A power's accounts with its crowd; toIssue = wagesPaid + convoys - returned = abroad + held.
+      required: [federationId, code, wagesPaid, convoys, returned, toIssue, abroad, held, unaccounted]
+      properties:
+        federationId:
+          $ref: '#/components/schemas/Uuid'
+        code:
+          type: string
+        wagesPaid:
+          type: integer
+          format: int64
+        convoys:
+          type: integer
+          format: int64
+        returned:
+          type: integer
+          format: int64
+          description: Lodging and shops
+        toIssue:
+          type: integer
+          format: int64
+          description: What the power must issue or earn elsewhere
+        abroad:
+          type: integer
+          format: int64
+        held:
+          type: integer
+          format: int64
+          description: With the inhabitants, or left to their village
+        unaccounted:
+          type: integer
+          format: int64
+          description: 0, or money was made or lost
     PopulationDay:
       type: object
       required:

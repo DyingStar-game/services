@@ -17,6 +17,7 @@ use uuid::Uuid;
 use crate::clients::{Holder, Office, PoiItem, PoliticalEntity, WorldCompany};
 use crate::db::{catalog::{self, Federation, FederationInput, Resource, ResourceInput}, history, world::{self, CachedEntity, FlowInput, MineralSourceInput, PoiCache, VillageInput, VillagePolicy}};
 use crate::error::{AppError, Result};
+use crate::population::Settings;
 use crate::state::AppState;
 
 /// Persistence object types.
@@ -61,6 +62,40 @@ pub struct FederationFile {
     /// Its companies, a holding before its subsidiaries: corporations in social, their head vacant.
     #[serde(default)]
     pub companies: Vec<CompanyFile>,
+    /// Its offices and companies are held by NPCs alone: no player gets one.
+    #[serde(default)]
+    pub npc_only: bool,
+    /// The offices of a village its citizens hold, by the titles of `offices.commune`.
+    #[serde(default)]
+    pub citizen_offices: Vec<String>,
+    /// Settings of the population (`population::settings`) for its villages, unless somebody has set them since.
+    #[serde(default)]
+    pub population: PopulationFile,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PopulationFile {
+    #[serde(default)]
+    pub defaults: BTreeMap<String, f64>,
+    #[serde(default)]
+    pub by_type: BTreeMap<String, BTreeMap<String, f64>>,
+}
+
+impl PopulationFile {
+    fn layers(&self) -> impl Iterator<Item = (&str, &str, &BTreeMap<String, f64>)> {
+        std::iter::once(("default", "", &self.defaults)).chain(self.by_type.iter().map(|(t, s)| ("type", t.as_str(), s)))
+    }
+
+    /// A misspelt setting would be ignored in silence.
+    fn check(&self) -> Result<()> {
+        for (_, _, settings) in self.layers() {
+            if let Some(key) = settings.keys().find(|k| !Settings::known_keys().any(|known| known == *k)) {
+                return Err(AppError::BadRequest(format!("federation.population: unknown setting {key}")));
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -212,6 +247,8 @@ pub struct ImportReport {
     /// Entities that took the offices of the world file.
     pub offices_adopted: usize,
     pub companies: usize,
+    /// Settings of the population the file proposed and nobody had set.
+    pub settings_proposed: usize,
     /// Why the companies could not be founded (social refused); the rest of the world is imported all the same.
     pub companies_refused: Option<String>,
     pub resources: usize,
@@ -245,6 +282,15 @@ fn check_offices(offices: &BTreeMap<String, Vec<Office>>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A citizen holds an office the villages have, neither the head's (a notable's) nor the one everybody has.
+fn check_citizen_offices(f: &FederationFile) -> Result<()> {
+    let list = f.offices.get("commune").map(Vec::as_slice).unwrap_or_default();
+    match f.citizen_offices.iter().find(|name| !list.iter().any(|o| o.name == **name && !o.is_head && !o.is_default)) {
+        Some(name) => Err(AppError::BadRequest(format!("federation.citizenOffices: {name} is no office of offices.commune a citizen can hold"))),
+        None => Ok(()),
+    }
 }
 
 /// The companies of the power, and the village each head lives in: the file's, else the one it has, else one of its own
@@ -465,6 +511,8 @@ pub async fn replay(st: &AppState, fed: &Federation) -> Result<Option<ImportRepo
 
 pub async fn import(st: &AppState, file: WorldFile) -> Result<ImportReport> {
     check_offices(&file.federation.offices)?;
+    check_citizen_offices(&file.federation)?;
+    file.federation.population.check()?;
     let mut report = ImportReport::default();
     let mut settings = file.federation.settings;
     let fed_name = settings.name.clone().ok_or_else(|| AppError::BadRequest("federation.name is required".into()))?;
@@ -636,7 +684,16 @@ pub async fn import(st: &AppState, file: WorldFile) -> Result<ImportReport> {
         return Ok(report);
     }
 
-    // 5c. The power's companies, their heads among the villagers.
+    // 5c. Who may hold its offices, and what its people live on.
+    st.clients.social.set_npc_only(fed.political_entity_id, file.federation.npc_only).await?;
+    sqlx::query("UPDATE federations SET citizen_offices = $2 WHERE id = $1").bind(fed.id).bind(&file.federation.citizen_offices).execute(&st.pool).await?;
+    for (scope, scope_key, settings) in file.federation.population.layers() {
+        for (key, value) in settings {
+            report.settings_proposed += usize::from(crate::db::population::propose_setting(&st.pool, scope, scope_key, key, *value).await?);
+        }
+    }
+
+    // 5d. The power's companies, their heads among the villagers.
     let named: Vec<(Uuid, String)> = positions.iter().map(|(id, name, _)| (*id, name.clone())).collect();
     match found_companies(st, &fed, &file.federation.companies, &named, &mut report).await {
         Err(e @ AppError::BadRequest(_)) => return Err(e),

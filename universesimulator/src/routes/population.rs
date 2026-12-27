@@ -88,9 +88,10 @@ pub struct EconomyQuery {
     pub village: Option<Uuid>,
 }
 
-/// What the crowd of each village earned and spent (`crowd_economy`): totals, and how its last step went.
+/// What the crowd of each village earned and spent (`crowd_economy`): totals, and how its last step went. `powers`: the
+/// same for each power, where every credit it paid out is accounted for.
 pub async fn economy(State(st): State<AppState>, Query(q): Query<EconomyQuery>) -> Result<Json<Value>> {
-    Ok(Json(json!({ "items": db::list_economy(&st.pool, q.village).await? })))
+    Ok(Json(json!({ "items": db::list_economy(&st.pool, q.village).await?, "powers": db::power_books(&st.pool).await? })))
 }
 
 #[derive(Debug, Deserialize)]

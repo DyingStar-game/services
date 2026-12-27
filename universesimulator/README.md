@@ -140,6 +140,12 @@ tried when the world holds no such planet.
 
 `federation.offices` gives each level of political entity the titles of its power (ARES: a « directeur de site » at the
 head of a village); a level left out keeps `social`'s usual ones, and offices changed by hand are never touched.
+`federation.npcOnly` keeps them, and its companies, for NPCs (ARES); a power without it is open to players.
+`federation.citizenOffices` names those of a village that its citizens hold (« Second », « Greffier »), and
+`federation.population` proposes settings of the population: what somebody has set since stays.
+
+The crowd's money (`crowd_economy`, `GET /api/admin/population/economy`) is in observation: no `economie` account moves.
+Its books balance to the credit: `powers[].unaccounted` is 0, what a power pays out is back, abroad or with its people.
 
 `seeds/tarsis_3-ares.json` imports every village of SandBox that has a
 cargo_depot attached through `poi_uuid`, with profiles per village type (`mining`, `factory`)

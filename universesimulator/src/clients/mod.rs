@@ -68,6 +68,8 @@ pub trait SocialClient: Send + Sync {
     async fn set_parent(&self, id: Uuid, parent_id: Option<Uuid>) -> Result<()>;
     /// Gives an entity these offices, unless somebody has changed its own. Whether they were replaced.
     async fn adopt_offices(&self, id: Uuid, offices: &[Office]) -> Result<bool>;
+    /// Whether the offices and companies of a whole power are kept for NPCs.
+    async fn set_npc_only(&self, id: Uuid, npc_only: bool) -> Result<()>;
     /// The company of the world with this ticker, created without a head when there is none. Its id.
     async fn ensure_company(&self, company: &WorldCompany) -> Result<Uuid>;
     /// Ancestors from the direct parent up to the root.

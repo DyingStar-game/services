@@ -6,9 +6,9 @@ use std::collections::HashMap;
 
 use uuid::Uuid;
 
-use crate::db::{catalog::Federation, population as db, world::{self, Village}};
+use crate::db::{catalog::{self, Federation}, population as db, world::{self, Village}};
 use crate::error::Result;
-use crate::population::{economy::{self, Purse, Staff}, Cohorts, Settings};
+use crate::population::{economy::{self, Need, Purse, Staff}, Cohorts, Settings};
 
 /// The flows that are work (the world file's `source`): without their goods, nothing is produced.
 const WORK_SOURCE: &str = "industry";
@@ -16,6 +16,8 @@ const WORK_SOURCE: &str = "industry";
 #[derive(Default)]
 pub struct Ledgers {
     purses: HashMap<Uuid, Purse>,
+    /// What the power brings to each village at each step, in credits.
+    convoys: HashMap<Uuid, i64>,
     hours_per_step: f64,
 }
 
@@ -40,21 +42,35 @@ impl Ledgers {
         }
         let mut purses = db::load_purses(pool).await?;
         let hours = hours_per_step * steps as f64;
+        let price: HashMap<Uuid, f64> = catalog::list_resources(pool).await?.into_iter().map(|r| (r.id, r.base_price)).collect();
+        let mut convoys = HashMap::new();
         let purses = on
             .into_iter()
             .map(|(id, s)| {
                 let mut purse = purses.remove(&id).unwrap_or_default();
-                let goods = needs.get(&id).into_iter().flatten().map(|(r, rate)| (stock.get(&(id, *r)).copied().unwrap_or(0), *rate));
-                purse.activity = economy::activity(goods, hours, s);
+                let goods: Vec<Need> = needs
+                    .get(&id)
+                    .into_iter()
+                    .flatten()
+                    .map(|(r, rate)| Need {
+                        available: stock.get(&(id, *r)).copied().unwrap_or(0),
+                        per_hour: *rate,
+                        price: price.get(r).copied().unwrap_or(0.0),
+                    })
+                    .collect();
+                let (activity, brought) = economy::activity(&goods, hours, s);
+                purse.activity = activity;
+                convoys.insert(id, brought / steps as i64);
                 (id, purse)
             })
             .collect();
-        Ok(Self { purses, hours_per_step })
+        Ok(Self { purses, convoys, hours_per_step })
     }
 
     pub fn step(&mut self, village: Uuid, cohorts: &Cohorts, fund: &mut i64, s: &Settings) {
         if let Some(purse) = self.purses.get_mut(&village) {
             let activity = purse.activity;
+            purse.convoys = purse.convoys.saturating_add(self.convoys.get(&village).copied().unwrap_or(0));
             economy::step(fund, purse, &Staff::of(cohorts, s), activity, self.hours_per_step, s);
         }
     }
