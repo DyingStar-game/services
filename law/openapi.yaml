@@ -7,7 +7,7 @@ info:
 
 
     * **Players** and **narrators** send a Keycloak JWT; a `narrator` writes laws on trial, a `narration_lead` (or
-    `admin`) puts them in force, pardons and gives permits.
+    `admin`) puts them in force, pardons and gives authorizations.
 
     * **Services** send a Keycloak service-account token whose `aud` is `law-api`, with the capability role of the
     route.
@@ -24,7 +24,11 @@ info:
     * `law.reminder` (nothing taken) and `law.fine`: `act`, `title`, `place`, `amount`, `unpaid`, `standing`, `repeat`,
     `currency`;
 
-    * `law.pardon`: `act`, `title`, `place`, `amount`, `currency`.
+    * `law.pardon`: `act`, `title`, `place`, `amount`, `currency`;
+
+    * `law.reward`: `act`, `title`, `place`, `amount`, `standing`, `currency`;
+
+    * `law.authorization` and `law.authorization_ended`: `code`, `power`, `endsAt`.
 
     '
 servers:
@@ -159,30 +163,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-  /api/me/permits:
+  /api/me/authorizations:
     get:
       tags:
       - player
-      summary: The permits the caller holds in person
-      parameters:
-      - name: limit
-        in: query
-        required: false
-        schema:
-          type: integer
-          minimum: 1
-          maximum: 100
-          default: 20
-      - name: offset
-        in: query
-        required: false
-        schema:
-          type: integer
-          minimum: 0
-          default: 0
+      summary: What the caller is authorised to do, in person or by a category they are in
       responses:
         '200':
-          description: Permits
+          description: Authorizations
           content:
             application/json:
               schema:
@@ -197,8 +185,21 @@ paths:
                           $ref: '#/components/schemas/Id'
                         authorityId:
                           $ref: '#/components/schemas/Id'
+                        power:
+                          type: string
                         code:
                           type: string
+                        holderType:
+                          type: string
+                          enum:
+                          - player
+                          - corporation
+                          - power
+                          - office
+                          - npcs
+                          description: One person (a player or a simulated citizen), a corporation, the citizens
+                            of a power, whoever holds an office of this name in the power or below it, or every
+                            simulated citizen.
                         startsAt:
                           type: string
                           format: date-time
@@ -210,26 +211,13 @@ paths:
                       required:
                       - id
                       - authorityId
+                      - power
                       - code
+                      - holderType
                       - startsAt
                       - endsAt
-                  total:
-                    type: integer
-                  limit:
-                    type: integer
-                  offset:
-                    type: integer
                 required:
                 - items
-                - total
-                - limit
-                - offset
-        '400':
-          description: VALIDATION_ERROR
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '401':
           description: UNAUTHORIZED
           content:
@@ -769,6 +757,11 @@ paths:
                   - parking
                   - driving
                   - presence
+                  - theft
+                  - handling
+                  - intrusion
+                  - return
+                  description: '`return` does good: its laws reward.'
                 conditions:
                   type: array
                   items:
@@ -830,11 +823,20 @@ paths:
                     additionalProperties:
                       type: integer
                     description: Points by standing domain.
+                  reward:
+                    type: integer
+                  praise:
+                    type: object
+                    additionalProperties:
+                      type: integer
+                    description: Points by standing domain.
                 required:
                 - applies
                 - sanctions
                 - fine
                 - standing
+                - reward
+                - praise
         '400':
           description: VALIDATION_ERROR
           content:
@@ -1161,11 +1163,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-  /api/admin/permits:
+  /api/admin/authorizations:
     get:
       tags:
       - admin
-      summary: Permits, the newest first
+      summary: Authorizations, the newest first
       parameters:
       - name: authorityId
         in: query
@@ -1199,7 +1201,7 @@ paths:
           default: 0
       responses:
         '200':
-          description: Permits
+          description: Authorizations
           content:
             application/json:
               schema:
@@ -1208,7 +1210,7 @@ paths:
                   items:
                     type: array
                     items:
-                      $ref: '#/components/schemas/Permit'
+                      $ref: '#/components/schemas/Authorization'
                   total:
                     type: integer
                   limit:
@@ -1241,7 +1243,7 @@ paths:
     post:
       tags:
       - admin
-      summary: Give a permit
+      summary: Give an authorization
       requestBody:
         required: true
         content:
@@ -1259,8 +1261,21 @@ paths:
                   enum:
                   - player
                   - corporation
+                  - power
+                  - office
+                  - npcs
+                  description: One person (a player or a simulated citizen), a corporation, the citizens of a power,
+                    whoever holds an office of this name in the power or below it, or every simulated citizen.
                 holderId:
-                  $ref: '#/components/schemas/Id'
+                  oneOf:
+                  - $ref: '#/components/schemas/Id'
+                  - type: 'null'
+                  description: The player, the corporation or the power.
+                holderName:
+                  type:
+                  - string
+                  - 'null'
+                  description: The office, for `office`.
                 note:
                   type: string
                   maxLength: 500
@@ -1276,14 +1291,13 @@ paths:
               - authorityId
               - code
               - holderType
-              - holderId
       responses:
         '201':
-          description: The permit
+          description: The authorization
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Permit'
+                $ref: '#/components/schemas/Authorization'
         '400':
           description: VALIDATION_ERROR
           content:
@@ -1302,11 +1316,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-  /api/admin/permits/{id}/revoke:
+  /api/admin/authorizations/{id}/revoke:
     post:
       tags:
       - admin
-      summary: End a permit now
+      summary: End an authorization now
       parameters:
       - name: id
         in: path
@@ -1315,11 +1329,11 @@ paths:
           $ref: '#/components/schemas/Id'
       responses:
         '200':
-          description: The permit
+          description: The authorization
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Permit'
+                $ref: '#/components/schemas/Authorization'
         '400':
           description: VALIDATION_ERROR
           content:
@@ -1454,6 +1468,11 @@ paths:
                             - parking
                             - driving
                             - presence
+                            - theft
+                            - handling
+                            - intrusion
+                            - return
+                            description: '`return` does good: its laws reward.'
                           detections:
                             type: array
                             items:
@@ -1470,6 +1489,52 @@ paths:
                               at most 4 deep.
                           graceMinutes:
                             type: integer
+                          subjects:
+                            type: array
+                            items:
+                              type: string
+                              enum:
+                              - player
+                              - npc
+                            minItems: 1
+                            description: 'Who it bears on: the players (the default), the simulated citizens, or
+                              both.'
+                          enforced:
+                            type: boolean
+                  underWay:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        act:
+                          type: string
+                          enum:
+                          - damage
+                          - parking
+                          - driving
+                          - presence
+                          - theft
+                          - handling
+                          - intrusion
+                          - return
+                          description: '`return` does good: its laws reward.'
+                        placeId:
+                          $ref: '#/components/schemas/Id'
+                        playerId:
+                          $ref: '#/components/schemas/Id'
+                        objectId:
+                          oneOf:
+                          - $ref: '#/components/schemas/Id'
+                          - type: 'null'
+                        lineId:
+                          $ref: '#/components/schemas/Id'
+                      required:
+                      - act
+                      - placeId
+                      - playerId
+                      - objectId
+                      - lineId
+                    description: The offences there that can still be put right.
                 required:
                 - places
         '400':
@@ -1526,6 +1591,7 @@ paths:
                         reason:
                           type: string
                           enum:
+                          - subject
                           - conditions
                           - tolerated
                           - exempt
@@ -1577,6 +1643,11 @@ paths:
                   - parking
                   - driving
                   - presence
+                  - theft
+                  - handling
+                  - intrusion
+                  - return
+                  description: '`return` does good: its laws reward.'
                 objectId:
                   $ref: '#/components/schemas/Id'
                 lineId:
@@ -1787,7 +1858,7 @@ components:
       - type: object
         properties:
           type:
-            const: permit
+            const: authorization
           code:
             type: string
         required:
@@ -1887,6 +1958,51 @@ components:
         - type
         - domain
         - points
+      - type: object
+        properties:
+          type:
+            const: reward
+          amount:
+            type: integer
+            minimum: 0
+          per:
+            type: object
+            properties:
+              attribute:
+                type: string
+              rate:
+                type: number
+              above:
+                type: number
+            required:
+            - attribute
+            - rate
+            - above
+        required:
+        - type
+        - amount
+        description: 'For an act that does good: credits from the treasury of the power.'
+      - type: object
+        properties:
+          type:
+            const: praise
+          domain:
+            type: string
+            enum:
+            - delivery
+            - transport
+            - mining
+            - exploration
+            - divers
+          points:
+            type: integer
+            minimum: 1
+            maximum: 1000
+        required:
+        - type
+        - domain
+        - points
+        description: 'For an act that does good: points won.'
     Catalogue:
       type: object
       properties:
@@ -1901,6 +2017,9 @@ components:
                 type: boolean
               common:
                 type: boolean
+              good:
+                const: true
+                description: 'It does good: its laws reward (`reward`, `praise`) and punish nobody.'
               attributes:
                 type: object
                 additionalProperties:
@@ -1975,7 +2094,17 @@ components:
           items:
             type: string
           description: The languages the words of a law can be written in.
+        subjects:
+          type: array
+          items:
+            type: string
+            enum:
+            - player
+            - npc
+          minItems: 1
+          description: 'Who it bears on: the players (the default), the simulated citizens, or both.'
       required:
+      - subjects
       - acts
       - detections
       - standingDomains
@@ -1993,6 +2122,20 @@ components:
           - parking
           - driving
           - presence
+          - theft
+          - handling
+          - intrusion
+          - return
+          description: '`return` does good: its laws reward.'
+        subjects:
+          type: array
+          items:
+            type: string
+            enum:
+            - player
+            - npc
+          minItems: 1
+          description: 'Who it bears on: the players (the default), the simulated citizens, or both.'
         scope:
           $ref: '#/components/schemas/Scope'
         conditions:
@@ -2062,6 +2205,15 @@ components:
     LawAmendment:
       type: object
       properties:
+        subjects:
+          type: array
+          items:
+            type: string
+            enum:
+            - player
+            - npc
+          minItems: 1
+          description: 'Who it bears on: the players (the default), the simulated citizens, or both.'
         scope:
           $ref: '#/components/schemas/Scope'
         conditions:
@@ -2142,6 +2294,20 @@ components:
           - parking
           - driving
           - presence
+          - theft
+          - handling
+          - intrusion
+          - return
+          description: '`return` does good: its laws reward.'
+        subjects:
+          type: array
+          items:
+            type: string
+            enum:
+            - player
+            - npc
+          minItems: 1
+          description: 'Who it bears on: the players (the default), the simulated citizens, or both.'
         scope:
           $ref: '#/components/schemas/Scope'
         conditions:
@@ -2221,6 +2387,7 @@ components:
       - version
       - authorityId
       - act
+      - subjects
       - scope
       - conditions
       - exemptions
@@ -2291,6 +2458,11 @@ components:
           - parking
           - driving
           - presence
+          - theft
+          - handling
+          - intrusion
+          - return
+          description: '`return` does good: its laws reward.'
         conditions:
           type: array
           items:
@@ -2310,11 +2482,11 @@ components:
           minItems: 1
           maxItems: 10
           description: What the first offence costs, then the second... the last stands for all that follow.
-        permits:
+        authorizations:
           type: array
           items:
             type: string
-          description: Permits that spare their holder.
+          description: Authorizations that spare their holder.
         title:
           type: string
         description:
@@ -2335,7 +2507,7 @@ components:
       - conditions
       - graceMinutes
       - steps
-      - permits
+      - authorizations
       - title
       - description
       - startsAt
@@ -2354,6 +2526,11 @@ components:
           - parking
           - driving
           - presence
+          - theft
+          - handling
+          - intrusion
+          - return
+          description: '`return` does good: its laws reward.'
         placeId:
           $ref: '#/components/schemas/Id'
         occurredAt:
@@ -2419,6 +2596,11 @@ components:
           - parking
           - driving
           - presence
+          - theft
+          - handling
+          - intrusion
+          - return
+          description: '`return` does good: its laws reward.'
         placeId:
           $ref: '#/components/schemas/Id'
         occurredAt:
@@ -2491,6 +2673,12 @@ components:
           type:
           - integer
           - 'null'
+        rewardDue:
+          type: integer
+        rewardPaid:
+          type:
+          - integer
+          - 'null'
         claimedUntil:
           type:
           - string
@@ -2534,12 +2722,14 @@ components:
       - enforced
       - sanctions
       - finePlanned
+      - rewardDue
+      - rewardPaid
       - claimedUntil
       - closedAt
       - pardonedBy
       - createdAt
       - lawTitle
-    Permit:
+    Authorization:
       type: object
       properties:
         id:
@@ -2553,8 +2743,21 @@ components:
           enum:
           - player
           - corporation
+          - power
+          - office
+          - npcs
+          description: One person (a player or a simulated citizen), a corporation, the citizens of a power, whoever
+            holds an office of this name in the power or below it, or every simulated citizen.
         holderId:
-          $ref: '#/components/schemas/Id'
+          oneOf:
+          - $ref: '#/components/schemas/Id'
+          - type: 'null'
+          description: The player, the corporation or the power.
+        holderName:
+          type:
+          - string
+          - 'null'
+          description: The office, for `office`.
         note:
           type: string
         startsAt:
@@ -2580,6 +2783,7 @@ components:
       - code
       - holderType
       - holderId
+      - holderName
       - note
       - startsAt
       - endsAt
@@ -2687,6 +2891,20 @@ components:
           - parking
           - driving
           - presence
+          - theft
+          - handling
+          - intrusion
+          - return
+          description: '`return` does good: its laws reward.'
+        subjects:
+          type: array
+          items:
+            type: string
+            enum:
+            - player
+            - npc
+          minItems: 1
+          description: 'Who it bears on: the players (the default), the simulated citizens, or both.'
         scope:
           $ref: '#/components/schemas/Scope'
         conditions:
@@ -2775,7 +2993,7 @@ components:
         detail:
           type: string
           description: '`punished_twice`: same, covered (by the other law) or covers; the values nobody sends, the
-            unknown places, the zone (its id), or the exemption (`permit:code`) otherwise.'
+            unknown places, the zone (its id), or the exemption (`authorization:code`) otherwise.'
         other:
           type: object
           properties:
@@ -2813,6 +3031,11 @@ components:
           - parking
           - driving
           - presence
+          - theft
+          - handling
+          - intrusion
+          - return
+          description: '`return` does good: its laws reward.'
         placeId:
           $ref: '#/components/schemas/Id'
         playerId:

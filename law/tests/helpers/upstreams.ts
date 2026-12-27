@@ -23,6 +23,10 @@ export class Upstreams {
   powers: { id: string; name: string; type: string; parentId: string | null }[] = [];
   /** The points of interest of the powers. */
   pois: Record<string, unknown>[] = [];
+  /** The office somebody holds in their powers. */
+  offices = new Map<string, string>();
+  /** Simulated citizens. */
+  npcs = new Set<string>();
   trust = new Map<string, Record<string, number>>();
   private keys = new Set<string>();
   private real = globalThis.fetch;
@@ -76,12 +80,13 @@ export class Upstreams {
       accounts.set(id, next);
       return Response.json({}, { status: 201 });
     }
+    if (segment === 'players' && !action) return Response.json({ playerId: id, entityType: this.npcs.has(id) ? 'npc' : 'player' });
     if (action === 'corporation') return Response.json({ items: (this.belongs.get(id) ?? []).map((c) => ({ id: c })) });
     if (segment === 'politics' && !id) {
       const [offset, limit] = [Number(query.get('offset')), Number(query.get('limit'))];
       return Response.json({ items: this.powers.slice(offset, offset + limit), total: this.powers.length });
     }
-    if (action === 'politics') return Response.json({ items: (this.belongs.get(id) ?? []).map((p) => ({ id: p })) });
+    if (action === 'politics') return Response.json({ items: (this.belongs.get(id) ?? []).map((p) => ({ id: p, office: { name: this.offices.get(id) ?? 'Résident' } })) });
     if (action === 'standing' && method === 'GET') return Response.json({ standing: this.trust.get(id) ?? {} });
     if (action === 'standing' && method === 'PATCH') {
       this.standing.push({ playerId: id, domain: String(body.domain), amount: Number(body.amount) });

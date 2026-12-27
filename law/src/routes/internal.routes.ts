@@ -11,7 +11,7 @@ import { conditionsForGame } from '../rules.js';
 import { lawsInForce, setPlaces } from '../services/laws.service.js';
 import { territory } from '../services/powers.service.js';
 import { circlesIn, zoneMap } from '../services/zones.service.js';
-import { cleared, report } from '../services/offences.service.js';
+import { cleared, report, underWay } from '../services/offences.service.js';
 import { authorityParams, clearedBody, factBody, placesBody, placesQuery } from './schemas.js';
 
 export const internalRoutes: IRouter = Router();
@@ -28,7 +28,7 @@ internalRoutes.put(
   }),
 );
 
-/** GET /laws?placeIds=a,b — What the game must watch in these places: `{places: {id: [law]}, zones: {id: [circle]}}`. */
+/** GET /laws?placeIds=a,b — What the game must watch in these places: `{places: {id: [law]}, zones: {id: [circle]}, underWay: [offence]}`. */
 internalRoutes.get(
   '/laws',
   requireServiceRole(SERVICE_ROLES.read),
@@ -38,14 +38,14 @@ internalRoutes.get(
     const places = Object.fromEntries(
       [...inForce].map(([placeId, found]) => [
         placeId,
-        found.map((l) => ({ lineId: l.lineId, act: l.act, detections: l.detections, conditions: conditionsForGame(l.conditions), graceMinutes: l.graceMinutes })),
+        found.map((l) => ({ lineId: l.lineId, act: l.act, detections: l.detections, conditions: conditionsForGame(l.conditions), graceMinutes: l.graceMinutes, subjects: l.subjects, enforced: l.enforced })),
       ]),
     );
     const map = await zoneMap((await territory()).places);
     const zones = Object.fromEntries(
       [...inForce].map(([placeId, found]) => [placeId, circlesIn(map, placeId, found.map((l) => l.conditions))]),
     );
-    res.json({ places, zones });
+    res.json({ places, zones, underWay: await underWay([...inForce.keys()]) });
   }),
 );
 

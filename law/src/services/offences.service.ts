@@ -3,7 +3,7 @@
  */
 import { and, asc, count, countDistinct, desc, eq, gt, inArray, isNull, lt, lte, ne, notInArray, or, sum } from 'drizzle-orm';
 
-import type { ActCode, Detection } from '../catalogue.js';
+import { GOOD_ACTS, isGood, SUBJECTS, type ActCode, type Detection } from '../catalogue.js';
 import { env } from '../config/env.js';
 import { db } from '../db/connection.js';
 import { laws, offences, type Law, type LocalizedText, type Offence, type OffenceStatus } from '../db/schema/index.js';
@@ -15,6 +15,8 @@ import {
   fineOf,
   meets,
   playerAttributesOf,
+  praiseOf,
+  rewardOf,
   standingForUnpaid,
   standingLosses,
   stepOf,
@@ -23,7 +25,7 @@ import {
 import { CURRENCY, creditPlayer, creditTreasury, debitPlayer, debitTreasury, isInsufficientFunds, playerBalance } from './economy.client.js';
 import { jurisdictionOf, lawsInForce } from './laws.service.js';
 import { inLanguage } from '../lib/localized.js';
-import { isSpared } from './permits.service.js';
+import { isSpared } from './authorizations.service.js';
 import { KnownPlayer } from './player.service.js';
 import { moveStanding, notify } from './social.client.js';
 
@@ -48,7 +50,7 @@ export interface Fact {
 }
 
 /** Why a law does not punish a fact. */
-export type Spared = 'conditions' | 'tolerated' | 'exempt';
+export type Spared = 'subject' | 'conditions' | 'tolerated' | 'exempt';
 
 export interface Judgement {
   offences: Offence[];
@@ -86,6 +88,7 @@ async function complete(law: Law, fact: Fact, player: KnownPlayer, at: Date): Pr
 
 async function sparedBy(law: Law, fact: Fact, player: KnownPlayer, at: Date): Promise<Spared | null> {
   if (!law.conditions.every((c) => meets(c, fact.measures))) return 'conditions';
+  if (law.subjects.length < SUBJECTS.length && !law.subjects.includes((await player.npc()) ? 'npc' : 'player')) return 'subject';
   if (!law.detections.includes(fact.detection)) return 'tolerated';
   return (await isSpared(law, player, at)) ? 'exempt' : null;
 }
@@ -129,6 +132,7 @@ async function note(law: Law, fact: Fact, placeName: string, occurredAt: Date, n
       enforced: law.enforced,
       sanctions,
       fineDue: fineOf(sanctions, fact.measures, env.law.maxFine),
+      rewardDue: rewardOf(sanctions, fact.measures, env.law.maxFine),
       occurredAt,
       // From now: a report that comes late must not eat the time the player was promised.
       dueAt: new Date(now.getTime() + law.graceMinutes * 60_000),
@@ -175,6 +179,20 @@ export async function cleared(act: ActCode, objectId: string, lineId?: string): 
     )
     .returning({ id: offences.id });
   return rows.length;
+}
+
+/** The offences of these places that can still be put right: a game server that starts, or takes a place over, minds them. */
+export async function underWay(placeIds: string[]) {
+  return db
+    .select({
+      act: offences.act,
+      placeId: offences.placeId,
+      playerId: offences.playerId,
+      objectId: offences.objectId,
+      lineId: offences.lineId,
+    })
+    .from(offences)
+    .where(and(inArray(offences.placeId, placeIds), eq(offences.status, 'open'), gt(offences.dueAt, new Date())));
 }
 
 const unclaimed = (now: Date) => or(isNull(offences.claimedUntil), lt(offences.claimedUntil, now));
@@ -225,6 +243,31 @@ async function collect(offence: Offence, reference: string): Promise<number> {
   return planned;
 }
 
+/**
+ * Pays what a good act is worth, from the power's treasury.
+ * @returns What was paid: nothing when the treasury cannot.
+ */
+async function reward(offence: Offence, reference: string): Promise<number> {
+  if (offence.rewardDue === 0) return 0;
+  const movement = (leg: string) => ({ amount: offence.rewardDue, currency: CURRENCY, key: `law-reward:${offence.id}:${leg}`, reference });
+  try {
+    await debitTreasury(offence.authorityId, movement('debit'));
+  } catch (err) {
+    if (isInsufficientFunds(err)) return 0;
+    throw err;
+  }
+  await creditPlayer(offence.playerId, movement('credit'));
+  return offence.rewardDue;
+}
+
+async function settleGood(offence: Offence, title: LocalizedText): Promise<void> {
+  const paid = await reward(offence, `Reward: ${inLanguage(title, 'en')}`.slice(0, 128));
+  const won = praiseOf(offence.sanctions);
+  if (!(await close(offence, { status: 'settled', rewardPaid: paid }))) return;
+  await applyStanding(offence, won, 1);
+  await notify(offence.playerId, 'law.reward', { act: offence.act, title, place: offence.placeName, amount: paid, standing: total(won), currency: CURRENCY });
+}
+
 /** Closes an open offence. Only the call that closes it goes on to what must happen once. */
 async function close(offence: Offence, values: Partial<Offence>): Promise<boolean> {
   const rows = await db
@@ -254,6 +297,7 @@ async function settle(offence: Offence): Promise<void> {
     return;
   }
   const { title } = await lawTitle(offence.lawId);
+  if (isGood(offence.act)) return settleGood(offence, title);
   const debited = await collect(offence, `Fine: ${inLanguage(title, 'en')}`.slice(0, 128));
   const unpaid = offence.fineDue - debited;
   const lost = standingLosses(
@@ -304,6 +348,7 @@ export async function settleDue(): Promise<{ settled: number; failed: number }> 
 export async function pardon(id: string, author: string): Promise<Offence> {
   const [offence] = await db.select().from(offences).where(eq(offences.id, id));
   if (!offence) throw notFound(t('not_found.offence', { id }));
+  if (isGood(offence.act)) throw new HttpError(409, 'OFFENCE_NOT_PARDONABLE', t('offence.not_pardonable', { id }));
   const now = new Date();
   const refund = offence.status === 'settled' ? (offence.fineDebited ?? 0) : 0;
   if (refund > 0) {
@@ -338,6 +383,8 @@ export interface OffenceFilter {
   status?: OffenceStatus;
   /** Only those of laws in force for real, not on trial. */
   enforced?: boolean;
+  /** Without the good acts. */
+  onlyBad?: boolean;
 }
 
 /** Offences, the newest first, each with the title of its law. */
@@ -349,6 +396,7 @@ export async function listOffences(f: OffenceFilter, p: PageParams): Promise<Pag
     f.placeId ? eq(offences.placeId, f.placeId) : undefined,
     f.status ? eq(offences.status, f.status) : undefined,
     f.enforced === undefined ? undefined : eq(offences.enforced, f.enforced),
+    f.onlyBad ? notInArray(offences.act, GOOD_ACTS) : undefined,
   );
   const [[{ n }], rows] = await Promise.all([
     db.select({ n: count() }).from(offences).where(where),

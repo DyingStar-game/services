@@ -3,8 +3,8 @@
  */
 import { z } from 'zod';
 
-import { ACT_CODES, DETECTIONS, LANGUAGES } from '../catalogue.js';
-import { OFFENCE_STATUSES } from '../db/schema/index.js';
+import { ACT_CODES, DETECTIONS, LANGUAGES, SUBJECTS } from '../catalogue.js';
+import { HOLDER_TYPES, OFFENCE_STATUSES } from '../db/schema/index.js';
 import { pageQuery } from '../lib/pagination.js';
 import { conditionsSchema, exemptionSchema, sanctionSchema, scopeSchema } from '../rules.js';
 
@@ -26,6 +26,7 @@ export const authorityParams = z.object({ authorityId: uuid });
 
 /** What an amendment may change; a law is these, its power and its act. */
 const rules = {
+  subjects: z.array(z.enum(SUBJECTS)).min(1).refine((s) => new Set(s).size === s.length, 'duplicate subject'),
   scope: scopeSchema,
   conditions: conditionsSchema,
   exemptions: z.array(exemptionSchema).max(20),
@@ -44,6 +45,7 @@ const lawShape = {
   authorityId: uuid,
   act,
   ...rules,
+  subjects: rules.subjects.default(['player']),
   scope: rules.scope.default({ type: 'all' }),
   conditions: rules.conditions.default([]),
   exemptions: rules.exemptions.default([]),
@@ -75,6 +77,7 @@ export const previewBody = z.strictObject({
 export const reviewBody = z.strictObject({
   authorityId: uuid,
   act,
+  subjects: lawShape.subjects,
   scope: lawShape.scope,
   conditions: lawShape.conditions,
   exemptions: lawShape.exemptions,
@@ -109,21 +112,24 @@ export const offencesQuery = pageQuery.extend({
   status: z.enum(OFFENCE_STATUSES).optional(),
 });
 
-export const permitsQuery = pageQuery.extend({
+export const authorizationsQuery = pageQuery.extend({
   authorityId: uuid.optional(),
   code: z.string().max(64).optional(),
   holderId: uuid.optional(),
 });
-export const permitBody = z
+export const authorizationBody = z
   .strictObject({
     authorityId: uuid,
     code: z.string().trim().min(1).max(64),
-    holderType: z.enum(['player', 'corporation']),
-    holderId: uuid,
+    holderType: z.enum(HOLDER_TYPES),
+    holderId: uuid.nullable().default(null),
+    holderName: z.string().trim().min(1).max(64).nullable().default(null),
     note: z.string().trim().max(500).default(''),
     startsAt: date.optional(),
     endsAt: date.nullable().default(null),
   })
+  .refine((p) => (p.holderId !== null) === ['player', 'corporation', 'power'].includes(p.holderType), 'holderId goes with player, corporation and power')
+  .refine((p) => (p.holderName !== null) === (p.holderType === 'office'), 'holderName goes with office')
   .refine((p) => !p.endsAt || p.endsAt > (p.startsAt ?? new Date()), 'endsAt must be after the start');
 
 const name = z.string().trim().min(1).max(120);

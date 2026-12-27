@@ -117,7 +117,7 @@ beforeAll(async () => {
 });
 afterAll(() => server.close());
 beforeEach(async () => {
-  await db.execute(sql`truncate laws, offences, jurisdictions, permits, powers, zones cascade`);
+  await db.execute(sql`truncate laws, offences, jurisdictions, authorizations, powers, zones cascade`);
   up?.uninstall();
   up = new Upstreams();
   up.install();
@@ -217,18 +217,18 @@ test('the first time is a warning, then it costs more and more, and it is forgot
   expect((await see()).repeat).toBe(1);
 });
 
-test('who holds a permit is spared: in person, by corporation, and while it lasts', async () => {
-  await write(parking({ exemptions: [{ type: 'permit', code: 'depot' }] }));
+test('who holds an authorization is spared: in person, by corporation, and while it lasts', async () => {
+  await write(parking({ exemptions: [{ type: 'authorization', code: 'depot' }] }));
   await see();
   const grant = async (over: object) =>
-    (await narrator('POST', '/permits', { authorityId: POWER, code: 'depot', holderType: 'player', holderId: PLAYER, ...over })).body;
+    (await narrator('POST', '/authorizations', { authorityId: POWER, code: 'depot', holderType: 'player', holderId: PLAYER, ...over })).body;
   await grant({ code: 'other' });
   await grant({ authorityId: NOWHERE });
   await see();
   const own = await grant({});
   expect(await letGo()).toEqual(['exempt']);
-  expect((await player('GET', '/me/permits')).body.items.map((p: { code: string }) => p.code)).toContain('depot');
-  await narrator('POST', `/permits/${own.id}/revoke`);
+  expect((await player('GET', '/me/authorizations')).body.items.map((p: { code: string }) => p.code)).toContain('depot');
+  await narrator('POST', `/authorizations/${own.id}/revoke`);
   await see();
   await grant({ holderType: 'corporation', holderId: CORPORATION });
   await see();
@@ -424,7 +424,7 @@ test('an amendment for later leaves the law in force until then', async () => {
   expect((await see()).fineDue).toBe(500);
   expect((await player('GET', `/laws?placeId=${VILLAGE}`)).body.items).toHaveLength(2);
   expect((await game('GET', `/laws?placeIds=${VILLAGE},${NOWHERE}`)).body.places).toEqual({
-    [VILLAGE]: [{ lineId: first.lineId, act: 'parking', detections: ['auto'], conditions: [], graceMinutes: 10 }],
+    [VILLAGE]: [{ lineId: first.lineId, act: 'parking', detections: ['auto'], conditions: [], graceMinutes: 10, subjects: ['player'], enforced: true }],
   });
 });
 
@@ -439,6 +439,8 @@ test.each([
   ['a number compared as a text', parking({ conditions: [{ attribute: 'hour', op: 'one_of', values: ['5'] }] }), 422],
   ['a choice that does not exist', parking({ conditions: [{ attribute: 'alarm', op: 'one_of', values: ['loud'] }] }), 422],
   ['everybody guilty', law('driving'), 422],
+  ['a reward for a wrong', parking({ steps: [[{ type: 'reward', amount: 5 }]] }), 422],
+  ['a fine for a good deed', law('return'), 422],
   ['a grace for what cannot be put right', law('damage', { graceMinutes: 5 }), 422],
 ])('refuses a law with %s', async (_name, content, status) => {
   expect((await narrator('POST', '/laws', content)).status).toBe(status);
@@ -479,7 +481,7 @@ test('a narrator writes laws on trial, a lead puts them in force', async () => {
   expect((await writer('POST', `/laws/${enforced.id}/repeal`)).status).toBe(403);
   const offence = await see();
   expect((await writer('POST', `/offences/${offence.id}/pardon`)).status).toBe(403);
-  expect((await writer('POST', '/permits', {})).status).toBe(403);
+  expect((await writer('POST', '/authorizations', {})).status).toBe(403);
   expect((await admin('POST', `/laws/${enforced.id}/repeal`)).status).toBe(200);
   expect((await request('POST', '/admin/laws', parking())).status).toBe(401);
   expect((await request('POST', '/internal/offences', {})).status).toBe(401);
@@ -707,10 +709,10 @@ test.each([
 test('a review compares the laws of every level', async () => {
   await levels();
   const federal = await write(parking({ conditions: [zone('depot')] }));
-  const local = parking({ authorityId: COMMUNE, conditions: [zone('depot')], exemptions: [{ type: 'permit', code: 'depot' }] });
+  const local = parking({ authorityId: COMMUNE, conditions: [zone('depot')], exemptions: [{ type: 'authorization', code: 'depot' }] });
   expect(await review(local)).toEqual([
     expect.objectContaining({ code: 'punished_twice', detail: 'same', other: expect.objectContaining({ id: federal.id, powerName: 'Federation' }) }),
-    expect.objectContaining({ code: 'exemption_undone', detail: 'permit:depot' }),
+    expect.objectContaining({ code: 'exemption_undone', detail: 'authorization:depot' }),
   ]);
   expect(await codes({ ...local, conditions: [] }), 'wider than the federal one, which punishes those it spares').toEqual(['punished_twice']);
   expect(await codes({ ...local, conditions: [{ op: 'none', of: [zone('depot')] }] }), 'elsewhere: they complete each other').toEqual([]);
@@ -846,4 +848,102 @@ test('a law is written in one language at least, and read in another meanwhile',
   expect((await narrator('POST', '/laws', parking({ title: {} }))).status).toBe(400);
   expect((await narrator('POST', '/laws', parking(only('xx', 'No')))).status).toBe(400);
   expect((await narrator('GET', '/catalogue')).body.languages).toEqual(['en', 'fr']);
+});
+
+const authorize = async (over: object) => {
+  const res = await narrator('POST', '/authorizations', { authorityId: POWER, code: 'depot', ...over });
+  expect(res.status, JSON.stringify(res.body)).toBe(201);
+  return res.body;
+};
+
+test.each([
+  ['the citizens of a power', { holderType: 'power', holderId: POWER }, () => up.belongs.set(PLAYER, [POWER])],
+  [
+    'who holds an office',
+    { holderType: 'office', holderName: 'greffier' },
+    () => (up.belongs.set(PLAYER, [POWER]), up.offices.set(PLAYER, 'Greffier')),
+  ],
+  ['the simulated citizens', { holderType: 'npcs' }, () => up.npcs.add(PLAYER)],
+])('an authorisation can be given to %s', async (_name, holder, become) => {
+  await write(parking({ subjects: ['player', 'npc'], exemptions: [{ type: 'authorization', code: 'depot' }] }));
+  await authorize(holder);
+  await see();
+  expect((await player('GET', '/me/authorizations')).body.items).toEqual([]);
+  become();
+  expect(await letGo()).toEqual(['exempt']);
+  expect((await player('GET', '/me/authorizations')).body.items).toMatchObject([{ code: 'depot', power: 'Power' }]);
+});
+
+test('an authorisation names whom its category calls for, and its holder is told', async () => {
+  const wrong = async (holder: object) =>
+    (await narrator('POST', '/authorizations', { authorityId: POWER, code: 'x', ...holder })).status;
+  expect(await wrong({ holderType: 'player' })).toBe(400);
+  expect(await wrong({ holderType: 'office', holderId: PLAYER })).toBe(400);
+  expect(await wrong({ holderType: 'npcs', holderName: 'x' })).toBe(400);
+  const given = await authorize({ holderType: 'player', holderId: PLAYER });
+  await narrator('POST', `/authorizations/${given.id}/revoke`);
+  expect(up.notifications).toMatchObject([
+    { playerId: PLAYER, type: 'law.authorization', data: { code: 'depot', power: 'Power' } },
+    { playerId: PLAYER, type: 'law.authorization_ended' },
+  ]);
+});
+
+test('a law bears on the players, on the citizens, or on both', async () => {
+  await write(parking());
+  up.npcs.add(NARRATOR);
+  await see();
+  expect(await letGo({ playerId: NARRATOR })).toEqual(['subject']);
+  await write(parking({ subjects: ['npc'] }));
+  expect((await judge({ playerId: NARRATOR })).offences).toHaveLength(1);
+});
+
+test('stolen goods put back in time cost nothing', async () => {
+  await write(law('theft', { graceMinutes: 5 }));
+  const theft = { act: 'theft', measures: { goods: 'ingot.gold', kg: 40, from: 'warehouse', reserved: 'no' } };
+  await see(theft);
+  expect((await game('POST', '/offences/cleared', { act: 'theft', objectId: TRUCK })).body.dropped).toBe(1);
+  await see(theft);
+  await later();
+  await settleDue();
+  expect(up.balances.get(PLAYER)).toBe(1500);
+});
+
+test('bringing goods back is rewarded, once, by a power that can pay; it is no offence', async () => {
+  const written = await write(
+    law('return', {
+      steps: [[{ type: 'reward', amount: 10, per: { attribute: 'kg', rate: 2, above: 0 } }, { type: 'praise', domain: 'transport', points: 3 }]],
+    }),
+  );
+  up.treasuries.set(POWER, 100);
+  const deed = { act: 'return', measures: { kg: 40, state: 'stolen' } };
+  const first = await see(deed);
+  await settleDue();
+  await settleDue();
+  expect(up.balances.get(PLAYER)).toBe(2090);
+  expect(up.treasuries.get(POWER)).toBe(10);
+  expect(up.standing).toEqual([{ playerId: PLAYER, domain: 'transport', amount: 3 }]);
+  expect(await stored(first.id)).toMatchObject({ status: 'settled', rewardDue: 90, rewardPaid: 90, fineDue: 0 });
+  expect((await player('GET', '/me/offences')).body.items).toEqual([]);
+  expect((await narrator('POST', `/offences/${first.id}/pardon`)).status).toBe(409);
+
+  await see(deed);
+  await settleDue();
+  expect(up.balances.get(PLAYER), 'the treasury is short').toBe(2090);
+  expect(up.notifications.map((n) => [n.type, n.data.amount])).toEqual([['law.reward', 90], ['law.reward', 0]]);
+
+  await narrator('PATCH', `/laws/${written.id}`, { enforced: false });
+  up.treasuries.set(POWER, 1000);
+  await see(deed);
+  await settleDue();
+  expect(up.balances.get(PLAYER), 'on trial').toBe(2090);
+});
+
+test('a game server that starts is told what is under way, and may say it is over', async () => {
+  const written = await write(parking());
+  await see();
+  await see({ placeId: OTHER_VILLAGE, objectId: PLAYER });
+  const { underWay } = (await game('GET', `/laws?placeIds=${VILLAGE}`)).body;
+  expect(underWay).toEqual([{ act: 'parking', placeId: VILLAGE, playerId: PLAYER, objectId: TRUCK, lineId: written.lineId }]);
+  expect((await game('POST', '/offences/cleared', underWay[0] && { act: 'parking', objectId: TRUCK, lineId: written.lineId })).body.dropped).toBe(1);
+  expect((await game('GET', `/laws?placeIds=${VILLAGE}`)).body.underWay).toEqual([]);
 });

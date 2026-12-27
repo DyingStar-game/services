@@ -5,7 +5,7 @@
  * another. So what matters is what they do together: the same act punished twice, somebody one spares and
  * the other punishes, two laws nobody could obey at once.
  */
-import { ACTIVE_DETECTIONS, ACTS, attributesOf, type ActCode, type Detection } from './catalogue.js';
+import { ACTIVE_DETECTIONS, ACTS, attributesOf, isGood, type ActCode, type Detection, type Subject } from './catalogue.js';
 import { comparisonsOf, isGroup, meets, POI_PREFIX, type Comparison, type Condition, type Exemption, type Sanction } from './rules.js';
 
 /** `error`: the law is refused. `warning`: it may be meant, somebody should look. */
@@ -39,6 +39,7 @@ export interface Finding {
 export interface Reviewed {
   authorityId: string;
   act: ActCode;
+  subjects: Subject[];
   conditions: Condition[];
   exemptions: Exemption[];
   detections: Detection[];
@@ -236,18 +237,18 @@ function asOther(c: Condition): Condition {
     : own;
 }
 
-/** The exemptions of `a` that `b` does not have. A permit, or belonging, is worth something to its own power. */
+/** The exemptions of `a` that `b` does not have. An authorization, or belonging, is worth something to its own power. */
 function onlyIn(a: Reviewed, b: Reviewed): Exemption[] {
   const key = (e: Exemption, law: Reviewed) =>
-    JSON.stringify(e.type === 'permit' || e.type === 'member' ? [e, law.authorityId] : e);
+    JSON.stringify(e.type === 'authorization' || e.type === 'member' ? [e, law.authorityId] : e);
   const others = new Set(b.exemptions.map((e) => key(e, b)));
   return a.exemptions.filter((e) => !others.has(key(e, a)));
 }
-const nameOf = (e: Exemption): string => (e.type === 'permit' ? `permit:${e.code}` : e.type);
+const nameOf = (e: Exemption): string => (e.type === 'authorization' ? `authorization:${e.code}` : e.type);
 
 /** What `law` and `other` do together, in a place and at a time both apply. */
 export function reviewTogether(law: Reviewed, other: Reviewed & { id: string }, known: Condition[] = []): Finding[] {
-  if (law.act !== other.act || !law.detections.some((d) => other.detections.includes(d))) return [];
+  if (isGood(law.act) || law.act !== other.act || !law.subjects.some((s) => other.subjects.includes(s)) || !law.detections.some((d) => other.detections.includes(d))) return [];
   const { act } = law;
   const theirs = law.authorityId === other.authorityId ? other.conditions : other.conditions.map(asOther);
   const found: Finding[] = [];

@@ -1,5 +1,5 @@
 /**
- * The places the powers govern, their laws and permits, and the offences.
+ * The places the powers govern, their laws and authorizations, and the offences.
  *
  * Nothing here knows a power by name: a power is an opaque id (a political entity of Social), a place
  * an opaque id too (a village of the game).
@@ -7,7 +7,7 @@
 import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, doublePrecision, index, integer, jsonb, pgTable, text, timestamp, unique, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
 
-import type { ActCode, Detection } from '../../catalogue.js';
+import type { ActCode, Detection, Subject } from '../../catalogue.js';
 import type { Condition, Exemption, Measures, Sanction, Scope } from '../../rules.js';
 
 /** A text by language code (`LANGUAGES`); one not translated yet is missing. */
@@ -79,6 +79,8 @@ export const laws = pgTable(
     authorityId: uuid('authority_id').notNull(),
     scope: jsonb('scope').$type<Scope>().notNull(),
     act: text('act').$type<ActCode>().notNull(),
+    /** Who it bears on: the players, the simulated citizens, or both. */
+    subjects: jsonb('subjects').$type<Subject[]>().notNull().default(['player']),
     /** All of them must be met for the act to be an offence. */
     conditions: jsonb('conditions').$type<Condition[]>().notNull(),
     /** One is enough to be spared. */
@@ -111,16 +113,26 @@ export const laws = pgTable(
 
 export type Law = typeof laws.$inferSelect;
 
-/** An authorisation a power gives to a player, or to a whole corporation. */
-export const permits = pgTable(
-  'permits',
+/**
+ * Who an authorisation is given to: one person (a player or a simulated citizen), a corporation, the citizens
+ * of a power, whoever holds an office of this name in the power or below it, or every simulated citizen.
+ */
+export const HOLDER_TYPES = ['player', 'corporation', 'power', 'office', 'npcs'] as const;
+export type HolderType = (typeof HOLDER_TYPES)[number];
+
+/** An authorisation a power gives. */
+export const authorizations = pgTable(
+  'authorizations',
   {
     id: uuid('id').primaryKey().defaultRandom(),
     authorityId: uuid('authority_id').notNull(),
     /** What the laws call it. */
     code: text('code').notNull(),
-    holderType: text('holder_type').$type<'player' | 'corporation'>().notNull(),
-    holderId: uuid('holder_id').notNull(),
+    holderType: text('holder_type').$type<HolderType>().notNull(),
+    /** The player, the corporation or the power. */
+    holderId: uuid('holder_id'),
+    /** The office. */
+    holderName: text('holder_name'),
     note: text('note').notNull().default(''),
     startsAt: at('starts_at').notNull(),
     endsAt: at('ends_at'),
@@ -128,10 +140,10 @@ export const permits = pgTable(
     createdAt: at('created_at').notNull().defaultNow(),
     revokedBy: uuid('revoked_by'),
   },
-  (t) => [index('permits_holder_idx').on(t.holderId, t.authorityId, t.code)],
+  (t) => [index('authorizations_holder_idx').on(t.holderId, t.authorityId, t.code)],
 );
 
-export type Permit = typeof permits.$inferSelect;
+export type Authorization = typeof authorizations.$inferSelect;
 
 /** `observed`: what a law on trial would have punished. */
 export const OFFENCE_STATUSES = ['open', 'settled', 'observed', 'dropped', 'pardoned'] as const;
@@ -160,6 +172,9 @@ export const offences = pgTable(
     enforced: boolean('enforced').notNull(),
     sanctions: jsonb('sanctions').$type<Sanction[]>().notNull(),
     fineDue: bigint('fine_due', { mode: 'number' }).notNull(),
+    /** For an act that does good. */
+    rewardDue: bigint('reward_due', { mode: 'number' }).notNull().default(0),
+    rewardPaid: bigint('reward_paid', { mode: 'number' }),
     occurredAt: at('occurred_at').notNull(),
     /** When it counts: until then it can be put right. */
     dueAt: at('due_at').notNull(),

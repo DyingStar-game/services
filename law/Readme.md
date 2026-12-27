@@ -11,18 +11,19 @@ Même pile et mêmes conventions que [`mission`](../mission/). Contrat HTTP : [`
 
 | Partie | Ce qu'elle permet |
 |---|---|
-| **Acte** | `damage`, `parking`, `driving`, `presence` : ce que le jeu voit vraiment |
+| **Acte** | `damage`, `parking`, `driving`, `presence`, `theft` (vol), `handling` (recel), `intrusion`, `return` (rapporter) : ce que le jeu voit vraiment |
+| **Sujets** | les joueurs (par défaut), les citoyens simulés, ou les deux |
 | **Conditions** | sur les mesures de l'acte (vitesse, phares, charge, heure locale, zone, alarme de tempête, type de véhicule, coût) et sur le joueur (compte, infractions et impayés sur 30 jours, appartenance, réputation par domaine) ; elles se combinent : **toutes**, **une au moins**, **sauf** |
 | **Calculs** | comparer une mesure à une autre : « réparation supérieure à 10 % du compte » ; une amende peut suivre la richesse |
 | **Lieux** | tous ceux du pouvoir, certains seulement, ou tous sauf certains ; on peut nommer un village ou un pouvoir entier en dessous |
 | **Témoins** | `auto` (caméra), `guard` (garde) ; ce qu'un autre témoin voit est toléré |
-| **Exemptions** | titulaire d'un permis, membre du pouvoir, corporation, joueur, réputation suffisante |
+| **Exemptions** | titulaire d'une autorisation, membre du pouvoir, corporation, joueur, réputation suffisante |
 | **Délai** | le temps laissé pour réparer (partir, ralentir) |
-| **Paliers** | ce que coûte la 1re infraction, la 2e, etc. : avertissement, amende (fixe et/ou selon une mesure), réputation ; un palier peut en cumuler jusqu'à cinq |
+| **Paliers** | ce que coûte la 1re infraction, la 2e, etc. : avertissement, amende (fixe et/ou selon une mesure), réputation ; pour un acte qui fait du bien (`return`), récompense et réputation gagnée ; un palier peut en cumuler jusqu'à cinq |
 | **Essai** | `enforced: false` : tout est enregistré, rien n'est prélevé ni dit ; pour régler une loi avant de l'appliquer |
 
 Exemples, sans une ligne de code : limite de vitesse à 10 crédits par km/h de trop, phares obligatoires la
-nuit, couvre-feu sauf à la taverne, zone interdite sauf permis, abri obligatoire pendant l'alarme.
+nuit, couvre-feu sauf à la taverne, zone interdite sauf autorisation, abri obligatoire pendant l'alarme.
 
 Un nouvel acte ou une nouvelle mesure s'ajoute dans `src/catalogue.ts` (et le jeu doit la signaler) ; une
 nouvelle sanction ou exemption (la prison, par exemple), dans `src/rules.ts`. Le panneau d'administration
@@ -35,10 +36,25 @@ village s'appliquent les lois de **tous** les pouvoirs au-dessus de lui, y compr
 
 - Les lois **s'additionnent** : aucune n'annule celle d'un autre niveau, un village ne peut pas dispenser
   d'une loi fédérale. Chaque pouvoir touche ses propres amendes.
-- Un permis vaut pour le pouvoir qui le donne. Appartenir à une commune, c'est aussi appartenir à son pays
+- Une autorisation vaut pour le pouvoir qui la donne. Appartenir à une commune, c'est aussi appartenir à son pays
   et à sa fédération.
 - La hiérarchie est relue toutes les 5 minutes. Un village qui change de pays change de lois. Si Social ne
   répond pas, la dernière hiérarchie connue reste.
+
+## Les autorisations
+
+Un responsable donne une autorisation, désignée par un code (`transporteur`), et les lois la citent parmi leurs
+exemptions. Son titulaire est une personne (joueur ou PNJ), une corporation, les citoyens d'un pouvoir, ceux qui y
+tiennent une fonction (`office`), ou tous les citoyens simulés (`npcs`). Une personne ou une corporation nommée est
+prévenue. Social ne connaît pas le métier des PNJ : on ne peut pas encore autoriser « les mineurs ».
+
+## Le vol, le recel et les récompenses
+
+- **Vol** : avec un délai, une caisse remise à sa place à temps ne coûte rien (une erreur de touche).
+- **Recel** et **intrusion** : le jeu ne les rend possibles que là où une loi s'applique vraiment (`enforced`).
+- **Récompense** : payée par la trésorerie du pouvoir, une seule fois, et seulement si elle peut la payer.
+- **Après un redémarrage du jeu**, `GET /api/internal/laws` rend aussi les infractions encore réparables (`underWay`) :
+  sans cela, un camion déplacé pendant l'arrêt serait puni.
 
 ## Les zones
 
@@ -121,5 +137,5 @@ TEST_DATABASE_URL=postgres://… pnpm test                         # vraie base 
 | Le jeu | `law:report` (signaler), `law:read` |
 | Le simulateur | `law:jurisdiction:write`, `law:report` |
 | Un narrateur | `narrator` : écrit des lois **à l'essai** |
-| Un responsable narration | `narration_lead` : applique les lois, gracie, donne les permis (`admin` et `supervisor` aussi) |
+| Un responsable narration | `narration_lead` : applique les lois, gracie, donne les autorisations (`admin` et `supervisor` aussi) |
 | `svc-law`, ce service | `economie:wallet:read`, `economie:wallet:debit`, `economie:wallet:credit`, `economie:politics:manage`, `social:standing:write`, `social:notify:write`, `social:profile:read`, `social:corporation:read`, `social:politics:read`, `inventory:read`, `inventory:poi:manage` |

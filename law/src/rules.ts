@@ -6,6 +6,7 @@ import { z } from 'zod';
 import {
   ACTS,
   attributesOf,
+  isGood,
   isPlayerAttribute,
   STANDING_DOMAINS,
   UNPAID_DOMAIN,
@@ -66,8 +67,8 @@ export const conditionsSchema = z
 
 /** Who the law spares: anyone who meets one of them. */
 export const exemptionSchema = z.discriminatedUnion('type', [
-  /** Holds a permit of this name from the power. */
-  z.strictObject({ type: z.literal('permit'), code }),
+  /** Holds an authorization of this name from the power. */
+  z.strictObject({ type: z.literal('authorization'), code }),
   /** Belongs to the power. */
   z.strictObject({ type: z.literal('member') }),
   z.strictObject({ type: z.literal('corporation'), id: z.guid() }),
@@ -88,6 +89,18 @@ export const sanctionSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({
     type: z.literal('standing'),
+    domain: z.enum(STANDING_DOMAINS),
+    points: z.number().int().min(1).max(1_000),
+  }),
+  /** For an act that does good: credits from the power's treasury, worked out as a fine is. */
+  z.strictObject({
+    type: z.literal('reward'),
+    amount: z.number().int().min(0),
+    per: z.strictObject({ attribute: code, rate: z.number().positive().max(1_000_000), above: measure }).optional(),
+  }),
+  /** For an act that does good: points won. */
+  z.strictObject({
+    type: z.literal('praise'),
     domain: z.enum(STANDING_DOMAINS),
     points: z.number().int().min(1).max(1_000),
   }),
@@ -153,7 +166,7 @@ export const playerAttributesOf = (conditions: Condition[], steps: Sanction[][])
   [
     ...new Set([
       ...comparisonsOf(conditions).flatMap(namesIn),
-      ...steps.flat().flatMap((s) => (s.type === 'fine' && s.per ? [s.per.attribute] : [])),
+      ...steps.flat().flatMap((s) => ((s.type === 'fine' || s.type === 'reward') && s.per ? [s.per.attribute] : [])),
     ]),
   ].filter(isPlayerAttribute);
 
@@ -183,10 +196,14 @@ export const stepOf = (steps: Sanction[][], repeat: number): Sanction[] =>
   steps[Math.min(repeat, steps.length) - 1] ?? [];
 
 /** What the fines among `sanctions` add up to, never more than `max`. */
-export function fineOf(sanctions: Sanction[], measures: Measures, max: number): number {
+export const fineOf = (sanctions: Sanction[], measures: Measures, max: number): number => creditsOf('fine', sanctions, measures, max);
+/** What the rewards among `sanctions` add up to, never more than `max`. */
+export const rewardOf = (sanctions: Sanction[], measures: Measures, max: number): number => creditsOf('reward', sanctions, measures, max);
+
+function creditsOf(type: 'fine' | 'reward', sanctions: Sanction[], measures: Measures, max: number): number {
   let total = 0;
   for (const s of sanctions) {
-    if (s.type !== 'fine') continue;
+    if (s.type !== type) continue;
     total += s.amount;
     const value = s.per && measures[s.per.attribute];
     if (s.per && typeof value === 'number') total += Math.max(0, value - s.per.above) * s.per.rate;
@@ -204,6 +221,13 @@ export function standingLosses(sanctions: Sanction[], unpaidPoints: number): Rec
   for (const s of sanctions) if (s.type === 'standing') losses[s.domain] = (losses[s.domain] ?? 0) + s.points;
   if (unpaidPoints > 0) losses[UNPAID_DOMAIN] = (losses[UNPAID_DOMAIN] ?? 0) + unpaidPoints;
   return losses;
+}
+
+/** The points won in each domain. */
+export function praiseOf(sanctions: Sanction[]): Record<string, number> {
+  const won: Record<string, number> = {};
+  for (const s of sanctions) if (s.type === 'praise') won[s.domain] = (won[s.domain] ?? 0) + s.points;
+  return won;
 }
 
 /** What is wrong with the rules of a law on `act`, as `path: message`; nothing when they read. */
@@ -228,9 +252,10 @@ export function problemsOf(act: ActCode, rules: { conditions: Condition[]; steps
   rules.conditions.forEach((c, i) => check(c, `conditions.${i}`));
   if (!ACTS[act].lasts && rules.graceMinutes > 0) problems.push(`graceMinutes: ${act} cannot be put right`);
   rules.steps.flat().forEach((s) => {
-    if (s.type !== 'fine') return;
+    if ((s.type === 'reward' || s.type === 'praise') !== isGood(act)) problems.push(`steps: ${act} does not call for ${s.type}`);
+    if (s.type !== 'fine' && s.type !== 'reward') return;
     if (s.per && attributes[s.per.attribute]?.type !== 'number') problems.push(`steps: ${act} does not measure ${s.per.attribute}`);
-    if (!s.per && s.amount === 0) problems.push('steps: a fine of nothing');
+    if (!s.per && s.amount === 0) problems.push(`steps: a ${s.type} of nothing`);
   });
   return problems;
 }

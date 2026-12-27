@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, count, desc, eq, gt, inArray, isNull, lte, notInArray, or, sql } from 'drizzle-orm';
 
-import type { ActCode, Detection } from '../catalogue.js';
+import type { ActCode, Detection, Subject } from '../catalogue.js';
 import { env } from '../config/env.js';
 import { db } from '../db/connection.js';
 import { jurisdictions, laws, type Law, type LocalizedText, type Power } from '../db/schema/index.js';
@@ -20,6 +20,7 @@ import { zoneMap, type ZoneMap } from './zones.service.js';
 export interface LawContent {
   authorityId: string;
   act: ActCode;
+  subjects: Subject[];
   scope: Scope;
   conditions: Condition[];
   exemptions: Exemption[];
@@ -57,10 +58,10 @@ function startOf(asked: Date | undefined, now: Date): Date {
 export function checkRules(content: Pick<LawContent, 'act' | 'conditions' | 'steps' | 'graceMinutes'>): void {
   const problems = problemsOf(content.act, content);
   if (problems.length > 0) throw new HttpError(422, 'LAW_INCOHERENT', problems.join('; '));
-  const refused = reviewAlone({ exemptions: [], detections: ['auto'], ...content }).find((f) => f.severity === 'error');
+  const refused = reviewAlone({ exemptions: [], detections: ['auto'], subjects: ['player'], ...content }).find((f) => f.severity === 'error');
   if (refused) throw new HttpError(422, 'LAW_INCOHERENT', t(refused.code === 'never_met' ? 'law.never_met' : 'law.everybody_guilty'));
   for (const step of content.steps) {
-    const fixed = step.reduce((sum, s) => (s.type === 'fine' ? sum + s.amount : sum), 0);
+    const fixed = step.reduce((sum, s) => (s.type === 'fine' || s.type === 'reward' ? sum + s.amount : sum), 0);
     if (fixed > env.law.maxFine) {
       throw new HttpError(422, 'LAW_FINE_TOO_HIGH', t('law.fine_too_high', { max: env.law.maxFine }));
     }
@@ -124,6 +125,7 @@ export async function amendLaw(id: string, change: LawAmendment, author: Author)
     const content: LawContent = {
       authorityId: old.authorityId,
       act: old.act,
+      subjects: old.subjects,
       scope: old.scope,
       conditions: old.conditions,
       exemptions: old.exemptions,
@@ -245,7 +247,7 @@ export async function jurisdictionOf(placeId: string) {
 /** What a review needs of a law, written or not yet. */
 export type Reviewable = Pick<
   LawContent,
-  'authorityId' | 'act' | 'scope' | 'conditions' | 'exemptions' | 'detections' | 'graceMinutes' | 'steps' | 'endsAt'
+  'authorityId' | 'act' | 'subjects' | 'scope' | 'conditions' | 'exemptions' | 'detections' | 'graceMinutes' | 'steps' | 'endsAt'
 > & { startsAt: Date; lineId?: string };
 
 /** What another law looks like in a finding. */

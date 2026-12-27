@@ -18,10 +18,15 @@ export async function corporationsOf(playerId: string): Promise<string[]> {
   return items.map((c) => c.id);
 }
 
-/** The ids of the powers a player belongs to. */
-export async function powersOf(playerId: string): Promise<string[]> {
-  const { items } = await call<{ items: { id: string }[] }>('social', 'GET', `/players/${playerId}/politics?limit=100`);
-  return items.map((p) => p.id);
+/** Whether an id is a simulated citizen's; somebody Social does not know is a player who just came. */
+export async function isNpc(playerId: string): Promise<boolean> {
+  return (await call<{ entityType: string } | null>('social', 'GET', `/players/${playerId}`))?.entityType === 'npc';
+}
+
+/** The powers a player belongs to, and the office they hold in each. */
+export async function powersOf(playerId: string): Promise<{ id: string; office: string | null }[]> {
+  const { items } = await call<{ items: { id: string; office?: { name: string } }[] }>('social', 'GET', `/players/${playerId}/politics?limit=100`);
+  return items.map((p) => ({ id: p.id, office: p.office?.name ?? null }));
 }
 
 const PAGE = 100;

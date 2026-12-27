@@ -4,12 +4,12 @@
  */
 import { Router, type IRouter, type Request } from 'express';
 
-import { ACT_CODES, ACTIVE_DETECTIONS, ACTS, attributesOf, DETECTIONS, LANGUAGES, STANDING_DOMAINS } from '../catalogue.js';
+import { ACT_CODES, ACTIVE_DETECTIONS, ACTS, attributesOf, DETECTIONS, LANGUAGES, STANDING_DOMAINS, SUBJECTS } from '../catalogue.js';
 import { env } from '../config/env.js';
 import { asyncHandler } from '../lib/asyncHandler.js';
 import { isLead, requireLead, requireNarration, requirePlayer } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
-import { fineOf, meets, standingLosses, stepOf } from '../rules.js';
+import { fineOf, meets, praiseOf, rewardOf, standingLosses, stepOf } from '../rules.js';
 import {
   amendLaw,
   checkRules,
@@ -22,7 +22,7 @@ import {
   reviewLaw,
 } from '../services/laws.service.js';
 import { figuresOf, listOffences, pardon } from '../services/offences.service.js';
-import { grantPermit, listPermits, revokePermit } from '../services/permits.service.js';
+import { grantAuthorization, listAuthorizations, revokeAuthorization } from '../services/authorizations.service.js';
 import { listPowers } from '../services/powers.service.js';
 import { drawZone, listZones, moveZone, removeZone } from '../services/zones.service.js';
 import {
@@ -33,8 +33,8 @@ import {
   lawsQuery,
   moveZoneBody,
   offencesQuery,
-  permitBody,
-  permitsQuery,
+  authorizationBody,
+  authorizationsQuery,
   previewBody,
   reviewBody,
 } from './schemas.js';
@@ -54,6 +54,7 @@ adminRoutes.get('/catalogue', (_req, res) => {
     standingDomains: STANDING_DOMAINS,
     maxFine: env.law.maxFine,
     languages: LANGUAGES,
+    subjects: SUBJECTS,
   });
 });
 
@@ -158,6 +159,8 @@ adminRoutes.post('/laws/preview', validate(previewBody), (req, res, next) => {
       sanctions: applies ? sanctions : [],
       fine: applies ? fineOf(sanctions, measures, env.law.maxFine) : 0,
       standing: applies ? standingLosses(sanctions, 0) : {},
+      reward: applies ? rewardOf(sanctions, measures, env.law.maxFine) : 0,
+      praise: applies ? praiseOf(sanctions) : {},
     });
   } catch (err) {
     next(err);
@@ -212,32 +215,32 @@ adminRoutes.post(
   }),
 );
 
-/** GET /permits?authorityId=&code=&holderId= — The permits, the newest first. */
+/** GET /authorizations?authorityId=&code=&holderId= — The authorizations, the newest first. */
 adminRoutes.get(
-  '/permits',
-  validate(permitsQuery, 'query'),
+  '/authorizations',
+  validate(authorizationsQuery, 'query'),
   asyncHandler(async (req, res) => {
     const { authorityId, code, holderId } = req.query as { authorityId?: string; code?: string; holderId?: string };
-    res.json(await listPermits({ authorityId, code, holderIds: holderId ? [holderId] : undefined }, pageOf(req.query)));
+    res.json(await listAuthorizations({ authorityId, code, holderIds: holderId ? [holderId] : undefined }, pageOf(req.query)));
   }),
 );
 
-/** POST /permits — Gives a permit to a player or a corporation. */
+/** POST /authorizations — Gives an authorization to somebody, or to a category. */
 adminRoutes.post(
-  '/permits',
+  '/authorizations',
   requireLead,
-  validate(permitBody),
+  validate(authorizationBody),
   asyncHandler(async (req, res) => {
-    res.status(201).json(await grantPermit(req.body, requirePlayer(req).id));
+    res.status(201).json(await grantAuthorization(req.body, requirePlayer(req).id));
   }),
 );
 
-/** POST /permits/:id/revoke — Ends a permit now. */
+/** POST /authorizations/:id/revoke — Ends an authorization now. */
 adminRoutes.post(
-  '/permits/:id/revoke',
+  '/authorizations/:id/revoke',
   requireLead,
   validate(idParams, 'params'),
   asyncHandler(async (req, res) => {
-    res.json(await revokePermit(req.params.id, requirePlayer(req).id));
+    res.json(await revokeAuthorization(req.params.id, requirePlayer(req).id));
   }),
 );

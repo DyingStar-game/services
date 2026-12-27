@@ -132,7 +132,7 @@ export function hasRole(player: AuthenticatedPlayer, role: ModerationRole): bool
   return held !== null && MODERATION_ROLES.indexOf(held) >= MODERATION_ROLES.indexOf(role);
 }
 
-/** Whether a player may put laws in force, pardon and give permits: a narration lead, or an admin. */
+/** Whether a player may put laws in force, pardon and give authorizations: a narration lead, or an admin. */
 export function isLead(player: AuthenticatedPlayer): boolean {
   return player.roles.includes(LEAD_ROLE) || hasRole(player, 'admin');
 }

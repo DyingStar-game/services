@@ -1,15 +1,15 @@
 /**
  * What is known of a player when a law judges them: asked for once, and only if a law needs it.
  */
-import { and, eq, gt, inArray, lte, ne, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, lte, ne, notInArray, sql } from 'drizzle-orm';
 
-import { PAST_DAYS, type PlayerAttribute } from '../catalogue.js';
+import { GOOD_ACTS, PAST_DAYS, type PlayerAttribute } from '../catalogue.js';
 import { db } from '../db/connection.js';
 import { offences } from '../db/schema/index.js';
 import type { Measures } from '../rules.js';
 import { CURRENCY, playerBalance } from './economy.client.js';
 import { territory, type Territory } from './powers.service.js';
-import { corporationsOf, powersOf, standingOf } from './social.client.js';
+import { corporationsOf, isNpc, powersOf, standingOf } from './social.client.js';
 
 const DAY_MS = 86_400_000;
 
@@ -22,6 +22,8 @@ function once<T>(ask: () => Promise<T>): () => Promise<T> {
   }));
 }
 
+const sameName = (a: string | null, b: string): boolean => a?.trim().toLowerCase() === b.trim().toLowerCase();
+
 /** One player, as of one judgement. */
 export class KnownPlayer {
   constructor(
@@ -31,6 +33,8 @@ export class KnownPlayer {
 
   readonly corporations = once(() => corporationsOf(this.id));
   readonly standing = once(() => standingOf(this.id));
+  /** Whether they are a simulated citizen. */
+  readonly npc = once(() => isNpc(this.id));
   private readonly powers = once(() => powersOf(this.id));
   private readonly balance = once(() => playerBalance(this.id, CURRENCY));
 
@@ -39,7 +43,15 @@ export class KnownPlayer {
     const own = await this.powers();
     if (own.length === 0) return false;
     const land = await this.land();
-    return own.some((id) => land.isUnder(id, authorityId));
+    return own.some(({ id }) => land.isUnder(id, authorityId));
+  }
+
+  /** Whether they hold an office of this name in a power, or in one below it. */
+  async holds(office: string, authorityId: string): Promise<boolean> {
+    const named = (await this.powers()).filter((p) => sameName(p.office, office));
+    if (named.length === 0) return false;
+    const land = await this.land();
+    return named.some(({ id }) => land.isUnder(id, authorityId));
   }
 
   /** Their offences against a power lately, the one of `key` left out, and what they still owe of the fines. */
@@ -56,6 +68,7 @@ export class KnownPlayer {
           eq(offences.authorityId, authorityId),
           eq(offences.enforced, true),
           inArray(offences.status, ['open', 'settled']),
+          notInArray(offences.act, GOOD_ACTS),
           ne(offences.key, key),
           lte(offences.occurredAt, at),
           gt(offences.occurredAt, new Date(at.getTime() - PAST_DAYS * DAY_MS)),

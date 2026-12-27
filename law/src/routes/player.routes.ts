@@ -1,5 +1,5 @@
 /**
- * Player API, behind `playerAuth`: the laws of a place, and one's own offences and permits.
+ * Player API, behind `playerAuth`: the laws of a place, and one's own offences and authorizations.
  */
 import { Router, type IRouter } from 'express';
 
@@ -11,7 +11,8 @@ import { inLanguage } from '../lib/localized.js';
 import { validate } from '../middleware/validate.js';
 import { lawsOfPlace } from '../services/laws.service.js';
 import { listOffences } from '../services/offences.service.js';
-import { listPermits } from '../services/permits.service.js';
+import { authorizationsOf } from '../services/authorizations.service.js';
+import { territory } from '../services/powers.service.js';
 import { placeQuery } from './schemas.js';
 
 export const lawsRoutes: IRouter = Router();
@@ -35,7 +36,7 @@ lawsRoutes.get(
         conditions: law.conditions,
         graceMinutes: law.graceMinutes,
         steps: law.steps,
-        permits: law.exemptions.flatMap((e) => (e.type === 'permit' ? [e.code] : [])),
+        authorizations: law.exemptions.flatMap((e) => (e.type === 'authorization' ? [e.code] : [])),
         title: inLanguage(law.title, lang),
         description: inLanguage(law.description, lang),
         startsAt: law.startsAt,
@@ -52,7 +53,7 @@ meRoutes.get(
   '/offences',
   validate(pageQuery, 'query'),
   asyncHandler(async (req, res) => {
-    const found = await listOffences({ playerId: requirePlayer(req).id, enforced: true }, pageOf(req.query));
+    const found = await listOffences({ playerId: requirePlayer(req).id, enforced: true, onlyBad: true }, pageOf(req.query));
     const lang = currentLang();
     res.json({
       ...found,
@@ -75,15 +76,21 @@ meRoutes.get(
   }),
 );
 
-/** GET /me/permits — The permits the caller holds in person. */
+/** GET /me/authorizations — What the caller is authorised to do, in person or by a category they are in. */
 meRoutes.get(
-  '/permits',
-  validate(pageQuery, 'query'),
+  '/authorizations',
   asyncHandler(async (req, res) => {
-    const found = await listPermits({ holderIds: [requirePlayer(req).id], current: true }, pageOf(req.query));
+    const [given, { powers }] = await Promise.all([authorizationsOf(requirePlayer(req).id), territory()]);
     res.json({
-      ...found,
-      items: found.items.map((p) => ({ id: p.id, authorityId: p.authorityId, code: p.code, startsAt: p.startsAt, endsAt: p.endsAt })),
+      items: given.map((a) => ({
+        id: a.id,
+        authorityId: a.authorityId,
+        power: powers.find((p) => p.id === a.authorityId)?.name ?? '',
+        code: a.code,
+        holderType: a.holderType,
+        startsAt: a.startsAt,
+        endsAt: a.endsAt,
+      })),
     });
   }),
 );
