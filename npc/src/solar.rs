@@ -65,7 +65,7 @@ pub(crate) const SANDBOX: Orbit = Orbit {
     apoapsis_au: 0.5665,
     inc: 0.02617993877991494,
     node: 1.9198621771937625,
-    arg_peri: 0.7853981633974483,
+    arg_peri: std::f64::consts::FRAC_PI_4,
     mean_anomaly: 0.3490658503988659,
     tilt: 0.2617993877991494,
     mass_kg: 4.7059360000000005e24,

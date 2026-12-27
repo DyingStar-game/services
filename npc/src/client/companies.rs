@@ -72,8 +72,11 @@ pub struct Holders<P> {
     retry_at: HashMap<P, Instant>,
 }
 
+/// Posts and the NPC of each.
+type Named<P> = Vec<(P, Uuid)>;
+
 /// Pure: who leaves the post (another has it, or nobody) and who takes it.
-fn moves<P: Post>(in_office: &HashMap<P, Uuid>, holders: &HashMap<P, Uuid>) -> (Vec<(P, Uuid)>, Vec<(P, Uuid)>) {
+fn moves<P: Post>(in_office: &HashMap<P, Uuid>, holders: &HashMap<P, Uuid>) -> (Named<P>, Named<P>) {
     let not_in = |a: &HashMap<P, Uuid>, b: &HashMap<P, Uuid>| {
         a.iter().filter(|(p, n)| b.get(p) != Some(n)).map(|(p, n)| (p.clone(), *n)).collect()
     };

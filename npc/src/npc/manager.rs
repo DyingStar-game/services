@@ -43,7 +43,8 @@ impl Services {
         let planet = self.planet_of(planet);
         let rotation_h = self.planets.rotation_h_or(&planet, self.config.rotation_h_fallback).await;
         let orbit = self.planets.orbit(&planet).await;
-        let clock = PlanetClock::new(Arc::clone(&self.clock_params), rotation_h).with_sun(orbit, self.config.colony_longitude_deg);
+        let clock = PlanetClock::new(Arc::clone(&self.clock_params), rotation_h)
+            .with_sun(orbit, self.config.colony_longitude_deg);
         (planet, rotation_h, clock)
     }
 }

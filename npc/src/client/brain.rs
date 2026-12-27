@@ -2014,7 +2014,7 @@ mod tests {
         assert!(!b.lent_tick(&mut l), "handed back");
         b.know_stories(&mut l).await;
         assert!(
-            l.spec.dialogues.lock().unwrap().story.of(player).get("days").is_none(),
+            !l.spec.dialogues.lock().unwrap().story.of(player).contains_key("days"),
             "that citizen's, not the body's"
         );
         assert_eq!(l.spec.llm.as_ref().and_then(|c| c.persona.clone()), own);

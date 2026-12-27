@@ -157,7 +157,14 @@ async fn fetch(http_base: &str) -> anyhow::Result<PlanetCatalog> {
 }
 
 async fn get<T: serde::de::DeserializeOwned>(url: &str) -> anyhow::Result<T> {
-    Ok(reqwest::Client::new().get(url).timeout(Duration::from_secs(10)).send().await?.error_for_status()?.json().await?)
+    Ok(reqwest::Client::new()
+        .get(url)
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?)
 }
 
 /// A shared, periodically-refreshed planet catalogue. Cheap to clone (`Arc`).
@@ -228,24 +235,27 @@ mod tests {
     use super::*;
 
     fn catalog() -> PlanetCatalog {
-        PlanetCatalog::from_rows(vec![
-            PlanetRow {
-                uuid: Some("uuid-4".into()),
-                name: "Tarsis 4".into(),
-                internal_name: "tarsis_4".into(),
-                rotation_h: 25.0,
-                system_id: None,
-                elements: None,
-            },
-            PlanetRow {
-                uuid: Some("uuid-3".into()),
-                name: "Tarsis 3".into(),
-                internal_name: "tarsis_3".into(),
-                rotation_h: 24.0,
-                system_id: None,
-                elements: None,
-            },
-        ], &HashMap::new())
+        PlanetCatalog::from_rows(
+            vec![
+                PlanetRow {
+                    uuid: Some("uuid-4".into()),
+                    name: "Tarsis 4".into(),
+                    internal_name: "tarsis_4".into(),
+                    rotation_h: 25.0,
+                    system_id: None,
+                    elements: None,
+                },
+                PlanetRow {
+                    uuid: Some("uuid-3".into()),
+                    name: "Tarsis 3".into(),
+                    internal_name: "tarsis_3".into(),
+                    rotation_h: 24.0,
+                    system_id: None,
+                    elements: None,
+                },
+            ],
+            &HashMap::new(),
+        )
     }
 
     #[test]
@@ -285,7 +295,8 @@ mod tests {
             "nodeRad":1.9198621771937625,"argPeriRad":0.7853981633974483,"meanAnomalyRad":0.3490658503988659,
             "tiltRad":0.2617993877991494,"rotationH":25}]}"#;
         let rows = || serde_json::from_str::<PlanetsResponse>(raw).unwrap().data;
-        let star: SystemResponse = serde_json::from_str(r#"{"data":{"id":1,"stars":[{"massKg":1.5088184e30}]}}"#).unwrap();
+        let star: SystemResponse =
+            serde_json::from_str(r#"{"data":{"id":1,"stars":[{"massKg":1.5088184e30}]}}"#).unwrap();
         let known = PlanetCatalog::from_rows(rows(), &HashMap::from([(1, star.data.stars[0].mass_kg)]));
         let shift = |o: Orbit| o.solar_shift(40.0, 1_798_382_109.0);
         let read = known.get("tarsis_3").unwrap().orbit.expect("both are known");
