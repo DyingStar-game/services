@@ -42,8 +42,9 @@ pub const INTENTS: [&str; 14] = [
     "gesture",
 ];
 
-/// Délai maximal d'une interprétation : elle précède la décision, elle doit rester brève.
-pub const INTERPRET_TIMEOUT: Duration = Duration::from_millis(6_000);
+/// Délai maximal d'une interprétation : elle précède la décision, elle doit rester brève (0,3 s d'ordinaire).
+/// Avec celui de la décision (6 s), le joueur attend 9 s au pire : le jeu montre « … » pendant 10.
+pub const INTERPRET_TIMEOUT: Duration = Duration::from_millis(3_000);
 
 /// Ce qu'une phrase demande au PNJ de faire.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
