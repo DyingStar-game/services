@@ -24,6 +24,8 @@ export interface Attribute {
   label: LocalizedText;
   unit?: string;
   choices?: readonly string[];
+  /** Values the game sends today, to offer in a form; another one may be written. */
+  suggestions?: readonly string[];
 }
 
 export interface Act {
@@ -38,7 +40,7 @@ export interface Act {
 const YES_NO = ['yes', 'no'] as const;
 
 const where = {
-  zone: { type: 'text', label: { en: 'Zone', fr: 'Zone' } },
+  zone: { type: 'text', suggestions: ['depot'], label: { en: 'Zone', fr: 'Zone' } },
   hour: { type: 'number', unit: 'h', label: { en: 'Local hour (0-24)', fr: 'Heure locale (0-24)' } },
   alarm: {
     type: 'text',
@@ -47,7 +49,11 @@ const where = {
   },
 } as const satisfies Record<string, Attribute>;
 
-const vehicle = { type: 'text', label: { en: 'Vehicle type', fr: 'Type de véhicule' } } as const satisfies Attribute;
+const vehicle = {
+  type: 'text',
+  suggestions: ['truck', 'spaceship'],
+  label: { en: 'Vehicle type', fr: 'Type de véhicule' },
+} as const satisfies Attribute;
 
 export const ACTS = {
   damage: {
@@ -56,7 +62,11 @@ export const ACTS = {
     common: false,
     attributes: {
       cost: { type: 'number', unit: 'credits', label: { en: 'Cost of the repair', fr: 'Coût de la réparation' } },
-      object: { type: 'text', label: { en: 'Damaged object', fr: 'Objet dégradé' } },
+      object: {
+        type: 'text',
+        suggestions: ['truck', 'spaceship', 'container', 'crate', 'pallet', 'pallet_transporter', 'lamppost'],
+        label: { en: 'Damaged object', fr: 'Objet dégradé' },
+      },
     },
   },
   parking: {
