@@ -3034,7 +3034,7 @@ paths:
       tags: [internal]
       operationId: internalEnsureWorldCorporation
       summary: A company of the world, found by its ticker or created with a vacant head (social:corporation:write)
-      description: The existing one comes back untouched. A new one is closed to recruitment.
+      description: The existing one comes back untouched. A new one is closed to recruitment. 409 when a players' corporation has the ticker.
       security: [{ serviceAuth: [] }]
       parameters:
         - { name: ticker, in: path, required: true, schema: { type: string } }
@@ -3071,7 +3071,7 @@ paths:
     post:
       tags: [internal]
       operationId: internalAppointNpcCeo
-      summary: An NPC takes a vacant (or NPC-held) head, never a player's
+      summary: An NPC takes the vacant (or NPC-held) head of a company of the world, never of a players' corporation (409)
       security: [{ serviceAuth: [] }]
       parameters:
         - $ref: '#/components/parameters/corporationId'
@@ -3164,7 +3164,7 @@ paths:
     post:
       tags: [internal]
       operationId: internalTransferCorporationCeo
-      summary: Transfer the CEO, acting as the current CEO
+      summary: Transfer the CEO, acting as the current CEO; a players' corporation never to an NPC (409)
       security: [{ serviceAuth: [] }]
       parameters:
         - $ref: '#/components/parameters/corporationId'
@@ -3187,6 +3187,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/ServiceForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
 
   /api/internal/corporations/{corporationId}/members/{playerId}:
     parameters:

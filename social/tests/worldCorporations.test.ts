@@ -9,7 +9,7 @@ vi.mock('../src/db/connection.js', async () => (await import('./helpers/testDb.j
 
 const { db } = await import('../src/db/connection.js');
 const { corporationMembers, corporations, playerProfiles } = await import('../src/db/schema/index.js');
-const { createCorporation } = await import('../src/services/corporations.service.js');
+const { addNpcCorporationMember, createCorporation } = await import('../src/services/corporations.service.js');
 
 const NPC = '1a8b7c6d-5e4f-4a3b-b2c1-0d9e8f7a6b01';
 const OTHER = '1a8b7c6d-5e4f-4a3b-b2c1-0d9e8f7a6b02';
@@ -72,5 +72,16 @@ describe('companies of the world', () => {
     expect((await call(`/${mine.id}/appoint-ceo`, 'POST', { playerId: NPC })).status).toBe(409);
     const { id } = (await mining()).body;
     expect((await call(`/${id}/appoint-ceo`, 'POST', { playerId: PLAYER })).status).toBeGreaterThanOrEqual(400);
+  });
+
+  it('leave the players their corporations, whatever is asked in the name of an NPC', async () => {
+    const mine = await createCorporation(PLAYER, { name: 'Mine à moi', ticker: 'AMIN' });
+    expect((await mining()).status).toBe(409);
+    await addNpcCorporationMember(mine.id, NPC);
+    expect((await call(`/${mine.id}/transfer`, 'POST', { playerId: NPC })).status).toBe(409);
+    await db.update(corporations).set({ ceoId: null }).where(eq(corporations.id, mine.id));
+    expect((await call(`/${mine.id}/appoint-ceo`, 'POST', { playerId: NPC })).status).toBe(409);
+    const [after] = await db.select().from(corporations).where(eq(corporations.id, mine.id));
+    expect([after.ceoId, after.world]).toEqual([null, false]);
   });
 });

@@ -765,6 +765,14 @@ export async function transferCorporationCeo(corporationId: string, actorId: str
   return updated;
 }
 
+/** Transfer decided by a service in the CEO's name: never a corporation of players to an NPC. */
+export async function transferCorporationCeoInternally(corporationId: string, playerId: string): Promise<Corporation> {
+  const { ceoId, world } = await requireLedCorporation(corporationId);
+  const target = await requireProfile(playerId);
+  if (!world && target.entityType === 'npc') throw conflict(t('conflict.corporation_of_players'));
+  return transferCorporationCeo(corporationId, ceoId, playerId);
+}
+
 /** A corporation that has a CEO, for what is done in their name; 409 while its head is vacant. */
 export async function requireLedCorporation(corporationId: string): Promise<Corporation & { ceoId: string }> {
   const corporation = await requireCorporation(corporationId);
@@ -774,21 +782,25 @@ export async function requireLedCorporation(corporationId: string): Promise<Corp
 
 /**
  * A company of the world, by its ticker: the existing one as it is (somebody may have changed it since), else a new one
- * with a vacant head and closed to recruitment.
+ * with a vacant head and closed to recruitment. 409 when a player's corporation has the ticker: it stays theirs.
  */
 export async function ensureWorldCorporation(
   ticker: string,
   data: { name: string; description?: string | null; ceoTitle?: string; parentId?: string | null; politicalEntityId?: string | null },
 ): Promise<{ corporation: Corporation; created: boolean }> {
   const byTicker = async () => (await db.select().from(corporations).where(eq(corporations.ticker, ticker)).limit(1))[0];
+  const kept = (corporation: Corporation) => {
+    if (!corporation.world) throw conflict(t('conflict.corporation_of_players'));
+    return { corporation, created: false };
+  };
   const existing = await byTicker();
-  if (existing) return { corporation: existing, created: false };
+  if (existing) return kept(existing);
   if (data.parentId) await requireCorporation(data.parentId);
   if (data.politicalEntityId) await requirePoliticalEntity(data.politicalEntityId);
   const { ceoTitle, ...fields } = data;
   try {
     const corporation = await db.transaction(async (tx) => {
-      const [created] = await tx.insert(corporations).values({ ...fields, ticker, recruitment: 'closed' }).returning();
+      const [created] = await tx.insert(corporations).values({ ...fields, ticker, recruitment: 'closed', world: true }).returning();
       await tx.insert(corporationRanks).values(defaultRanks(created.id, ceoTitle));
       await recordCorporationActivity(created.id, null, 'corporation_created', undefined, tx);
       return created;
@@ -796,7 +808,7 @@ export async function ensureWorldCorporation(
     return { corporation, created: true };
   } catch (err) {
     const raced = isUniqueViolation(err) ? await byTicker() : undefined;
-    if (raced) return { corporation: raced, created: false };
+    if (raced) return kept(raced);
     rethrowUnique(err, { name: data.name, ticker });
   }
 }
@@ -830,11 +842,13 @@ async function moveCeo(corporationId: string, from: string | null, to: string | 
   });
 }
 
-/** Makes an NPC the CEO of a corporation whose head is vacant or held by an NPC; nothing when it already is. */
+/** Makes an NPC the CEO of a company of the world whose head is vacant or held by an NPC; nothing when it already is. */
 export async function appointNpcCeo(corporationId: string, playerId: string): Promise<Corporation> {
   const corporation = await requireCorporation(corporationId);
   await requireProfile(playerId);
   await requireNpc(playerId, 'npc.add_only');
+  // A corporation players founded stays theirs, even with nobody left at its head.
+  if (!corporation.world) throw conflict(t('conflict.corporation_of_players'));
   if (corporation.ceoId === playerId) return corporation;
   if (corporation.ceoId) {
     const [holder] = await db

@@ -29,6 +29,13 @@
       "when": 1798378570419,
       "tag": "0003_world_corporations",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798380279745,
+      "tag": "0004_players_corporations",
+      "breakpoints": true
     }
   ]
 }

@@ -23,7 +23,7 @@ import {
   removeNpcCorporationMember,
   requireCorporation,
   setCorporationMemberRank,
-  transferCorporationCeo,
+  transferCorporationCeoInternally,
   updateCorporation,
   appointNpcCeo,
   ensureWorldCorporation,
@@ -318,15 +318,14 @@ internalRoutes.delete(
   }),
 );
 
-/** POST /corporations/:corporationId/transfer — Transfer the CEO, acting as the current CEO. */
+/** POST /corporations/:corporationId/transfer — Transfer the CEO, acting as the current CEO; a players' corporation never to an NPC. */
 internalRoutes.post(
   '/corporations/:corporationId/transfer',
   requireServiceRole(SERVICE_ROLES.corporationWrite),
   validate(corporationIdParams, 'params'),
   validate(targetPlayerBody),
   asyncHandler(async (req, res) => {
-    const { ceoId } = await requireLedCorporation(req.params.corporationId);
-    res.json(await transferCorporationCeo(req.params.corporationId, ceoId, req.body.playerId));
+    res.json(await transferCorporationCeoInternally(req.params.corporationId, req.body.playerId));
   }),
 );
 
