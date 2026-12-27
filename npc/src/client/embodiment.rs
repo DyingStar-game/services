@@ -20,10 +20,12 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use super::{
+    companies::CompanyHeads,
     definition::Definition,
     manage::Manager,
     politics::{MayorOffice, Office, SocialPolitics, MAYOR},
     service_http::ServiceHttp,
+    settlers::Told,
     store::Store,
 };
 use crate::{
@@ -179,6 +181,15 @@ impl UsimApi {
             .map(|_| ())
     }
 
+    /// Whom the transfers spare, in all the villages.
+    pub async fn keep(&self, kept: &HashMap<Uuid, Vec<i64>>) -> Result<()> {
+        let villages: Vec<Value> = kept.iter().map(|(v, who)| json!({ "villageId": v, "citizens": who })).collect();
+        self.0
+            .send(Method::PUT, "/api/internal/population/kept", Some(&json!({ "villages": villages })), &[])
+            .await
+            .map(|_| ())
+    }
+
     /// The political entity of a village (its commune in social) and its federation's (ARES, which names
     /// its mayors). Without the federation's, the mayor is still named, only the journal does not say by whom.
     pub async fn political_entities(&self, village: Uuid) -> Result<(Uuid, Option<Uuid>)> {
@@ -218,6 +229,10 @@ pub struct Embodiments {
     wanted: Vec<Wanted>,
     /// The mayors kept in office in social; `None` without social.
     mayors: Option<MayorOffice>,
+    /// The heads of the power's companies, likewise.
+    heads: Option<CompanyHeads>,
+    /// Whom the transfers spare, as last told to universesimulator.
+    kept: Option<HashMap<Uuid, Vec<i64>>>,
 }
 
 impl Embodiments {
@@ -229,13 +244,30 @@ impl Embodiments {
             cfg.client_id.clone(),
             cfg.client_secret.clone(),
         ));
-        let mayors = cfg.social_url.as_deref().filter(|u| !u.is_empty()).map(|u| {
-            MayorOffice::new(SocialPolitics::new(ServiceHttp::new(http.clone(), Arc::clone(&token), "social", u)))
-        });
+        let social = cfg
+            .social_url
+            .as_deref()
+            .filter(|u| !u.is_empty())
+            .map(|u| ServiceHttp::new(http.clone(), Arc::clone(&token), "social", u));
         Self {
             api: UsimApi::new(ServiceHttp::new(http, token, "universesimulator", &cfg.url)),
             wanted: Vec::new(),
-            mayors,
+            mayors: social.clone().map(|s| MayorOffice::new(SocialPolitics::new(s))),
+            heads: social.map(CompanyHeads::new),
+            kept: None,
+        }
+    }
+
+    /// Tells the services what the citizens who settled change: who heads a company, whom the transfers spare.
+    pub async fn tell(&mut self, told: Told) {
+        if let Some(heads) = self.heads.as_mut() {
+            heads.reconcile(&told.heads, told.heads_gone).await;
+        }
+        if self.kept.as_ref() != Some(&told.kept) {
+            match self.api.keep(&told.kept).await {
+                Ok(()) => self.kept = Some(told.kept),
+                Err(e) => warn!(error = %e, "whom the transfers spare is not told; tried again at the next round"),
+            }
         }
     }
 

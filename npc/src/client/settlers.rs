@@ -4,7 +4,7 @@
 //!
 //! The client decides who and plays them; the game server puts the NPC in the citizen's place (`crowd_settle`,
 //! `CrowdBorrowServer.settle`), out of the players' sight. Their number is bounded: one nobody speaks to any more is of
-//! the crowd again, sooner when another waits for the place ([`plan`]). Notes and counts are the citizen's (`citizen::citizen_id`), whichever body they were told to.
+//! the crowd again, sooner when another waits for the place ([`plan`]). Who heads a company settles at the first talk. Notes and counts are the citizen's (`citizen::citizen_id`), whichever body they were told to.
 
 use std::collections::{HashMap, HashSet};
 
@@ -53,6 +53,8 @@ pub struct Met {
     pub id: Uuid,
     pub turns: i64,
     pub last: i64,
+    /// Heads a company: somebody from the first word.
+    pub head: bool,
 }
 
 /// Pure: who becomes an NPC and who is of the crowd again. `met`: the most spoken to first; `links`: citizen -> NPC;
@@ -64,8 +66,9 @@ pub fn plan(met: &[Met], links: &HashMap<Uuid, Uuid>, watched: &HashSet<Uuid>, m
     let last_of = |c: &Uuid| met.iter().find(|m| m.id == *c).map_or(0, |m| m.last);
     let mut waiting: Vec<&Met> = met
         .iter()
-        .filter(|m| m.turns >= REGULAR_TURNS && now - m.last < LEAVES_AFTER_S && !links.contains_key(&m.id))
+        .filter(|m| (m.head || m.turns >= REGULAR_TURNS) && now - m.last < LEAVES_AFTER_S && !links.contains_key(&m.id))
         .collect();
+    waiting.sort_by_key(|m| !m.head);
     // The longest silent first.
     let mut settled: Vec<(i64, Uuid, Uuid)> = links.iter().map(|(c, n)| (last_of(c), *c, *n)).collect();
     settled.sort();
@@ -134,29 +137,70 @@ pub fn definition_of(lent: &Lent, npc: Uuid, character: bool) -> Result<Definiti
     Ok(d)
 }
 
+/// What a round leaves for the services to know.
+#[derive(Debug, Default)]
+pub struct Told {
+    /// The heads of companies who are NPCs now: company -> NPC; and those let go.
+    pub heads: HashMap<Uuid, Uuid>,
+    pub heads_gone: Vec<(Uuid, Uuid)>,
+    /// Who the transfers spare: village -> the citizens somebody would miss, the most spoken to first.
+    pub kept: HashMap<Uuid, Vec<i64>>,
+}
+
+/// As many as universesimulator takes for a village.
+const KEPT_A_VILLAGE: usize = 200;
+
+/// Pure: whom the transfers spare: regulars and those who are NPCs. `met`: the most spoken to first.
+fn kept(met: &[(Lent, i64, i64)], links: &HashMap<Uuid, Uuid>) -> HashMap<Uuid, Vec<i64>> {
+    let mut out: HashMap<Uuid, Vec<i64>> = HashMap::new();
+    for (lent, turns, _) in met {
+        let Ok(village) = lent.village.parse() else { continue };
+        if *turns >= REGULAR_TURNS || links.contains_key(&citizen::citizen_id(lent)) {
+            let who = out.entry(village).or_default();
+            if who.len() < KEPT_A_VILLAGE {
+                who.push(lent.citizen);
+            }
+        }
+    }
+    out
+}
+
 /// The NPCs this client keeps for citizens: citizen -> NPC.
 async fn links(store: &Store) -> Result<HashMap<Uuid, Uuid>> {
     let declared = store.declared().await?.into_iter();
     Ok(declared.filter_map(|(npc, key)| Some((key.strip_prefix(KEY_PREFIX)?.parse().ok()?, npc))).collect())
 }
 
-/// One round, before the roster is taken: declares and releases through `m`. Returns the definitions to play.
-/// `watched`: the NPCs a player has before them.
-pub async fn round(m: &mut Manager, store: &Store, watched: &HashSet<Uuid>, max: u32) -> Vec<Definition> {
+/// One round, before the roster is taken: declares and releases through `m`. Returns the definitions to play, and what to
+/// tell the services (`None`: it could not be known). `watched`: the NPCs a player has before them.
+pub async fn round(
+    m: &mut Manager,
+    store: &Store,
+    watched: &HashSet<Uuid>,
+    max: u32,
+) -> (Vec<Definition>, Option<Told>) {
     match settle(m, store, watched, max as usize).await {
-        Ok(d) => d,
+        Ok((d, told)) => (d, Some(told)),
         Err(e) => {
             warn!(error = %e, "cannot tell which citizens are NPCs for good");
-            Vec::new()
+            (Vec::new(), None)
         }
     }
 }
 
-async fn settle(m: &mut Manager, store: &Store, watched: &HashSet<Uuid>, max: usize) -> Result<Vec<Definition>> {
+async fn settle(
+    m: &mut Manager,
+    store: &Store,
+    watched: &HashSet<Uuid>,
+    max: usize,
+) -> Result<(Vec<Definition>, Told)> {
+    let mut told = Told::default();
     let met = store.citizens().await?;
     let lent_of: HashMap<Uuid, &Lent> = met.iter().map(|(l, ..)| (citizen::citizen_id(l), l)).collect();
-    let spoken: Vec<Met> =
-        met.iter().map(|(l, turns, last)| Met { id: citizen::citizen_id(l), turns: *turns, last: *last }).collect();
+    let spoken: Vec<Met> = met
+        .iter()
+        .map(|(l, turns, last)| Met { id: citizen::citizen_id(l), turns: *turns, last: *last, head: l.head.is_some() })
+        .collect();
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     for step in plan(&spoken, &links(store).await?, watched, max, now) {
         match step {
@@ -187,6 +231,9 @@ async fn settle(m: &mut Manager, store: &Store, watched: &HashSet<Uuid>, max: us
                     m.npcs.retain(|n| n.id != npc);
                 }
                 store.drop_npc(npc).await?;
+                if let Some(head) = lent_of.get(&citizen).and_then(|l| l.head.as_ref()) {
+                    told.heads_gone.push((head.company, npc));
+                }
                 info!(%citizen, id = %npc, "nobody speaks to this citizen any more: of the crowd again");
             }
         }
@@ -195,7 +242,12 @@ async fn settle(m: &mut Manager, store: &Store, watched: &HashSet<Uuid>, max: us
     let village_of = lent_of.iter().map(|(id, l)| (*id, l.village.clone())).collect();
     let prominent = store.prominent(CHARACTER_PLAYERS, CHARACTER_DAYS).await?;
     let characters = characters(&prominent, &village_of, &links.keys().copied().collect());
-    Ok(met
+    told.kept = kept(&met, &links);
+    told.heads = met
+        .iter()
+        .filter_map(|(l, ..)| Some((l.head.as_ref()?.company, *links.get(&citizen::citizen_id(l))?)))
+        .collect();
+    let played = met
         .iter()
         .filter_map(|(l, ..)| {
             let id = citizen::citizen_id(l);
@@ -203,7 +255,8 @@ async fn settle(m: &mut Manager, store: &Store, watched: &HashSet<Uuid>, max: us
                 .map_err(|e| warn!(error = %e, "no definition for a citizen"))
                 .ok()
         })
-        .collect())
+        .collect();
+    Ok((played, told))
 }
 
 #[cfg(test)]
@@ -218,7 +271,7 @@ mod tests {
 
     /// Spoken to `hours` ago.
     fn met(n: u128, turns: i64, hours: i64) -> Met {
-        Met { id: id(n), turns, last: NOW - hours * 3600 }
+        Met { id: id(n), turns, last: NOW - hours * 3600, head: false }
     }
 
     fn settled(ids: &[u128]) -> HashMap<Uuid, Uuid> {
@@ -237,6 +290,21 @@ mod tests {
         assert_eq!(first, vec![Step::Declare(id(1)), Step::Declare(id(2))]);
         assert_eq!(plan(&all, &HashMap::new(), &nobody, 9, NOW).len(), 3, "a few words are not enough");
         assert!(plan(&all, &settled(&[1, 2]), &nobody, 2, NOW).is_empty(), "spoken to lately: they keep their place");
+    }
+
+    #[test]
+    fn who_heads_a_company_is_an_npc_from_the_first_word() {
+        let all = [met(1, 40, 1), Met { head: true, ..met(2, 1, 0) }];
+        assert_eq!(plan(&all, &HashMap::new(), &HashSet::new(), 1, NOW), vec![Step::Declare(id(2))]);
+    }
+
+    #[test]
+    fn the_transfers_spare_regulars_and_those_who_settled() {
+        let village = id(9);
+        let of = |citizen| Lent::from_value(&serde_json::json!({ "c": citizen, "v": village, "s": 1 })).unwrap();
+        let all = [(of(1), 40, NOW), (of(2), 3, NOW), (of(3), 2, NOW)];
+        let links = HashMap::from([(citizen::citizen_id(&of(3)), id(100))]);
+        assert_eq!(kept(&all, &links), HashMap::from([(village, vec![1, 3])]));
     }
 
     #[test]
@@ -286,6 +354,8 @@ mod tests {
             workplace: None,
             status: None,
             day: None,
+            head: None,
+            around: Default::default(),
         };
         let d = definition_of(&lent, id(100), false).unwrap();
         assert_eq!(d.name, "Sofia Moreno");

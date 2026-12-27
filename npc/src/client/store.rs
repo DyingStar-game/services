@@ -1218,6 +1218,8 @@ mod tests {
             workplace: None,
             status: None,
             day: None,
+            head: None,
+            around: Default::default(),
         };
         for c in [1, 2, 3] {
             s.meet_citizen(&of(c)).await.unwrap();
@@ -1245,6 +1247,8 @@ mod tests {
             workplace: None,
             status: None,
             day: None,
+            head: None,
+            around: Default::default(),
         };
         // 1: three players, three days. 2: one player, every day. 3: three players, one day.
         for (c, player, day) in [(1, "a", 1), (1, "b", 2), (1, "c", 3), (2, "a", 1), (2, "a", 2), (2, "a", 3)]

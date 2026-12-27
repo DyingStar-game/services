@@ -34,6 +34,54 @@ pub struct Lent {
     pub status: Option<Status>,
     /// Their day in the crowd's plan, when the game tells it.
     pub day: Option<Day>,
+    /// The company they head, for the few who do.
+    pub head: Option<Head>,
+    /// What is going on around them as they are lent; not a part of who they are ([`Lent::to_value`] leaves it out).
+    pub around: Around,
+}
+
+/// Who heads one of the power's companies (`universesimulator`, `heads` of a village).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Head {
+    /// The corporation in `social`.
+    pub company: Uuid,
+    pub name: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Around {
+    /// A guard is close enough to hear them.
+    pub guard: bool,
+    /// An officer inspects the village today.
+    pub inspection: bool,
+    /// Refugees came by convoy these last days.
+    pub convoy: bool,
+}
+
+impl Around {
+    fn told(self, status: Option<Status>) -> String {
+        let of_the_order = matches!(status, Some(Status::Guard | Status::Executive));
+        let mut out = String::new();
+        if self.guard && !of_the_order {
+            out += " Un garde d'ARES est tout près et peut t'entendre : tu parles bas, tu pèses tes mots, tu ne te plains \
+                    de rien et tu ne dis rien contre ARES.";
+        }
+        if self.inspection {
+            out += if of_the_order {
+                " Un capo d'ARES Security inspecte le village aujourd'hui : tu veux que tout soit impeccable."
+            } else {
+                " Un capo d'ARES Security inspecte le village aujourd'hui : les patrouilles sont partout, le couvre-feu est \
+                 avancé et tout le monde est nerveux."
+            };
+        }
+        if self.convoy && status != Some(Status::Refugee) {
+            out += " Un convoi de réfugiés d'Icare est arrivé au village ces derniers jours, et on en parle beaucoup.";
+        } else if self.convoy {
+            out += " Tu es arrivé ces derniers jours, par le dernier convoi.";
+        }
+        out
+    }
 }
 
 /// A citizen's status in ARES's order, as the lore has it.
@@ -157,10 +205,16 @@ impl Lent {
             workplace: o.get("k").and_then(Value::as_str).filter(|k| !k.is_empty()).map(str::to_string),
             status: o.get("r").and_then(Value::as_str).and_then(Status::from_name),
             day: Day::from_lent(o),
+            head: o.get("o").and_then(Head::from_value),
+            around: Around {
+                guard: o.get("q").and_then(Value::as_bool).unwrap_or(false),
+                inspection: o.get("i").and_then(Value::as_bool).unwrap_or(false),
+                convoy: o.get("y").and_then(Value::as_bool).unwrap_or(false),
+            },
         })
     }
 
-    /// As [`from_value`](Self::from_value) reads it.
+    /// As [`from_value`](Self::from_value) reads it, without what is around them.
     pub fn to_value(&self) -> Value {
         let sex = if self.female { "f" } else { "m" };
         let mut v = json!({ "c": self.citizen, "v": self.village, "s": self.seed, "g": sex, "k": self.workplace });
@@ -172,7 +226,29 @@ impl Lent {
             v["w"] = json!([d.work.x, d.work.y, d.work.z]);
             v["t"] = json!([d.wake, d.end, d.sleep, d.lag]);
         }
+        if let Some(h) = &self.head {
+            v["o"] = json!({ "id": h.company, "n": h.name, "t": h.title });
+        }
         v
+    }
+}
+
+impl Head {
+    fn from_value(v: &Value) -> Option<Self> {
+        let text = |k: &str| v.get(k).and_then(Value::as_str).map(super::politics::plain).unwrap_or_default();
+        let head = Self { company: v.get("id")?.as_str()?.parse().ok()?, name: text("n"), title: text("t") };
+        (!head.name.is_empty()).then_some(head)
+    }
+
+    /// Who they are, in place of a job and a status.
+    fn told(&self) -> String {
+        let title = if self.title.is_empty() { "dirigeant" } else { &self.title };
+        format!(
+            "Tu es {title} d'{name} : tu diriges cette entreprise d'ARES et tu sièges au conseil planétaire. Tu es dans ce \
+             village pour voir par toi-même comment on y travaille. Tu as l'habitude qu'on t'obéisse ; tu restes courtois \
+             et bref, tu défends ARES, et tu ne livres aucun secret de l'entreprise.",
+            name = self.name,
+        )
     }
 }
 
@@ -279,20 +355,28 @@ pub fn standing_of(lent: &Lent) -> String {
 pub fn citizen(lent: &Lent) -> Citizen {
     let name = citizen_name(lent);
     let (temper, line) = TEMPERS[pick(lent, "temper", TEMPERS.len())];
+    let does = match (&lent.head, lent.status.map(|s| s.told(lent.female))) {
+        (Some(head), _) => head.told(),
+        (None, Some((what, thinks))) => format!("Tu {} ; tu es {what}. {thinks}", job_of(lent.workplace.as_deref())),
+        (None, None) => format!(
+            "Tu {} ; tu n'es ni un chef ni un personnage important, juste quelqu'un qui vit ici.",
+            job_of(lent.workplace.as_deref())
+        ),
+    };
     let persona = format!(
-        "Tu es {name}, {} du village. Tu es {temper}. {line} {gender} Tu {job} ; {rank} Tu ne sais rien de ce qui se passe loin du village et tu ne promets rien que tu ne \
+        "Tu es {name}, {} du village. Tu es {temper}. {line} {gender} {does}{around} Tu ne sais rien de ce qui se passe loin du village et tu ne promets rien que tu ne \
          puisses tenir. Tu réponds en une ou deux phrases courtes.",
-        if lent.female { "habitante" } else { "habitant" },
+        match (&lent.head, lent.female) {
+            (Some(_), _) => "de passage loin de la capitale, dans une maison",
+            (None, true) => "habitante",
+            (None, false) => "habitant",
+        },
         gender = if lent.female {
             "Tu es une femme : tu parles de toi au féminin."
         } else {
             "Tu es un homme : tu parles de toi au masculin."
         },
-        job = job_of(lent.workplace.as_deref()),
-        rank = match lent.status.map(|s| s.told(lent.female)) {
-            Some((what, thinks)) => format!("tu es {what}. {thinks}"),
-            None => "tu n'es ni un chef ni un personnage important, juste quelqu'un qui vit ici.".into(),
-        },
+        around = lent.around.told(lent.status),
     );
     Citizen { name, persona }
 }
@@ -311,7 +395,33 @@ mod tests {
             workplace: Some("garage".into()),
             status: None,
             day: None,
+            head: None,
+            around: Around::default(),
         }
+    }
+
+    #[test]
+    fn the_head_of_a_company_is_one_and_is_kept_as_one() {
+        let v = json!({ "c": 1, "v": "v", "s": 2, "r": "executive",
+            "o": { "id": Uuid::from_u128(7), "n": "ARES Mining", "t": "Généralissime" } });
+        let lent = Lent::from_value(&v).unwrap();
+        assert!(citizen(&lent).persona.contains("Tu es Généralissime d'ARES Mining"));
+        assert_eq!(Lent::from_value(&lent.to_value()), Some(lent), "kept");
+        let nameless = json!({ "c": 1, "v": "v", "s": 2, "o": { "id": "x", "n": "ARES Mining" } });
+        assert_eq!(Lent::from_value(&nameless).unwrap().head, None);
+    }
+
+    #[test]
+    fn what_goes_on_around_them_is_said_and_not_kept() {
+        let v = json!({ "c": 1, "v": "v", "s": 2, "r": "itinerant", "q": true, "i": true, "y": true });
+        let near = Lent::from_value(&v).unwrap();
+        let persona = citizen(&near).persona;
+        assert!(["tout près", "inspecte", "convoi"].iter().all(|w| persona.contains(w)), "{persona}");
+        let kept = Lent::from_value(&near.to_value()).unwrap();
+        assert_eq!(kept.around, Around::default());
+        assert!(!citizen(&kept).persona.contains("tout près"));
+        let guard = Lent { status: Some(Status::Guard), ..near };
+        assert!(!citizen(&guard).persona.contains("tout près"), "a guard fears no guard");
     }
 
     #[test]

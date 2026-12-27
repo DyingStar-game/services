@@ -7,6 +7,7 @@
 pub mod api;
 pub mod brain;
 pub mod citizen;
+pub mod companies;
 pub mod connect;
 pub mod content;
 pub mod definition;
@@ -379,7 +380,11 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
             all.extend(e.round(&mut m, &shared.store, &playing_now, mind).await);
         }
         let watched = shared.board.watched.lock().unwrap().clone();
-        all.extend(settlers::round(&mut m, &shared.store, &watched, cfg.settlers).await);
+        let (settled, told) = settlers::round(&mut m, &shared.store, &watched, cfg.settlers).await;
+        all.extend(settled);
+        if let (Some(e), Some(told)) = (embodiments.as_mut(), told) {
+            e.tell(told).await;
+        }
         let defs = Arc::new(all);
         *shared.board.defs.write().unwrap() = Arc::clone(&defs);
         if let Err(e) = keep_declared(&mut m, &shared, &defs, cfg.population).await {

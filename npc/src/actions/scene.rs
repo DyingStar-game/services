@@ -219,6 +219,8 @@ async fn live_scene() {
         workplace: Some("garage".into()),
         status: Some(citizen::Status::Itinerant),
         day: None,
+        head: None,
+        around: Default::default(),
     };
     let who = citizen::citizen(&lent);
     let villager = json!({ "tools": ["say", "no_op"], "persona": "Habitant du village minier, serviable, parle peu." });

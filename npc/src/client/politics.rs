@@ -91,7 +91,7 @@ pub struct Office {
 const USUAL_TITLE: &str = "Mayor";
 
 /// `text` without anything but a name: players can rename an office, and it goes into the model's instructions.
-fn plain(text: &str) -> String {
+pub(super) fn plain(text: &str) -> String {
     let kept: String =
         text.chars().filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\'' | '’')).take(48).collect();
     kept.split_whitespace().collect::<Vec<_>>().join(" ")
