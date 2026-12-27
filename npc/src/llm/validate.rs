@@ -91,6 +91,8 @@ pub enum Rejection {
     Repeats,
     /// The reply is in English while the player spoke another language.
     WrongLanguage,
+    /// A word of another script in the reply.
+    ForeignWord(String),
     /// The reply offers to lead the player, from a character who cannot move at anyone's request.
     CannotLead,
     /// A promise made (or taken back) without a word to the player who just spoke.
@@ -116,6 +118,7 @@ impl fmt::Display for Rejection {
             Self::OutOfCharacter => write!(f, "tu parles comme une IA ou un assistant : reste dans ton personnage"),
             Self::Repeats => write!(f, "tu viens de dire exactement cela : réponds autre chose, en tenant compte de ce que le joueur vient de dire"),
             Self::WrongLanguage => write!(f, "réponds dans la langue du joueur, sans un mot d'une autre langue"),
+            Self::ForeignWord(w) => write!(f, "« {w} » n'est pas de la langue du joueur : redis la même chose en traduisant ce mot"),
             Self::CannotLead => write!(f, "tu ne peux conduire personne ni montrer le chemin : ne le propose pas, dis seulement ce que tu sais"),
             Self::SilentAnswer => write!(f, "le joueur n'entend rien : redonne le même objet JSON en y ajoutant `text`, ta réponse au joueur"),
         }
@@ -138,13 +141,15 @@ pub fn looks_french(text: &str) -> bool {
     text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| WORDS.contains(w)).count() >= 2
 }
 
-/// Whether Chinese, Japanese or Korean slipped into a reply to somebody who plays in another language (Qwen drops a
-/// word of it in a French sentence).
-pub fn foreign_script(text: &str, lang: Option<&str>) -> bool {
-    !matches!(lang, Some(l) if ["zh", "ja", "ko"].iter().any(|k| l.starts_with(k)))
-        && text
-            .chars()
-            .any(|c| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}'))
+/// The Chinese, Japanese or Korean word that slipped into a reply to somebody who plays in another language (Qwen drops
+/// one in a French sentence).
+pub fn foreign_word(text: &str, lang: Option<&str>) -> Option<String> {
+    let foreign = |c: &char| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}');
+    if matches!(lang, Some(l) if ["zh", "ja", "ko"].iter().any(|k| l.starts_with(k))) {
+        return None;
+    }
+    let word: String = text.chars().skip_while(|c| !foreign(c)).take_while(foreign).collect();
+    (!word.is_empty()).then_some(word)
 }
 
 /// Whether a reply offers to take the player somewhere or to show them the way.
@@ -476,8 +481,9 @@ mod tests {
 
     #[test]
     fn a_chinese_word_is_foreign_except_to_who_plays_in_it() {
-        assert!(foreign_script("Il n'y a rien d'特别 ici", Some("fr")) && foreign_script("rien d'特别", None));
-        assert!(!foreign_script("这里没有", Some("zh_CN")) && !foreign_script("Ça va, « l'été »…", Some("fr")));
+        assert_eq!(foreign_word("Il n'y a rien d'特别 ici", Some("fr")).as_deref(), Some("特别"));
+        assert!(foreign_word("rien d'特别", None).is_some());
+        assert!(foreign_word("这里没有", Some("zh_CN")).or(foreign_word("Ça va, « l'été »…", Some("fr"))).is_none());
     }
 
     #[test]

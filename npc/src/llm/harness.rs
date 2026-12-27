@@ -340,13 +340,16 @@ pub async fn decide(
                         && !ctx.allowed_tools.iter().any(|t| matches!(t, ToolKind::DriveTo | ToolKind::EnterVehicle));
                     if attempt == 1 && stays && super::validate::offers_to_lead(text) {
                         Err(Rejection::CannotLead)
+                    } else if let Some(w) =
+                        super::validate::foreign_word(text, turn.heard_lang.as_deref()).filter(|_| attempt == 1)
+                    {
+                        Err(Rejection::ForeignWord(w))
                     } else if attempt == 1 && super::validate::repeats(text, &recent) {
                         Err(Rejection::Repeats)
                     } else if attempt == 1
                         && !turn.fixed_language
-                        && (super::validate::foreign_script(text, turn.heard_lang.as_deref())
-                            || super::validate::looks_english(text)
-                                && !super::validate::player_speaks_english(turn.heard_lang.as_deref(), heard))
+                        && super::validate::looks_english(text)
+                        && !super::validate::player_speaks_english(turn.heard_lang.as_deref(), heard)
                     {
                         Err(Rejection::WrongLanguage)
                     } else {

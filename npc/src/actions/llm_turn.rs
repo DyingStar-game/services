@@ -114,6 +114,8 @@ pub struct LlmTurn {
     last_said: Mutex<HashMap<String, (String, Instant)>>,
     /// Réponses données de suite à chaque PNJ interlocuteur : `(nombre, dernière)`.
     npc_chat: Mutex<HashMap<String, (u32, Instant)>>,
+    /// When a person last spoke to him.
+    last_person: Mutex<Option<Instant>>,
     /// Lines said near him to others, the oldest first.
     overheard: Mutex<std::collections::VecDeque<crate::llm::perception::Overheard>>,
     /// Dernier tour de réponse « de fond » (pendant qu'une autre action tient l'emplacement).
@@ -259,6 +261,7 @@ impl LlmTurn {
             last_chat: Mutex::default(),
             npc_chat: Mutex::default(),
             overheard: Mutex::default(),
+            last_person: Mutex::default(),
         }
     }
 
@@ -328,10 +331,15 @@ impl LlmTurn {
         let handled = self.handled.lock().unwrap();
         let replied = self.replied.lock().unwrap();
         let npc_chat = self.npc_chat.lock().unwrap();
+        // In talk with a person, he leaves the chat of the NPCs aside.
+        let with_person = self.last_person.lock().unwrap().is_some_and(|t| now.duration_since(t) < CONVERSATION_HOLD);
         let to_answer = |h: &&Heard| {
             // Un PNJ qui parle à un PNJ : tant que le budget de réponses n'est pas épuisé.
             (!h.is_npc
-                || npc_chat.get(&h.uuid).is_none_or(|(n, last)| *n < NPC_REPLY_BUDGET || last.elapsed() >= NPC_COOLOFF))
+                || !with_person
+                    && npc_chat
+                        .get(&h.uuid)
+                        .is_none_or(|(n, last)| *n < NPC_REPLY_BUDGET || last.elapsed() >= NPC_COOLOFF))
                 && handled.get(&h.uuid).is_none_or(|t| h.at > *t)
                 && replied.get(&h.uuid).is_none_or(|t| now.duration_since(*t) >= self.reply_gap)
         };
@@ -1491,6 +1499,7 @@ impl LlmTurn {
                     *e = (if e.1.elapsed() >= NPC_COOLOFF { 1 } else { e.0 + 1 }, now);
                 } else {
                     chat.clear();
+                    *self.last_person.lock().unwrap() = Some(now);
                 }
                 Some(h.clone())
             }
@@ -2618,6 +2627,9 @@ mod tests {
         assert!(matches!(a.trigger(&perceive(&w, now), now), Some(Trigger::Heard(h)) if h.uuid == ALICE));
         a.handled.lock().unwrap().insert(ALICE.into(), now);
         assert!(matches!(a.trigger(&perceive(&w, now), now), Some(Trigger::Heard(h)) if h.uuid == "elvis"));
+        *a.last_person.lock().unwrap() = Some(now);
+        assert!(!matches!(a.trigger(&perceive(&w, now), now), Some(Trigger::Heard(_))), "in talk with Alice");
+        *a.last_person.lock().unwrap() = None;
         // Right after a turn, only a person is answered without a pause.
         *a.last_chat.lock().unwrap() = Some(now);
         let (c, _rx) = ctx(w.clone());
@@ -4287,6 +4299,8 @@ mod tests {
         a.run(&mut c).await.unwrap();
         assert_eq!(dialogs(&mut rx), 1, "il répond à la personne");
         npc_says(&w, "tu as vu ça ?");
+        // Once the talk with the person is over.
+        *a.last_person.lock().unwrap() = None;
         a.run(&mut c).await.unwrap();
         assert_eq!(dialogs(&mut rx), 1, "et de nouveau à l'autre PNJ");
     }
