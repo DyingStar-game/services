@@ -769,7 +769,12 @@ async fn suggest_persona(State(api): State<Api>, Json(b): Json<PersonaBody>) -> 
     };
     let mut user = format!("Name: {name}\nIn a few words: {hint}");
     // What the world says of it, for the model not to make it up (only what everyone knows).
-    let known = runtime.lore.as_ref().map(|l| l.search(&format!("{hint} {current}"), &[], 3)).unwrap_or_default();
+    // With nothing on its trade, at least where it lives.
+    let lore = |words: &str, n| runtime.lore.as_ref().map(|l| l.search(words, &[], n)).unwrap_or_default();
+    let mut known = lore(&format!("{hint} {current}"), 3);
+    if known.is_empty() {
+        known = lore("Sandbox ARES village", 2);
+    }
     if !known.is_empty() {
         let known: Vec<String> = known.iter().map(crate::llm::lore::Passage::line).collect();
         user.push_str(&format!("\nWhat is true in this world:\n{}", known.join("\n")));

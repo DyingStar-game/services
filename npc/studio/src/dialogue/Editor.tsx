@@ -36,6 +36,8 @@ import { t } from '../i18n';
 import { useDefinitionCatalog } from '../lib/catalog';
 import type { DefinitionCatalog } from '../api';
 import { Conditions } from '../ui/Conditions';
+import { useSecrets } from '../lib/story';
+import { Effects } from './Effects';
 import { empty as emptyHistory, record, redo, undo, type History as Steps } from './history';
 import { useDialogs } from '../ui/dialogs';
 import { History } from '../ui/History';
@@ -452,6 +454,7 @@ function StartPanel({
   issues: string[];
   occasions: DefinitionCatalog['barkOccasions'];
 }) {
+  const secrets = useSecrets();
   const s = d.start;
   const set = (patch: Partial<DialogueFile['start']>) => onChange({ ...d, start: { ...s, ...patch } });
   const style = d.style ?? {};
@@ -504,7 +507,7 @@ function StartPanel({
         <summary>{t('common.advanced')}</summary>
         <div className="field">
           <span className="label">{t('dialogue.openingConditions')}</span>
-          <Conditions value={s.when ?? []} needs={['social']} example={t('dialogue.needSocial40Done')} onChange={(when) => set({ when })} />
+          <Conditions value={s.when ?? []} needs={['social']} story={{ secrets, dialogues: [d.id] }} example={t('dialogue.needSocial40Done')} onChange={(when) => set({ when })} />
           <small>{t('dialogue.allMustHoldE')}</small>
         </div>
       </details>
@@ -542,6 +545,7 @@ function LinePanel(props: {
   emotes: DefinitionCatalog['emotes'];
 }) {
   const { d, id } = props;
+  const secrets = useSecrets();
   const dialogs = useDialogs();
   const n = d.nodes[id];
   const set = (patch: Partial<NodeDef>) => props.onChange({ ...d, nodes: { ...d.nodes, [id]: { ...n, ...patch } } });
@@ -573,7 +577,7 @@ function LinePanel(props: {
             {t('dialogue.whatKnows')}
             <textarea
               value={(n.facts ?? []).join('\n')}
-              placeholder={t('dialogue.dishDayRootStew')}
+              placeholder={t('dialogue.lineExample')}
               onChange={(e) => set({ facts: e.target.value.split('\n') })}
             />
             <small>{t('dialogue.onePieceInformationPer')}</small>
@@ -613,10 +617,10 @@ function LinePanel(props: {
           </label>
           <details>
             <summary>{t('common.advanced')}</summary>
-            <label>
-              {t('dialogue.answerPossibleOnlyIf')}
-              <WordsInput value={c.when ?? []} placeholder="has.loyal_customer" onChange={(w) => setChoice(i, { when: w })} />
-            </label>
+            <div className="field">
+              <span className="label">{t('dialogue.answerPossibleOnlyIf')}</span>
+              <Conditions value={c.when ?? []} needs={['social']} story={{ secrets, dialogues: [d.id] }} onChange={(when) => setChoice(i, { when })} />
+            </div>
           </details>
           <button className="danger small" onClick={() => set({ choices: (n.choices ?? []).filter((_, j) => j !== i) })}>
             {t('dialogue.removeAnswer', { answer: answerLabel(c) })}
@@ -689,30 +693,11 @@ function LinePanel(props: {
           </select>
           <small>{t('dialogue.emoteHint')}</small>
         </label>
-        <label>
-          {t('dialogue.whatLineChangesNpc')}
-          <textarea
-            value={Object.entries(n.effects ?? {})
-              .map(([k, v]) => `${k} = ${JSON.stringify(v)}`)
-              .join('\n')}
-            placeholder={t('dialogue.hasQuestTrue')}
-            onChange={(e) => {
-              const effects: Record<string, unknown> = {};
-              for (const line of e.target.value.split('\n')) {
-                const [k, ...rest] = line.split('=');
-                if (!k?.trim()) continue;
-                const raw = rest.join('=').trim();
-                try {
-                  effects[k.trim()] = raw ? JSON.parse(raw) : true;
-                } catch {
-                  effects[k.trim()] = raw;
-                }
-              }
-              set({ effects });
-            }}
-          />
+        <div className="field">
+          <span className="label">{t('dialogue.whatLineChangesNpc')}</span>
+          <Effects key={id} value={n.effects ?? {}} onChange={(effects) => set({ effects })} />
           <small>{t('dialogue.oneFactPerLine')}</small>
-        </label>
+        </div>
       </details>
       <button
         type="button"

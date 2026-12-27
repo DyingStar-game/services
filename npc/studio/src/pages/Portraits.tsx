@@ -5,8 +5,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, type ContentItem, type Npc } from '../api';
 import { free, fileName } from '../character/model';
 import { Talk } from '../character/Talk';
-import { checkDodges, type Backstage as BackstageForm, type DefinitionForm, type Dodge } from '../definition/model';
-import { Backstage, Dodges } from '../definition/Narration';
+import { checkArc, checkDodges, type Backstage as BackstageForm, type DefinitionForm, type Dodge, type Stage } from '../definition/model';
+import { Arc, Backstage, Dodges } from '../definition/Narration';
 import { t } from '../i18n';
 import { explain, postLabel } from '../labels';
 import { useRights } from '../rights';
@@ -24,6 +24,7 @@ export type PortraitForm = {
   dodges?: Dodge[];
   dialogues?: string[];
   backstage?: BackstageForm;
+  arc?: Stage[];
 };
 
 const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
@@ -36,6 +37,17 @@ export function heldBy(of: PortraitForm['of'], npcs: Npc[]): Npc[] {
   const same = (want: string | undefined, is: string | undefined) => !want?.trim() || (is !== undefined && plain(want) === plain(is));
   return npcs.filter((n) => (n.post || of.person?.trim()) && same(of.title, n.post?.title) && same(of.at, n.post?.at) && same(of.person, n.name));
 }
+
+/** Somebody of this office, to try what is written of them: the rest of what they are is the game's. */
+export const triedAs = (form: PortraitForm, name?: string): DefinitionForm => ({
+  format_version: 1,
+  name: form.of.person?.trim() || name || t('portraits.somebody'),
+  action_profile: ['llm_turn'],
+  llm: { tools: ['say'], persona: [form.of.title && t('portraits.youAre', { post: postLabel({ title: form.of.title, at: form.of.at ?? '' }) }), form.told].filter(Boolean).join(' ') },
+  dialogues: form.dialogues,
+  dodges: form.dodges,
+  arc: form.arc,
+});
 
 export default function Portraits({ name }: { name?: string }) {
   if (name) return <PortraitEditor key={name} name={name} />;
@@ -188,7 +200,7 @@ function PortraitEditor({ name }: { name: string }) {
     );
 
   const set = (patch: Partial<PortraitForm>) => (setForm({ ...form, ...patch }), setDirty(true));
-  const issues = checkDodges(form.dodges);
+  const issues = [...checkDodges(form.dodges), ...checkArc(form.arc)];
   const save = async () => {
     try {
       const r = await saveOver(dialogs, 'portraits', name, { form, note: note.trim() || undefined }, version);
@@ -211,16 +223,6 @@ function PortraitEditor({ name }: { name: string }) {
       setMessage({ text: explain(e), bad: true });
     }
   };
-  /** Somebody of this office, for the trial: the rest of what they are is the game's. */
-  const tried: DefinitionForm = {
-    format_version: 1,
-    name: form.of.person?.trim() || who[0]?.name || t('portraits.somebody'),
-    action_profile: ['llm_turn'],
-    llm: { tools: ['say'], persona: [form.of.title && t('portraits.youAre', { post: postLabel({ title: form.of.title, at: form.of.at ?? '' }) }), form.told].filter(Boolean).join(' ') },
-    dialogues: form.dialogues,
-    dodges: form.dodges,
-  };
-
   return (
     <section aria-labelledby="portrait-title">
       <header className="bar">
@@ -275,7 +277,8 @@ function PortraitEditor({ name }: { name: string }) {
           <small>{t('portraits.toldHint')}</small>
           <small className="warn">{t('definition.personaIsTold')}</small>
         </section>
-        <Dodges value={form.dodges ?? []} onChange={(dodges) => set({ dodges })} />
+        <Dodges value={form.dodges ?? []} dialogues={form.dialogues} onChange={(dodges) => set({ dodges })} />
+        <Arc value={form.arc ?? []} dialogues={form.dialogues} secrets={form.dodges?.flatMap((x) => (x.reveal ? [x.reveal.id] : []))} onChange={(arc) => set({ arc })} />
         <section className="card-edit" aria-labelledby="portrait-dialogues">
           <h2 id="portrait-dialogues">{t('character.tabDialogues')}</h2>
           <p className="muted small">{t('portraits.dialoguesHint')}</p>
@@ -302,7 +305,7 @@ function PortraitEditor({ name }: { name: string }) {
           <h2 id="portrait-try">{t('talk.tab')}</h2>
           <p className="muted small">{t('portraits.tryHint')}</p>
           {trying ? (
-            <Talk d={tried} />
+            <Talk d={triedAs(form, who[0]?.name)} />
           ) : (
             <div>
               <button type="button" onClick={() => setTrying(true)}>

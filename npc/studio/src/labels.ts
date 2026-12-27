@@ -18,7 +18,8 @@ export type Category =
   | 'emote'
   | 'feeling'
   | 'benchFamily'
-  | 'bark';
+  | 'bark'
+  | 'loreTag';
 
 /**
  * An id the client names (an action, a place, a need…), in the interface language. Ids

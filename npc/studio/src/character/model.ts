@@ -4,6 +4,8 @@ import type { DefinitionForm } from '../definition/model';
 import { blankDefinition } from '../definition/model';
 import type { DialogueFile } from '../dialogue/model';
 import type { MindForm } from '../mind/model';
+import { secretName } from '../lib/story';
+import { t } from '../i18n';
 
 /** A template, as the client keeps it (`templates` content). */
 export type TemplateForm = {
@@ -65,10 +67,12 @@ export function makeCharacter(
     return { ...structuredClone(d), id };
   });
   const rename = (list?: string[]) => list?.map((x) => renamed.get(x) ?? x);
+  // Its secrets are its own: two characters of one template do not share them.
+  const told = ownSecrets({ definition: base, dialogues }, name);
   const mindForm = template?.mind ? structuredClone(template.mind) : null;
   const mind = mindForm ? { name: free(name, taken.minds), form: { ...mindForm, dialogues: rename(mindForm.dialogues) } as MindForm } : null;
   const definition: DefinitionForm = {
-    ...base,
+    ...told.definition,
     name: display.trim(),
     npc: undefined,
     count: 1,
@@ -77,7 +81,39 @@ export function makeCharacter(
   };
   if (!definition.mind) delete definition.mind;
   delete definition.npc;
-  return { name, definition, mind, dialogues };
+  return { name, definition, mind, dialogues: told.dialogues };
+}
+
+/** The same with its secrets named after it (`knows.puits_7` → `knows.lea_puits_7`), wherever it speaks of them. */
+function ownSecrets<T extends { definition: DefinitionForm }>(of: T, name: string): T {
+  const ids = (of.definition.dodges ?? []).flatMap((d) => (d.reveal ? [d.reveal.id] : []));
+  if (!ids.length) return of;
+  const own = (id: string) => (id.startsWith(`${secretName(name)}_`) ? id : `${secretName(name)}_${id}`.slice(0, 64));
+  const text = JSON.stringify(of).replace(/\b(knows|world)\.([a-z0-9_]+)/g, (all, kind: string, id: string) => (ids.includes(id) ? `${kind}.${own(id)}` : all));
+  const out = JSON.parse(text) as T;
+  for (const d of out.definition.dodges ?? []) if (d.reveal) d.reveal.id = own(d.reveal.id);
+  return out;
+}
+
+/** A character whole, to keep or to give: as a template, with its story, its secrets and its backstage. */
+export function toFile(definition: DefinitionForm, mind: MindForm | null, dialogues: DialogueFile[]): TemplateForm {
+  const out = toTemplate(definition.name, definition, mind, dialogues);
+  out.definition = structuredClone(definition);
+  delete out.definition.npc;
+  delete out.definition.count;
+  return out;
+}
+
+/** What a character's file holds; an error says it is not one. */
+export function readFile(text: string): TemplateForm {
+  let f: Partial<TemplateForm> | null = null;
+  try {
+    f = JSON.parse(text) as Partial<TemplateForm> | null;
+  } catch {
+    /* said below */
+  }
+  if (f?.format_version !== 1 || !f.definition?.name) throw new Error(t('character.notAFile'));
+  return f as TemplateForm;
 }
 
 /** A character as a template: its definition, a copy of its mind and of its dialogues. */
@@ -93,8 +129,10 @@ export function toTemplate(
   delete def.count;
   // One character's story is not the next one's.
   delete def.backstage;
-  const t: TemplateForm = { format_version: 1, title, definition: def, dialogues: dialogues.map((d) => structuredClone(d)) };
-  if (definition.llm?.persona) t.description = definition.llm.persona;
-  if (mind) t.mind = structuredClone(mind);
-  return t;
+  delete def.arc;
+  for (const d of def.dodges ?? []) delete d.reveal;
+  const out: TemplateForm = { format_version: 1, title, definition: def, dialogues: dialogues.map((d) => structuredClone(d)) };
+  if (definition.llm?.persona) out.description = definition.llm.persona;
+  if (mind) out.mind = structuredClone(mind);
+  return out;
 }

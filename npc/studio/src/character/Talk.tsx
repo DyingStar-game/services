@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { api, type CharacterPrompt, type TalkAnswer } from '../api';
 import type { DefinitionForm } from '../definition/model';
 import { explain } from '../labels';
-import { t } from '../i18n';
+import { t, tx } from '../i18n';
 
 /** `from`: how the character came to say it (its lines only). */
 type Line = { who: 'player' | 'npc'; text: string; from?: TalkAnswer };
@@ -13,6 +13,11 @@ const LANGUAGES = ['fr', 'en', 'es', 'de'];
 /** Where a line comes from, in the author's words. */
 function origin(a: TalkAnswer): string {
   const at = { dialogue: a.dialogue ?? '', node: a.node ?? '' };
+  // The lines nobody wrote as a dialogue: a dodge, a secret, who is who, the news.
+  if (a.source === 'written') {
+    const own = a.dialogue?.match(/^(secret|dodge|who)_|^(world)$/);
+    if (own) return t({ secret: tx('talk.fromSecret'), dodge: tx('talk.fromDodge'), who: tx('talk.fromWho'), world: tx('talk.fromWorld') }[(own[1] ?? own[2]) as 'who']);
+  }
   const texts: Record<TalkAnswer['source'], string> = {
     written: t('talk.fromWritten', at),
     phrased: t('talk.fromPhrased', at),
@@ -27,9 +32,10 @@ function origin(a: TalkAnswer): string {
 /**
  * Talk to the character without it being in game, as a player would hear it: its saved
  * dialogues answer first, then its model, with the character as it is on the screen.
- * Each line says where it comes from. Nothing is kept.
+ * Each line says where it comes from. Nothing is kept. `proposalsOf`: with what this narrator
+ * proposes in place of what is in use.
  */
-export function Talk({ d }: { d: DefinitionForm }) {
+export function Talk({ d, proposalsOf }: { d: DefinitionForm; proposalsOf?: string }) {
   const [lines, setLines] = useState<Line[]>([]);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -37,9 +43,11 @@ export function Talk({ d }: { d: DefinitionForm }) {
   const [prompt, setPrompt] = useState<CharacterPrompt | null>(null);
   const [lang, setLang] = useState(LANGUAGES[0]);
   const [withoutModel, setWithoutModel] = useState(false);
+  /** As if the player had come this far with it. */
+  const [far, setFar] = useState<{ trust?: number; days?: number; stage?: number }>({});
   const end = useRef<HTMLDivElement>(null);
 
-  if (!d.llm && !d.dialogues?.length && !d.mind) return <p className="muted">{t('talk.noPersonality')}</p>;
+  if (!d.llm && !d.dialogues?.length && !d.mind && !d.dodges?.length) return <p className="muted">{t('talk.noPersonality')}</p>;
 
   const last = lines[lines.length - 1]?.from;
 
@@ -49,7 +57,35 @@ export function Talk({ d }: { d: DefinitionForm }) {
     // One answer follows each line of the player.
     choices: lines.filter((l) => l.from).map((l) => l.from?.choice ?? null),
     lang,
+    ...(proposalsOf !== undefined && { proposalsOf }),
+    ...(Object.keys(far).length > 0 && { story: far }),
   });
+
+  /** What this line brought to their story: a step, a secret told. */
+  const brought = (i: number): string[] => {
+    const now = lines[i].from?.story ?? {};
+    const before = lines.slice(0, i).reverse().find((l) => l.from)?.from?.story ?? {};
+    const out: string[] = [];
+    if (now.stage && now.stage !== (before.stage ?? far.stage)) out.push(t('talk.stage', { n: now.stage, title: d.arc?.[now.stage - 1]?.title ?? '' }));
+    for (const k of Object.keys(now)) if (k.startsWith('knows.') && !before[k]) out.push(t('talk.secretTold', { id: k.slice('knows.'.length) }));
+    return out;
+  };
+  const hasStory = !!d.arc?.length || !!d.dodges?.some((x) => x.reveal);
+  const howFar = (key: 'trust' | 'days' | 'stage', min: number, max: number) => (
+    <label>
+      {t(`cond.${key}`)}{' '}
+      <input
+        type="number"
+        min={min}
+        max={max}
+        title={t(`cond.${key}Hint`)}
+        value={far[key] ?? ''}
+        onChange={(e) =>
+          setFar(({ [key]: _, ...rest }) => (e.target.value === '' ? rest : { ...rest, [key]: Math.round(Number(e.target.value)) }))
+        }
+      />
+    </label>
+  );
 
   const send = async () => {
     const said = text.trim();
@@ -99,10 +135,20 @@ export function Talk({ d }: { d: DefinitionForm }) {
             ))}
           </select>
         </label>
-        <label>
+        <label className="check">
           <input type="checkbox" checked={withoutModel} onChange={(e) => setWithoutModel(e.target.checked)} /> {t('talk.withoutModel')}
         </label>
       </div>
+      {(hasStory || !!d.dialogues?.length) && (
+        <details open={hasStory}>
+          <summary>{t('talk.asIf')}</summary>
+          <div className="row talk-options">
+            {howFar('trust', -100, 100)}
+            {howFar('days', 1, 100)}
+            {!!d.arc?.length && howFar('stage', 0, d.arc.length)}
+          </div>
+        </details>
+      )}
       <div className="talk-log" role="log" aria-live="polite" aria-label={t('talk.log')}>
         {lines.length === 0 && <p className="muted">{t('talk.empty')}</p>}
         {lines.map((l, i) => (
@@ -114,6 +160,12 @@ export function Talk({ d }: { d: DefinitionForm }) {
                 {l.from.ended && ` ${t('talk.ended')}`}
               </small>
             )}
+            {l.from &&
+              brought(i).map((b) => (
+                <small key={b} className="origin brought">
+                  {b}
+                </small>
+              ))}
           </p>
         ))}
         <div ref={end} />

@@ -132,3 +132,86 @@ describe('the portraits', () => {
     await waitFor(() => expect(writes().at(-1)!.body).toMatchObject({ base: 1, form: { of: { title: 'Greffier', at: 'M0001' }, told: 'Tu ne souris jamais.' } }));
   });
 });
+
+const secret = { id: 'puits_7', say: "C'était moi.", about: ['puits 7'], of: [{ kind: 'definition', name: 'lea', title: 'Léa Morel' }], players: 2, public: false };
+
+describe('the story and the lore', () => {
+  it('lets a lead make a secret known to all, and a narrator only read it', async () => {
+    resetRouter('#/story');
+    const answersOf = (r: object) => ({
+      ...signedIn(rights(r)),
+      'GET /api/story': { secrets: [secret], world: [] },
+      'PUT /api/story/world/puits_7': { id: 'puits_7', text: 'x', about: [] },
+    });
+    mockApi(answersOf({}));
+    const { unmount } = render(<App />);
+    await screen.findByText('connu de 2 joueur(s)');
+    expect(screen.queryByRole('button', { name: /connaître à tous|nouvelle/ })).toBeNull();
+    unmount();
+    const { writes } = mockApi(answersOf({ publishes: true }));
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Le faire connaître à tous' }));
+    fireEvent.change(screen.getByLabelText("Ce que les gens en disent"), { target: { value: 'Un sabotage.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Faire connaître à tous' }));
+    await screen.findByText('Tout le monde le sait maintenant.');
+    expect(writes()).toEqual([{ call: 'PUT /api/story/world/puits_7', body: { text: 'Un sabotage.', about: ['puits 7'] } }]);
+  });
+
+  const page = (id: string, level: string, tags: string[], text: string, knownBy: object[] = []) => ({ id, level, tags, roles: [], text, knownBy });
+  const lore = {
+    'GET /api/lore': {
+      items: [page('a', 'public', ['tarsis_3'], 'Un désert rouge.'), page('b', 'local', ['mine'], 'Les galeries du nord sont fermées.', [{ key: 'lea', name: 'Léa Morel' }])],
+    },
+  };
+
+  it('shows who knows what of the world', async () => {
+    resetRouter('#/lore');
+    mockApi({ ...signedIn(rights({})), ...lore });
+    render(<App />);
+    await screen.findByText('Un désert rouge.');
+    expect(screen.getByRole('link', { name: 'Léa Morel' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Sujet'), { target: { value: 'mine' } });
+    expect(screen.queryByText('Un désert rouge.')).toBeNull();
+  });
+
+  it('are written on the sheet: the secret behind a dodge, a step, a subject known', async () => {
+    resetRouter('#/characters/lea');
+    const { writes } = mockApi({
+      ...signedIn(rights({})),
+      ...lore,
+      'GET /api/content/definitions/lea': { kind: 'definition', name: 'lea', from: 'own', version: null, template: false, yaml: '', form: { ...lea, dodges: [{ about: ['puits 7'], say: 'Non.' }] } },
+      'PUT /api/content/definitions/lea': { name: 'lea', version: 0, proposed: true },
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('checkbox', { name: /la mine/ }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Le secret derrière, à gagner' }));
+    const propose = () => screen.getByRole('button', { name: 'Proposer' }) as HTMLButtonElement;
+    expect(propose().disabled).toBe(true); // what is said then is still to write
+    fireEvent.change(screen.getByLabelText("Ce qu'il dit alors, mot pour mot"), { target: { value: "C'était moi." } });
+    fireEvent.click(screen.getByRole('button', { name: '+ Une étape' }));
+    fireEvent.change(screen.getByLabelText('Son nom, pour vous'), { target: { value: 'Se méfie' } });
+    fireEvent.click(propose());
+    await screen.findByText(/un responsable de la narration le relira/);
+    const form = (writes().find((w) => w.call.startsWith('PUT'))!.body as { form: object }).form;
+    expect(form).toMatchObject({
+      llm: { knowledge: ['mine'] },
+      dodges: [{ reveal: { id: 'puits_7', when: ['trust >= 40'], say: "C'était moi." } }],
+      arc: [{ title: 'Se méfie' }],
+    });
+  });
+
+  it('a proposal is tried by the lead with what its author proposes', async () => {
+    resetRouter('#/proposals');
+    const { writes } = mockApi({
+      ...signedIn(rights({ publishes: true })),
+      'GET /api/proposals': { items: [waiting({ form: lea })] },
+      'POST /api/characters/talk': { say: 'Salut.', source: 'written', dialogue: 'x', node: 'a', ended: true, choice: null, lore: [], story: {} },
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Essayer' }));
+    fireEvent.change(screen.getByLabelText('Votre réplique'), { target: { value: 'Bonjour' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Dire' }));
+    await screen.findByText('Salut.');
+    expect(writes()[0].body).toMatchObject({ proposalsOf: 'nadia', form: { name: 'Léa Morel' } });
+  });
+});

@@ -29,6 +29,8 @@ une cantine, est illustratif : le jeu n'a pas encore de repas).
   l'équipe Godot ; tant qu'il n'existe pas, le modèle suit la langue de la phrase du joueur (règle du prompt).
   **Traduction à froid** (fait : format, traduction, studio ; pas branché sur la langue du joueur, qui attend le
   champ de Godot) : voir la section 7.
+- Un nœud peut apprendre un secret au joueur qui l'entend (`effects: { knows.puits_7: true }`) :
+  c'est gardé pour lui seul, pas dans l'esprit du PNJ.
 - Un nœud peut poser des faits `has.*` dans l'esprit du PNJ (`docs/NPC_CERVEAU.md`) :
   une conversation peut donc faire naître un but (une course, une quête).
 - Les données restent au client (fichiers, SQLite) ; la gateway ne fait que relayer.
@@ -90,7 +92,10 @@ déclencheur dans le jeu). Pas encore traduites par le studio.
 **Conditions** (`when:` de l'ouverture et des choix, toutes requises) : les entrées de
 l'esprit (`need.*`, `shift.*`, `want.*`, `at.*`, `role.*`, `hour`, `invited`), les faits
 posés par les dialogues (`has.*`), et `done.<dialogue>` (ce joueur a mené ce dialogue à
-son terme). Syntaxe : `has.x`, `!has.x`, `need.hunger > 60`. Un choix dont les conditions
+son terme). L'histoire du joueur avec ce PNJ compte aussi : `trust` (confiance, -100 à 100),
+`days` (jours où ils se sont parlé), `stage` (étape de l'arc), `knows.<secret>` (secret confié
+à ce joueur) et `world.<fait>` (fait connu de tous). Syntaxe : `trust >= 40`, `!knows.puits_7`,
+`has.x`, `!has.x`, `need.hunger > 60`. Un choix dont les conditions
 ne tiennent pas n'existe pas pour ce joueur (ni par ses mots, ni pour le modèle).
 
 **Maître du jeu en direct** : `POST /api/admin/npcs/{id}/remote/dialogue` (rôle

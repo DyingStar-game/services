@@ -8,6 +8,8 @@ import Templates from './pages/Templates';
 import Settings from './pages/Settings';
 import Portraits from './pages/Portraits';
 import Proposals from './pages/Proposals';
+import Story from './pages/Story';
+import Lore from './pages/Lore';
 import { setRights, useRights } from './rights';
 import { LANGS, setLang, t, useLang, type Key } from './i18n';
 import { setMode, useMode, type Mode } from './mode';
@@ -145,6 +147,16 @@ function Studio() {
             {t('portraits.title')}
           </a>
         )}
+        {status.roles && rights.narrates && (
+          <a href={href({ page: 'story' })} className={section === 'story' ? 'on' : ''} aria-current={section === 'story' ? 'page' : undefined}>
+            {t('story.title')}
+          </a>
+        )}
+        {status.roles && (
+          <a href={href({ page: 'lore' })} className={section === 'lore' ? 'on' : ''} aria-current={section === 'lore' ? 'page' : undefined}>
+            {t('lore.title')}
+          </a>
+        )}
         {oidc && rights.narrates && (
           <a href={href({ page: 'proposals' })} className={section === 'proposals' ? 'on' : ''} aria-current={section === 'proposals' ? 'page' : undefined}>
             {t('proposals.title')}
@@ -192,6 +204,8 @@ function Studio() {
         {route.page === 'settings' && <Settings />}
         {route.page === 'portraits' && <Portraits name={route.name} />}
         {route.page === 'proposals' && <Proposals />}
+        {route.page === 'story' && <Story />}
+        {route.page === 'lore' && <Lore />}
         {route.page === 'roles' && <Roles name={route.name} />}
       </main>
     </div>

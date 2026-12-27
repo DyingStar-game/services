@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatCond, newCond, parseCond } from './conditions';
+import { formatCond, newCond, parseCond, unfinished } from './conditions';
 
 describe('conditions', () => {
   it('reads what it knows and keeps the rest as written', () => {
@@ -12,8 +12,15 @@ describe('conditions', () => {
     expect(parseCond('need.social <= 40')).toEqual({ kind: 'other', text: 'need.social <= 40' });
   });
 
+  it('reads how far a player is with the character', () => {
+    expect(parseCond('trust >= 40')).toEqual({ kind: 'trust', op: '>=', value: 40 });
+    expect(parseCond('!knows.puits_7')).toEqual({ kind: 'knows', id: 'puits_7', not: true });
+    expect(['knows.', ''].map(unfinished)).toEqual([true, true]);
+    expect(['world.puits_7', 'has.quest'].map(unfinished)).toEqual([false, false]);
+  });
+
   it('writes back what it read', () => {
-    for (const s of ['need.social < 40', '!at.depot', 'at.garage', 'has.quest', '!done.welcome', 'need.social <= 40'])
+    for (const s of ['need.social < 40', '!at.depot', 'at.garage', 'has.quest', '!done.welcome', 'trust < -10', 'stage >= 2', 'days >= 3', 'knows.puits_7', '!world.puits_7', 'days > 2', 'need.social <= 40'])
       expect(formatCond(parseCond(s))).toBe(s);
   });
 

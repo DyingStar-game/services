@@ -1,5 +1,6 @@
 
 import { t } from '../i18n';
+import { unfinished } from '../lib/conditions';
 // A definition: one NPC (or several alike) as its owner describes it
 // (`config/client/*.yaml`, docs/NPC_CLIENT.md §5).
 
@@ -16,13 +17,26 @@ export type Llm = {
   [k: string]: unknown;
 };
 /** A subject a character does not talk about, and what it says instead. */
-export type Dodge = { about: string[]; say: string };
+export type Dodge = { about: string[]; say: string; reveal?: Reveal };
+/** The secret behind it: what it takes to be told, and what the character says then. */
+export type Reveal = { id: string; when: string[]; say: string };
+/** A step of its story with a player: what brings them there, who it is with them from then on. */
+export type Stage = { title: string; when?: string[]; told?: string };
 /** For the narration only. */
 export type Backstage = { story?: string; secrets?: string; notes?: string };
 
 /** What a dodge lacks: the client refuses it. */
 export function checkDodges(dodges: Dodge[] | undefined): Issue[] {
-  return (dodges ?? []).some((d) => !d.about.length || !d.say.trim()) ? [{ text: t('narration.dodgeIncomplete'), blocking: true }] : [];
+  const out: Issue[] = [];
+  if ((dodges ?? []).some((d) => !d.about.length || !d.say.trim())) out.push({ text: t('narration.dodgeIncomplete'), blocking: true });
+  const lacks = (r: Reveal) => !r.id || !r.say.trim() || !r.when.length || r.when.some(unfinished);
+  if ((dodges ?? []).some((d) => d.reveal && lacks(d.reveal))) out.push({ text: t('narration.revealIncomplete'), blocking: true });
+  return out;
+}
+
+/** What a step lacks: the client refuses it. */
+export function checkArc(arc: Stage[] | undefined): Issue[] {
+  return (arc ?? []).some((s) => !s.title.trim() || (s.when ?? []).some(unfinished)) ? [{ text: t('arc.incomplete'), blocking: true }] : [];
 }
 
 export type DefinitionForm = {
@@ -40,6 +54,7 @@ export type DefinitionForm = {
   llm?: Llm;
   dodges?: Dodge[];
   backstage?: Backstage;
+  arc?: Stage[];
   [k: string]: unknown;
 };
 
@@ -76,7 +91,7 @@ export type Issue = { text: string; blocking: boolean };
 export type Around = { modelOn?: boolean; dialogues?: string[] };
 
 export function checkDefinition(d: DefinitionForm, around: Around = {}): Issue[] {
-  const out: Issue[] = checkDodges(d.dodges);
+  const out: Issue[] = [...checkDodges(d.dodges), ...checkArc(d.arc)];
   if (!d.name.trim() || d.name.length > 64) out.push({ text: t('definition.name164Characters'), blocking: true });
   if (!d.npc && d.count !== undefined && (d.count < 1 || d.count > 500)) out.push({ text: t('definition.countHint'), blocking: true });
   if (!d.action_profile.length && !d.mind) out.push({ text: t('definition.withoutMindSkillsNpc'), blocking: false });

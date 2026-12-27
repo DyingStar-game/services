@@ -26,7 +26,7 @@ describe('the prompt preview of a character', () => {
       },
     });
     render(<Talk d={form} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Voir le prompt envoyé' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Voir ce que reçoit le modèle' }));
     await screen.findByText(/RÈGLES/);
     expect(screen.getByText(/<<JOUEUR>> Bonjour/)).toBeTruthy();
     expect(screen.getByText(/2 passage\(s\) de lore/)).toBeTruthy();
@@ -69,5 +69,20 @@ describe('the trial talk', () => {
     await screen.findByRole('alert');
     expect((screen.getByLabelText('Votre réplique') as HTMLInputElement).value).toBe('Bonjour');
     expect(screen.getByText('Dites-lui quelque chose.')).toBeTruthy();
+  });
+
+  it('is tried as if the player had come further, and says what the line brought', async () => {
+    const lea = {
+      ...form,
+      arc: [{ title: 'Se méfie' }, { title: 'Se confie', when: ['trust >= 40'] }],
+      dodges: [{ about: ['puits 7'], say: 'Connais pas.', reveal: { id: 'puits_7', when: ['trust >= 40'], say: "C'était moi." } }],
+    };
+    const api = mockApi({ 'POST /api/characters/talk': { ...answer, say: "C'était moi.", source: 'written', dialogue: 'secret', node: 'say', ended: true, story: { trust: 50, stage: 2, 'knows.puits_7': 1 } } });
+    render(<Talk d={lea} proposalsOf="nadia" />);
+    fireEvent.change(screen.getByLabelText("la confiance qu'il a en ce joueur"), { target: { value: '50' } });
+    say('Le puits 7 ?');
+    await screen.findByText('Son histoire avance : étape 2, Se confie');
+    expect(screen.getByText('Le joueur connaît maintenant le secret « puits_7 ».')).toBeTruthy();
+    expect(api.writes()[0].body).toMatchObject({ proposalsOf: 'nadia', story: { trust: 50 } });
   });
 });

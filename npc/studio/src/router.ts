@@ -14,6 +14,10 @@ export type Route =
   | { page: 'portraits'; name?: string }
   /** What the narrators propose. */
   | { page: 'proposals' }
+  /** The secrets, and what everybody knows. */
+  | { page: 'story' }
+  /** The world's lore, read only. */
+  | { page: 'lore' }
   /** The client's settings (its language model). */
   | { page: 'settings' }
   /** The roles' minds (villager, storekeeper), on a client that plays roles. */
@@ -29,7 +33,7 @@ export function parse(hash: string): Route {
     return sub === 'dialogues' && subArg ? { page: 'characters', name: arg, dialogue: subArg } : { page: 'characters', name: arg };
   if (page === 'templates') return { page: 'templates', name: arg || undefined };
   if (page === 'portraits') return { page: 'portraits', name: arg || undefined };
-  if (page === 'proposals') return { page: 'proposals' };
+  if (page === 'proposals' || page === 'story' || page === 'lore') return { page };
   if (page === 'settings') return { page: 'settings' };
   // Minds are inside their characters now; their old addresses lead to the roles'. The
   // characters' and dialogues' lists are My NPCs.
@@ -40,7 +44,7 @@ export function parse(hash: string): Route {
 export function href(r: Route): string {
   const e = encodeURIComponent;
   if (r.page === 'npc') return `#/npcs/${e(r.id)}`;
-  if (r.page === 'npcs' || r.page === 'settings' || r.page === 'proposals') return `#/${r.page}`;
+  if (r.page === 'npcs' || r.page === 'settings' || r.page === 'proposals' || r.page === 'story' || r.page === 'lore') return `#/${r.page}`;
   if (r.page === 'characters')
     return `#/characters/${e(r.name)}${r.dialogue ? `/dialogues/${e(r.dialogue)}` : ''}`;
   return `#/${r.page}${r.name ? `/${e(r.name)}` : ''}`;

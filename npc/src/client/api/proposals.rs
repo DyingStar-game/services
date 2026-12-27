@@ -385,7 +385,7 @@ pub(super) async fn proposed_names(api: &Api, kind: Kind) -> Result<std::collect
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::client::store::Store;
 
@@ -393,7 +393,7 @@ mod tests {
         Caller { id: Uuid::nil(), username: Some(name.into()), roles: roles.iter().map(|r| r.to_string()).collect() }
     }
 
-    async fn api() -> Api {
+    pub(crate) async fn api() -> Api {
         let shared = Arc::new(Shared {
             store: Arc::new(Store::in_memory().await.unwrap()),
             roles: None,

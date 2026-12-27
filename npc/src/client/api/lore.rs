@@ -58,3 +58,32 @@ pub(super) async fn search(State(api): State<Api>, Json(b): Json<Asked>) -> Resu
     let found = Bm25Lore::new(passages(&api)?).search(&b.text, &b.knowledge, FOUND);
     Ok(Json(json!({ "items": found.iter().map(shown).collect::<Vec<_>>() })))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::api::proposals::tests::api;
+
+    /// The game's own lore: who knows a page, what a character finds, and no secret page anywhere.
+    #[tokio::test]
+    async fn the_lore_is_read_with_who_knows_it_and_without_its_secrets() {
+        let api = api().await;
+        assert_eq!(read(State(api.clone())).await.unwrap().0["items"], json!([]), "no lore: an empty page");
+        api.shared.board.llm.write().unwrap().lore_dir = Some("config/lore".into());
+        let Json(v) = read(State(api.clone())).await.unwrap();
+        let items = v["items"].as_array().unwrap();
+        assert!(items.iter().any(|p| p["level"] == "public") && items.iter().any(|p| p["level"] == "local"));
+        let secrets: Vec<Passage> =
+            load_dir(std::path::Path::new("config/lore")).unwrap().into_iter().filter(|p| !p.shippable()).collect();
+        assert!(!secrets.is_empty() && secrets.iter().all(|s| items.iter().all(|p| p["text"] != json!(s.text))));
+        // A page for some only is found by who knows its subject.
+        let local = items.iter().find(|p| p["level"] == "local" && p["tags"][0].is_string()).unwrap();
+        let ask = |knowledge: Value| {
+            let b = json!({ "text": local["text"].as_str().unwrap().chars().take(200).collect::<String>(), "knowledge": knowledge });
+            search(State(api.clone()), Json(serde_json::from_value(b).unwrap()))
+        };
+        let holds = |v: Value| v["items"].as_array().unwrap().iter().any(|p| p["id"] == local["id"]);
+        assert!(!holds(ask(json!([])).await.unwrap().0));
+        assert!(holds(ask(json!([local["tags"][0]])).await.unwrap().0));
+    }
+}

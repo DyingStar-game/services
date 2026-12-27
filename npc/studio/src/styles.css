@@ -96,8 +96,8 @@ ol.steps li.on { background: var(--accent-soft); color: var(--accent); font-weig
 .panel footer { display: flex; gap: 8px; justify-content: flex-end; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 0.92em; }
 label small { color: var(--muted); }
-label.check { flex-direction: row; align-items: center; gap: 8px; }
-label.check input { width: auto; }
+label.check, label.inline { flex-direction: row; align-items: center; gap: 8px; }
+label.check input, label.inline input { width: auto; }
 .row { display: flex; gap: 10px; }
 .row > * { flex: 1; }
 
@@ -244,7 +244,6 @@ a { color: var(--accent); }
 .side a.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .state > div { display: block; }
 .bad { color: var(--bad); }
-label.inline { flex-direction: row; align-items: center; gap: 8px; }
 label.inline select { width: auto; }
 ul.cards { list-style: none; padding: 0; margin: 0; }
 .card h2 a { color: inherit; text-decoration: none; }
@@ -301,7 +300,10 @@ fieldset.row { border: 1px solid var(--line); border-radius: 8px; padding: 8px 1
 
 .conditions { display: flex; flex-direction: column; gap: 0.35rem; }
 .condition-row { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
+.condition-row select, .condition-row input { width: auto; flex: 0 1 auto; }
+.condition-row input:not([type]) { flex: 1 1 10rem; }
 .condition-row input[type='number'] { width: 5rem; }
+.conditions > button { align-self: flex-start; }
 
 /* In the narrow panels, tabs go to a second row rather than out of sight. */
 .inspector [role='tablist'] { flex-wrap: wrap; overflow: visible; }
@@ -309,8 +311,17 @@ fieldset.row { border: 1px solid var(--line); border-radius: 8px; padding: 8px 1
 /* What the narration writes, and what waits for a lead. */
 .dodge { border: none; padding: 0; margin: 0; align-items: end; }
 .dodge > button { flex: 0 0 auto; }
+.dodge > .row { align-items: end; }
+.dodge > .row > button { flex: 0 0 auto; }
 .proposals { margin-bottom: 14px; }
 .proposal { border-top: 1px solid var(--line); padding-top: 8px; }
 .proposal .row-buttons { align-items: center; }
 .proposal .row-buttons > input[type='checkbox'] { width: auto; flex: 0 0 auto; margin: 0; }
 .bar input.note { width: 220px; }
+
+/* The story: a secret behind a dodge, the steps of an arc, what a character knows. */
+.reveal { border-left: 3px solid var(--accent); padding-left: 10px; margin: 6px 0 12px; display: flex; flex-direction: column; gap: 8px; }
+.stage { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; }
+.subjects { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 12px; }
+.lore-pages { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.talk .brought { color: var(--accent); }

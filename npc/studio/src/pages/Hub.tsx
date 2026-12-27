@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, download, live, type Npc, type Status } from '../api';
 import { Dashboard } from './Dashboard';
-import { NewCharacter, createCharacter, templateOf, useTemplates } from '../character/NewCharacter';
+import { NewCharacter, createCharacter, fileOf, templateOf, useTemplates } from '../character/NewCharacter';
+import { readFile } from '../character/model';
+import { useMode } from '../mode';
 import { explain, goal, label, role, status as statusLabel, postLabel } from '../labels';
 import { t } from '../i18n';
 import type { DefinitionForm } from '../definition/model';
@@ -41,6 +43,8 @@ export default function Hub({ status }: { status: Status | null }) {
   const templates = useTemplates();
   const rights = useRights();
   const importInput = useRef<HTMLInputElement>(null);
+  const sheetInput = useRef<HTMLInputElement>(null);
+  const advanced = useMode() === 'advanced';
   const dialogs = useDialogs();
 
   const loadChars = async () => {
@@ -118,6 +122,31 @@ export default function Hub({ status }: { status: Status | null }) {
       if (npc) await api.release(npc.id);
     }, t('hub.nameDeleted', { name }));
     await loadChars();
+  };
+
+  /** A character somebody wrote, from its file: a new one, under the name it has or another. */
+  const importSheet = async (file: File) => {
+    try {
+      const form = readFile(await file.text());
+      const display = await dialogs.prompt({
+        title: t('hub.importSheet'),
+        label: t('definition.nameGame'),
+        value: form.definition.name,
+        confirm: t('character.create'),
+        validate: (v) => (v.trim().split(/\s+/).length < 2 ? t('characters.nameFirstLast') : null),
+      });
+      if (!display) return;
+      navigate({ page: 'characters', name: await createCharacter(form, display.trim(), t('character.fromFile', { file: file.name })) });
+    } catch (e) {
+      say(explain(e), true);
+    }
+  };
+  const exportSheet = async (key: string) => {
+    try {
+      download(`${key}.json`, JSON.stringify(await fileOf(key), null, 2));
+    } catch (e) {
+      say(explain(e), true);
+    }
   };
 
   /** The same character under another name: its mind and dialogues copied, its own NPC. */
@@ -225,6 +254,11 @@ export default function Hub({ status }: { status: Status | null }) {
             {t('hub.duplicate')}
           </button>
         )}
+        {character && (
+          <button type="button" aria-label={t('hub.exportOf', { name })} onClick={() => void exportSheet(character)}>
+            {t('character.export')}
+          </button>
+        )}
         {character && !full && rights.publishes && (
           <button type="button" aria-label={t('hub.duplicateManyOf', { name })} onClick={() => void duplicateMany(character, name)}>
             {t('hub.duplicateMany')}
@@ -260,6 +294,21 @@ export default function Hub({ status }: { status: Status | null }) {
       <header className="bar">
         <h1 id="hub-title">{t('common.myNpcs')}</h1>
         <div className="grow" />
+        <button type="button" disabled={full} onClick={() => sheetInput.current?.click()}>
+          {t('hub.importSheet')}
+        </button>
+        <input
+          ref={sheetInput}
+          type="file"
+          accept=".json"
+          hidden
+          aria-label={t('hub.importSheet')}
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (f) void importSheet(f);
+          }}
+        />
         {rights.manages && <button type="button" onClick={() => importInput.current?.click()}>{t('hub.receiveNpc')}</button>}
         <input
           ref={importInput}
@@ -277,7 +326,7 @@ export default function Hub({ status }: { status: Status | null }) {
         </button>
       </header>
       <Notice message={message ?? (templates.error ? { text: templates.error, bad: true } : null)} onClose={() => setMessage(null)} />
-      <Dashboard />
+      {advanced && <Dashboard />}
       <p className="muted">{t('hub.intro')}</p>
       {creating && templates.items && <NewCharacter templates={templates.items} onCancel={() => setCreating(false)} />}
       {chars.length === 0 && npcs.length === 0 && <p className="muted">{t('hub.noNpcYetCreate')}</p>}

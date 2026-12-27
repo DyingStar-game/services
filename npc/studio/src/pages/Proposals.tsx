@@ -2,6 +2,8 @@
 // narrator follows their own.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, type Proposal } from '../api';
+import { Talk } from '../character/Talk';
+import type { DefinitionForm } from '../definition/model';
 import { getLang, t, tx, type Key } from '../i18n';
 import { explain } from '../labels';
 import { around, diffLines } from '../lib/diff';
@@ -10,6 +12,7 @@ import { href, type Route } from '../router';
 import { Diff } from '../ui/Diff';
 import { useDialogs } from '../ui/dialogs';
 import { Notice, type Message } from '../ui/Notice';
+import { triedAs, type PortraitForm } from './Portraits';
 
 const KINDS: Record<Proposal['kind'], Key> = {
   definition: tx('proposals.character'),
@@ -30,11 +33,22 @@ const page = (p: Proposal): Route | null =>
         ? { page: 'templates', name: p.name }
         : null;
 
+/** Whom to talk to, to hear what is proposed; none for a behaviour or a template, which say nothing alone. */
+function tried(p: Proposal): DefinitionForm | null {
+  if (!p.form) return null;
+  if (p.kind === 'definition') return p.form as DefinitionForm;
+  if (p.kind === 'portrait') return triedAs(p.form as PortraitForm);
+  if (p.kind === 'dialogue') return { format_version: 1, name: p.name, action_profile: ['take_a_walk'], dialogues: [p.name] };
+  return null;
+}
+
 export default function Proposals() {
   const [items, setItems] = useState<Proposal[] | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState<Message>(null);
   const [busy, setBusy] = useState(false);
+  /** The one being tried. */
+  const [trying, setTrying] = useState<string | null>(null);
   const { publishes, name } = useRights();
   const dialogs = useDialogs();
 
@@ -127,6 +141,7 @@ export default function Proposals() {
           {all.map((p) => {
             const at = page(p);
             const label = `${t(KINDS[p.kind])} · ${p.name}`;
+            const who = tried(p);
             return (
               <article key={key(p)} className="proposal" aria-label={label}>
                 <div className="row-buttons">
@@ -138,6 +153,11 @@ export default function Proposals() {
                     {new Date(p.at).toLocaleString(getLang() === 'fr' ? 'fr-FR' : 'en-GB')}
                   </time>
                   <div className="grow" />
+                  {who && (
+                    <button type="button" className="small" aria-expanded={trying === key(p)} onClick={() => setTrying((x) => (x === key(p) ? null : key(p)))}>
+                      {trying === key(p) ? t('proposals.stopTrying') : t('proposals.try')}
+                    </button>
+                  )}
                   {publishes && p.author !== name && (
                     <button type="button" className="small" onClick={() => void sendBack(p)}>
                       {t('proposals.return')}
@@ -149,6 +169,7 @@ export default function Proposals() {
                 </div>
                 {p.note && <p className="small">{p.note}</p>}
                 {p.comment && <p className="warn small">{t('proposals.toChange', { comment: p.comment })}</p>}
+                {who && trying === key(p) && <Talk d={who} proposalsOf={p.author} />}
                 <details>
                   <summary>{t('proposals.whatChanges')}</summary>
                   <figure className="diff">

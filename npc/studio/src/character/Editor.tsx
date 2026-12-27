@@ -1,9 +1,10 @@
 import { saveOver } from '../ui/saveOver';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, type ContentItem, type DefinitionCatalog, type MindCatalog, type Npc } from '../api';
+import { api, download, type ContentItem, type DefinitionCatalog, type MindCatalog, type Npc } from '../api';
 import { checkDefinition, type DefinitionForm } from '../definition/model';
 import { Actions, FixedTraits, Places, Schedule, Personality, Who } from '../definition/Sections';
-import { Backstage, Dodges } from '../definition/Narration';
+import { Arc, Backstage, Dodges } from '../definition/Narration';
+import { Knowledge } from '../definition/Knowledge';
 import { useRights } from '../rights';
 import DialogueEditor from '../dialogue/Editor';
 import { blank, type DialogueFile } from '../dialogue/model';
@@ -28,7 +29,7 @@ import { Notice, type Message } from '../ui/Notice';
 import { Tabs } from '../ui/Tabs';
 import { useMode } from '../mode';
 import { useUnsavedGuard } from '../ui/useUnsaved';
-import { free, toTemplate, validName } from './model';
+import { fileName, free, readFile, toFile, toTemplate, validName } from './model';
 
 type Tab = 'who' | 'day' | 'behaviour' | 'dialogues' | 'talk' | 'live';
 type MindTab = 'needs' | 'traits' | 'goals' | 'tasks' | 'rules' | 'advanced';
@@ -90,6 +91,7 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
   /** Its dialogues taken out: deleted once it is saved without them. */
   const [dropped, setDropped] = useState<string[]>([]);
   const dialogs = useDialogs();
+  const fileInput = useRef<HTMLInputElement>(null);
   const dirty = dirtyDef || dirtyMind;
   useUnsavedGuard(dirty);
   /** The open dialogue's own way to save (it is saved with the character, one Save). */
@@ -259,20 +261,66 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
   const newDialogue = async () => {
     if (!(await leaveDialogue())) return;
     const taken = catalog?.dialogues ?? [];
-    const id = await dialogs.prompt({
+    const title = await dialogs.prompt({
       title: t('character.newDialogueTitle'),
       label: t('library.nameLabel'),
       value: free(`${name}_dialogue`, taken),
       confirm: t('character.create'),
-      validate: (v) => (!validName(v) ? t('library.nameContainsCharactersNot') : taken.includes(v) ? t('library.nameAlreadyTaken') : null),
+      validate: (v) => (taken.includes(v.trim()) ? t('library.nameAlreadyTaken') : null),
     });
-    if (!id) return;
+    if (!title?.trim()) return;
+    // Named as its author likes; kept under a name files and conditions take.
+    const id = validName(title.trim()) ? title.trim() : free(fileName(title), taken);
     try {
       await api.save('dialogues', id, { form: blank(id), note: t('character.dialogueFor', { name: d.name }) });
       setCatalog((c) => (c ? { ...c, dialogues: [...c.dialogues, id] } : c));
       set({ dialogues: [...(d.dialogues ?? []), id] });
       setOpenDialogue(id);
       setMessage({ text: t('character.dialogueCreated', { id }) });
+    } catch (e) {
+      setMessage({ text: explain(e), bad: true });
+    }
+  };
+
+  /** Its dialogues, as saved. */
+  const written = async () => {
+    const forms = await Promise.all(allDialogues.map((id) => api.get<DialogueFile>('dialogues', id).then((r) => r.form)));
+    return forms.filter((f): f is DialogueFile => !!f);
+  };
+
+  const exportIt = async () => {
+    try {
+      download(`${name}.json`, JSON.stringify(toFile(d, mind?.form ?? null, await written()), null, 2));
+    } catch (e) {
+      setMessage({ text: explain(e), bad: true });
+    }
+  };
+
+  /** A file of this character, changed elsewhere, taken back: its dialogues are kept at once, the rest once saved. */
+  const takeBack = async (file: File) => {
+    try {
+      const f = readFile(await file.text());
+      if (dialogueDirty && !(await leaveDialogue())) return;
+      const body = t('character.takeBackBody', { from: f.definition.name, name: d.name });
+      if (!(await dialogs.confirm({ title: t('character.takeBack'), body, confirm: t('character.takeBackConfirm') }))) return;
+      const known = (await api.content('dialogues')).items;
+      const ids = new Map<string, string>();
+      for (const x of f.dialogues ?? []) {
+        // Its own under their name; somebody else's stays theirs.
+        const own = (d.dialogues ?? []).includes(x.id) && !known.some((k) => k.name === x.id && k.usedBy.some((u) => u !== `definition ${d.name}`));
+        const id = own ? x.id : free(x.id, [...known.map((k) => k.name), ...ids.values()]);
+        ids.set(x.id, id);
+        await api.save('dialogues', id, { form: { ...x, id }, note: t('character.fromFile', { file: file.name }) });
+      }
+      const rename = (l?: string[]) => l?.map((x) => ids.get(x) ?? x);
+      set({ ...f.definition, name: d.name, npc: d.npc, count: d.count, mind: d.mind, dialogues: rename(f.definition.dialogues) });
+      if (f.mind) {
+        setMind(mind ? { ...mind, form: { ...f.mind, dialogues: rename(f.mind.dialogues) } } : { from: name, form: { ...f.mind, dialogues: rename(f.mind.dialogues) }, own: false, usedBy: [] });
+        setDirtyMind(true);
+      }
+      setEditorKey((k) => k + 1);
+      setNote(t('character.fromFile', { file: file.name }));
+      setMessage({ text: t('character.takenBack') });
     } catch (e) {
       setMessage({ text: explain(e), bad: true });
     }
@@ -290,9 +338,7 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
     });
     if (!tpl) return;
     try {
-      const ids = [...new Set([...(d.dialogues ?? []), ...(mind?.form.dialogues ?? [])])];
-      const forms = await Promise.all(ids.map((id) => api.get<DialogueFile>('dialogues', id).then((r) => r.form)));
-      const form = toTemplate(d.name, d, mind?.form ?? null, forms.filter((f): f is DialogueFile => !!f));
+      const form = toTemplate(d.name, d, mind?.form ?? null, await written());
       await api.save('templates', tpl, { form, note: t('character.templateFrom', { name: d.name }) });
       setMessage({ text: t('character.templateSaved', { name: tpl }) });
     } catch (e) {
@@ -311,6 +357,24 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
         <span className="tag">{name}</span>
         {(dirty || dialogueDirty) && <span className="tag warn">{t('common.notSaved')}</span>}
         <div className="grow" />
+        <button type="button" onClick={() => void exportIt()}>
+          {t('character.export')}
+        </button>
+        <button type="button" onClick={() => fileInput.current?.click()}>
+          {t('character.takeBack')}
+        </button>
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".json"
+          hidden
+          aria-label={t('character.takeBack')}
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (f) void takeBack(f);
+          }}
+        />
         <button type="button" onClick={() => void saveAsTemplate()}>
           {t('character.asTemplate')}
         </button>
@@ -385,7 +449,9 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
             <Who d={d} name="fixed" onRename={rights.publishes ? () => void renameIt() : undefined} />
             <ItsNpcs name={name} />
             <Personality d={d} set={set} catalog={catalog} />
-            <Dodges value={d.dodges ?? []} onChange={(dodges) => set({ dodges })} />
+            {d.llm && <Knowledge value={(d.llm.knowledge as string[] | undefined) ?? []} onChange={(knowledge) => set({ llm: { ...d.llm, knowledge } })} />}
+            <Dodges value={d.dodges ?? []} dialogues={allDialogues} onChange={(dodges) => set({ dodges })} />
+            <Arc value={d.arc ?? []} dialogues={allDialogues} secrets={d.dodges?.flatMap((x) => (x.reveal ? [x.reveal.id] : []))} onChange={(arc) => set({ arc })} />
             <Backstage value={d.backstage} onChange={(backstage) => set({ backstage })} />
           </div>
         )}

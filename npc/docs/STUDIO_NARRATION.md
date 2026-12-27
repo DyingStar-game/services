@@ -175,7 +175,20 @@ touche aux missions.
 >   directeur d'un village est reconnu par sa fonction, son village ou son nom.
 > - **Dialogues orphelins** (M1) : supprimer un personnage emporte son comportement et ses dialogues que personne d'autre n'utilise.
 >
-> Reste : révéler un secret (relation par joueur, fait de monde), l'arc d'un personnage, les lots D, F, H, I, J.
+> - **Essayer une proposition** (lot C) : dans « À relire », un responsable parle au personnage avec ce que son auteur propose.
+> - **Révéler un secret** (lot G) : derrière un sujet esquivé, ce qu'il faut pour le gagner et ce qu'il dit alors. Il n'est
+>   confié qu'à ce joueur. Page « Histoire » : combien de joueurs le savent ; un responsable en fait un fait du monde, que
+>   tous les PNJ savent et disent (`src/dialogue/story.rs`, `src/client/api/story.rs`).
+> - **Arc** (lot G) : « Son histoire avec un joueur », par étapes ; on ne revient jamais en arrière.
+> - **Lore** (lot D) : page « Lore » en lecture, avec qui sait quoi ; « Ce qu'il sait du monde » dans la fiche.
+> - **Finitions** (lots H, I, J en partie) : télécharger, recréer ou reprendre un personnage entier ; mots du métier de la
+>   narration plutôt que ceux du code ; six modèles tirés du lore (`config/templates/`).
+>
+> Le fichier d'un personnage contient ses coulisses et ses secrets, pour qui a le droit de les lire : il se garde entre
+> narrateurs. « Enregistrer comme modèle » ne les emporte pas.
+>
+> Reste : le lot F (la voix des habitants), les relations entre personnages (lot G), les étiquettes, les filtres et la
+> version à imprimer (lot J), et la relecture des six modèles par la narration.
 
 ### Priorité 1 : pouvoir s'en servir sans danger
 
