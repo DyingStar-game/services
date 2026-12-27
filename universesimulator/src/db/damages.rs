@@ -17,6 +17,7 @@ pub struct Report {
     pub z: f64,
     pub distance_m: f64,
     pub culprit_id: Option<Uuid>,
+    pub reported_at: time::OffsetDateTime,
     pub publish_after: time::OffsetDateTime,
     pub mission_id: Option<Uuid>,
     pub published_at: Option<time::OffsetDateTime>,
@@ -37,7 +38,7 @@ impl Report {
     }
 }
 
-const COLS: &str = "id, object_id, village_id, kind, x, y, z, distance_m, culprit_id, publish_after,
+const COLS: &str = "id, object_id, village_id, kind, x, y, z, distance_m, culprit_id, reported_at, publish_after,
     mission_id, published_at, published_reward, attempts, closed_at, closed_as, holder_id, compensation, paid_out,
     fine_planned, fine_settled_at";
 

@@ -17,7 +17,7 @@ use super::breakdowns::MachineName;
 use super::inspections::REWARD_PER_KM;
 use super::publisher::{find_by_script, giver_in, village_poi, zones_of};
 use super::TickReport;
-use crate::clients::{MissionSummary, NewMission, INSUFFICIENT_FUNDS_CODES};
+use crate::clients::{DamageFact, MissionSummary, NewMission, INSUFFICIENT_FUNDS_CODES};
 use crate::db::catalog::Federation;
 use crate::db::damages::{self, Report};
 use crate::db::world::{self, Village};
@@ -237,7 +237,7 @@ async fn pay_compensation(st: &AppState, fed: &Federation, villages: &HashMap<Uu
     Ok(())
 }
 
-/// Charges [culprit] what [row]'s repair cost the federation: debited under one key (as much as they
+/// Charges [culprit] what [row]'s repair cost the federation, or has the laws judge it: debited under one key (as much as they
 /// hold), credited back to the treasury, the rest taken as standing. Returns whether this call settled it.
 async fn fine(st: &AppState, fed: &Federation, villages: &HashMap<Uuid, Village>, row: &Report, culprit: Uuid) -> Result<bool> {
     let owed = row.paid_out.unwrap_or(0).max(0);
@@ -245,6 +245,20 @@ async fn fine(st: &AppState, fed: &Federation, villages: &HashMap<Uuid, Village>
         return damages::settle_fine(&st.pool, row.id, 0, 0).await;
     }
     let key = format!("infra-fine:{}", row.id);
+    // The laws of the village judge it (ADR 0023), but for a fine already begun here: its debit may be made.
+    if st.cfg.law_api_url.is_some() && row.fine_planned.is_none() {
+        let fact = DamageFact {
+            key,
+            village: row.village_id,
+            player: culprit,
+            object: row.object_id,
+            kind: row.kind.clone(),
+            cost: owed,
+            at: row.reported_at,
+        };
+        st.clients.law.report_damage(&fact).await?;
+        return damages::settle_fine(&st.pool, row.id, 0, 0).await;
+    }
     let reference = format!("{} Infra: fine for damage", fed.name);
     let mut planned = match row.fine_planned {
         Some(p) => p,

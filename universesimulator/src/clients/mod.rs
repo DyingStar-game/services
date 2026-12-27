@@ -296,6 +296,29 @@ pub trait EconomieClient: Send + Sync {
     async fn debit_player(&self, player: Uuid, amount: i64, currency: &str, key: &str, reference: &str) -> Result<()>;
 }
 
+// ── Law ──────────────────────────────────────────────────────────────────────
+
+/// Something damaged by a player, for the laws of the place to judge.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DamageFact {
+    /// Once per key: the same one again changes nothing.
+    pub key: String,
+    pub village: Uuid,
+    pub player: Uuid,
+    pub object: Uuid,
+    pub kind: String,
+    /// What the repair cost the power.
+    pub cost: i64,
+    pub at: time::OffsetDateTime,
+}
+
+#[async_trait]
+pub trait LawClient: Send + Sync {
+    /// Says all the places (id, name) a power governs.
+    async fn set_places(&self, authority: Uuid, name: &str, places: &[(Uuid, String)]) -> Result<()>;
+    async fn report_damage(&self, fact: &DamageFact) -> Result<()>;
+}
+
 // ── Persistence ──────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -362,6 +385,7 @@ pub struct Clients {
     pub mission: Arc<dyn MissionClient>,
     pub economie: Arc<dyn EconomieClient>,
     pub persistence: Arc<dyn PersistenceClient>,
+    pub law: Arc<dyn LawClient>,
 }
 
 impl Clients {
@@ -378,7 +402,8 @@ impl Clients {
             inventory: world.clone(),
             mission: world.clone(),
             economie: world.clone(),
-            persistence: world,
+            persistence: world.clone(),
+            law: world,
         }
     }
 }

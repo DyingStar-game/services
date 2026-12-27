@@ -6,7 +6,8 @@ info:
     cost.
 
 
-    * **Players** and **narrators** send a Keycloak JWT; writing laws needs the realm role `law-editor` (or `admin`).
+    * **Players** and **narrators** send a Keycloak JWT; a `narrator` writes laws on trial, a `narration_lead` (or
+    `admin`) puts them in force, pardons and gives permits.
 
     * **Services** send a Keycloak service-account token whose `aud` is `law-api`, with the capability role of the
     route.
@@ -239,7 +240,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: 'FORBIDDEN: missing role'
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
           content:
             application/json:
               schema:
@@ -268,7 +269,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: 'FORBIDDEN: missing role'
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
           content:
             application/json:
               schema:
@@ -337,7 +338,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: 'FORBIDDEN: missing role'
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
           content:
             application/json:
               schema:
@@ -372,7 +373,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: 'FORBIDDEN: missing role'
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
           content:
             application/json:
               schema:
@@ -477,7 +478,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: 'FORBIDDEN: missing role'
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
           content:
             application/json:
               schema:
@@ -530,7 +531,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: 'FORBIDDEN: missing role'
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
           content:
             application/json:
               schema:
@@ -579,7 +580,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: 'FORBIDDEN: missing role'
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
           content:
             application/json:
               schema:
@@ -634,7 +635,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: 'FORBIDDEN: missing role'
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
           content:
             application/json:
               schema:
@@ -739,7 +740,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: 'FORBIDDEN: missing role'
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
           content:
             application/json:
               schema:
@@ -776,7 +777,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: 'FORBIDDEN: missing role'
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
           content:
             application/json:
               schema:
@@ -862,7 +863,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: 'FORBIDDEN: missing role'
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
           content:
             application/json:
               schema:
@@ -928,7 +929,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: 'FORBIDDEN: missing role'
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
           content:
             application/json:
               schema:
@@ -965,7 +966,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: 'FORBIDDEN: missing role'
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
           content:
             application/json:
               schema:
@@ -1042,7 +1043,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: 'FORBIDDEN: missing role'
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
           content:
             application/json:
               schema:
@@ -1116,7 +1117,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: 'FORBIDDEN: missing role'
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
           content:
             application/json:
               schema:
@@ -1183,7 +1184,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: 'FORBIDDEN: missing role'
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
           content:
             application/json:
               schema:
@@ -1241,7 +1242,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: 'FORBIDDEN: missing role'
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
           content:
             application/json:
               schema:

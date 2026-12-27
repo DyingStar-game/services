@@ -85,6 +85,13 @@ pub async fn run_loop(st: AppState) {
     }
 }
 
+/// Tells the law service which villages [fed] governs: its laws apply there.
+async fn say_places(st: &AppState, fed: &catalog::Federation) -> Result<()> {
+    let villages = crate::db::world::active_villages(&st.pool, fed.id).await?;
+    let places: Vec<_> = villages.into_iter().map(|v| (v.id, v.name)).collect();
+    st.clients.law.set_places(fed.political_entity_id, &fed.name, &places).await
+}
+
 /// Runs one tick. `force` ignores the pause (admin "force tick").
 pub async fn tick(st: &AppState, force: bool) -> Result<TickReport> {
     let mut conn = st.pool.acquire().await?;
@@ -206,6 +213,11 @@ async fn run_locked(st: &AppState, force: bool) -> Result<TickReport> {
                 funds_short
             }
         };
+        if st.cfg.law_api_url.is_some() {
+            if let Err(e) = say_places(st, fed).await {
+                report.error("law places", e);
+            }
+        }
         let funds_short = match damages::run(st, fed, &offered, &mut report).await {
             Ok(short) => funds_short || short,
             Err(e) => {

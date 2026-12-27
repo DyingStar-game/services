@@ -1,12 +1,13 @@
 /**
- * Admin API, mounted at `/api/admin` behind `playerAuth`: the narrators write the laws.
+ * Admin API, mounted at `/api/admin` behind `playerAuth`: the narrators write the laws, the leads put them
+ * in force.
  */
-import { Router, type IRouter } from 'express';
+import { Router, type IRouter, type Request } from 'express';
 
 import { ACTIVE_DETECTIONS, ACTS, DETECTIONS, STANDING_DOMAINS } from '../catalogue.js';
 import { env } from '../config/env.js';
 import { asyncHandler } from '../lib/asyncHandler.js';
-import { requireLawEditor, requirePlayer } from '../middleware/auth.js';
+import { isLead, requireLead, requireNarration, requirePlayer } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { fineOf, meets, standingLosses, stepOf } from '../rules.js';
 import { amendLaw, checkRules, createLaw, getLaw, listJurisdictions, listLaws, repealLaw } from '../services/laws.service.js';
@@ -16,8 +17,9 @@ import { amendLawBody, createLawBody, idParams, lawsQuery, offencesQuery, permit
 
 export const adminRoutes: IRouter = Router();
 
-adminRoutes.use(requireLawEditor);
+adminRoutes.use(requireNarration);
 
+const authorOf = (req: Request) => ({ id: requirePlayer(req).id, lead: isLead(requirePlayer(req)) });
 const pageOf = (query: Record<string, unknown>) => ({ limit: Number(query.limit), offset: Number(query.offset) });
 
 /** GET /catalogue — What a law can be made of; a form is drawn from it. */
@@ -53,7 +55,7 @@ adminRoutes.post(
   validate(createLawBody),
   asyncHandler(async (req, res) => {
     const { startsAt, ...content } = req.body;
-    res.status(201).json(await createLaw(content, requirePlayer(req).id, startsAt));
+    res.status(201).json(await createLaw(content, authorOf(req), startsAt));
   }),
 );
 
@@ -91,7 +93,7 @@ adminRoutes.patch(
   validate(idParams, 'params'),
   validate(amendLawBody),
   asyncHandler(async (req, res) => {
-    res.json(await amendLaw(req.params.id, req.body, requirePlayer(req).id));
+    res.json(await amendLaw(req.params.id, req.body, authorOf(req)));
   }),
 );
 
@@ -100,7 +102,7 @@ adminRoutes.post(
   '/laws/:id/repeal',
   validate(idParams, 'params'),
   asyncHandler(async (req, res) => {
-    res.json(await repealLaw(req.params.id, requirePlayer(req).id));
+    res.json(await repealLaw(req.params.id, authorOf(req)));
   }),
 );
 
@@ -116,6 +118,7 @@ adminRoutes.get(
 /** POST /offences/:id/pardon — Forgives an offence, and gives back what it took. */
 adminRoutes.post(
   '/offences/:id/pardon',
+  requireLead,
   validate(idParams, 'params'),
   asyncHandler(async (req, res) => {
     res.json(await pardon(req.params.id, requirePlayer(req).id));
@@ -135,6 +138,7 @@ adminRoutes.get(
 /** POST /permits — Gives a permit to a player or a corporation. */
 adminRoutes.post(
   '/permits',
+  requireLead,
   validate(permitBody),
   asyncHandler(async (req, res) => {
     res.status(201).json(await grantPermit(req.body, requirePlayer(req).id));
@@ -144,6 +148,7 @@ adminRoutes.post(
 /** POST /permits/:id/revoke — Ends a permit now. */
 adminRoutes.post(
   '/permits/:id/revoke',
+  requireLead,
   validate(idParams, 'params'),
   asyncHandler(async (req, res) => {
     res.json(await revokePermit(req.params.id, requirePlayer(req).id));

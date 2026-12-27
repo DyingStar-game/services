@@ -39,3 +39,4 @@ with the same conventions as the admin panel (`adminpanel/docs/adr`).
 | [0020](./0020-breakdowns.md) | Breakdowns: ARES Machinery has a machine repaired | Proposed | 2026-11-11 |
 | [0021](./0021-offered-missions-follow-current-prices.md) | Offered missions follow the current prices | Proposed | 2026-11-28 |
 | [0022](./0022-infra-repairs.md) | Infra repairs: ARES Infra has what players damaged repaired, and the culprit pays | Proposed | 2026-12-08 |
+| [0023](./0023-laws-judge-the-damage.md) | The laws of the village judge the damage | Proposed | 2026-12-27 |

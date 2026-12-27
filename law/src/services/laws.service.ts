@@ -33,6 +33,16 @@ export interface LawContent {
 /** What an amendment may change: neither the power nor the act, which would make it another law. */
 export type LawAmendment = Partial<Omit<LawContent, 'authorityId' | 'act'>> & { startsAt?: Date };
 
+/** Who writes: only a lead touches a law that is, or would be, in force. */
+export interface Author {
+  id: string;
+  lead: boolean;
+}
+
+function mayTouch(author: Author, law: { enforced: boolean }): void {
+  if (law.enforced && !author.lead) throw new HttpError(403, 'LEAD_REQUIRED', t('law.lead_required'));
+}
+
 /** When a version starts: now, or later. A law never applies to the past. */
 function startOf(asked: Date | undefined, now: Date): Date {
   if (!asked) return now;
@@ -59,12 +69,13 @@ function check(content: LawContent, startsAt: Date): void {
   }
 }
 
-export async function createLaw(content: LawContent, author: string, startsAt?: Date): Promise<Law> {
+export async function createLaw(content: LawContent, author: Author, startsAt?: Date): Promise<Law> {
+  mayTouch(author, content);
   const start = startOf(startsAt, new Date());
   check(content, start);
   const [law] = await db
     .insert(laws)
-    .values({ ...content, lineId: randomUUID(), startsAt: start, createdBy: author })
+    .values({ ...content, lineId: randomUUID(), startsAt: start, createdBy: author.id })
     .returning();
   return law;
 }
@@ -88,11 +99,12 @@ const endedAt = (law: Law, end: Date): Date => (end < law.startsAt ? law.startsA
  * Amends a law: its version ends when the new one starts.
  * @returns The new version.
  */
-export async function amendLaw(id: string, change: LawAmendment, author: string): Promise<Law> {
+export async function amendLaw(id: string, change: LawAmendment, author: Author): Promise<Law> {
   const { startsAt, ...rules } = change;
   return db.transaction(async (tx) => {
     const now = new Date();
     const old = await lockCurrent(tx, id, now);
+    mayTouch(author, old);
     const content: LawContent = {
       authorityId: old.authorityId,
       act: old.act,
@@ -112,9 +124,10 @@ export async function amendLaw(id: string, change: LawAmendment, author: string)
     // A law announced for later stays so, unless told otherwise.
     const start = startsAt ? startOf(startsAt, now) : old.startsAt > now ? old.startsAt : now;
     check(content, start);
+    mayTouch(author, content);
     const [next] = await tx
       .insert(laws)
-      .values({ ...content, lineId: old.lineId, version: old.version + 1, startsAt: start, createdBy: author })
+      .values({ ...content, lineId: old.lineId, version: old.version + 1, startsAt: start, createdBy: author.id })
       .returning();
     await tx.update(laws).set({ endsAt: endedAt(old, start), supersededBy: next.id }).where(eq(laws.id, id));
     return next;
@@ -122,13 +135,14 @@ export async function amendLaw(id: string, change: LawAmendment, author: string)
 }
 
 /** Repeals a law now. What was done before stays punished. */
-export async function repealLaw(id: string, author: string): Promise<Law> {
+export async function repealLaw(id: string, author: Author): Promise<Law> {
   return db.transaction(async (tx) => {
     const now = new Date();
     const old = await lockCurrent(tx, id, now);
+    mayTouch(author, old);
     const [law] = await tx
       .update(laws)
-      .set({ endsAt: endedAt(old, now), repealedBy: author })
+      .set({ endsAt: endedAt(old, now), repealedBy: author.id })
       .where(eq(laws.id, id))
       .returning();
     return law;

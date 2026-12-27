@@ -39,8 +39,9 @@ export const SERVICE_ROLES = {
   read: 'law:read',
 } as const;
 
-/** Realm role of the narrators who write laws. Admins and above may write them too. */
-export const LAW_EDITOR_ROLE = 'law-editor';
+/** Realm roles of the narration: a narrator writes laws on trial, a lead puts them in force. */
+export const NARRATOR_ROLE = 'narrator';
+export const LEAD_ROLE = 'narration_lead';
 
 /** Moderation roles, lowest to highest; each level implies the ones below. */
 export const MODERATION_ROLES = ['moderator', 'admin', 'supervisor'] as const;
@@ -131,18 +132,21 @@ export function hasRole(player: AuthenticatedPlayer, role: ModerationRole): bool
   return held !== null && MODERATION_ROLES.indexOf(held) >= MODERATION_ROLES.indexOf(role);
 }
 
-/**
- * Middleware reserved to those who write laws (after `playerAuth`): the narrators' role, or an admin.
- * @param req - Express request.
- * @param _res - Express response.
- * @param next - Next middleware.
- */
-export function requireLawEditor(req: Request, _res: Response, next: NextFunction): void {
-  if (!req.player || !(req.player.roles.includes(LAW_EDITOR_ROLE) || hasRole(req.player, 'admin'))) {
-    next(new HttpError(403, 'FORBIDDEN', t('auth.requires_role', { role: LAW_EDITOR_ROLE })));
-    return;
-  }
-  next();
+/** Whether a player may put laws in force, pardon and give permits: a narration lead, or an admin. */
+export function isLead(player: AuthenticatedPlayer): boolean {
+  return player.roles.includes(LEAD_ROLE) || hasRole(player, 'admin');
+}
+
+/** Middleware reserved to the narration (after `playerAuth`). */
+export function requireNarration(req: Request, _res: Response, next: NextFunction): void {
+  const allowed = req.player && (req.player.roles.includes(NARRATOR_ROLE) || isLead(req.player));
+  next(allowed ? undefined : new HttpError(403, 'FORBIDDEN', t('auth.requires_role', { role: NARRATOR_ROLE })));
+}
+
+/** Middleware reserved to the leads (after `playerAuth`). */
+export function requireLead(req: Request, _res: Response, next: NextFunction): void {
+  const allowed = req.player && isLead(req.player);
+  next(allowed ? undefined : new HttpError(403, 'FORBIDDEN', t('auth.requires_role', { role: LEAD_ROLE })));
 }
 
 /** Roles carried by a token: realm roles plus the roles of this API's client. */

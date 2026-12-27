@@ -54,7 +54,7 @@ async function request(method: string, path: string, body?: unknown, headers: Re
 const game = (method: string, path: string, body?: unknown) =>
   request(method, `/internal${path}`, body, { 'X-Internal-Key': 'internal' });
 const narrator = (method: string, path: string, body?: unknown) =>
-  request(method, `/admin${path}`, body, { 'X-Player-Id': NARRATOR, 'X-Player-Roles': 'law-editor' });
+  request(method, `/admin${path}`, body, { 'X-Player-Id': NARRATOR, 'X-Player-Roles': 'narration_lead' });
 
 const player = (method: string, path: string) =>
   request(method, path, undefined, { 'X-Player-Id': PLAYER, 'Accept-Language': 'fr' });
@@ -462,11 +462,23 @@ test('the catalogue says which witnesses exist', async () => {
   expect((await narrator('GET', '/jurisdictions')).body.items).toHaveLength(2);
 });
 
-test('only the narrators and the admins write laws', async () => {
-  const as = (roles: string) => request('POST', '/admin/laws', parking(), { 'X-Player-Id': PLAYER, 'X-Player-Roles': roles });
-  expect((await as('')).status).toBe(403);
-  expect((await as('moderator')).status).toBe(403);
-  expect((await as('admin')).status).toBe(201);
+test('a narrator writes laws on trial, a lead puts them in force', async () => {
+  const as = (roles: string) => (method: string, path: string, body?: unknown) =>
+    request(method, `/admin${path}`, body, { 'X-Player-Id': PLAYER, 'X-Player-Roles': roles });
+  const [nobody, moderator, writer, lead, admin] = ['', 'moderator', 'narrator', 'narration_lead', 'admin'].map(as);
+  for (const who of [nobody, moderator]) expect((await who('GET', '/laws')).status).toBe(403);
+  expect((await writer('POST', '/laws', parking())).body.error).toBe('LEAD_REQUIRED');
+  const trial = (await writer('POST', '/laws', parking({ enforced: false }))).body;
+  const second = (await writer('PATCH', `/laws/${trial.id}`, { graceMinutes: 5 })).body;
+  expect((await writer('PATCH', `/laws/${second.id}`, { enforced: true })).status).toBe(403);
+  const enforced = (await lead('PATCH', `/laws/${second.id}`, { enforced: true })).body;
+  expect(enforced.version).toBe(3);
+  expect((await writer('PATCH', `/laws/${enforced.id}`, { enforced: false })).status).toBe(403);
+  expect((await writer('POST', `/laws/${enforced.id}/repeal`)).status).toBe(403);
+  const offence = await see();
+  expect((await writer('POST', `/offences/${offence.id}/pardon`)).status).toBe(403);
+  expect((await writer('POST', '/permits', {})).status).toBe(403);
+  expect((await admin('POST', `/laws/${enforced.id}/repeal`)).status).toBe(200);
   expect((await request('POST', '/admin/laws', parking())).status).toBe(401);
   expect((await request('POST', '/internal/offences', {})).status).toBe(401);
 });
