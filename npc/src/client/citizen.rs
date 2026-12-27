@@ -90,13 +90,16 @@ const TEMPERS: [(&str, &str); 6] = [
     ("curieux", "Tu es curieux des nouveaux venus et tu les questionnes."),
 ];
 
+/// Their name. The game draws the same one (`citizen_name.gd`): the lists, their order and the draw go together.
+pub fn citizen_name(lent: &Lent) -> String {
+    let given = if lent.female { FEMALE } else { MALE };
+    format!("{} {}", given[pick(lent, "first", given.len())], FAMILY[pick(lent, "family", FAMILY.len())])
+}
+
 /// Who the lent citizen is: a name, a temper, a job, and what they know and do not.
 pub fn citizen(lent: &Lent) -> Citizen {
-    let given = if lent.female { FEMALE } else { MALE };
-    let first = given[pick(lent, "first", given.len())];
-    let family = FAMILY[pick(lent, "family", FAMILY.len())];
+    let name = citizen_name(lent);
     let (temper, line) = TEMPERS[pick(lent, "temper", TEMPERS.len())];
-    let name = format!("{first} {family}");
     let persona = format!(
         "Tu es {name}, {} du village. Tu es {temper}. {line} {gender} Tu {job} ; tu n'es ni un chef ni un personnage important, \
          juste quelqu'un qui vit ici. Tu ne sais rien de ce qui se passe loin du village et tu ne promets rien que tu ne \
@@ -124,6 +127,16 @@ mod tests {
     #[test]
     fn the_same_citizen_is_the_same_person() {
         assert_eq!(citizen(&lent(17)), citizen(&lent(17)));
+    }
+
+    #[test]
+    fn the_names_are_those_the_game_draws() {
+        // The game draws them too, to show the name once given (DyingStar, citizen_name.gd and test_acquaintances.gd).
+        let name = |seed, citizen, female| citizen_name(&Lent { citizen, seed, female, ..lent(0) });
+        assert_eq!(name(4242, 17, false), "Luca Moreno");
+        assert_eq!(name(4242, 17, true), "Sofia Moreno");
+        assert_eq!(name(-7, 1976, true), "Anya Haddad");
+        assert_eq!(name(918273645, 14799, false), "Idris Volkov");
     }
 
     #[test]
