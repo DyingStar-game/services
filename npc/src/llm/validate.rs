@@ -90,7 +90,7 @@ pub enum Rejection {
     /// The reply says again what the character just said.
     Repeats,
     /// The reply is in English while the player spoke another language.
-    WrongLanguage,
+    WrongLanguage(&'static str),
     /// A word of another script in the reply.
     ForeignWord(String),
     /// The reply offers to lead the player, from a character who cannot move at anyone's request.
@@ -117,7 +117,7 @@ impl fmt::Display for Rejection {
             Self::AmountOutOfRange { amount, max } => write!(f, "montant {amount} hors de 1..={max}"),
             Self::OutOfCharacter => write!(f, "tu parles comme une IA ou un assistant : reste dans ton personnage"),
             Self::Repeats => write!(f, "tu viens de dire exactement cela : réponds autre chose, en tenant compte de ce que le joueur vient de dire"),
-            Self::WrongLanguage => write!(f, "réponds dans la langue du joueur, sans un mot d'une autre langue"),
+            Self::WrongLanguage(lang) => write!(f, "réponds {lang}, sans un mot d'une autre langue"),
             Self::ForeignWord(w) => write!(f, "« {w} » n'est pas de la langue du joueur : redis la même chose en traduisant ce mot"),
             Self::CannotLead => write!(f, "tu ne peux conduire personne ni montrer le chemin : ne le propose pas, dis seulement ce que tu sais"),
             Self::SilentAnswer => write!(f, "le joueur n'entend rien : redonne le même objet JSON en y ajoutant `text`, ta réponse au joueur"),
@@ -130,6 +130,36 @@ pub fn looks_english(text: &str) -> bool {
     const WORDS: [&str; 14] =
         ["the", "you", "i'll", "what", "can't", "but", "with", "your", "follow", "me", "worth", "honest", "i", "to"];
     text.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|w| WORDS.contains(w)).count() >= 2
+}
+
+/// Whether a reply is in Spanish: two common Spanish words that neither French nor English has.
+pub fn looks_spanish(text: &str) -> bool {
+    const WORDS: [&str; 24] = [
+        "el", "los", "pero", "como", "todos", "aquí", "está", "estoy", "eres", "soy", "muy", "qué", "dónde", "hola",
+        "oye", "trabajo", "yo", "del", "esta", "hay", "para", "por", "gracias", "eso",
+    ];
+    text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| WORDS.contains(w)).count() >= 2
+}
+
+/// The language a reply should have been in, when it plainly is in another (« en français »). The languages the models
+/// drift to, English and Spanish, are told; a player in any other language is answered in it.
+pub fn wrong_language(text: &str, lang: Option<&str>, heard: &str) -> Option<&'static str> {
+    let english = player_speaks_english(lang, heard);
+    let spanish = match lang {
+        Some(l) => l == "es",
+        None => looks_spanish(heard),
+    };
+    if (english || !looks_english(text)) && (spanish || !looks_spanish(text)) {
+        return None;
+    }
+    Some(match lang {
+        Some("fr") => "en français",
+        Some("en") => "en anglais",
+        Some("es") => "en espagnol",
+        None if spanish => "en espagnol",
+        None if heard.trim().is_empty() || looks_french(heard) => "en français",
+        _ => "dans la langue du joueur",
+    })
 }
 
 /// Whether a phrase is French: two common French words.
@@ -763,6 +793,25 @@ mod repeat_tests {
         let said = vec!["La basilique... C'est loin, mais viens.".to_string()];
         assert!(repeats("la basilique, c'est loin mais viens", &said));
         assert!(!repeats("Le port est plus proche.", &said));
+    }
+
+    #[test]
+    fn a_reply_in_another_language_than_the_player_s_is_told_with_the_one_to_use() {
+        let spanish = "Oye, trabajo en las minas, como todos.";
+        assert_eq!(wrong_language(spanish, Some("fr"), "Je travaille."), Some("en français"));
+        assert_eq!(wrong_language(spanish, Some("en"), "Hello"), Some("en anglais"));
+        assert_eq!(wrong_language(spanish, Some("es"), "¿Trabajas?"), None);
+        assert_eq!(wrong_language(spanish, None, "Hola, ¿dónde está el puerto?"), None);
+        assert_eq!(wrong_language("I work in the mines with you.", Some("es"), "¿Trabajas?"), Some("en espagnol"));
+        assert_eq!(wrong_language("I work in the mines with you.", None, ""), Some("en français"));
+        for french in [
+            "Le dépôt est derrière la mairie, tu le verras bien.",
+            "Bien sûr, une minute. Los Angeles ? Connais pas.",
+            "J'ai un pull en laine, et toi ?",
+        ] {
+            assert_eq!(wrong_language(french, Some("fr"), "Bonjour"), None, "{french}");
+        }
+        assert_eq!(wrong_language("You can follow me.", Some("en"), "Hi"), None);
     }
 
     #[test]

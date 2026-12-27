@@ -346,12 +346,10 @@ pub async fn decide(
                         Err(Rejection::ForeignWord(w))
                     } else if attempt == 1 && super::validate::repeats(text, &recent) {
                         Err(Rejection::Repeats)
-                    } else if attempt == 1
-                        && !turn.fixed_language
-                        && super::validate::looks_english(text)
-                        && !super::validate::player_speaks_english(turn.heard_lang.as_deref(), heard)
+                    } else if let Some(lang) = super::validate::wrong_language(text, turn.heard_lang.as_deref(), heard)
+                        .filter(|_| attempt == 1 && !turn.fixed_language)
                     {
-                        Err(Rejection::WrongLanguage)
+                        Err(Rejection::WrongLanguage(lang))
                     } else {
                         Ok(ok)
                     }
@@ -389,7 +387,7 @@ pub async fn decide(
             if menu.is_some() { "le numéro d'une option de la liste" } else { "la liste d'outils" }
         )));
         // A repeat or a wrong language comes back the same at a low temperature: loosen it.
-        if matches!(rej, Rejection::Repeats | Rejection::WrongLanguage) {
+        if matches!(rej, Rejection::Repeats | Rejection::WrongLanguage(_)) {
             req.temperature = (req.temperature + 0.5).min(1.0);
         }
         last = Some(rej);
