@@ -369,6 +369,8 @@ pub struct VillageFacts {
     pub crowd: i64,
     /// The most citizens a client draws (`crowd_draw_cap` of the village's settings): the budget of a display.
     pub draw_cap: i64,
+    /// Shares of the statuses among those at the village's production; the rest are itinerant workers.
+    pub statuses: Statuses,
     /// Which step of the simulation these figures belong to (0 while the engine is off): two machines with the
     /// same revision hold the same figures, whatever the moment they asked.
     pub revision: i64,
@@ -377,6 +379,23 @@ pub struct VillageFacts {
     pub players_present: i32,
     /// False while the engine is off: the figures are then the world file's population, not a living one.
     pub live: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Statuses {
+    pub refugee: f64,
+    pub worker: f64,
+    pub foreman: f64,
+}
+
+impl Statuses {
+    /// Never negative, never more than everybody.
+    fn of(s: &crate::population::Settings) -> Self {
+        let share = |k: &str| s.get(k).clamp(0.0, 1.0);
+        let (refugee, worker, foreman) = (share("status_refugee_share"), share("status_worker_share"), share("status_foreman_share"));
+        let over = (refugee + worker + foreman).max(1.0);
+        Self { refugee: refugee / over, worker: worker / over, foreman: foreman / over }
+    }
 }
 
 /// What the crowd of a village is made of, in one consistent snapshot: the tick writes the cohorts and the clock
@@ -405,6 +424,7 @@ pub async fn village_facts(pool: &PgPool, village: &crate::db::world::Village) -
     };
     // Not live: nothing moves, so the revision is always 0.
     let revision = if live { (state.years * 1_000_000.0).round() as i64 } else { 0 };
+    let settings = load_settings(pool).await?.for_village(village.id, village.village_type.as_deref());
     Ok(VillageFacts {
         village_id: village.id,
         children: c.child,
@@ -413,7 +433,8 @@ pub async fn village_facts(pool: &PgPool, village: &crate::db::world::Village) -
         total: c.total(),
         notables,
         crowd: crowd_size(c.total(), notables),
-        draw_cap: load_settings(pool).await?.for_village(village.id, village.village_type.as_deref()).get("crowd_draw_cap").round().max(0.0) as i64,
+        draw_cap: settings.get("crowd_draw_cap").round().max(0.0) as i64,
+        statuses: Statuses::of(&settings),
         revision,
         identity_seed: format!("{}:{}", state.seed, village.id),
         players_present: players.unwrap_or(0),

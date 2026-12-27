@@ -2927,6 +2927,7 @@ components:
       - notables
       - crowd
       - drawCap
+      - statuses
       - revision
       - identitySeed
       - playersPresent
@@ -2950,6 +2951,20 @@ components:
         drawCap:
           type: integer
           description: The most citizens a client draws (setting crowd_draw_cap of the village; 0 = the client's own default)
+        statuses:
+          type: object
+          description: Shares (0..1) of the statuses among those who work at the village's production (settings status_*_share of the village); the rest are itinerant workers
+          required:
+          - refugee
+          - worker
+          - foreman
+          properties:
+            refugee:
+              type: number
+            worker:
+              type: number
+            foreman:
+              type: number
         revision:
           type: integer
           description: The simulation step these figures belong to (0 while not live). The same revision means the same figures for everyone; the figures and the revision are read in one snapshot

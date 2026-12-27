@@ -56,6 +56,11 @@ const DEFAULTS: &[(&str, f64)] = &[
     // The most background citizens a client draws in a village (a display budget, set here so that a test tier needs
     // no option on any machine): 0 = the client's own default
     ("crowd_draw_cap", 300.0),
+    // Statuses in ARES's order (narrative documentation), as shares of those who work at the village's production; the
+    // rest are itinerant workers. The game draws each citizen's status from them.
+    ("status_refugee_share", 0.05),
+    ("status_worker_share", 0.03),
+    ("status_foreman_share", 0.03),
     // Couplage: the population acts on the economy (0 = no)
     ("couple_economy", 0.0),
 ];
