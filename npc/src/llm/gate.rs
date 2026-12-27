@@ -48,6 +48,22 @@ pub struct Gate(Mutex<State>);
 /// A place in flight; the next waiter is woken when it goes.
 pub struct Slot<'a>(&'a Gate);
 
+/// The wait for a place. A place handed over to a waiter that gives up before it wakes goes to the next one.
+struct Turn<'a> {
+    gate: &'a Gate,
+    wake: oneshot::Receiver<()>,
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.wake.close();
+        // Nothing to receive once `acquire` has taken the place.
+        if self.wake.try_recv().is_ok() {
+            self.gate.release();
+        }
+    }
+}
+
 impl Gate {
     pub fn new(slots: usize) -> Self {
         Self(Mutex::new(State { free: slots.max(1), next: 0, waiting: BinaryHeap::new() }))
@@ -67,8 +83,9 @@ impl Gate {
             s.waiting.push(Waiter { priority, seq, wake: tx });
             rx
         };
-        // The place was handed over by `release` (it did not count it as free).
-        let _ = rx.await;
+        // The place is handed over by `release` (it does not count it as free).
+        let mut turn = Turn { gate: self, wake: rx };
+        let _ = (&mut turn.wake).await;
         Slot(self)
     }
 
@@ -131,6 +148,18 @@ mod tests {
         assert!(gave_up.is_err());
         drop(first);
         // The place is free again, not lost to the one that left.
+        tokio::time::timeout(std::time::Duration::from_millis(200), gate.acquire(LOW)).await.expect("a free place");
+    }
+
+    /// The place was handed to a waiter that gave up before it woke: kept, it silenced every NPC until a restart.
+    #[tokio::test]
+    async fn a_place_handed_to_one_that_gives_up_is_not_lost() {
+        let gate = Gate::new(1);
+        let first = gate.acquire(HIGH).await;
+        let mut waiter = Box::pin(gate.acquire(HIGH));
+        assert!(futures_util::poll!(waiter.as_mut()).is_pending());
+        drop(first);
+        drop(waiter);
         tokio::time::timeout(std::time::Duration::from_millis(200), gate.acquire(LOW)).await.expect("a free place");
     }
 
