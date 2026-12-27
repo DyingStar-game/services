@@ -275,6 +275,17 @@ export const memberRankBody = z.object({ rankId: z.number().int().positive() });
 
 export const joinCorporationBody = z.object({ message: z.string().trim().max(500).optional() });
 
+/** Internal: a company of the world, found by its ticker or created without a CEO. */
+export const internalWorldCorporationBody = z.object({
+  name: corporationName,
+  description: nullableText(2000),
+  /** What its head is called (« Généralissime »); « CEO » by default. */
+  ceoTitle: z.string().trim().min(1).max(32).optional(),
+  parentId: uuidSchema.nullable().optional(),
+  politicalEntityId: uuidSchema.nullable().optional(),
+});
+export const corporationTickerParams = z.object({ ticker: corporationTicker });
+
 /** Internal: create a corporation with an explicit CEO (player or NPC). */
 export const internalCreateCorporationBody = z.object({
   ceoId: uuidSchema,

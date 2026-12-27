@@ -25,6 +25,10 @@ import {
   setCorporationMemberRank,
   transferCorporationCeo,
   updateCorporation,
+  appointNpcCeo,
+  ensureWorldCorporation,
+  requireLedCorporation,
+  revokeNpcCeo,
 } from '../services/corporations.service.js';
 import { findRelation } from '../services/friends.service.js';
 import { getGroupMembership, getGroupSummary, getPlayerGroup } from '../services/groups.service.js';
@@ -74,7 +78,9 @@ import {
   friendshipParams,
   groupIdParams,
   groupQueryOptional,
+  corporationTickerParams,
   internalCreateCorporationBody,
+  internalWorldCorporationBody,
   internalCreatePoliticalEntityBody,
   internalPoliticsListQuery,
   internalProfileQuery,
@@ -251,6 +257,43 @@ internalRoutes.post(
   }),
 );
 
+/**
+ * PUT /corporations/by-ticker/:ticker — A company of the world: the one that has this ticker, untouched, else a new one
+ * with no CEO (closed to recruitment). Idempotent, for the world's import.
+ */
+internalRoutes.put(
+  '/corporations/by-ticker/:ticker',
+  requireServiceRole(SERVICE_ROLES.corporationWrite),
+  validate(corporationTickerParams, 'params'),
+  validate(internalWorldCorporationBody),
+  asyncHandler(async (req, res) => {
+    const { corporation, created } = await ensureWorldCorporation(req.params.ticker, req.body);
+    res.status(created ? 201 : 200).json(corporation);
+  }),
+);
+
+/** POST /corporations/:corporationId/appoint-ceo — An NPC takes a vacant (or NPC-held) head; never a player's. */
+internalRoutes.post(
+  '/corporations/:corporationId/appoint-ceo',
+  requireServiceRole(SERVICE_ROLES.corporationWrite),
+  validate(corporationIdParams, 'params'),
+  validate(targetPlayerBody),
+  asyncHandler(async (req, res) => {
+    res.json(await appointNpcCeo(req.params.corporationId, req.body.playerId));
+  }),
+);
+
+/** POST /corporations/:corporationId/revoke-ceo — The NPC leaves the head vacant; 409 when it is not the CEO any more. */
+internalRoutes.post(
+  '/corporations/:corporationId/revoke-ceo',
+  requireServiceRole(SERVICE_ROLES.corporationWrite),
+  validate(corporationIdParams, 'params'),
+  validate(targetPlayerBody),
+  asyncHandler(async (req, res) => {
+    res.json(await revokeNpcCeo(req.params.corporationId, req.body.playerId));
+  }),
+);
+
 /** PATCH /corporations/:corporationId — Edit a corporation, acting as its current CEO. */
 internalRoutes.patch(
   '/corporations/:corporationId',
@@ -258,8 +301,8 @@ internalRoutes.patch(
   validate(corporationIdParams, 'params'),
   validate(corporationPatchBody),
   asyncHandler(async (req, res) => {
-    const corporation = await requireCorporation(req.params.corporationId);
-    res.json(await updateCorporation(req.params.corporationId, corporation.ceoId, req.body));
+    const { ceoId } = await requireLedCorporation(req.params.corporationId);
+    res.json(await updateCorporation(req.params.corporationId, ceoId, req.body));
   }),
 );
 
@@ -269,8 +312,8 @@ internalRoutes.delete(
   requireServiceRole(SERVICE_ROLES.corporationWrite),
   validate(corporationIdParams, 'params'),
   asyncHandler(async (req, res) => {
-    const corporation = await requireCorporation(req.params.corporationId);
-    await disbandCorporation(req.params.corporationId, corporation.ceoId);
+    const { ceoId } = await requireLedCorporation(req.params.corporationId);
+    await disbandCorporation(req.params.corporationId, ceoId);
     res.status(204).send();
   }),
 );
@@ -282,8 +325,8 @@ internalRoutes.post(
   validate(corporationIdParams, 'params'),
   validate(targetPlayerBody),
   asyncHandler(async (req, res) => {
-    const corporation = await requireCorporation(req.params.corporationId);
-    res.json(await transferCorporationCeo(req.params.corporationId, corporation.ceoId, req.body.playerId));
+    const { ceoId } = await requireLedCorporation(req.params.corporationId);
+    res.json(await transferCorporationCeo(req.params.corporationId, ceoId, req.body.playerId));
   }),
 );
 
@@ -294,11 +337,11 @@ internalRoutes.patch(
   validate(corporationMemberParams, 'params'),
   validate(memberRankBody),
   asyncHandler(async (req, res) => {
-    const corporation = await requireCorporation(req.params.corporationId);
+    const { ceoId } = await requireLedCorporation(req.params.corporationId);
     res.json(
       await setCorporationMemberRank(
         req.params.corporationId,
-        corporation.ceoId,
+        ceoId,
         req.params.playerId,
         req.body.rankId,
       ),
@@ -312,8 +355,8 @@ internalRoutes.delete(
   requireServiceRole(SERVICE_ROLES.corporationWrite),
   validate(corporationMemberParams, 'params'),
   asyncHandler(async (req, res) => {
-    const corporation = await requireCorporation(req.params.corporationId);
-    await removeCorporationMember(req.params.corporationId, corporation.ceoId, req.params.playerId);
+    const { ceoId } = await requireLedCorporation(req.params.corporationId);
+    await removeCorporationMember(req.params.corporationId, ceoId, req.params.playerId);
     res.status(204).send();
   }),
 );

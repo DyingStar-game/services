@@ -88,6 +88,8 @@ export const en = {
   "forbidden.use_leave": "Use leave to quit your own group",
   "forbidden.use_ceo_transfer": "Use the CEO transfer to assign the CEO rank",
   "conflict.head_not_vacant": "The head office is not vacant",
+  "conflict.ceo_changed": "The head of the corporation has changed",
+  "conflict.ceo_is_player": "A player leads this corporation",
   "conflict.not_the_head": "This member is not the head of the entity",
   "forbidden.use_head_transfer": "Use the head transfer to assign the head office",
   "not_found.group": "Group {id} not found",
@@ -220,6 +222,8 @@ export const fr: Record<MessageKey, string> = {
   "forbidden.use_leave": "Utilisez quitter pour sortir de votre propre groupe",
   "forbidden.use_ceo_transfer": "Utilisez le transfert CEO pour attribuer le grade CEO",
   "conflict.head_not_vacant": "L'office de tête n'est pas vacant",
+  "conflict.ceo_changed": "Le dirigeant de la corporation a changé",
+  "conflict.ceo_is_player": "Un joueur dirige cette corporation",
   "conflict.not_the_head": "Ce membre n'est pas le chef de l'entité",
   "forbidden.use_head_transfer": "Utilisez le transfert de tête pour attribuer l'office de tête",
   "not_found.group": "Groupe {id} introuvable",
@@ -278,6 +282,7 @@ export const fr: Record<MessageKey, string> = {
 
 /** French overrides keyed by error code (English remains the thrown message). */
 export const frCodeMessages: Record<string, string> = {
+  "NO_CEO": "La corporation n'a pas de dirigeant",
   "NO_HEAD": "L'entité politique n'a pas de chef",
   "GROUP_FULL": "Ce groupe n'a plus de place libre",
   "BLOCKED": "Un blocage existe entre ces joueurs",

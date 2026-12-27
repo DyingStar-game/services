@@ -255,6 +255,9 @@ La **trésorerie**, les **taxes** et l'**émission monétaire** sont gérées pa
 | PUT | `/api/internal/players/:playerId/corporation` `{corporationId, rankId?}` | `social:corporation:write` | Ajouter un **PNJ** à une corporation (grade par défaut si omis) |
 | DELETE | `/api/internal/players/:playerId/corporation?corporationId=` | `social:corporation:write` | Retirer un **PNJ** d'une corporation précise |
 | POST | `/api/internal/corporations` `{ceoId, name, ticker, description?, logoUrl?, recruitment?}` | `social:corporation:write` | Créer une corporation avec un CEO explicite (joueur ou **PNJ**) |
+| PUT | `/api/internal/corporations/by-ticker/:ticker` `{name, description?, ceoTitle?, parentId?, politicalEntityId?}` | `social:corporation:write` | Compagnie du monde (filiales d'ARES) : celle qui a ce ticker, telle quelle, sinon créée **sans dirigeant** et fermée au recrutement (idempotent) |
+| POST | `/api/internal/corporations/:corporationId/appoint-ceo` `{playerId}` | `social:corporation:write` | Un **PNJ** prend une direction vacante ou tenue par un PNJ (jamais celle d'un joueur : `409`) |
+| POST | `/api/internal/corporations/:corporationId/revoke-ceo` `{playerId}` | `social:corporation:write` | Le PNJ laisse la direction vacante (`409` s'il ne la tient plus) ; sans dirigeant, les routes « agit comme le CEO » répondent `409 NO_CEO` |
 | PATCH | `/api/internal/corporations/:corporationId` | `social:corporation:write` | Modifier (agit comme le CEO courant) |
 | DELETE | `/api/internal/corporations/:corporationId` | `social:corporation:write` | Dissoudre (agit comme le CEO courant) |
 | POST | `/api/internal/corporations/:corporationId/transfer` `{playerId}` | `social:corporation:write` | Transférer le CEO (agit comme le CEO courant) |

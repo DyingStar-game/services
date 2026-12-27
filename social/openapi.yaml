@@ -3029,6 +3029,102 @@ paths:
         '403': { $ref: '#/components/responses/ServiceForbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
 
+  /api/internal/corporations/by-ticker/{ticker}:
+    put:
+      tags: [internal]
+      operationId: internalEnsureWorldCorporation
+      summary: A company of the world, found by its ticker or created with a vacant head (social:corporation:write)
+      description: The existing one comes back untouched. A new one is closed to recruitment.
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - { name: ticker, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                description: { type: [string, 'null'], maxLength: 2000 }
+                ceoTitle: { type: string, maxLength: 32, default: CEO }
+                parentId: { type: [string, 'null'], format: uuid }
+                politicalEntityId: { type: [string, 'null'], format: uuid }
+      responses:
+        '200':
+          description: The existing corporation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Corporation' }
+        '201':
+          description: Corporation created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Corporation' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ServiceForbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/internal/corporations/{corporationId}/appoint-ceo:
+    post:
+      tags: [internal]
+      operationId: internalAppointNpcCeo
+      summary: An NPC takes a vacant (or NPC-held) head, never a player's
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/corporationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [playerId]
+              properties:
+                playerId: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Updated corporation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Corporation' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ServiceForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/internal/corporations/{corporationId}/revoke-ceo:
+    post:
+      tags: [internal]
+      operationId: internalRevokeNpcCeo
+      summary: The NPC leaves the head vacant
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/corporationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [playerId]
+              properties:
+                playerId: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Updated corporation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Corporation' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ServiceForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
   /api/internal/corporations/{corporationId}:
     parameters:
       - $ref: '#/components/parameters/corporationId'
@@ -3929,7 +4025,7 @@ components:
         recruitment: { $ref: '#/components/schemas/CorporationRecruitmentMode' }
         parentId: { type: [string, 'null'], format: uuid, description: "Holding company this corporation is a subsidiary of" }
         politicalEntityId: { type: [string, 'null'], format: uuid, description: "Political entity (fiscal home) this corporation is attached to" }
-        ceoId: { type: string, format: uuid }
+        ceoId: { type: [string, 'null'], format: uuid, description: "Null = vacant (a company of the world nobody leads yet)" }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
 
