@@ -65,6 +65,8 @@ const NPC_COOLOFF: Duration = Duration::from_secs(120);
 /// sans fin avec un autre PNJ (ses répliques sont vues comme celles d'un joueur).
 /// Longest rate at which a waiting player is told to wait again (R29).
 const HOLD_EVERY: Duration = Duration::from_secs(30);
+/// A citizen goes along with a player they like at least this much (`mind::affinity`): a few friendly talks.
+const FOLLOWS_FROM: i64 = 10;
 /// A note at least this important goes round the village (`mind::rumor`).
 const WORTH_REPEATING: u8 = 3;
 const REPLY_GAP: Duration = Duration::from_secs(2);
@@ -370,6 +372,23 @@ impl LlmTurn {
         self.cfg.as_ref().is_some_and(|c| c.lets_speak_first)
     }
 
+    /// Nobody goes with whoever asks. Those whose definition gives them the `follow` tool do, it is their part (a guide);
+    /// a citizen of their own, with somebody they like and off work; the others never. `None`: they come.
+    fn refuses_to_follow(&self, ctx: &ActionContext, player: &str) -> Option<&'static str> {
+        let guides = self.cfg.as_ref().is_some_and(|c| c.tool_kinds().contains(&ToolKind::Follow));
+        if guides {
+            return None;
+        }
+        if !self.is_citizen() || self.is_passing() {
+            return Some("tu as à faire ici");
+        }
+        if matches!(ctx.state.status(), NpcStatus::AtWork | NpcStatus::GoingToWork) {
+            return Some("tu travailles");
+        }
+        let liked = crate::mind::affinity::of(&ctx.state, player) >= FOLLOWS_FROM;
+        (!liked).then_some("tu ne le connais pas assez")
+    }
+
     /// One citizen out of two, always the same.
     fn insistent(&self) -> bool {
         self.cfg.as_ref().and_then(|c| c.remembers_as).is_some_and(|id| id.as_u128() % 2 == 0)
@@ -521,9 +540,10 @@ impl LlmTurn {
             // Attendre que le modèle de décision choisisse `follow` la perdait : un petit modèle
             // répond « je peux te suivre » sans bouger, et la phrase expirait pendant la marche.
             let follow = asks.is_some_and(|a| a.follow) && !h.is_npc && vehicle_access::aboard(&ctx.world).is_none();
-            if follow && self.is_passing() {
-                let stays = "il te demande de le suivre ; tu refuses gentiment : tu as à faire ici";
-                self.threads.push(&h.uuid, HistoryLine::Event(stays.into()), Instant::now());
+            let refusal = self.refuses_to_follow(ctx, &h.uuid);
+            if let Some(why) = refusal.filter(|_| follow) {
+                let stays = format!("il te demande de le suivre ; tu refuses gentiment : {why}");
+                self.threads.push(&h.uuid, HistoryLine::Event(stays), Instant::now());
             } else if follow {
                 ctx.state.remove(FOLLOW_HALTED_KEY);
                 ctx.state.set(FOLLOW_TARGET_KEY, json!(h.uuid));
@@ -4860,5 +4880,29 @@ mod tests {
         a.screen(&mut c, false).await.unwrap();
         assert_eq!(c.state.get(FOLLOW_HALTED_KEY), None, "le suivi est rétabli");
         assert_eq!(c.state.get(FOLLOW_TARGET_KEY), Some(json!(ALICE)), "il suit celle qui le demande");
+    }
+
+    #[test]
+    fn nobody_follows_whoever_asks() {
+        let with = |tools: &[&str], citizen: bool, passing: bool| {
+            let mut a = action(Some(json!({ "tools": tools })), None);
+            let cfg = a.cfg.as_mut().unwrap();
+            cfg.remembers_as = citizen.then(|| uuid::Uuid::from_u128(2));
+            cfg.lets_speak_first = passing;
+            a
+        };
+        let (c, _rx) = ctx(world_with_alice(1002.0));
+        assert!(with(&["say", "follow"], false, false).refuses_to_follow(&c, ALICE).is_none(), "a guide's part");
+        assert!(with(&["say"], false, false).refuses_to_follow(&c, ALICE).is_some());
+        let own = with(&["say"], true, false);
+        assert_eq!(own.refuses_to_follow(&c, ALICE), Some("tu ne le connais pas assez"));
+        crate::mind::affinity::add(&c.state, ALICE, FOLLOWS_FROM);
+        assert!(own.refuses_to_follow(&c, ALICE).is_none());
+        assert!(with(&["say"], true, true).refuses_to_follow(&c, ALICE).is_some(), "lent for a talk");
+        c.state.set_status(NpcStatus::AtWork);
+        assert_eq!(own.refuses_to_follow(&c, ALICE), Some("tu travailles"));
+        c.state.set_status(NpcStatus::Idle);
+        crate::mind::affinity::add(&c.state, ALICE, crate::mind::affinity::RUDE);
+        assert!(own.refuses_to_follow(&c, ALICE).is_some(), "insulted");
     }
 }
