@@ -69,4 +69,4 @@ TEST_DATABASE_URL=postgres://… pnpm test                         # vraie base 
 | Le simulateur | `law:jurisdiction:write`, `law:report` |
 | Un narrateur | `narrator` : écrit des lois **à l'essai** |
 | Un responsable narration | `narration_lead` : applique les lois, gracie, donne les permis (`admin` et `supervisor` aussi) |
-| `svc-law`, ce service | `economie:wallet:read`, `economie:wallet:debit`, `economie:politics:manage`, `social:standing:write`, `social:notify:write`, `social:profile:read`, `social:corporation:read`, `social:politics:read` |
+| `svc-law`, ce service | `economie:wallet:read`, `economie:wallet:debit`, `economie:wallet:credit`, `economie:politics:manage`, `social:standing:write`, `social:notify:write`, `social:profile:read`, `social:corporation:read`, `social:politics:read` |
