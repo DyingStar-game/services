@@ -94,7 +94,10 @@ mod tests {
         let all: Vec<&String> = prepared().values().flat_map(|s| s.values()).flatten().collect();
         assert!(all.len() > 100);
         assert_eq!(all.len(), all.iter().collect::<std::collections::HashSet<_>>().len());
-        assert!(all.iter().all(|l| l.len() <= MAX_APPEARANCE
-            && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')));
+        assert!(
+            all.iter()
+                .all(|l| l.len() <= MAX_APPEARANCE
+                    && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        );
     }
 }

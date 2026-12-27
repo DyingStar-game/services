@@ -68,8 +68,9 @@ use crate::{
     world_data::WorldData,
 };
 
-/// How long after it is in game an NPC is given its look.
-const DRESS_AFTER: Duration = Duration::from_secs(2);
+/// When an NPC is given its look, after it came in game: the game server makes its body some seconds later (at 2 s the look
+/// was lost), longer when many come together, hence twice.
+const DRESS_AT: [Duration; 2] = [Duration::from_secs(15), Duration::from_secs(120)];
 const TICK: Duration = Duration::from_millis(200);
 const STATE_EVERY: Duration = Duration::from_secs(10);
 const STATS_EVERY: Duration = Duration::from_secs(30);
@@ -246,8 +247,10 @@ struct Life {
     /// model settings it had before, put back when it is handed back.
     lent: Option<Lent>,
     saved_llm: Option<Option<crate::llm::LlmConfig>>,
-    /// The look still to be given in this session (`client::looks`).
+    /// The look to give it (`client::looks`).
     look: Option<String>,
+    /// How many times it was given ([`DRESS_AT`]).
+    dressed: usize,
     /// The village's storm alarm, since when, and whether it warned the player it talked with of it.
     alarm: Option<(Alarm, Instant)>,
     alarm_read: Instant,
@@ -601,10 +604,10 @@ impl Brain {
                         self.think(l, &sender, Some(talk), DepotRole::Uncoordinated);
                         continue;
                     }
-                    // Dressed once the game has settled it in: its first acts come from where it stands.
-                    if l.since.elapsed() > DRESS_AFTER {
-                        if let Some(appearance) = l.look.take() {
-                            info!("given its look");
+                    if DRESS_AT.get(l.dressed).is_some_and(|t| l.since.elapsed() > *t) {
+                        l.dressed += 1;
+                        if let Some(appearance) = l.look.clone() {
+                            debug!("given its look");
                             let _ = sender.act(&Act::SetAppearance { appearance }, &l.me).await;
                         }
                     }
@@ -836,6 +839,7 @@ impl Brain {
             lent: None,
             saved_llm: None,
             look: self.look_for(player_id),
+            dressed: 0,
             alarm: None,
             alarm_read: Instant::now(),
             warned: false,
