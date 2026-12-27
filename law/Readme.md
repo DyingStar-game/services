@@ -40,7 +40,24 @@ village s'appliquent les lois de **tous** les pouvoirs au-dessus de lui, y compr
 - La hiérarchie est relue toutes les 5 minutes. Un village qui change de pays change de lois. Si Social ne
   répond pas, la dernière hiérarchie connue reste.
 
+## Les zones
+
+Une condition sur `zone` cite soit un genre de lieu marqué dans les scènes du jeu (`depot` : le dépôt de chaque
+village), soit un cercle de la carte, `poi:<id>` : un **POI de l'inventaire** tenu par un pouvoir, avec un rayon, dans un
+village. Les narrateurs en dessinent depuis le panel (`/api/admin/zones`) ; ces POI sont publics, les joueurs les
+voient sur leur carte. On peut être dans plusieurs zones à la fois.
+
+L'inventaire reste le propriétaire des POI. Ce service en garde une copie relue chaque minute, et l'envoie au jeu avec
+les lois (`zones`). Déplacer une zone citée par une loi en vigueur demande un responsable ; une zone citée ne se
+supprime pas. La hauteur ne compte pas : un cercle se dessine sur une carte.
+
+Les textes d'une loi sont rangés par langue (`LANGUAGES`, `src/catalogue.ts`) : une seule suffit, un joueur lit celle qui
+existe en attendant la traduction.
+
 ## Les incohérences
+
+La géométrie compte aussi : deux zones séparées ne sont jamais vraies ensemble, une zone dans une autre l'entraîne. Une
+zone disparue est refusée ; une zone d'un village où la loi ne s'applique pas est signalée.
 
 `POST /api/admin/laws/review` relit une loi en cours d'écriture, `GET /api/admin/laws/findings` toutes celles
 qui existent. Le calcul est exact (`src/review.ts`), sauf pour des lois si compliquées que la recherche
@@ -105,4 +122,4 @@ TEST_DATABASE_URL=postgres://… pnpm test                         # vraie base 
 | Le simulateur | `law:jurisdiction:write`, `law:report` |
 | Un narrateur | `narrator` : écrit des lois **à l'essai** |
 | Un responsable narration | `narration_lead` : applique les lois, gracie, donne les permis (`admin` et `supervisor` aussi) |
-| `svc-law`, ce service | `economie:wallet:read`, `economie:wallet:debit`, `economie:wallet:credit`, `economie:politics:manage`, `social:standing:write`, `social:notify:write`, `social:profile:read`, `social:corporation:read`, `social:politics:read` |
+| `svc-law`, ce service | `economie:wallet:read`, `economie:wallet:debit`, `economie:wallet:credit`, `economie:politics:manage`, `social:standing:write`, `social:notify:write`, `social:profile:read`, `social:corporation:read`, `social:politics:read`, `inventory:read`, `inventory:poi:manage` |

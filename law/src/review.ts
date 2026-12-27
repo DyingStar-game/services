@@ -6,7 +6,7 @@
  * the other punishes, two laws nobody could obey at once.
  */
 import { ACTIVE_DETECTIONS, ACTS, attributesOf, type ActCode, type Detection } from './catalogue.js';
-import { comparisonsOf, isGroup, meets, type Comparison, type Condition, type Exemption, type Sanction } from './rules.js';
+import { comparisonsOf, isGroup, meets, POI_PREFIX, type Comparison, type Condition, type Exemption, type Sanction } from './rules.js';
 
 /** `error`: the law is refused. `warning`: it may be meant, somebody should look. */
 export interface Finding {
@@ -19,6 +19,8 @@ export interface Finding {
     | 'nobody_watches'
     | 'milder_repeat'
     | 'unknown_place'
+    | 'unknown_zone'
+    | 'zone_elsewhere'
     | 'applies_nowhere'
     | 'punished_twice'
     | 'exemption_undone'
@@ -52,6 +54,40 @@ type Candidates = Map<string, (number | string)[]>;
 /** A condition that must hold (true) or must not. */
 type Goal = [Condition, boolean];
 
+/** Between a zone attribute and one zone: "is it in this one", a yes or no of its own. */
+const IN = '@in:';
+
+/** `c` with each zone asked for by itself: a fact may be in several at once. */
+function eachZone(act: ActCode, c: Condition): Condition {
+  if (isGroup(c)) return { ...c, of: c.of.map((inner) => eachZone(act, inner)) };
+  if (!('values' in c) || !attributesOf(act)[c.attribute]?.zones) return c;
+  return { op: c.op === 'one_of' ? 'any' : 'none', of: c.values.map((zone) => inZone(c.attribute, zone)) };
+}
+const inZone = (attribute: string, zone: string): Condition => ({ attribute: `${attribute}${IN}${zone}`, op: 'one_of', values: ['yes'] });
+
+/** A circle on the ground, in metres from any one point of the body it is on. */
+export interface Circle {
+  code: string;
+  x: number;
+  y: number;
+  z: number;
+  radiusM: number;
+}
+
+/** What the map says of zones, as conditions always true: two apart are never both, one within another brings it. */
+export function geometryOf(zones: Circle[]): Condition[] {
+  const zone = (z: Circle): Condition => ({ attribute: 'zone', op: 'one_of', values: [z.code] });
+  const never = (...of: Condition[]): Condition => ({ op: 'none', of: [{ op: 'all', of }] });
+  return zones.flatMap((a, i) =>
+    zones.slice(i + 1).flatMap((b) => {
+      const apart = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+      if (apart >= a.radiusM + b.radiusM) return [never(zone(a), zone(b))];
+      const [small, big] = a.radiusM <= b.radiusM ? [a, b] : [b, a];
+      return apart + small.radiusM <= big.radiusM ? [never(zone(small), { op: 'none', of: [zone(big)] })] : [];
+    }),
+  );
+}
+
 /** Marks an attribute as the other power's: it is not the same measure. */
 const OTHERS = '@other';
 
@@ -71,6 +107,10 @@ function candidatesFor(act: ActCode, goals: Goal[]): Candidates {
   const out: Candidates = new Map();
   for (const name of new Set(comparisons.map((c) => c.attribute))) {
     const own = comparisons.filter((c) => c.attribute === name);
+    if (name.includes(IN)) {
+      out.set(name, ['yes', 'no']);
+      continue;
+    }
     const { type, choices, min = -Infinity, max = Infinity } = attributes[name.replace(OTHERS, '')];
     if (type === 'text') {
       const named = own.flatMap((c) => ('values' in c ? c.values : []));
@@ -112,13 +152,16 @@ function search(goals: Goal[], candidates: Candidates, relations: Map<string, bo
   return group.of.some((inner) => search([...others, [inner, group.op !== 'all']], candidates, relations, budget));
 }
 
-/** Whether some fact meets every goal at once. */
-const possible = (act: ActCode, goals: Goal[]): boolean =>
-  search(goals, candidatesFor(act, goals), new Map(), { left: BUDGET });
+/** Whether some fact meets every goal at once, `known` being true of any fact. */
+function possible(act: ActCode, asked: Goal[], known: Condition[]): boolean {
+  const goals = [...asked, ...known.map((c): Goal => [c, true])].map(([c, wanted]): Goal => [eachZone(act, c), wanted]);
+  return search(goals, candidatesFor(act, goals), new Map(), { left: BUDGET });
+}
 
 const all = (of: Condition[]): Condition => ({ op: 'all', of });
 /** Whether whatever meets `a` meets `b`. */
-const implies = (act: ActCode, a: Condition[], b: Condition[]): boolean => !possible(act, [[all(a), true], [all(b), false]]);
+const implies = (act: ActCode, a: Condition[], b: Condition[], known: Condition[]): boolean =>
+  !possible(act, [[all(a), true], [all(b), false]], known);
 
 // ── A law alone ──────────────────────────────────────────────────────────────
 
@@ -136,19 +179,19 @@ const weightOf = (step: Sanction[]): number[] => [
   step.reduce((n, s) => n + (s.type === 'standing' ? s.points : 0), 0),
 ];
 
-/** What is wrong with a law whose rules read (`problemsOf`), whatever the others say. */
-export function reviewAlone(law: Omit<Reviewed, 'authorityId'>): Finding[] {
+/** What is wrong with a law whose rules read (`problemsOf`), whatever the others say; `known`: see {@link geometryOf}. */
+export function reviewAlone(law: Omit<Reviewed, 'authorityId'>, known: Condition[] = []): Finding[] {
   const { act, conditions } = law;
-  if (!possible(act, [[all(conditions), true]])) return [{ code: 'never_met', severity: 'error', path: 'conditions' }];
+  if (!possible(act, [[all(conditions), true]], known)) return [{ code: 'never_met', severity: 'error', path: 'conditions' }];
   const found: Finding[] = [];
-  if (ACTS[act].common && !possible(act, [[all(conditions), false]])) {
+  if (ACTS[act].common && !possible(act, [[all(conditions), false]], known)) {
     found.push({ code: 'everybody_guilty', severity: 'error', path: 'conditions' });
   }
   conditions.forEach((c, i) => {
     if (!isGroup(c) || c.op !== 'any') return;
     c.of.forEach((branch, j) => {
       const rest = conditions.filter((_, k) => k !== i);
-      if (!possible(act, [[all([...rest, branch]), true]])) {
+      if (!possible(act, [[all([...rest, branch]), true]], known)) {
         found.push({ code: 'dead_branch', severity: 'warning', path: `conditions.${i}.of.${j}` });
       }
     });
@@ -157,12 +200,12 @@ export function reviewAlone(law: Omit<Reviewed, 'authorityId'>): Finding[] {
   for (const c of comparisonsOf(conditions)) {
     const sent = attributes[c.attribute].suggestions;
     if (!sent || !('values' in c)) continue;
-    const unknown = c.values.filter((v) => !sent.includes(v));
+    const unknown = c.values.filter((v) => !sent.includes(v) && !(attributes[c.attribute].zones && v.startsWith(POI_PREFIX)));
     if (unknown.length > 0) found.push({ code: 'unknown_value', severity: 'warning', path: 'conditions', detail: unknown.join(', ') });
   }
   law.exemptions.forEach((e, i) => {
     const spared = asCondition(e);
-    if (spared && implies(act, conditions, [spared])) {
+    if (spared && implies(act, conditions, [spared], known)) {
       found.push({ code: 'everybody_spared', severity: 'warning', path: `exemptions.${i}` });
     }
   });
@@ -203,18 +246,18 @@ function onlyIn(a: Reviewed, b: Reviewed): Exemption[] {
 const nameOf = (e: Exemption): string => (e.type === 'permit' ? `permit:${e.code}` : e.type);
 
 /** What `law` and `other` do together, in a place and at a time both apply. */
-export function reviewTogether(law: Reviewed, other: Reviewed & { id: string }): Finding[] {
+export function reviewTogether(law: Reviewed, other: Reviewed & { id: string }, known: Condition[] = []): Finding[] {
   if (law.act !== other.act || !law.detections.some((d) => other.detections.includes(d))) return [];
   const { act } = law;
   const theirs = law.authorityId === other.authorityId ? other.conditions : other.conditions.map(asOther);
   const found: Finding[] = [];
   const add = (code: Finding['code'], more: Partial<Finding> = {}) =>
     found.push({ code, severity: 'warning', otherId: other.id, ...more });
-  const covered = implies(act, law.conditions, theirs);
-  const covers = implies(act, theirs, law.conditions);
+  const covered = implies(act, law.conditions, theirs, known);
+  const covers = implies(act, theirs, law.conditions, known);
   if (covered || covers) add('punished_twice', { detail: covered && covers ? 'same' : covered ? 'covered' : 'covers' });
   if (covered) for (const e of onlyIn(law, other)) add('exemption_undone', { path: 'exemptions', detail: nameOf(e) });
   if (covers) for (const e of onlyIn(other, law)) add('undoes_exemption', { detail: nameOf(e) });
-  if (ACTS[act].common && !possible(act, [[all(law.conditions), false], [all(theirs), false]])) add('impossible_to_obey');
+  if (ACTS[act].common && !possible(act, [[all(law.conditions), false], [all(theirs), false]], known)) add('impossible_to_obey');
   return found;
 }

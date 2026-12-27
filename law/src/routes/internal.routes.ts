@@ -9,6 +9,8 @@ import { requireServiceRole, SERVICE_ROLES } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { conditionsForGame } from '../rules.js';
 import { lawsInForce, setPlaces } from '../services/laws.service.js';
+import { territory } from '../services/powers.service.js';
+import { circlesIn, zoneMap } from '../services/zones.service.js';
 import { cleared, report } from '../services/offences.service.js';
 import { authorityParams, clearedBody, factBody, placesBody, placesQuery } from './schemas.js';
 
@@ -26,7 +28,7 @@ internalRoutes.put(
   }),
 );
 
-/** GET /laws?placeIds=a,b — What the game must watch in these places: `{places: {id: [law]}}`. */
+/** GET /laws?placeIds=a,b — What the game must watch in these places: `{places: {id: [law]}, zones: {id: [circle]}}`. */
 internalRoutes.get(
   '/laws',
   requireServiceRole(SERVICE_ROLES.read),
@@ -39,7 +41,11 @@ internalRoutes.get(
         found.map((l) => ({ lineId: l.lineId, act: l.act, detections: l.detections, conditions: conditionsForGame(l.conditions), graceMinutes: l.graceMinutes })),
       ]),
     );
-    res.json({ places });
+    const map = await zoneMap((await territory()).places);
+    const zones = Object.fromEntries(
+      [...inForce].map(([placeId, found]) => [placeId, circlesIn(map, placeId, found.map((l) => l.conditions))]),
+    );
+    res.json({ places, zones });
   }),
 );
 

@@ -15,6 +15,13 @@
       "when": 1798410920703,
       "tag": "0001_levels",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798412195662,
+      "tag": "0002_zones",
+      "breakpoints": true
     }
   ]
 }

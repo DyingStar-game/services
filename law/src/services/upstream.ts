@@ -1,5 +1,5 @@
 /**
- * Calls to the other services (Economy, Social) under this service's own Keycloak account.
+ * Calls to the other services (Economy, Social, Inventory) under this service's own Keycloak account.
  */
 import { env } from '../config/env.js';
 import { HttpError } from '../lib/httpError.js';
@@ -41,7 +41,7 @@ export class UpstreamError extends HttpError {
  * Sends a request to an internal API and returns its JSON.
  * @throws {@link UpstreamError} on any answer but a success.
  */
-export async function call<T>(service: 'economy' | 'social', method: string, path: string, body?: unknown): Promise<T> {
+export async function call<T>(service: 'economy' | 'social' | 'inventory', method: string, path: string, body?: unknown): Promise<T> {
   const target = env[service];
   if (!target.apiUrl) throw new HttpError(503, 'UPSTREAM_NOT_CONFIGURED', `${service} is not configured`);
   const auth: Record<string, string> = env.serviceClient.secret

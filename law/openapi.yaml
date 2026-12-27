@@ -16,7 +16,7 @@ info:
     Errors are `{ "error": "CODE", "message": "...", "status": 4xx }`. `Accept-Language: fr|en` picks the language.
 
 
-    Players are told through Social, `title` being `{en, fr}`:
+    Players are told through Social, `title` being a text by language:
 
 
     * `law.warning`: `act`, `title`, `place`, `minutes`, `fine`, `currency` (put it right in time);
@@ -526,6 +526,230 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/admin/zones:
+    get:
+      tags:
+      - admin
+      summary: The zones laws can name (points of interest of the powers), on the ground of their places
+      responses:
+        '200':
+          description: Zones
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Zone'
+                  places:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        placeId:
+                          $ref: '#/components/schemas/Id'
+                        radiusM:
+                          type: number
+                      required:
+                      - placeId
+                      - radiusM
+                    description: Where zones can be drawn.
+                required:
+                - items
+                - places
+        '401':
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      tags:
+      - admin
+      summary: 'Draw a zone: a point of interest of the power, which players see on their map'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                authorityId:
+                  $ref: '#/components/schemas/Id'
+                placeId:
+                  $ref: '#/components/schemas/Id'
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 80
+                eastM:
+                  type: number
+                northM:
+                  type: number
+                radiusM:
+                  type: number
+                  minimum: 2
+              required:
+              - authorityId
+              - placeId
+              - name
+              - eastM
+              - northM
+              - radiusM
+      responses:
+        '201':
+          description: The zone
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Zone'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: LAW_STARTS_IN_PAST, LAW_ENDS_BEFORE_START or LAW_INCOHERENT, LAW_FINE_TOO_HIGH
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/admin/zones/{id}:
+    patch:
+      tags:
+      - admin
+      summary: Move, widen or rename a zone drawn here; one a law in force names takes a lead
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 80
+                eastM:
+                  type: number
+                northM:
+                  type: number
+                radiusM:
+                  type: number
+                  minimum: 2
+      responses:
+        '200':
+          description: The zone
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Zone'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: LAW_SUPERSEDED, OFFENCE_NOT_PARDONABLE or TREASURY_SHORT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: LAW_STARTS_IN_PAST, LAW_ENDS_BEFORE_START or LAW_INCOHERENT, LAW_FINE_TOO_HIGH
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      tags:
+      - admin
+      summary: Remove a zone drawn here that no law names
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      responses:
+        '204':
+          description: Removed
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: LAW_SUPERSEDED, OFFENCE_NOT_PARDONABLE or TREASURY_SHORT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/admin/laws/preview:
     post:
       tags:
@@ -570,9 +794,12 @@ paths:
                 measures:
                   type: object
                   additionalProperties:
-                    type:
-                    - number
-                    - string
+                    anyOf:
+                    - type: number
+                    - type: string
+                    - type: array
+                      items:
+                        type: string
                   description: What the game measured, by attribute of the act (see /api/admin/catalogue).
                 repeat:
                   type: integer
@@ -1412,14 +1639,10 @@ components:
       description: 'Any UUID, whatever its version: places, powers and players come from other services.'
     LocalizedText:
       type: object
-      properties:
-        en:
-          type: string
-        fr:
-          type: string
-      required:
-      - en
-      - fr
+      additionalProperties:
+        type: string
+      description: A text by language code (see `languages` of /api/admin/catalogue); one not translated yet is
+        missing.
     Scope:
       oneOf:
       - type: object
@@ -1700,6 +1923,10 @@ components:
                       type: array
                       items:
                         type: string
+                    zones:
+                      const: true
+                      description: 'Its values are zones: the suggested kinds of place, or a zone of /api/admin/zones
+                        by its code (`poi:<id>`). A fact may be in several.'
                     min:
                       type: number
                     max:
@@ -1743,11 +1970,17 @@ components:
             - divers
         maxFine:
           type: integer
+        languages:
+          type: array
+          items:
+            type: string
+          description: The languages the words of a law can be written in.
       required:
       - acts
       - detections
       - standingDomains
       - maxFine
+      - languages
     NewLaw:
       type: object
       properties:
@@ -2241,9 +2474,12 @@ components:
         measures:
           type: object
           additionalProperties:
-            type:
-            - number
-            - string
+            anyOf:
+            - type: number
+            - type: string
+            - type: array
+              items:
+                type: string
           description: What the game measured, by attribute of the act (see /api/admin/catalogue).
         enforced:
           type: boolean
@@ -2350,6 +2586,41 @@ components:
       - createdBy
       - createdAt
       - revokedBy
+    Zone:
+      type: object
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        code:
+          type: string
+          description: How a condition on `zone` names it.
+        name:
+          type: string
+        placeId:
+          $ref: '#/components/schemas/Id'
+        ownerId:
+          $ref: '#/components/schemas/Id'
+          description: The power that holds it.
+        eastM:
+          type: number
+          description: Metres to the east of the middle of its place.
+        northM:
+          type: number
+        radiusM:
+          type: number
+        drawn:
+          type: boolean
+          description: 'Drawn for the laws: it can be moved or removed here. The others belong to the game.'
+      required:
+      - id
+      - code
+      - name
+      - placeId
+      - ownerId
+      - eastM
+      - northM
+      - radiusM
+      - drawn
     Jurisdiction:
       type: object
       properties:
@@ -2485,6 +2756,8 @@ components:
           - nobody_watches
           - milder_repeat
           - unknown_place
+          - unknown_zone
+          - zone_elsewhere
           - applies_nowhere
           - punished_twice
           - exemption_undone
@@ -2502,7 +2775,7 @@ components:
         detail:
           type: string
           description: '`punished_twice`: same, covered (by the other law) or covers; the values nobody sends, the
-            unknown places, or the exemption (`permit:code`) otherwise.'
+            unknown places, the zone (its id), or the exemption (`permit:code`) otherwise.'
         other:
           type: object
           properties:
@@ -2558,9 +2831,12 @@ components:
         measures:
           type: object
           additionalProperties:
-            type:
-            - number
-            - string
+            anyOf:
+            - type: number
+            - type: string
+            - type: array
+              items:
+                type: string
           description: What the game measured, by attribute of the act (see /api/admin/catalogue).
         lineId:
           $ref: '#/components/schemas/Id'

@@ -16,7 +16,7 @@ const issuer = process.env.OIDC_ISSUER ?? 'http://keycloak:8080/realms/dyingstar
 const nodeEnv = process.env.NODE_ENV ?? 'development';
 
 /** One upstream service: its URL, and a dev-only shared key when there is no client secret. */
-function upstream(name: 'ECONOMY' | 'SOCIAL') {
+function upstream(name: 'ECONOMY' | 'SOCIAL' | 'INVENTORY') {
   return {
     apiUrl: (process.env[`${name}_API_URL`] ?? '').replace(/\/$/, ''),
     internalApiKey: process.env[`${name}_INTERNAL_API_KEY`] ?? '',
@@ -55,6 +55,7 @@ export const env = {
   },
   economy: upstream('ECONOMY'),
   social: upstream('SOCIAL'),
+  inventory: upstream('INVENTORY'),
   law: {
     /** How often (s) the offences that are due are settled; 0 stops it: nobody is fined. */
     settleIntervalSeconds: int('LAW_SETTLE_INTERVAL_SECONDS', 30),

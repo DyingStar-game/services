@@ -14,6 +14,8 @@ vi.hoisted(() => {
     SOCIAL_API_URL: 'http://social.test',
     ECONOMY_INTERNAL_API_KEY: 'k',
     SOCIAL_INTERNAL_API_KEY: 'k',
+    INVENTORY_API_URL: 'http://inventory.test',
+    INVENTORY_INTERNAL_API_KEY: 'k',
     SERVICE_CLIENT_SECRET: '',
     INTERNAL_API_KEY: 'internal',
     INTERNAL_DEV_BYPASS: 'true',
@@ -115,7 +117,7 @@ beforeAll(async () => {
 });
 afterAll(() => server.close());
 beforeEach(async () => {
-  await db.execute(sql`truncate laws, offences, jurisdictions, permits, powers cascade`);
+  await db.execute(sql`truncate laws, offences, jurisdictions, permits, powers, zones cascade`);
   up?.uninstall();
   up = new Upstreams();
   up.install();
@@ -430,7 +432,7 @@ test.each([
   ['an unknown act', parking({ act: 'breathing' }), 400],
   ['no sanction', parking({ steps: [] }), 400],
   ['an unknown sanction', parking({ steps: [[{ type: 'exile' }]] }), 400],
-  ['a missing language', parking({ title: { en: 'x' } }), 400],
+  ['no language', parking({ title: {} }), 400],
   ['a fine above the ceiling', parking({ steps: [[fine(10_001)]] }), 422],
   ['an end before its start', parking({ endsAt: new Date(0).toISOString() }), 422],
   ['a measure the act does not have', parking({ conditions: [{ attribute: 'speed', op: 'at_least', value: 5 }] }), 422],
@@ -736,4 +738,112 @@ test('belonging to the village is not belonging to the federation', async () => 
   expect(await codes(parking({ authorityId: COMMUNE, conditions: strangers }))).toEqual([]);
   // The law it amends is not another one.
   expect(await codes(parking({ conditions: strangers }), { lineId: federal.lineId })).toEqual([]);
+});
+
+// ── Zones drawn on the map ───────────────────────────────────────────────────
+
+const R = 6_000_000;
+const poi = (n: number, over: object = {}) => ({
+  id: id(900 + n), ownerId: POWER, name: `Zone ${n}`, scene: 'tarsis_3', x: R, y: 0, z: 0, radiusM: 40, metadata: null, ...over,
+});
+const village = (n: number, placeId: string, over: object = {}) => poi(n, { radiusM: 1000, metadata: { persistence: placeId }, ...over });
+/** Two villages 50 km apart: a depot and a square in the first, an inspection site far from both. */
+async function mapped() {
+  up.pois = [
+    village(1, VILLAGE),
+    village(2, OTHER_VILLAGE, { y: 50_000 }),
+    poi(3, { name: 'Depot', y: 100, metadata: { persistence: id(77) } }),
+    poi(4, { name: 'Site', y: 20_000, radiusM: 500 }),
+    poi(5, { name: 'Mere point', radiusM: null }),
+    poi(6, { name: 'Other depot', y: 50_000 }),
+  ];
+  const { syncZones } = await import('../src/services/zones.service.js');
+  await syncZones();
+}
+const inPoi = (...n: (number | string)[]) => ({
+  attribute: 'zone', op: 'one_of', values: n.map((v) => (typeof v === 'string' ? v : `poi:${id(900 + v)}`)),
+});
+const draw = (over: object = {}) =>
+  narrator('POST', '/zones', { authorityId: POWER, placeId: VILLAGE, name: 'Square', eastM: 30, northM: 100, radiusM: 20, ...over });
+const asNarrator = (method: string, path: string, body?: unknown) =>
+  request(method, `/admin${path}`, body, { 'X-Player-Id': NARRATOR, 'X-Player-Roles': 'narrator' });
+
+test('the zones are the points of interest of the powers, in their villages', async () => {
+  await mapped();
+  const { items, places } = (await narrator('GET', '/zones')).body;
+  expect(items.map((z: { name: string; placeId: string }) => [z.name, z.placeId])).toEqual([['Depot', VILLAGE], ['Other depot', OTHER_VILLAGE]]);
+  expect(items[0]).toMatchObject({ code: `poi:${id(903)}`, radiusM: 40, drawn: false });
+  expect(items[0].northM).toBeCloseTo(100, 1);
+  expect(items[0].eastM).toBeCloseTo(0, 3);
+  expect(places).toEqual(expect.arrayContaining([{ placeId: VILLAGE, radiusM: 1000 }]));
+});
+
+test('a zone is drawn, moved and removed, within its village', async () => {
+  await mapped();
+  const drawn = await draw();
+  expect(drawn.status, JSON.stringify(drawn.body)).toBe(201);
+  expect(drawn.body.eastM).toBeCloseTo(30, 2);
+  const made = up.pois.at(-1) as { x: number; y: number; z: number; visibility: string; scene: string };
+  // East of +X is -Z, as on the maps of the panel.
+  expect(made).toMatchObject({ visibility: 'public', scene: 'tarsis_3', name: 'Square' });
+  expect(made.z).toBeCloseTo(-30, 1);
+  expect(Math.hypot(made.x, made.y, made.z)).toBeCloseTo(R, 3);
+  const path = `/zones/${drawn.body.id}`;
+  expect((await narrator('PATCH', path, { northM: -50 })).body).toMatchObject({ name: 'Square', radiusM: 20 });
+  expect((await narrator('GET', '/zones')).body.items.find((z: { id: string }) => z.id === drawn.body.id).northM).toBeCloseTo(-50, 1);
+
+  expect((await draw({ eastM: 3000 })).status, 'out of the village').toBe(422);
+  expect((await draw({ placeId: NOWHERE })).status, 'nobody governs there').toBe(422);
+  expect((await narrator('PATCH', `/zones/${id(903)}`, { northM: 1 })).body.error, "the game's own").toBe('ZONE_NOT_DRAWN');
+
+  const law = await write(parking({ conditions: [{ attribute: 'zone', op: 'one_of', values: [drawn.body.code] }] }));
+  expect((await narrator('DELETE', path)).body.error).toBe('ZONE_IN_USE');
+  expect((await asNarrator('PATCH', path, { northM: 0 })).status, 'under a law in force').toBe(403);
+  await narrator('POST', `/laws/${law.id}/repeal`);
+  expect((await fetch(`${base}/api/admin${path}`, { method: 'DELETE', headers: { 'X-Player-Id': NARRATOR, 'X-Player-Roles': 'narrator' } })).status).toBe(204);
+  expect(up.pois).toHaveLength(6);
+});
+
+test('the game gets the circles its laws name, and a law bears on them', async () => {
+  await mapped();
+  await write(parking({ conditions: [{ op: 'any', of: [inPoi(3), inPoi('depot', 6)] }] }));
+  const { zones: circles } = (await game('GET', `/laws?placeIds=${VILLAGE},${OTHER_VILLAGE}`)).body;
+  expect(circles).toEqual({
+    [VILLAGE]: [{ code: `poi:${id(903)}`, x: R, y: 100, z: 0, radiusM: 40 }],
+    [OTHER_VILLAGE]: [expect.objectContaining({ code: `poi:${id(906)}` })],
+  });
+  const caught = async (zone: unknown) => (await judge({ objectId: undefined, measures: { zone } })).offences.length;
+  expect(await caught(['market', `poi:${id(903)}`]), 'one of several zones').toBe(1);
+  expect(await caught(['market'])).toBe(0);
+  expect(await caught([])).toBe(0);
+  expect(await caught('depot'), 'a game that sends one zone').toBe(1);
+});
+
+test('zones that are gone, elsewhere, apart or within another', async () => {
+  await mapped();
+  const inner = (await draw({ name: 'Bay', eastM: 0, northM: 100, radiusM: 10 })).body.code;
+  const review = async (over: object) =>
+    (await narrator('POST', '/laws/review', { authorityId: POWER, act: 'parking', steps: [[fine(1)]], ...over })).body.findings.map(
+      (f: { code: string; detail?: string }) => (f.detail && f.code === 'punished_twice' ? `${f.code}:${f.detail}` : f.code),
+    );
+  expect(await review({ conditions: [inPoi(4)] }), 'in no village').toEqual(['unknown_zone']);
+  expect((await narrator('POST', '/laws', parking({ conditions: [inPoi(4)] }))).status).toBe(422);
+  expect(await review({ conditions: [inPoi(6)], scope: { type: 'only', ids: [VILLAGE] } })).toEqual(['zone_elsewhere']);
+  expect(await review({ conditions: [inPoi(3), inPoi(6)] }), 'two zones apart').toEqual(['never_met']);
+  expect((await narrator('POST', '/laws', parking({ conditions: [inPoi(3), inPoi(6)] }))).status).toBe(422);
+  expect(await review({ conditions: [inPoi(3), inPoi(inner)] }), 'one in the other').toEqual([]);
+  expect(await review({ conditions: [inPoi(inner), { op: 'none', of: [inPoi(3)] }] })).toEqual(['never_met']);
+  await write(parking({ conditions: [inPoi(3)] }));
+  expect(await review({ conditions: [inPoi(inner)] })).toEqual(['punished_twice:covered']);
+  expect(await review({ conditions: [inPoi(6)] })).toEqual([]);
+});
+
+test('a law is written in one language at least, and read in another meanwhile', async () => {
+  const only = (language: string, words: string) => ({ title: { [language]: words }, description: { [language]: words } });
+  await write(parking(only('fr', 'En français')));
+  const read = await request('GET', `/laws?placeId=${VILLAGE}`, undefined, { 'X-Player-Id': PLAYER, 'Accept-Language': 'en' });
+  expect(read.body.items.map((l: { title: string }) => l.title)).toContain('En français');
+  expect((await narrator('POST', '/laws', parking({ title: {} }))).status).toBe(400);
+  expect((await narrator('POST', '/laws', parking(only('xx', 'No')))).status).toBe(400);
+  expect((await narrator('GET', '/catalogue')).body.languages).toEqual(['en', 'fr']);
 });

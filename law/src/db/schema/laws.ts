@@ -5,16 +5,13 @@
  * an opaque id too (a village of the game).
  */
 import { sql } from 'drizzle-orm';
-import { bigint, boolean, check, index, integer, jsonb, pgTable, text, timestamp, unique, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, doublePrecision, index, integer, jsonb, pgTable, text, timestamp, unique, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
 
 import type { ActCode, Detection } from '../../catalogue.js';
 import type { Condition, Exemption, Measures, Sanction, Scope } from '../../rules.js';
 
-/** A text in the languages of the game. */
-export interface LocalizedText {
-  en: string;
-  fr: string;
-}
+/** A text by language code (`LANGUAGES`); one not translated yet is missing. */
+export type LocalizedText = Record<string, string>;
 
 const at = (name: string) => timestamp(name, { withTimezone: true });
 
@@ -31,6 +28,27 @@ export const powers = pgTable('powers', {
 });
 
 export type Power = typeof powers.$inferSelect;
+
+/**
+ * The points of interest of the powers that have a width, copied from the inventory: what laws can name as a
+ * zone. Metres from the centre of the body `scene` names, in its own frame.
+ */
+export const zones = pgTable('zones', {
+  id: uuid('id').primaryKey(),
+  ownerId: uuid('owner_id').notNull(),
+  name: text('name').notNull(),
+  scene: text('scene').notNull(),
+  x: doublePrecision('x').notNull(),
+  y: doublePrecision('y').notNull(),
+  z: doublePrecision('z').notNull(),
+  radiusM: doublePrecision('radius_m').notNull(),
+  /** The object of the game it stands for (a village, its depot); null: a circle on the ground. */
+  objectId: uuid('object_id'),
+  /** Drawn for the laws, by this service: it may be moved or removed from here. */
+  drawn: boolean('drawn').notNull(),
+});
+
+export type Zone = typeof zones.$inferSelect;
 
 /** Which power governs a place. A place nobody governs has no law. */
 export const jurisdictions = pgTable(

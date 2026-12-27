@@ -18,6 +18,9 @@ export const STANDING_DOMAINS = ['delivery', 'transport', 'mining', 'exploration
 /** Where the unpaid part of a fine is taken from. */
 export const UNPAID_DOMAIN = 'divers';
 
+/** The languages the words of a law can be written in: add one here, and forms offer it. */
+export const LANGUAGES = ['en', 'fr'] as const;
+
 /** A measure of an act: a number, or a text (one of `choices` when they are known). */
 export interface Attribute {
   type: 'number' | 'text';
@@ -29,6 +32,11 @@ export interface Attribute {
   /** The bounds a number never leaves. */
   min?: number;
   max?: number;
+  /**
+   * Its values are zones: a kind of place the game marks (`suggestions`), or a point of interest of the
+   * inventory, `poi:<id>`. One may be in several at once, or in none.
+   */
+  zones?: true;
   /** `player`: about who acts, worked out by this service; the game never sends it. */
   about?: 'player';
 }
@@ -45,7 +53,7 @@ export interface Act {
 const YES_NO = ['yes', 'no'] as const;
 
 const where = {
-  zone: { type: 'text', suggestions: ['depot'], label: { en: 'Zone', fr: 'Zone' } },
+  zone: { type: 'text', zones: true, suggestions: ['depot'], label: { en: 'Zone', fr: 'Zone' } },
   hour: { type: 'number', min: 0, max: 24, unit: 'h', label: { en: 'Local hour (0-24)', fr: 'Heure locale (0-24)' } },
   alarm: {
     type: 'text',

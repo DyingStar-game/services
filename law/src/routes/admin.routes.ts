@@ -4,7 +4,7 @@
  */
 import { Router, type IRouter, type Request } from 'express';
 
-import { ACT_CODES, ACTIVE_DETECTIONS, ACTS, attributesOf, DETECTIONS, STANDING_DOMAINS } from '../catalogue.js';
+import { ACT_CODES, ACTIVE_DETECTIONS, ACTS, attributesOf, DETECTIONS, LANGUAGES, STANDING_DOMAINS } from '../catalogue.js';
 import { env } from '../config/env.js';
 import { asyncHandler } from '../lib/asyncHandler.js';
 import { isLead, requireLead, requireNarration, requirePlayer } from '../middleware/auth.js';
@@ -24,11 +24,14 @@ import {
 import { figuresOf, listOffences, pardon } from '../services/offences.service.js';
 import { grantPermit, listPermits, revokePermit } from '../services/permits.service.js';
 import { listPowers } from '../services/powers.service.js';
+import { drawZone, listZones, moveZone, removeZone } from '../services/zones.service.js';
 import {
   amendLawBody,
   createLawBody,
+  drawZoneBody,
   idParams,
   lawsQuery,
+  moveZoneBody,
   offencesQuery,
   permitBody,
   permitsQuery,
@@ -50,6 +53,7 @@ adminRoutes.get('/catalogue', (_req, res) => {
     detections: DETECTIONS.map((code) => ({ code, active: ACTIVE_DETECTIONS.includes(code) })),
     standingDomains: STANDING_DOMAINS,
     maxFine: env.law.maxFine,
+    languages: LANGUAGES,
   });
 });
 
@@ -66,6 +70,43 @@ adminRoutes.get(
   '/powers',
   asyncHandler(async (_req, res) => {
     res.json({ items: await listPowers() });
+  }),
+);
+
+/** GET /zones — The zones laws can name, on the ground of their places. */
+adminRoutes.get(
+  '/zones',
+  asyncHandler(async (_req, res) => {
+    res.json(await listZones());
+  }),
+);
+
+/** POST /zones — Draws a zone: a point of interest of the power, which players see on their map. */
+adminRoutes.post(
+  '/zones',
+  validate(drawZoneBody),
+  asyncHandler(async (req, res) => {
+    res.status(201).json(await drawZone(req.body));
+  }),
+);
+
+/** PATCH /zones/:id — Moves, widens or renames one drawn here. */
+adminRoutes.patch(
+  '/zones/:id',
+  validate(idParams, 'params'),
+  validate(moveZoneBody),
+  asyncHandler(async (req, res) => {
+    res.json(await moveZone(req.params.id, req.body, isLead(requirePlayer(req))));
+  }),
+);
+
+/** DELETE /zones/:id — Removes one drawn here that no law names. */
+adminRoutes.delete(
+  '/zones/:id',
+  validate(idParams, 'params'),
+  asyncHandler(async (req, res) => {
+    await removeZone(req.params.id);
+    res.status(204).end();
   }),
 );
 

@@ -8,6 +8,12 @@ import { currentLang, type Lang } from './lang.js';
 
 /** English source templates. */
 export const en = {
+  'not_found.zone': 'Zone {id} not found',
+  'law.unknown_zone': 'These conditions name a zone that no longer exists, or out of the reach of this power',
+  'zone.out_of_place': 'A zone stands within its village, and is no wider',
+  'zone.not_governed': 'This power does not govern this place, or the place is not on the map yet',
+  'zone.not_drawn': 'This zone belongs to the game: draw another one',
+  'zone.in_use': 'A law still names this zone: change the law first',
   'not_found.law': 'Law {id} not found',
   'not_found.permit': 'Permit {id} not found, or already revoked',
   'not_found.offence': 'Offence {id} not found',
@@ -38,6 +44,12 @@ export type MessageKey = keyof typeof en & string;
 
 /** French pairs: TypeScript enforces full coverage of `en`. */
 export const fr: Record<MessageKey, string> = {
+  'not_found.zone': 'Zone {id} introuvable',
+  'law.unknown_zone': "Ces conditions citent une zone qui n'existe plus, ou hors de portée de ce pouvoir",
+  'zone.out_of_place': "Une zone se place dans son village, et n'est pas plus large que lui",
+  'zone.not_governed': "Ce pouvoir ne gouverne pas ce lieu, ou le lieu n'est pas encore sur la carte",
+  'zone.not_drawn': 'Cette zone vient du jeu : dessinez-en une autre',
+  'zone.in_use': "Une loi cite encore cette zone : changez d'abord la loi",
   'not_found.law': 'Loi {id} introuvable',
   'not_found.permit': 'Permis {id} introuvable, ou déjà retiré',
   'not_found.offence': 'Infraction {id} introuvable',

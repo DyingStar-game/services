@@ -7,6 +7,7 @@ import { currentLang } from '../i18n/index.js';
 import { asyncHandler } from '../lib/asyncHandler.js';
 import { pageQuery } from '../lib/pagination.js';
 import { requirePlayer } from '../middleware/auth.js';
+import { inLanguage } from '../lib/localized.js';
 import { validate } from '../middleware/validate.js';
 import { lawsOfPlace } from '../services/laws.service.js';
 import { listOffences } from '../services/offences.service.js';
@@ -35,8 +36,8 @@ lawsRoutes.get(
         graceMinutes: law.graceMinutes,
         steps: law.steps,
         permits: law.exemptions.flatMap((e) => (e.type === 'permit' ? [e.code] : [])),
-        title: law.title[lang],
-        description: law.description[lang],
+        title: inLanguage(law.title, lang),
+        description: inLanguage(law.description, lang),
         startsAt: law.startsAt,
         endsAt: law.endsAt,
       })),
@@ -58,7 +59,7 @@ meRoutes.get(
       items: found.items.map((o) => ({
         id: o.id,
         lawId: o.lawId,
-        title: o.lawTitle[lang],
+        title: inLanguage(o.lawTitle, lang),
         act: o.act,
         placeId: o.placeId,
         place: o.placeName,

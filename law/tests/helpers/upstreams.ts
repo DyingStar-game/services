@@ -1,5 +1,5 @@
 /**
- * Economy and Social in memory, behind `fetch`: same keys, same refusals as the real ones.
+ * Economy, Social and Inventory in memory, behind `fetch`: same keys, same refusals as the real ones.
  */
 interface Call {
   method: string;
@@ -21,6 +21,8 @@ export class Upstreams {
   belongs = new Map<string, string[]>();
   /** The powers Social knows. */
   powers: { id: string; name: string; type: string; parentId: string | null }[] = [];
+  /** The points of interest of the powers. */
+  pois: Record<string, unknown>[] = [];
   trust = new Map<string, Record<string, number>>();
   private keys = new Set<string>();
   private real = globalThis.fetch;
@@ -28,7 +30,7 @@ export class Upstreams {
   install(): void {
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
-      if (!['economy.test', 'social.test'].includes(url.hostname)) return this.real(input, init);
+      if (!['economy.test', 'social.test', 'inventory.test'].includes(url.hostname)) return this.real(input, init);
       const path = url.pathname.replace('/api/internal', '');
       if (this.broken.some((p) => path.includes(p))) return Response.json({ error: 'INTERNAL_ERROR' }, { status: 500 });
       const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
@@ -45,6 +47,22 @@ export class Upstreams {
   private answer({ method, path, query, body }: Call): Response {
     const [, segment, id, ...rest] = path.split('/');
     const action = rest.join('/');
+    if (segment === 'pois') {
+      if (method === 'GET') {
+        const [offset, limit] = [Number(query.get('offset')), Number(query.get('limit'))];
+        return Response.json({ items: this.pois.slice(offset, offset + limit), total: this.pois.length });
+      }
+      if (method === 'POST') {
+        const poi = { ...body, id: crypto.randomUUID(), ownerId: (body.owner as { id: string }).id };
+        this.pois.push(poi);
+        return Response.json(poi, { status: 201 });
+      }
+      const poi = this.pois.find((p) => p.id === id);
+      if (!poi) return Response.json({ error: 'NOT_FOUND' }, { status: 404 });
+      if (method === 'PATCH') return Response.json(Object.assign(poi, body));
+      this.pois = this.pois.filter((p) => p !== poi);
+      return new Response(null, { status: 204 });
+    }
     if (action === 'wallet' && method === 'GET') {
       return Response.json({ accounts: [{ currency: 'credits', balance: this.balances.get(id) ?? 0 }] });
     }

@@ -3,7 +3,7 @@
  */
 import { z } from 'zod';
 
-import { ACT_CODES, DETECTIONS } from '../catalogue.js';
+import { ACT_CODES, DETECTIONS, LANGUAGES } from '../catalogue.js';
 import { OFFENCE_STATUSES } from '../db/schema/index.js';
 import { pageQuery } from '../lib/pagination.js';
 import { conditionsSchema, exemptionSchema, sanctionSchema, scopeSchema } from '../rules.js';
@@ -11,9 +11,15 @@ import { conditionsSchema, exemptionSchema, sanctionSchema, scopeSchema } from '
 const uuid = z.guid();
 const act = z.enum(ACT_CODES);
 const date = z.iso.datetime({ offset: true }).transform((v) => new Date(v));
+/** In one language at least: the others may be translated later. */
 const localized = (max: number) =>
-  z.strictObject({ en: z.string().trim().min(1).max(max), fr: z.string().trim().min(1).max(max) });
-const measures = z.record(z.string().max(64), z.union([z.number(), z.string().max(64)]));
+  z
+    .partialRecord(z.enum(LANGUAGES), z.string().trim().min(1).max(max))
+    .refine((texts) => Object.keys(texts).length > 0, 'no language');
+const measures = z.record(
+  z.string().max(64),
+  z.union([z.number(), z.string().max(64), z.array(z.string().max(64)).max(50)]),
+);
 
 export const idParams = z.object({ id: uuid });
 export const authorityParams = z.object({ authorityId: uuid });
@@ -79,6 +85,16 @@ export const reviewBody = z.strictObject({
   endsAt: lawShape.endsAt,
   lineId: uuid.optional(),
 });
+
+/** Where a zone is: metres to the east and the north of the middle of its place. */
+const zone = {
+  name: z.string().trim().min(1).max(80),
+  eastM: z.number().min(-100_000).max(100_000),
+  northM: z.number().min(-100_000).max(100_000),
+  radiusM: z.number().min(2).max(100_000),
+};
+export const drawZoneBody = z.strictObject({ authorityId: uuid, placeId: uuid, ...zone });
+export const moveZoneBody = z.strictObject(zone).partial().refine((v) => Object.keys(v).length > 0, 'nothing to change');
 
 export const lawsQuery = pageQuery.extend({ authorityId: uuid.optional(), lineId: uuid.optional() });
 export const placeQuery = z.object({ placeId: uuid });

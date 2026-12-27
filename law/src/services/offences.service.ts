@@ -22,6 +22,7 @@ import {
 } from '../rules.js';
 import { CURRENCY, creditPlayer, creditTreasury, debitPlayer, debitTreasury, isInsufficientFunds, playerBalance } from './economy.client.js';
 import { jurisdictionOf, lawsInForce } from './laws.service.js';
+import { inLanguage } from '../lib/localized.js';
 import { isSpared } from './permits.service.js';
 import { KnownPlayer } from './player.service.js';
 import { moveStanding, notify } from './social.client.js';
@@ -253,7 +254,7 @@ async function settle(offence: Offence): Promise<void> {
     return;
   }
   const { title } = await lawTitle(offence.lawId);
-  const debited = await collect(offence, `Fine: ${title.en}`.slice(0, 128));
+  const debited = await collect(offence, `Fine: ${inLanguage(title, 'en')}`.slice(0, 128));
   const unpaid = offence.fineDue - debited;
   const lost = standingLosses(
     offence.sanctions,

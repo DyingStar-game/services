@@ -102,7 +102,19 @@ export const scopeSchema = z.discriminatedUnion('type', [
 ]);
 export type Scope = z.infer<typeof scopeSchema>;
 
-export type Measures = Record<string, number | string>;
+export type Measures = Record<string, number | string | string[]>;
+
+/** How a condition names a zone drawn on the map: a point of interest of the inventory. */
+export const POI_PREFIX = 'poi:';
+/** The points of interest `conditions` name, by id. */
+export const poisIn = (conditions: Condition[]): string[] => [
+  ...new Set(
+    comparisonsOf(conditions)
+      .flatMap((c) => ('values' in c ? c.values : []))
+      .filter((v) => v.startsWith(POI_PREFIX))
+      .map((v) => v.slice(POI_PREFIX.length)),
+  ),
+];
 
 /** Whether a law of this scope applies in a place its power governs; `chain`: the powers over that place. */
 export const appliesIn = (scope: Scope, placeId: string, chain: string[] = []): boolean =>
@@ -121,8 +133,10 @@ export function meets(condition: Condition, measures: Measures): boolean {
     return condition.of.some((c) => meets(c, measures)) === (condition.op === 'any');
   }
   const value = measures[condition.attribute];
-  if (condition.op === 'one_of') return condition.values.includes(String(value ?? ''));
-  if (condition.op === 'none_of') return !condition.values.includes(String(value ?? ''));
+  if (condition.op === 'one_of' || condition.op === 'none_of') {
+    const seen = Array.isArray(value) ? value : [String(value ?? '')];
+    return seen.some((v) => condition.values.includes(v)) === (condition.op === 'one_of');
+  }
   if (typeof value !== 'number') return false;
   if (condition.op === 'at_least') return value >= numberOf(condition.value, measures);
   if (condition.op === 'at_most') return value <= numberOf(condition.value, measures);

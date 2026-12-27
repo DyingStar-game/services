@@ -12,8 +12,9 @@ import { t } from '../i18n/index.js';
 import { HttpError, notFound } from '../lib/httpError.js';
 import { page, type Page, type PageParams } from '../lib/pagination.js';
 import { reviewAlone, reviewTogether, type Finding } from '../review.js';
-import { appliesIn, problemsOf, type Condition, type Exemption, type Sanction, type Scope } from '../rules.js';
+import { appliesIn, poisIn, problemsOf, type Condition, type Exemption, type Sanction, type Scope } from '../rules.js';
 import { syncPowers, territory, type Territory } from './powers.service.js';
+import { zoneMap, type ZoneMap } from './zones.service.js';
 
 /** What a law says; the rest of its row is its history. */
 export interface LawContent {
@@ -66,8 +67,19 @@ export function checkRules(content: Pick<LawContent, 'act' | 'conditions' | 'ste
   }
 }
 
-function check(content: LawContent, startsAt: Date): void {
+async function check(content: LawContent, startsAt: Date): Promise<void> {
   checkRules(content);
+  if (poisIn(content.conditions).length > 0) {
+    const land = await territory();
+    const map = await zoneMap(land.places);
+    if (reviewZones(content, reached(content, land), land, map).some((f) => f.severity === 'error')) {
+      throw new HttpError(422, 'LAW_INCOHERENT', t('law.unknown_zone'));
+    }
+    // Zones apart, or one within another, may leave nothing to break.
+    if (reviewAlone(content, map.geometry(content.conditions)).some((f) => f.code === 'never_met')) {
+      throw new HttpError(422, 'LAW_INCOHERENT', t('law.never_met'));
+    }
+  }
   if (content.endsAt && content.endsAt <= startsAt) {
     throw new HttpError(422, 'LAW_ENDS_BEFORE_START', t('law.ends_before_start'));
   }
@@ -76,7 +88,7 @@ function check(content: LawContent, startsAt: Date): void {
 export async function createLaw(content: LawContent, author: Author, startsAt?: Date): Promise<Law> {
   mayTouch(author, content);
   const start = startOf(startsAt, new Date());
-  check(content, start);
+  await check(content, start);
   const [law] = await db
     .insert(laws)
     .values({ ...content, lineId: randomUUID(), startsAt: start, createdBy: author.id })
@@ -127,7 +139,7 @@ export async function amendLaw(id: string, change: LawAmendment, author: Author)
     };
     // A law announced for later stays so, unless told otherwise.
     const start = startsAt ? startOf(startsAt, now) : old.startsAt > now ? old.startsAt : now;
-    check(content, start);
+    await check(content, start);
     mayTouch(author, content);
     const [next] = await tx
       .insert(laws)
@@ -258,12 +270,26 @@ function reviewScope(law: Reviewable, places: Set<string>, land: Territory): Law
   return found;
 }
 
+/** The zones a law names: gone, out of its power's reach, or in a place it does not apply in. */
+function reviewZones(law: Pick<Reviewable, 'authorityId' | 'conditions'>, places: Set<string>, land: Territory, map: ZoneMap): LawFinding[] {
+  const under = new Set(land.placesUnder(law.authorityId).map((p) => p.placeId));
+  return poisIn(law.conditions).flatMap((id): LawFinding[] => {
+    const zone = map.placed.find((z) => z.id === id && under.has(z.placeId));
+    if (!zone) return [{ code: 'unknown_zone', severity: 'error', path: 'conditions', detail: id }];
+    return places.has(zone.placeId) ? [] : [{ code: 'zone_elsewhere', severity: 'warning', path: 'conditions', detail: id }];
+  });
+}
+
 const overlap = (a: Pick<Reviewable, 'startsAt' | 'endsAt'>, b: Pick<Reviewable, 'startsAt' | 'endsAt'>): boolean =>
   (!a.endsAt || a.endsAt > b.startsAt) && (!b.endsAt || b.endsAt > a.startsAt);
 
-function reviewIn(law: Reviewable, others: Law[], land: Territory, reach: Map<string, Set<string>>): LawFinding[] {
+function reviewIn(law: Reviewable, others: Law[], land: Territory, map: ZoneMap, reach: Map<string, Set<string>>): LawFinding[] {
   const places = reached(law, land);
-  const found: LawFinding[] = [...reviewAlone(law), ...reviewScope(law, places, land)];
+  const found: LawFinding[] = [
+    ...reviewAlone(law, map.geometry(law.conditions)),
+    ...reviewScope(law, places, land),
+    ...reviewZones(law, places, land, map),
+  ];
   for (const other of others) {
     if (other.act !== law.act || other.lineId === law.lineId || !overlap(law, other)) continue;
     let theirs = reach.get(other.id);
@@ -271,7 +297,7 @@ function reviewIn(law: Reviewable, others: Law[], land: Territory, reach: Map<st
     if (![...places].some((id) => theirs.has(id))) continue;
     const { id, title, authorityId, enforced } = other;
     const powerName = land.powers.find((p) => p.id === authorityId)?.name ?? '';
-    for (const { otherId: _, ...finding } of reviewTogether(law, other)) {
+    for (const { otherId: _, ...finding } of reviewTogether(law, other, map.geometry(law.conditions, other.conditions))) {
       found.push({ ...finding, other: { id, title, authorityId, powerName, enforced } });
     }
   }
@@ -285,15 +311,16 @@ export async function reviewLaw(law: Reviewable): Promise<LawFinding[]> {
   const problems = problemsOf(law.act, law);
   if (problems.length > 0) throw new HttpError(422, 'LAW_INCOHERENT', problems.join('; '));
   const [others, land] = await Promise.all([standingLaws(), territory()]);
-  return reviewIn(law, others, land, new Map());
+  return reviewIn(law, others, land, await zoneMap(land.places), new Map());
 }
 
 /** The same for every law that stands; those with nothing to say are left out. */
 export async function reviewAll(): Promise<{ lawId: string; findings: LawFinding[] }[]> {
   const [all, land] = await Promise.all([standingLaws(), territory()]);
+  const map = await zoneMap(land.places);
   const reach = new Map<string, Set<string>>();
   return all
-    .map((law) => ({ lawId: law.id, findings: reviewIn(law, all, land, reach) }))
+    .map((law) => ({ lawId: law.id, findings: reviewIn(law, all, land, map, reach) }))
     .filter((r) => r.findings.length > 0);
 }
 

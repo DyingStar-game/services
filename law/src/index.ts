@@ -6,7 +6,7 @@ import { env } from './config/env.js';
 import { testConnection } from './db/connection.js';
 import { runMigrations } from './db/migrate.js';
 import { startMetricsServer } from './lib/metrics.js';
-import { startSettlement, startPowersSync } from './scheduler.js';
+import { startSettlement, startPowersSync, startZonesSync } from './scheduler.js';
 
 async function start(): Promise<void> {
   if (env.nodeEnv === 'production' && (process.env.INTERNAL_DEV_BYPASS === 'true' || process.env.AUTH_DEV_BYPASS === 'true')) {
@@ -25,6 +25,7 @@ async function start(): Promise<void> {
   createApp().listen(env.port, () => console.log(`DyingStar Law API listening on http://localhost:${env.port}`));
   startSettlement();
   startPowersSync();
+  startZonesSync();
 }
 
 process.on('SIGINT', () => process.exit(0));

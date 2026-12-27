@@ -228,6 +228,9 @@ export const transferPoiBody = z.object({
   toId: uuidSchema,
 });
 
+/** Every POI of one kind of owner. */
+export const poisByOwnerTypeQuery = limitQuery.extend({ ownerType: z.enum(POI_OWNER_TYPES) });
+
 export const resolvePoisBody = z.object({
   ids: z.array(uuidSchema).min(1).max(100),
 });

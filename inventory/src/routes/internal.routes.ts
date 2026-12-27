@@ -31,6 +31,7 @@ import {
   listHolderPois,
   resolvePois,
   updatePoi,
+  listPoisByOwnerType,
 } from '../services/pois.service.js';
 import type { PoiOwnerType } from '../db/schema/index.js';
 import {
@@ -47,6 +48,7 @@ import {
   limitQuery,
   poiHolderParams,
   poiParams,
+  poisByOwnerTypeQuery,
   registerInstanceBody,
   resolvePoisBody,
   transferInstanceBody,
@@ -219,6 +221,17 @@ internalRoutes.post(
   validate(resolvePoisBody),
   asyncHandler(async (req, res) => {
     res.json({ pois: await resolvePois(req.body.ids) });
+  }),
+);
+
+/** GET /pois?ownerType=&limit=&offset= — Every POI of one kind of owner (`political`: the zones of the laws). */
+internalRoutes.get(
+  '/pois',
+  requireServiceRole(SERVICE_ROLES.read),
+  validate(poisByOwnerTypeQuery, 'query'),
+  asyncHandler(async (req, res) => {
+    const { ownerType, limit, offset } = req.query;
+    res.json(await listPoisByOwnerType(ownerType as PoiOwnerType, Number(limit), Number(offset)));
   }),
 );
 
