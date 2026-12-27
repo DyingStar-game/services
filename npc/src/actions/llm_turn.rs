@@ -311,7 +311,7 @@ impl LlmTurn {
             .filter(|o| o.at.elapsed() < OVERHEARD_FOR && since.is_none_or(|t| o.at > t))
             .map(|o| {
                 HistoryLine::Event(format!(
-                    "tu as entendu {} dire à {} : {}",
+                    "tu étais à côté et tu as bien entendu {} dire à {} : {}",
                     someone(&o.from_name),
                     someone(&o.to_name),
                     o.text
@@ -320,7 +320,9 @@ impl LlmTurn {
             .collect();
         if !lines.is_empty() {
             // A bare « yes, I heard » told the player nothing.
-            lines.push(HistoryLine::Event("si on te demande ce que tu as entendu, dis de quoi il s'agissait".into()));
+            lines.push(HistoryLine::Event(
+                "si on te demande si tu as entendu, la réponse est oui : dis de quoi il s'agissait".into(),
+            ));
         }
         lines
     }

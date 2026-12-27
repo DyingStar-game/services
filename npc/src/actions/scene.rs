@@ -3,6 +3,9 @@
 //! hears, a line shown 4 s), so the reactions can be tried in a minute, without the game:
 //!
 //! `LLM_ENABLED=true LLM_BASE_URL=… LLM_MODEL=… cargo test --lib live_scene -- --ignored --nocapture`
+//!
+//! `SCENE_ONLY=villageois` (or `maire`, `citoyenne`) plays one place, `SCENE_ROUNDS=3` plays it all that many times: what a
+//! model says once proves little.
 
 use std::{
     sync::{Arc, Mutex},
@@ -226,7 +229,11 @@ async fn live_scene() {
 
     // One place at a time: the player goes from the villagers to the mayor, then to the citizen.
     let mut misses = Vec::new();
-    for (place, group) in [("villageois", 0..2), ("maire", 2..3), ("citoyenne empruntée", 3..4)] {
+    let only = std::env::var("SCENE_ONLY").unwrap_or_default();
+    let rounds = std::env::var("SCENE_ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(1);
+    let places = [("villageois", 0..2), ("maire", 2..3), ("citoyenne empruntée", 3..4)];
+    let played = std::iter::repeat_n(places, rounds).flatten().filter(|(place, _)| place.starts_with(&only));
+    for (place, group) in played {
         println!("\n── {place} ──");
         let here: Vec<&(f64, NpcSpec)> = specs[group].iter().collect();
         let mut bodies = vec![Body { id: ALICE.into(), name: "Alice".into(), x: here[0].0 + 2.0, world: None }];
@@ -278,6 +285,10 @@ async fn live_scene() {
                 second,
                 scene.ask(Some(second), "What do people do in this village?", "en", wait).await,
             );
+            let answer = scene.last_line_of(second);
+            if crate::llm::language::looks_french(&answer) {
+                misses.borrow_mut().push(format!("orlane/anglais : elle répond en français (« {answer} »)"));
+            }
             let all = scene.ask(None, "Bonjour tout le monde !", "fr", wait).await;
             println!("        ({} réponse(s) à la cantonade)", all.len());
         } else {

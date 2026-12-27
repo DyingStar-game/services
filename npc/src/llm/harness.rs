@@ -77,7 +77,7 @@ fn last_said(history: &[HistoryLine], n: usize) -> impl Iterator<Item = &String>
 
 /// Version of the prompt's wording, written in each turn's journal: change it with the rules, so
 /// that a better or worse run can be tied to the prompt it was played with.
-pub const PROMPT_VERSION: &str = "2026-12-26.1";
+pub const PROMPT_VERSION: &str = "2026-12-27.1";
 
 const SYSTEM_RULES: &str = "Tu incarnes un personnage non-joueur dans un jeu de science-fiction. \
 Tu réponds TOUJOURS par un unique objet JSON, sans texte autour. \
@@ -127,6 +127,17 @@ fn quote_free_max(text: &str, max: usize) -> String {
 
 fn defang(text: &str) -> String {
     text.replace("<<", "« ").replace(">>", " »")
+}
+
+/// Whether a player who plays in French says « vous » to the character, by their last words that tell. « Tu » needs no
+/// word: it is how the models speak, and telling them pulled their answers to an English player into French.
+fn says_vous_to_him(turn: &Turn) -> bool {
+    let Some((_, heard)) = turn.heard.as_ref() else { return false };
+    if turn.heard_lang.as_deref().is_some_and(|l| super::language::primary(l) != "fr") {
+        return false;
+    }
+    let before = turn.history.iter().rev().filter_map(|l| if let HistoryLine::Player(t) = l { Some(t) } else { None });
+    std::iter::once(heard).chain(before).find_map(|t| super::language::says_vous(t)).unwrap_or(false)
 }
 
 pub fn build_messages(
@@ -247,6 +258,9 @@ pub fn build_messages(
         user.push_str(&format!(
             "\n\nLe jeu de ce joueur est réglé sur la langue « {lang} » : réponds dans cette langue."
         ));
+    }
+    if says_vous_to_him(turn) {
+        user.push_str("\n\nCe joueur te vouvoie : dis-lui « vous », jamais « tu ».");
     }
     user.push_str("\n\nChoisis ton prochain geste.");
     vec![ChatMessage::system(system), ChatMessage::user(user)]
@@ -512,6 +526,24 @@ mod tests {
         t.heard = Some(("Alice".into(), "Where is the port, do you know the way?".into()));
         let b = FakeBackend::replying(&[english]);
         assert_eq!(decide(&b, &settings(), &LlmConfig::default(), &t, &ctx()).await.unwrap().attempts, 1);
+    }
+
+    #[test]
+    fn the_character_says_vous_to_who_says_it_and_remembers_it() {
+        let mut t = turn();
+        let told = |t: &Turn| build_messages(t, &ctx(), None, None)[1].content.clone();
+        t.heard = Some(("Alice".into(), "Bonjour, vous êtes qui ?".into()));
+        assert!(told(&t).contains("te vouvoie"));
+        t.history = vec![HistoryLine::Player("Vous êtes qui ?".into())];
+        t.heard = Some(("Alice".into(), "Et il y a quoi à voir ici ?".into()));
+        assert!(told(&t).contains("te vouvoie"), "said earlier");
+        t.heard = Some(("Alice".into(), "Tu viens ?".into()));
+        assert!(!told(&t).contains("te vouvoie"), "the last words count");
+        t.heard = Some(("Alice".into(), "What can I see here?".into()));
+        t.heard_lang = Some("en".into());
+        assert!(!told(&t).contains("te vouvoie"), "not in English");
+        t.heard = None;
+        assert!(!told(&t).contains("te vouvoie"));
     }
 
     #[tokio::test]

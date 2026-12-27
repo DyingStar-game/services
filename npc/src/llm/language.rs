@@ -33,7 +33,7 @@ pub fn looks_spanish(text: &str) -> bool {
 }
 
 /// The language a reply should have been in, when it plainly is in another (« en français »). The languages the models
-/// drift to, English and Spanish, are told; a player in any other language is answered in it.
+/// drift to, French, English and Spanish, are told.
 pub fn wrong_language(text: &str, lang: Option<&str>, heard: &str) -> Option<&'static str> {
     let lang = lang.map(primary);
     let lang = lang.as_deref();
@@ -42,7 +42,9 @@ pub fn wrong_language(text: &str, lang: Option<&str>, heard: &str) -> Option<&'s
         Some(l) => l == "es",
         None => looks_spanish(heard),
     };
-    if (english || !looks_english(text)) && (spanish || !looks_spanish(text)) {
+    // The characters are written in French: a game known to be in another language is the only one to refuse it.
+    let french = lang.is_none_or(|l| l == "fr");
+    if (english || !looks_english(text)) && (spanish || !looks_spanish(text)) && (french || !looks_french(text)) {
         return None;
     }
     Some(match lang {
@@ -62,6 +64,19 @@ pub fn looks_french(text: &str) -> bool {
         "bonjour", "salut", "vous",
     ];
     two_of(&WORDS, text)
+}
+
+/// Whether a French phrase says « vous » (`Some(true)`) or « tu » (`Some(false)`) to who hears it; `None`: neither, or both.
+pub fn says_vous(text: &str) -> Option<bool> {
+    const VOUS: [&str; 5] = ["vous", "votre", "vos", "vôtre", "vôtres"];
+    const TU: [&str; 9] = ["tu", "te", "t", "toi", "ton", "ta", "tes", "tien", "tienne"];
+    let text = text.to_lowercase();
+    let has = |words: &[&str]| text.split(|c: char| !c.is_alphanumeric()).any(|w| words.contains(&w));
+    match (has(&VOUS), has(&TU)) {
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        _ => None,
+    }
 }
 
 /// French elisions left before a consonant (« d'particulier »: Qwen elides, then changes its mind) written in full.
@@ -134,6 +149,9 @@ mod tests {
             assert_eq!(wrong_language(french, Some("fr"), "Bonjour"), None, "{french}");
         }
         assert_eq!(wrong_language("You can follow me.", Some("en"), "Hi"), None);
+        let french = "Tu travailles, tu parles, et tu regardes le ciel.";
+        assert_eq!(wrong_language(french, Some("en"), "What do people do?"), Some("en anglais"));
+        assert_eq!(wrong_language(french, None, "What do people do?"), None, "not known for sure");
         assert_eq!(wrong_language("You can follow me.", Some("en_GB"), "Hi"), None);
         assert_eq!(wrong_language("You can follow me.", Some("fr_FR"), "Salut"), Some("en français"));
     }
@@ -144,6 +162,14 @@ mod tests {
         assert!(!player_speaks_english(Some("es"), "Where is the port?"), "a Spanish game is not answered in English");
         assert!(!player_speaks_english(None, "Je cherche le port, tu sais ?"));
         assert!(player_speaks_english(None, "Where is the port?"));
+    }
+
+    #[test]
+    fn vous_and_tu_are_told_apart() {
+        assert_eq!(says_vous("Bonjour, vous êtes qui ici ?"), Some(true));
+        assert_eq!(says_vous("Qu'est-ce que t'as entendu, toi ?"), Some(false));
+        assert_eq!(says_vous("Et il y a quoi à voir dans le coin ?"), None);
+        assert_eq!(says_vous("What do you want?"), None);
     }
 
     #[test]
