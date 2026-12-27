@@ -18,7 +18,8 @@ every power, whoever holds it, and settles the fines.
   `infra-fine:{report}`, and the report is marked settled here with nothing taken. The law service
   debits, credits the treasury, takes the standing and tells the player.
 - The damage is judged under the law in force **when it was reported**, not when it was repaired.
-- Each tick tells the law service which villages each federation governs.
+- Each tick tells the law service which villages each federation governs, and the commune of each: the law
+  service reads the levels between them from Social, and applies the laws of every one.
 - A fine whose debit was already planned here is finished here, under its own key: nothing is taken twice.
 - Without `LAW_API_URL`, or with `SIM_DAMAGES_FINES=false`, nothing changes.
 

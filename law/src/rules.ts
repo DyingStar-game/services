@@ -3,20 +3,66 @@
  */
 import { z } from 'zod';
 
-import { ACTS, attributesOf, STANDING_DOMAINS, UNPAID_DOMAIN, type ActCode } from './catalogue.js';
+import {
+  ACTS,
+  attributesOf,
+  isPlayerAttribute,
+  STANDING_DOMAINS,
+  UNPAID_DOMAIN,
+  type ActCode,
+  type PlayerAttribute,
+} from './catalogue.js';
 
 const code = z.string().trim().min(1).max(64);
 const measure = z.number().min(-1_000_000_000).max(1_000_000_000);
 
-/** What a measure must be for the act to be an offence. `between` may cross midnight (22 to 6). */
-export const conditionSchema = z.discriminatedUnion('op', [
-  z.strictObject({ attribute: code, op: z.literal('at_least'), value: measure }),
-  z.strictObject({ attribute: code, op: z.literal('at_most'), value: measure }),
+/** A number, or one worked out from another measure: `times` it, `plus` something. */
+const valueSchema = z.union([
+  measure,
+  z.strictObject({ attribute: code, times: z.number().min(-1000).max(1000).default(1), plus: measure.default(0) }),
+]);
+export type Value = z.infer<typeof valueSchema>;
+
+/** What a measure must be. `between` may cross midnight (22 to 6). */
+const comparisonSchema = z.discriminatedUnion('op', [
+  z.strictObject({ attribute: code, op: z.literal('at_least'), value: valueSchema }),
+  z.strictObject({ attribute: code, op: z.literal('at_most'), value: valueSchema }),
   z.strictObject({ attribute: code, op: z.literal('between'), from: measure, to: measure }),
   z.strictObject({ attribute: code, op: z.literal('one_of'), values: z.array(code).min(1).max(50) }),
   z.strictObject({ attribute: code, op: z.literal('none_of'), values: z.array(code).min(1).max(50) }),
 ]);
-export type Condition = z.infer<typeof conditionSchema>;
+export type Comparison = z.infer<typeof comparisonSchema>;
+
+/** Conditions put together: one of them, all of them, or none of them ("except"). */
+export interface Group {
+  op: 'any' | 'all' | 'none';
+  of: Condition[];
+}
+export type Condition = Comparison | Group;
+export const isGroup = (c: Condition): c is Group => 'of' in c;
+
+const conditionSchema: z.ZodType<Condition> = z.lazy(() =>
+  z.union([
+    comparisonSchema,
+    z.strictObject({ op: z.enum(['any', 'all', 'none']), of: z.array(conditionSchema).min(1).max(10) }),
+  ]),
+);
+
+/** Groups within groups: enough for any law one can still read. */
+const MAX_DEPTH = 4;
+const MAX_COMPARISONS = 30;
+const depthOf = (c: Condition): number => (isGroup(c) ? 1 + Math.max(...c.of.map(depthOf)) : 0);
+
+/** Every comparison of `conditions`, whatever the groups. */
+export const comparisonsOf = (conditions: Condition[]): Comparison[] =>
+  conditions.flatMap((c) => (isGroup(c) ? comparisonsOf(c.of) : [c]));
+
+/** The conditions of a law: all of them must be met for the act to be an offence. */
+export const conditionsSchema = z
+  .array(conditionSchema)
+  .max(10)
+  .refine((list) => list.every((c) => depthOf(c) <= MAX_DEPTH), `groups nested more than ${MAX_DEPTH} deep`)
+  .refine((list) => comparisonsOf(list).length <= MAX_COMPARISONS, `more than ${MAX_COMPARISONS} comparisons`);
 
 /** Who the law spares: anyone who meets one of them. */
 export const exemptionSchema = z.discriminatedUnion('type', [
@@ -48,7 +94,7 @@ export const sanctionSchema = z.discriminatedUnion('type', [
 ]);
 export type Sanction = z.infer<typeof sanctionSchema>;
 
-/** Where a law applies, among the places of its power. */
+/** Where a law applies, among the places of its power: `ids` are places, or powers below it with all theirs. */
 export const scopeSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('all') }),
   z.strictObject({ type: z.literal('only'), ids: z.array(z.guid()).min(1).max(1000) }),
@@ -58,20 +104,65 @@ export type Scope = z.infer<typeof scopeSchema>;
 
 export type Measures = Record<string, number | string>;
 
-export const appliesIn = (scope: Scope, placeId: string): boolean =>
-  scope.type === 'all' || scope.ids.includes(placeId) === (scope.type === 'only');
+/** Whether a law of this scope applies in a place its power governs; `chain`: the powers over that place. */
+export const appliesIn = (scope: Scope, placeId: string, chain: string[] = []): boolean =>
+  scope.type === 'all' || [placeId, ...chain].some((id) => scope.ids.includes(id)) === (scope.type === 'only');
 
-/** Whether a fact meets a condition. A number the game did not measure meets none. */
+function numberOf(value: Value, measures: Measures): number {
+  if (typeof value === 'number') return value;
+  const other = measures[value.attribute];
+  return typeof other === 'number' ? other * value.times + value.plus : NaN;
+}
+
+/** Whether a fact meets a condition. A number that was not measured meets no comparison. */
 export function meets(condition: Condition, measures: Measures): boolean {
+  if (isGroup(condition)) {
+    if (condition.op === 'all') return condition.of.every((c) => meets(c, measures));
+    return condition.of.some((c) => meets(c, measures)) === (condition.op === 'any');
+  }
   const value = measures[condition.attribute];
   if (condition.op === 'one_of') return condition.values.includes(String(value ?? ''));
   if (condition.op === 'none_of') return !condition.values.includes(String(value ?? ''));
   if (typeof value !== 'number') return false;
-  if (condition.op === 'at_least') return value >= condition.value;
-  if (condition.op === 'at_most') return value <= condition.value;
+  if (condition.op === 'at_least') return value >= numberOf(condition.value, measures);
+  if (condition.op === 'at_most') return value <= numberOf(condition.value, measures);
   const { from, to } = condition;
   return from <= to ? value >= from && value < to : value >= from || value < to;
 }
+
+/** The attributes a comparison looks at: its own, and the one its value is worked out from. */
+const namesIn = (c: Comparison): string[] =>
+  (c.op === 'at_least' || c.op === 'at_most') && typeof c.value === 'object' ? [c.attribute, c.value.attribute] : [c.attribute];
+
+/** What a law needs to know of the player: in its conditions, and to work out its fines. */
+export const playerAttributesOf = (conditions: Condition[], steps: Sanction[][]): PlayerAttribute[] =>
+  [
+    ...new Set([
+      ...comparisonsOf(conditions).flatMap(namesIn),
+      ...steps.flat().flatMap((s) => (s.type === 'fine' && s.per ? [s.per.attribute] : [])),
+    ]),
+  ].filter(isPlayerAttribute);
+
+const seenByGame = (c: Condition): boolean => !comparisonsOf([c]).flatMap(namesIn).some(isPlayerAttribute);
+
+/** `c` without what only this service knows, null when nothing is left to look at. */
+function looser(c: Condition): Condition | null {
+  if (!isGroup(c)) return seenByGame(c) ? c : null;
+  if (c.op === 'none') {
+    const kept = c.of.filter(seenByGame);
+    return kept.length > 0 ? { op: 'none', of: kept } : null;
+  }
+  const of = c.of.map(looser);
+  if (c.op === 'any' && of.includes(null)) return null;
+  const kept = of.filter((x) => x !== null);
+  return kept.length > 0 ? { op: c.op, of: kept } : null;
+}
+
+/**
+ * The conditions as the game can test them: never stricter than the real ones, so it reports whatever may
+ * be an offence and this service judges.
+ */
+export const conditionsForGame = (conditions: Condition[]): Condition[] => conditions.map(looser).filter((c) => c !== null);
 
 /** The sanctions of the `repeat`th offence (1: the first); the last step stands for all that follow. */
 export const stepOf = (steps: Sanction[][], repeat: number): Sanction[] =>
@@ -101,21 +192,26 @@ export function standingLosses(sanctions: Sanction[], unpaidPoints: number): Rec
   return losses;
 }
 
-/** What is wrong with the rules of a law on `act`, as `path: message`; nothing when they hold together. */
+/** What is wrong with the rules of a law on `act`, as `path: message`; nothing when they read. */
 export function problemsOf(act: ActCode, rules: { conditions: Condition[]; steps: Sanction[][]; graceMinutes: number }): string[] {
   const attributes = attributesOf(act);
   const problems: string[] = [];
-  rules.conditions.forEach((c, i) => {
+  const check = (c: Condition, path: string): void => {
+    if (isGroup(c)) return c.of.forEach((inner, i) => check(inner, `${path}.of.${i}`));
     const attribute = attributes[c.attribute];
     const textual = c.op === 'one_of' || c.op === 'none_of';
-    if (!attribute) problems.push(`conditions.${i}: ${act} has no ${c.attribute}`);
-    else if (textual !== (attribute.type === 'text')) problems.push(`conditions.${i}: ${c.op} does not suit ${c.attribute}`);
+    if (!attribute) problems.push(`${path}: ${act} has no ${c.attribute}`);
+    else if (textual !== (attribute.type === 'text')) problems.push(`${path}: ${c.op} does not suit ${c.attribute}`);
     else if (textual && attribute.choices) {
       const unknown = c.values.filter((v) => !attribute.choices?.includes(v));
-      if (unknown.length > 0) problems.push(`conditions.${i}: unknown ${c.attribute} ${unknown.join(', ')}`);
+      if (unknown.length > 0) problems.push(`${path}: unknown ${c.attribute} ${unknown.join(', ')}`);
     }
-  });
-  if (ACTS[act].common && rules.conditions.length === 0) problems.push(`conditions: ${act} alone is no offence, say when it is`);
+    if ((c.op === 'at_least' || c.op === 'at_most') && typeof c.value === 'object') {
+      if (attributes[c.value.attribute]?.type !== 'number') problems.push(`${path}: ${act} does not measure ${c.value.attribute}`);
+      else if (c.value.attribute === c.attribute) problems.push(`${path}: ${c.attribute} is compared with itself`);
+    }
+  };
+  rules.conditions.forEach((c, i) => check(c, `conditions.${i}`));
   if (!ACTS[act].lasts && rules.graceMinutes > 0) problems.push(`graceMinutes: ${act} cannot be put right`);
   rules.steps.flat().forEach((s) => {
     if (s.type !== 'fine') return;

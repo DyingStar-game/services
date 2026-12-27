@@ -18,6 +18,20 @@ export interface LocalizedText {
 
 const at = (name: string) => timestamp(name, { withTimezone: true });
 
+/**
+ * The powers and who is above whom, as Social knows them (commune, country, federation...). Refreshed as a
+ * whole; the laws of a power apply in all the places below it.
+ */
+export const powers = pgTable('powers', {
+  id: uuid('id').primaryKey(),
+  name: text('name').notNull(),
+  /** Social's level: commune, agglomeration, department, region, country, federation. */
+  level: text('level').notNull(),
+  parentId: uuid('parent_id'),
+});
+
+export type Power = typeof powers.$inferSelect;
+
 /** Which power governs a place. A place nobody governs has no law. */
 export const jurisdictions = pgTable(
   'jurisdictions',
@@ -26,6 +40,8 @@ export const jurisdictions = pgTable(
     name: text('name').notNull(),
     authorityId: uuid('authority_id').notNull(),
     authorityName: text('authority_name').notNull(),
+    /** The place's own power, the lowest one (its commune). Null: `authorityId` governs it directly. */
+    localId: uuid('local_id'),
     updatedAt: at('updated_at').notNull().defaultNow(),
   },
   (t) => [index('jurisdictions_authority_idx').on(t.authorityId)],

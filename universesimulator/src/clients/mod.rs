@@ -312,10 +312,18 @@ pub struct DamageFact {
     pub at: time::OffsetDateTime,
 }
 
+/// A place a power governs, and the place's own power (its commune): the laws of both apply there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GovernedPlace {
+    pub id: Uuid,
+    pub name: String,
+    pub own_power: Uuid,
+}
+
 #[async_trait]
 pub trait LawClient: Send + Sync {
-    /// Says all the places (id, name) a power governs.
-    async fn set_places(&self, authority: Uuid, name: &str, places: &[(Uuid, String)]) -> Result<()>;
+    /// Says all the places a power governs.
+    async fn set_places(&self, authority: Uuid, name: &str, places: &[GovernedPlace]) -> Result<()>;
     async fn report_damage(&self, fact: &DamageFact) -> Result<()>;
 }
 

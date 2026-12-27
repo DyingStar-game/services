@@ -19,6 +19,8 @@ export class Upstreams {
   lostAnswers: string[] = [];
   /** Who belongs to what: player -> ids of corporations and powers. */
   belongs = new Map<string, string[]>();
+  /** The powers Social knows. */
+  powers: { id: string; name: string; type: string; parentId: string | null }[] = [];
   trust = new Map<string, Record<string, number>>();
   private keys = new Set<string>();
   private real = globalThis.fetch;
@@ -57,10 +59,11 @@ export class Upstreams {
       return Response.json({}, { status: 201 });
     }
     if (action === 'corporation') return Response.json({ items: (this.belongs.get(id) ?? []).map((c) => ({ id: c })) });
-    if (action === 'politics') {
-      const entity = query.get('entityId') ?? '';
-      return Response.json(this.belongs.get(id)?.includes(entity) ? { id: entity } : null);
+    if (segment === 'politics' && !id) {
+      const [offset, limit] = [Number(query.get('offset')), Number(query.get('limit'))];
+      return Response.json({ items: this.powers.slice(offset, offset + limit), total: this.powers.length });
     }
+    if (action === 'politics') return Response.json({ items: (this.belongs.get(id) ?? []).map((p) => ({ id: p })) });
     if (action === 'standing' && method === 'GET') return Response.json({ standing: this.trust.get(id) ?? {} });
     if (action === 'standing' && method === 'PATCH') {
       this.standing.push({ playerId: id, domain: String(body.domain), amount: Number(body.amount) });

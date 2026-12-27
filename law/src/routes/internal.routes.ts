@@ -7,6 +7,7 @@ import { Router, type IRouter } from 'express';
 import { asyncHandler } from '../lib/asyncHandler.js';
 import { requireServiceRole, SERVICE_ROLES } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
+import { conditionsForGame } from '../rules.js';
 import { lawsInForce, setPlaces } from '../services/laws.service.js';
 import { cleared, report } from '../services/offences.service.js';
 import { authorityParams, clearedBody, factBody, placesBody, placesQuery } from './schemas.js';
@@ -35,7 +36,7 @@ internalRoutes.get(
     const places = Object.fromEntries(
       [...inForce].map(([placeId, found]) => [
         placeId,
-        found.map((l) => ({ lineId: l.lineId, act: l.act, detections: l.detections, conditions: l.conditions, graceMinutes: l.graceMinutes })),
+        found.map((l) => ({ lineId: l.lineId, act: l.act, detections: l.detections, conditions: conditionsForGame(l.conditions), graceMinutes: l.graceMinutes })),
       ]),
     );
     res.json({ places });

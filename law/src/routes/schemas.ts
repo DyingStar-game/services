@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { ACT_CODES, DETECTIONS } from '../catalogue.js';
 import { OFFENCE_STATUSES } from '../db/schema/index.js';
 import { pageQuery } from '../lib/pagination.js';
-import { conditionSchema, exemptionSchema, sanctionSchema, scopeSchema } from '../rules.js';
+import { conditionsSchema, exemptionSchema, sanctionSchema, scopeSchema } from '../rules.js';
 
 const uuid = z.guid();
 const act = z.enum(ACT_CODES);
@@ -21,7 +21,7 @@ export const authorityParams = z.object({ authorityId: uuid });
 /** What an amendment may change; a law is these, its power and its act. */
 const rules = {
   scope: scopeSchema,
-  conditions: z.array(conditionSchema).max(10),
+  conditions: conditionsSchema,
   exemptions: z.array(exemptionSchema).max(20),
   detections: z.array(z.enum(DETECTIONS)).min(1).refine((d) => new Set(d).size === d.length, 'duplicate detection'),
   graceMinutes: z.number().int().min(0).max(7 * 24 * 60),
@@ -65,6 +65,21 @@ export const previewBody = z.strictObject({
   repeat: z.number().int().min(1).max(100).default(1),
 });
 
+/** A law being written, title and text aside; `lineId`: the law it amends, not to be compared with itself. */
+export const reviewBody = z.strictObject({
+  authorityId: uuid,
+  act,
+  scope: lawShape.scope,
+  conditions: lawShape.conditions,
+  exemptions: lawShape.exemptions,
+  detections: lawShape.detections,
+  graceMinutes: lawShape.graceMinutes,
+  steps: rules.steps,
+  startsAt: lawShape.startsAt,
+  endsAt: lawShape.endsAt,
+  lineId: uuid.optional(),
+});
+
 export const lawsQuery = pageQuery.extend({ authorityId: uuid.optional(), lineId: uuid.optional() });
 export const placeQuery = z.object({ placeId: uuid });
 export const placesQuery = z.object({
@@ -99,7 +114,7 @@ const name = z.string().trim().min(1).max(120);
 export const placesBody = z.strictObject({
   name,
   places: z
-    .array(z.strictObject({ id: uuid, name }))
+    .array(z.strictObject({ id: uuid, name, localId: uuid.optional() }))
     .max(5000)
     .refine((p) => new Set(p.map((x) => x.id)).size === p.length, 'duplicate place'),
 });

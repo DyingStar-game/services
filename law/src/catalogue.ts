@@ -26,6 +26,11 @@ export interface Attribute {
   choices?: readonly string[];
   /** Values the game sends today, to offer in a form; another one may be written. */
   suggestions?: readonly string[];
+  /** The bounds a number never leaves. */
+  min?: number;
+  max?: number;
+  /** `player`: about who acts, worked out by this service; the game never sends it. */
+  about?: 'player';
 }
 
 export interface Act {
@@ -41,7 +46,7 @@ const YES_NO = ['yes', 'no'] as const;
 
 const where = {
   zone: { type: 'text', suggestions: ['depot'], label: { en: 'Zone', fr: 'Zone' } },
-  hour: { type: 'number', unit: 'h', label: { en: 'Local hour (0-24)', fr: 'Heure locale (0-24)' } },
+  hour: { type: 'number', min: 0, max: 24, unit: 'h', label: { en: 'Local hour (0-24)', fr: 'Heure locale (0-24)' } },
   alarm: {
     type: 'text',
     choices: ['off', 'warning', 'during'],
@@ -61,7 +66,7 @@ export const ACTS = {
     lasts: false,
     common: false,
     attributes: {
-      cost: { type: 'number', unit: 'credits', label: { en: 'Cost of the repair', fr: 'Coût de la réparation' } },
+      cost: { type: 'number', min: 0, unit: 'credits', label: { en: 'Cost of the repair', fr: 'Coût de la réparation' } },
       object: {
         type: 'text',
         suggestions: ['truck', 'spaceship', 'container', 'crate', 'pallet', 'pallet_transporter', 'lamppost'],
@@ -82,9 +87,9 @@ export const ACTS = {
     attributes: {
       ...where,
       vehicle,
-      speed: { type: 'number', unit: 'km/h', label: { en: 'Speed', fr: 'Vitesse' } },
+      speed: { type: 'number', min: 0, unit: 'km/h', label: { en: 'Speed', fr: 'Vitesse' } },
       lights: { type: 'text', choices: YES_NO, label: { en: 'Headlights on', fr: 'Phares allumés' } },
-      load: { type: 'number', unit: '%', label: { en: 'Load, of the allowed payload', fr: 'Charge, sur la charge permise' } },
+      load: { type: 'number', min: 0, unit: '%', label: { en: 'Load, of the allowed payload', fr: 'Charge, sur la charge permise' } },
     },
   },
   presence: {
@@ -101,5 +106,40 @@ export const ACTS = {
 export type ActCode = keyof typeof ACTS;
 export const ACT_CODES = Object.keys(ACTS) as [ActCode, ...ActCode[]];
 
-/** The attributes of an act, by name. */
-export const attributesOf = (act: ActCode): Record<string, Attribute> => ACTS[act].attributes;
+/** How far back (days) the past of a player is looked at. */
+export const PAST_DAYS = 30;
+
+/** What is known of who acts, whatever the act. Worked out when a fact is judged. */
+export const PLAYER = {
+  balance: {
+    type: 'number', min: 0, unit: 'credits', about: 'player',
+    label: { en: 'Their account', fr: 'Son compte' },
+  },
+  offences: {
+    type: 'number', min: 0, about: 'player',
+    label: { en: `Their offences against this power (${PAST_DAYS} days)`, fr: `Ses infractions envers ce pouvoir (${PAST_DAYS} jours)` },
+  },
+  unpaid: {
+    type: 'number', min: 0, unit: 'credits', about: 'player',
+    label: { en: `Their unpaid fines (${PAST_DAYS} days)`, fr: `Ses amendes impayées (${PAST_DAYS} jours)` },
+  },
+  member: {
+    type: 'text', choices: YES_NO, about: 'player',
+    label: { en: 'Belongs to this power', fr: 'Appartient à ce pouvoir' },
+  },
+  corporation: {
+    type: 'text', choices: YES_NO, about: 'player',
+    label: { en: 'Belongs to a corporation', fr: 'Appartient à une corporation' },
+  },
+  standing_delivery: { type: 'number', about: 'player', label: { en: 'Standing in delivery', fr: 'Réputation en livraison' } },
+  standing_transport: { type: 'number', about: 'player', label: { en: 'Standing in transport', fr: 'Réputation en transport' } },
+  standing_mining: { type: 'number', about: 'player', label: { en: 'Standing in mining', fr: 'Réputation en minage' } },
+  standing_exploration: { type: 'number', about: 'player', label: { en: 'Standing in exploration', fr: 'Réputation en exploration' } },
+  standing_divers: { type: 'number', about: 'player', label: { en: 'General standing', fr: 'Réputation générale' } },
+} as const satisfies Record<string, Attribute>;
+
+export type PlayerAttribute = keyof typeof PLAYER;
+export const isPlayerAttribute = (name: string): name is PlayerAttribute => Object.hasOwn(PLAYER, name);
+
+/** What a law on an act can look at: the measures of the act, and who acts. */
+export const attributesOf = (act: ActCode): Record<string, Attribute> => ({ ...ACTS[act].attributes, ...PLAYER });

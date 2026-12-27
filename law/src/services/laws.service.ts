@@ -7,11 +7,13 @@ import { and, asc, count, desc, eq, gt, inArray, isNull, lte, notInArray, or, sq
 import type { ActCode, Detection } from '../catalogue.js';
 import { env } from '../config/env.js';
 import { db } from '../db/connection.js';
-import { jurisdictions, laws, type Law, type LocalizedText } from '../db/schema/index.js';
+import { jurisdictions, laws, type Law, type LocalizedText, type Power } from '../db/schema/index.js';
 import { t } from '../i18n/index.js';
 import { HttpError, notFound } from '../lib/httpError.js';
 import { page, type Page, type PageParams } from '../lib/pagination.js';
+import { reviewAlone, reviewTogether, type Finding } from '../review.js';
 import { appliesIn, problemsOf, type Condition, type Exemption, type Sanction, type Scope } from '../rules.js';
+import { syncPowers, territory, type Territory } from './powers.service.js';
 
 /** What a law says; the rest of its row is its history. */
 export interface LawContent {
@@ -50,10 +52,12 @@ function startOf(asked: Date | undefined, now: Date): Date {
   return asked;
 }
 
-/** Refuses rules that do not hold together: a law nobody could break, or that costs too much. */
+/** Refuses rules that do not hold together: a law nobody could break, or everybody would, or that costs too much. */
 export function checkRules(content: Pick<LawContent, 'act' | 'conditions' | 'steps' | 'graceMinutes'>): void {
   const problems = problemsOf(content.act, content);
   if (problems.length > 0) throw new HttpError(422, 'LAW_INCOHERENT', problems.join('; '));
+  const refused = reviewAlone({ exemptions: [], detections: ['auto'], ...content }).find((f) => f.severity === 'error');
+  if (refused) throw new HttpError(422, 'LAW_INCOHERENT', t(refused.code === 'never_met' ? 'law.never_met' : 'law.everybody_guilty'));
   for (const step of content.steps) {
     const fixed = step.reduce((sum, s) => (s.type === 'fine' ? sum + s.amount : sum), 0);
     if (fixed > env.law.maxFine) {
@@ -170,34 +174,41 @@ export async function getLaw(id: string): Promise<Law> {
 
 const notEndedAt = (at: Date) => or(isNull(laws.endsAt), gt(laws.endsAt, at));
 
-/** The laws of a place, in force or announced. None where nobody governs. */
-export async function lawsOfPlace(placeId: string): Promise<Law[]> {
-  const place = await jurisdictionOf(placeId);
+/** Written, and not over at `at`: in force, on trial or announced. */
+const standing = (at: Date) => and(notEndedAt(at), sql`${laws.endsAt} is distinct from ${laws.startsAt}`);
+
+/**
+ * The laws of a place, in force or announced, of every power over it: the highest first. None where nobody
+ * governs.
+ */
+export async function lawsOfPlace(placeId: string): Promise<{ law: Law; power: Power }[]> {
+  const land = await territory();
+  const place = land.places.find((p) => p.placeId === placeId);
   if (!place) return [];
+  const chain = land.over(place);
   const rows = await db
     .select()
     .from(laws)
-    .where(
-      and(
-        eq(laws.authorityId, place.authorityId),
-        notEndedAt(new Date()),
-        sql`${laws.endsAt} is distinct from ${laws.startsAt}`,
-      ),
-    )
+    .where(and(inArray(laws.authorityId, chain), standing(new Date())))
     .orderBy(asc(laws.startsAt), asc(laws.id));
-  return rows.filter((law) => appliesIn(law.scope, placeId));
+  const powersById = new Map(land.powers.map((p) => [p.id, p]));
+  return [...chain]
+    .reverse()
+    .flatMap((id) => rows.filter((l) => l.authorityId === id && appliesIn(l.scope, placeId, chain)))
+    .map((law) => ({ law, power: powersById.get(law.authorityId) as Power }));
 }
 
-/** The laws of each of these places that are in force at `at`, on one act when asked. */
+/** The laws of each of these places that are in force at `at`, of every power over it, on one act when asked. */
 export async function lawsInForce(placeIds: string[], at: Date, act?: ActCode): Promise<Map<string, Law[]>> {
-  const places = await db.select().from(jurisdictions).where(inArray(jurisdictions.placeId, placeIds));
-  if (places.length === 0) return new Map();
+  const land = await territory();
+  const chains = new Map(land.places.filter((p) => placeIds.includes(p.placeId)).map((p) => [p.placeId, land.over(p)]));
+  if (chains.size === 0) return new Map();
   const rows = await db
     .select()
     .from(laws)
     .where(
       and(
-        inArray(laws.authorityId, [...new Set(places.map((p) => p.authorityId))]),
+        inArray(laws.authorityId, [...new Set([...chains.values()].flat())]),
         act ? eq(laws.act, act) : undefined,
         lte(laws.startsAt, at),
         notEndedAt(at),
@@ -205,7 +216,10 @@ export async function lawsInForce(placeIds: string[], at: Date, act?: ActCode): 
     )
     .orderBy(asc(laws.startsAt), asc(laws.id));
   return new Map(
-    places.map((p) => [p.placeId, rows.filter((l) => l.authorityId === p.authorityId && appliesIn(l.scope, p.placeId))]),
+    [...chains].map(([placeId, chain]) => [
+      placeId,
+      rows.filter((l) => chain.includes(l.authorityId) && appliesIn(l.scope, placeId, chain)),
+    ]),
   );
 }
 
@@ -214,13 +228,90 @@ export async function jurisdictionOf(placeId: string) {
   return row ?? null;
 }
 
+// ── Do the laws hold together? ───────────────────────────────────────────────
+
+/** What a review needs of a law, written or not yet. */
+export type Reviewable = Pick<
+  LawContent,
+  'authorityId' | 'act' | 'scope' | 'conditions' | 'exemptions' | 'detections' | 'graceMinutes' | 'steps' | 'endsAt'
+> & { startsAt: Date; lineId?: string };
+
+/** What another law looks like in a finding. */
+export type LawFinding = Omit<Finding, 'otherId'> & {
+  other?: { id: string; title: LocalizedText; authorityId: string; powerName: string; enforced: boolean };
+};
+
+const reached = (law: Pick<Reviewable, 'authorityId' | 'scope'>, land: Territory): Set<string> =>
+  new Set(
+    land.placesUnder(law.authorityId).filter((p) => appliesIn(law.scope, p.placeId, land.over(p))).map((p) => p.placeId),
+  );
+
+/** Where a law reaches: names that are not below its power, or nowhere at all. */
+function reviewScope(law: Reviewable, places: Set<string>, land: Territory): LawFinding[] {
+  const found: LawFinding[] = [];
+  if (law.scope.type !== 'all') {
+    const under = new Set(land.placesUnder(law.authorityId).map((p) => p.placeId));
+    const unknown = law.scope.ids.filter((id) => !under.has(id) && !land.isUnder(id, law.authorityId));
+    if (unknown.length > 0) found.push({ code: 'unknown_place', severity: 'warning', path: 'scope', detail: unknown.join(', ') });
+  }
+  if (places.size === 0) found.push({ code: 'applies_nowhere', severity: 'warning', path: 'scope' });
+  return found;
+}
+
+const overlap = (a: Pick<Reviewable, 'startsAt' | 'endsAt'>, b: Pick<Reviewable, 'startsAt' | 'endsAt'>): boolean =>
+  (!a.endsAt || a.endsAt > b.startsAt) && (!b.endsAt || b.endsAt > a.startsAt);
+
+function reviewIn(law: Reviewable, others: Law[], land: Territory, reach: Map<string, Set<string>>): LawFinding[] {
+  const places = reached(law, land);
+  const found: LawFinding[] = [...reviewAlone(law), ...reviewScope(law, places, land)];
+  for (const other of others) {
+    if (other.act !== law.act || other.lineId === law.lineId || !overlap(law, other)) continue;
+    let theirs = reach.get(other.id);
+    if (!theirs) reach.set(other.id, (theirs = reached(other, land)));
+    if (![...places].some((id) => theirs.has(id))) continue;
+    const { id, title, authorityId, enforced } = other;
+    const powerName = land.powers.find((p) => p.id === authorityId)?.name ?? '';
+    for (const { otherId: _, ...finding } of reviewTogether(law, other)) {
+      found.push({ ...finding, other: { id, title, authorityId, powerName, enforced } });
+    }
+  }
+  return found;
+}
+
+const standingLaws = () => db.select().from(laws).where(standing(new Date())).orderBy(asc(laws.createdAt), asc(laws.id));
+
+/** What does not hold together in a law, alone and beside the others of every level. */
+export async function reviewLaw(law: Reviewable): Promise<LawFinding[]> {
+  const problems = problemsOf(law.act, law);
+  if (problems.length > 0) throw new HttpError(422, 'LAW_INCOHERENT', problems.join('; '));
+  const [others, land] = await Promise.all([standingLaws(), territory()]);
+  return reviewIn(law, others, land, new Map());
+}
+
+/** The same for every law that stands; those with nothing to say are left out. */
+export async function reviewAll(): Promise<{ lawId: string; findings: LawFinding[] }[]> {
+  const [all, land] = await Promise.all([standingLaws(), territory()]);
+  const reach = new Map<string, Set<string>>();
+  return all
+    .map((law) => ({ lawId: law.id, findings: reviewIn(law, all, land, reach) }))
+    .filter((r) => r.findings.length > 0);
+}
+
 /** Every governed place, by power then name. */
-export function listJurisdictions() {
-  return db.select().from(jurisdictions).orderBy(asc(jurisdictions.authorityName), asc(jurisdictions.name));
+export async function listJurisdictions() {
+  const land = await territory();
+  return land.places.map((p) => ({ ...p, over: land.over(p) }));
+}
+
+/** A place, and its own power when it has one below the power that says it. */
+export interface GovernedPlace {
+  id: string;
+  name: string;
+  localId?: string;
 }
 
 /** Says all the places a power governs: those it no longer names are nobody's. */
-export async function setPlaces(authorityId: string, authorityName: string, places: { id: string; name: string }[]): Promise<void> {
+export async function setPlaces(authorityId: string, authorityName: string, places: GovernedPlace[]): Promise<void> {
   const ids = places.map((p) => p.id);
   await db.transaction(async (tx) => {
     await tx
@@ -229,10 +320,14 @@ export async function setPlaces(authorityId: string, authorityName: string, plac
     if (places.length === 0) return;
     await tx
       .insert(jurisdictions)
-      .values(places.map((p) => ({ placeId: p.id, name: p.name, authorityId, authorityName })))
+      .values(places.map((p) => ({ placeId: p.id, name: p.name, localId: p.localId ?? null, authorityId, authorityName })))
       .onConflictDoUpdate({
         target: jurisdictions.placeId,
-        set: { name: sql`excluded.name`, authorityId, authorityName, updatedAt: new Date() },
+        set: { name: sql`excluded.name`, localId: sql`excluded.local_id`, authorityId, authorityName, updatedAt: new Date() },
       });
   });
+  // A power nobody told us of: its laws, and those above it, must apply now rather than at the next refresh.
+  const known = new Set((await territory()).powers.filter((p) => p.level !== 'unknown').map((p) => p.id));
+  if ([authorityId, ...places.flatMap((p) => p.localId ?? [])].every((id) => known.has(id))) return;
+  await syncPowers().catch((err: unknown) => console.error('[law] powers not read from Social', err));
 }

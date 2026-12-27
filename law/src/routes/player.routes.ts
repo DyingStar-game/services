@@ -25,10 +25,11 @@ lawsRoutes.get(
   validate(placeQuery, 'query'),
   asyncHandler(async (req, res) => {
     const lang = currentLang();
-    const found = (await lawsOfPlace(String(req.query.placeId))).filter((law) => law.enforced);
+    const found = (await lawsOfPlace(String(req.query.placeId))).filter(({ law }) => law.enforced);
     res.json({
-      items: found.map((law) => ({
+      items: found.map(({ law, power }) => ({
         id: law.id,
+        power: { id: power.id, name: power.name, level: power.level },
         act: law.act,
         conditions: law.conditions,
         graceMinutes: law.graceMinutes,

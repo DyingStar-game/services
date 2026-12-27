@@ -115,7 +115,7 @@ beforeAll(async () => {
 });
 afterAll(() => server.close());
 beforeEach(async () => {
-  await db.execute(sql`truncate laws, offences, jurisdictions, permits cascade`);
+  await db.execute(sql`truncate laws, offences, jurisdictions, permits, powers cascade`);
   up?.uninstall();
   up = new Upstreams();
   up.install();
@@ -493,4 +493,247 @@ test('a player reads the laws in their language, and only their own offences', a
   expect(items[0]).not.toHaveProperty('createdBy');
   const mine = (await player('GET', '/me/offences')).body;
   expect(mine).toMatchObject({ total: 1, items: [{ title: 'A law (fr)', status: 'open', place: 'Village' }] });
+});
+
+// ── Conditions put together ──────────────────────────────────────────────────
+
+const drives = (measures: object) => judge({ act: 'driving', measures }).then((r) => r.offences.length);
+
+test('conditions can be put together: one of them, all of them, except', async () => {
+  await write(
+    law('driving', {
+      conditions: [
+        {
+          op: 'any',
+          of: [
+            { attribute: 'speed', op: 'at_least', value: 90 },
+            { op: 'all', of: [{ attribute: 'speed', op: 'at_least', value: 50 }, { attribute: 'zone', op: 'one_of', values: ['depot'] }] },
+          ],
+        },
+        { op: 'none', of: [{ attribute: 'alarm', op: 'one_of', values: ['during'] }] },
+      ],
+    }),
+  );
+  expect(await drives({ speed: 95, zone: '', alarm: 'off' })).toBe(1);
+  expect(await drives({ speed: 60, zone: '', alarm: 'off' })).toBe(0);
+  expect(await drives({ speed: 60, zone: 'depot', alarm: 'off' })).toBe(1);
+  expect(await drives({ speed: 95, zone: 'depot', alarm: 'during' }), 'except in a storm').toBe(0);
+});
+
+test('a law looks at who acts, and works values out from others', async () => {
+  // Offence when the repair costs more than a tenth of what they own; the fine follows their wealth.
+  await write(
+    law('damage', {
+      conditions: [{ attribute: 'cost', op: 'at_least', value: { attribute: 'balance', times: 0.1 } }],
+      steps: [[{ type: 'fine', amount: 0, per: { attribute: 'balance', rate: 0.05, above: 1000 } }]],
+    }),
+  );
+  const breaks = (cost: number) => judge({ act: 'damage', measures: { cost } });
+  expect((await breaks(199)).spared).toMatchObject([{ reason: 'conditions' }]);
+  const [offence] = (await breaks(200)).offences;
+  expect(offence).toMatchObject({ fineDue: 50, measures: { cost: 200, balance: 2000 } });
+});
+
+test('repeat offenders, bad payers, strangers and the distrusted can be told apart', async () => {
+  const only = async (condition: object) => {
+    await db.execute(sql`truncate laws, offences cascade`);
+    await write(parking({ conditions: [condition] }));
+  };
+  await only({ attribute: 'standing_transport', op: 'at_most', value: -10 });
+  await letGo();
+  up.trust.set(PLAYER, { transport: -10 });
+  await see();
+
+  await only({ attribute: 'corporation', op: 'one_of', values: ['no'] });
+  await see();
+  up.belongs.set(PLAYER, [CORPORATION]);
+  await letGo();
+
+  await only({ attribute: 'offences', op: 'at_least', value: 1 });
+  await letGo();
+  await write(law('damage'));
+  await see({ act: 'damage' });
+  await see();
+
+  await only({ attribute: 'unpaid', op: 'at_least', value: 300 });
+  await write(law('damage'));
+  up.balances.set(PLAYER, 200);
+  await see({ act: 'damage' });
+  await letGo();
+  await settleDue();
+  await see();
+});
+
+test('the game tests what it sees, never more strictly than the law', async () => {
+  await write(
+    law('driving', {
+      conditions: [
+        { attribute: 'speed', op: 'at_least', value: 50 },
+        { attribute: 'balance', op: 'at_least', value: 1000 },
+        { op: 'any', of: [{ attribute: 'zone', op: 'one_of', values: ['depot'] }, { attribute: 'member', op: 'one_of', values: ['no'] }] },
+        { op: 'none', of: [{ attribute: 'lights', op: 'one_of', values: ['yes'] }, { attribute: 'member', op: 'one_of', values: ['yes'] }] },
+      ],
+    }),
+  );
+  const [watched] = (await game('GET', `/laws?placeIds=${VILLAGE}`)).body.places[VILLAGE];
+  expect(watched.conditions).toEqual([
+    { attribute: 'speed', op: 'at_least', value: 50 },
+    { op: 'none', of: [{ attribute: 'lights', op: 'one_of', values: ['yes'] }] },
+  ]);
+  up.broken = ['/wallet'];
+  expect(await drives({ speed: 40 }), 'cleared by what was seen: nobody else is asked').toBe(0);
+});
+
+// ── Levels ───────────────────────────────────────────────────────────────────
+
+const [FEDERATION, COUNTRY, COMMUNE, OTHER_COMMUNE] = [POWER, id(20), id(21), id(22)];
+/** VILLAGE is a commune of a country, OTHER_VILLAGE one of the federation itself. */
+async function levels() {
+  up.powers = [
+    { id: FEDERATION, name: 'Federation', type: 'federation', parentId: null },
+    { id: COUNTRY, name: 'Country', type: 'country', parentId: FEDERATION },
+    { id: COMMUNE, name: 'Commune', type: 'commune', parentId: COUNTRY },
+    { id: OTHER_COMMUNE, name: 'Other commune', type: 'commune', parentId: FEDERATION },
+  ];
+  const places = [
+    { id: VILLAGE, name: 'Village', localId: COMMUNE },
+    { id: OTHER_VILLAGE, name: 'Other', localId: OTHER_COMMUNE },
+  ];
+  expect((await game('PUT', `/authorities/${FEDERATION}/places`, { name: 'Federation', places })).status).toBe(200);
+}
+
+test('the laws of every level add up: federation, country, commune', async () => {
+  await levels();
+  for (const [authorityId, amount] of [[COMMUNE, 1], [FEDERATION, 100], [COUNTRY, 10]] as const) {
+    await write(parking({ authorityId, steps: [[fine(amount)]], graceMinutes: 0 }));
+  }
+  const fines = async (over = {}) => (await judge(over)).offences.map((o) => o.fineDue).sort((a, b) => a - b);
+  expect(await fines()).toEqual([1, 10, 100]);
+  expect(await fines({ placeId: OTHER_VILLAGE }), 'not a village of the country').toEqual([100]);
+  const { items } = (await player('GET', `/laws?placeId=${VILLAGE}`)).body;
+  expect(items.map((l: any) => l.power.level), 'the highest first').toEqual(['federation', 'country', 'commune']);
+
+  await settleDue();
+  expect([FEDERATION, COUNTRY, COMMUNE].map((p) => up.treasuries.get(p)), 'each is paid its own').toEqual([200, 10, 1]);
+  const powers = (await narrator('GET', '/powers')).body.items;
+  expect(Object.fromEntries(powers.map((p: any) => [p.name, p.places]))).toEqual({ Federation: 2, Country: 1, Commune: 1, 'Other commune': 1 });
+});
+
+test('a federation can bear on one of its countries only, and its villagers are its citizens', async () => {
+  await levels();
+  await write(parking({ scope: { type: 'only', ids: [COUNTRY] }, exemptions: [{ type: 'member' }] }));
+  await see();
+  await letGo({ placeId: OTHER_VILLAGE });
+  up.belongs.set(PLAYER, [COMMUNE]);
+  expect(await letGo()).toEqual(['exempt']);
+});
+
+test('a village that changes country changes laws; Social silent, the levels stay', async () => {
+  const { syncPowers } = await import('../src/services/powers.service.js');
+  await levels();
+  await write(parking({ authorityId: COUNTRY }));
+  await see();
+  up.broken = ['/politics'];
+  await expect(syncPowers()).rejects.toThrow();
+  await see();
+  up.broken = [];
+  up.powers[2].parentId = FEDERATION;
+  await syncPowers();
+  await letGo();
+  up.powers = [];
+  expect(await syncPowers(), 'an empty Social wipes nothing').toBe(0);
+  expect((await narrator('GET', '/powers')).body.items).toHaveLength(4);
+});
+
+test('powers that hold each other up do not turn for ever', async () => {
+  await levels();
+  up.powers[0].parentId = COMMUNE;
+  await (await import('../src/services/powers.service.js')).syncPowers();
+  await write(parking({ authorityId: COUNTRY }));
+  await see();
+});
+
+// ── Do the laws hold together? ───────────────────────────────────────────────
+
+const speed = (value: number) => ({ attribute: 'speed', op: 'at_least', value });
+const zone = (...values: string[]) => ({ attribute: 'zone', op: 'one_of', values });
+const lights = (value: string) => ({ attribute: 'lights', op: 'one_of', values: [value] });
+
+test.each([
+  ['a speed both high and low', law('driving', { conditions: [speed(80), { attribute: 'speed', op: 'at_most', value: 50 }] })],
+  ['a zone in and out', parking({ conditions: [zone('depot'), { op: 'none', of: [zone('depot')] }] })],
+  ['choices that exclude each other', law('driving', { conditions: [lights('yes'), { op: 'any', of: [lights('no'), { attribute: 'speed', op: 'at_most', value: -1 }] }] })],
+  ['a value and its contrary', law('damage', { conditions: ['none', 'all'].map((op) => ({ op, of: [{ attribute: 'cost', op: 'at_least', value: { attribute: 'balance', times: 2 } }] })) })],
+  ['everybody at any hour', law('presence', { conditions: [{ attribute: 'hour', op: 'between', from: 0, to: 24 }] })],
+  ['every speed', law('driving', { conditions: [{ op: 'any', of: [speed(50), { attribute: 'speed', op: 'at_most', value: 60 }] }] })],
+  ['a value worked out from a text', parking({ conditions: [{ attribute: 'hour', op: 'at_least', value: { attribute: 'zone' } }] })],
+  ['a value compared with itself', law('driving', { conditions: [{ attribute: 'speed', op: 'at_least', value: { attribute: 'speed' } }] })],
+])('refuses a law with %s', async (_name, content) => {
+  expect(await narrator('POST', '/laws', content)).toMatchObject({ status: 422, body: { error: 'LAW_INCOHERENT' } });
+});
+
+test('refuses groups nobody could read', async () => {
+  const nested = (depth: number): object => (depth === 0 ? zone('depot') : { op: 'all', of: [nested(depth - 1)] });
+  expect((await narrator('POST', '/laws', parking({ conditions: [nested(4)] }))).status).toBe(201);
+  expect((await narrator('POST', '/laws', parking({ conditions: [nested(5)] }))).status).toBe(400);
+  const many = Array.from({ length: 4 }, () => ({ op: 'any', of: Array.from({ length: 8 }, () => zone('depot')) }));
+  expect((await narrator('POST', '/laws', parking({ conditions: many }))).status).toBe(400);
+});
+
+async function review(content: any, over: object = {}) {
+  const { title: _, description: __, enforced: ___, ...rules } = content;
+  const { body, status } = await narrator('POST', '/laws/review', { ...rules, ...over });
+  expect(status, JSON.stringify(body)).toBe(200);
+  return body.findings as { code: string; severity: string; path?: string; detail?: string; other?: { id: string; powerName: string } }[];
+}
+const codes = async (content: object, over?: object) => (await review(content, over)).map((f) => f.code);
+
+test.each([
+  ['nothing to say', parking({ conditions: [zone('depot')], steps: [[{ type: 'warning' }], [fine(10)]] }), []],
+  ['nobody could break it', law('driving', { conditions: [speed(80), { attribute: 'speed', op: 'at_most', value: 50 }] }), ['never_met']],
+  ['everybody would break it', law('presence'), ['everybody_guilty']],
+  ['a choice that never counts', law('driving', { conditions: [speed(80), { op: 'any', of: [lights('no'), { attribute: 'speed', op: 'at_most', value: 50 }] }] }), ['dead_branch']],
+  ['all the guilty are spared', parking({ conditions: [{ attribute: 'member', op: 'one_of', values: ['yes'] }], exemptions: [{ type: 'member' }] }), ['everybody_spared']],
+  ['a zone the game does not know', parking({ conditions: [zone('tavern')] }), ['unknown_value']],
+  ['only guards, who do not watch yet', parking({ detections: ['guard'] }), ['nobody_watches']],
+  ['a second time cheaper than the first', parking({ steps: [[fine(100)], [fine(50)]] }), ['milder_repeat']],
+  ['a place of nobody', parking({ scope: { type: 'only', ids: [NOWHERE] } }), ['unknown_place', 'applies_nowhere']],
+])('a review says: %s', async (_name, content, expected) => {
+  expect(await codes(content)).toEqual(expected);
+});
+
+test('a review compares the laws of every level', async () => {
+  await levels();
+  const federal = await write(parking({ conditions: [zone('depot')] }));
+  const local = parking({ authorityId: COMMUNE, conditions: [zone('depot')], exemptions: [{ type: 'permit', code: 'depot' }] });
+  expect(await review(local)).toEqual([
+    expect.objectContaining({ code: 'punished_twice', detail: 'same', other: expect.objectContaining({ id: federal.id, powerName: 'Federation' }) }),
+    expect.objectContaining({ code: 'exemption_undone', detail: 'permit:depot' }),
+  ]);
+  expect(await codes({ ...local, conditions: [] }), 'wider than the federal one, which punishes those it spares').toEqual(['punished_twice']);
+  expect(await codes({ ...local, conditions: [{ op: 'none', of: [zone('depot')] }] }), 'elsewhere: they complete each other').toEqual([]);
+  expect(await codes({ ...local, endsAt: federal.startsAt, startsAt: undefined })).toEqual([]);
+  expect(await codes({ ...local, scope: { type: 'only', ids: [VILLAGE] }, detections: ['guard'] })).toEqual(['nobody_watches']);
+
+  await write(local);
+  const all = (await narrator('GET', '/laws/findings')).body.items;
+  expect(all.map((r: any) => r.findings.map((f: any) => f.code))).toEqual([
+    ['punished_twice', 'undoes_exemption'],
+    ['punished_twice', 'exemption_undone'],
+  ]);
+});
+
+test('two laws nobody could obey at once', async () => {
+  await write(law('driving', { conditions: [lights('yes')] }));
+  expect(await codes(law('driving', { conditions: [lights('no')] }))).toEqual(['impossible_to_obey']);
+  expect(await codes(law('driving', { conditions: [lights('no'), speed(5)] }))).toEqual([]);
+});
+
+test('belonging to the village is not belonging to the federation', async () => {
+  await levels();
+  const strangers = [{ attribute: 'member', op: 'one_of', values: ['no'] }];
+  const federal = await write(parking({ conditions: strangers }));
+  expect(await codes(parking({ authorityId: COMMUNE, conditions: strangers }))).toEqual([]);
+  // The law it amends is not another one.
+  expect(await codes(parking({ conditions: strangers }), { lineId: federal.lineId })).toEqual([]);
 });

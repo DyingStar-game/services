@@ -747,7 +747,9 @@ async fn with_a_law_service_the_damage_is_judged_there_once_and_nothing_is_taken
     put_damages(&st, damaged(crate_id, -8_000.0, Some(culprit), json!({}))).await;
     simulation::tick(&st, true).await.unwrap();
     let places = fake.with(|s| s.places[&fed.political_entity_id].clone());
-    assert!(places.iter().any(|(v, _)| *v == id(V1)), "{places:?}");
+    let village = crate::db::world::get_village(&st.pool, id(V1)).await.unwrap().unwrap();
+    let said = places.iter().find(|p| p.id == village.id).expect("the village is said");
+    assert_eq!(said.own_power, village.political_entity_id, "the laws of the commune apply too");
 
     fake.complete_mission(infra_mission(&st, crate_id).await.unwrap());
     fake.with(|s| s.law_down = true);

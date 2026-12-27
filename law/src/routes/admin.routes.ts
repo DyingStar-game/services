@@ -4,16 +4,37 @@
  */
 import { Router, type IRouter, type Request } from 'express';
 
-import { ACTIVE_DETECTIONS, ACTS, DETECTIONS, STANDING_DOMAINS } from '../catalogue.js';
+import { ACT_CODES, ACTIVE_DETECTIONS, ACTS, attributesOf, DETECTIONS, STANDING_DOMAINS } from '../catalogue.js';
 import { env } from '../config/env.js';
 import { asyncHandler } from '../lib/asyncHandler.js';
 import { isLead, requireLead, requireNarration, requirePlayer } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { fineOf, meets, standingLosses, stepOf } from '../rules.js';
-import { amendLaw, checkRules, createLaw, getLaw, listJurisdictions, listLaws, repealLaw } from '../services/laws.service.js';
+import {
+  amendLaw,
+  checkRules,
+  createLaw,
+  getLaw,
+  listJurisdictions,
+  listLaws,
+  repealLaw,
+  reviewAll,
+  reviewLaw,
+} from '../services/laws.service.js';
 import { figuresOf, listOffences, pardon } from '../services/offences.service.js';
 import { grantPermit, listPermits, revokePermit } from '../services/permits.service.js';
-import { amendLawBody, createLawBody, idParams, lawsQuery, offencesQuery, permitBody, permitsQuery, previewBody } from './schemas.js';
+import { listPowers } from '../services/powers.service.js';
+import {
+  amendLawBody,
+  createLawBody,
+  idParams,
+  lawsQuery,
+  offencesQuery,
+  permitBody,
+  permitsQuery,
+  previewBody,
+  reviewBody,
+} from './schemas.js';
 
 export const adminRoutes: IRouter = Router();
 
@@ -25,7 +46,7 @@ const pageOf = (query: Record<string, unknown>) => ({ limit: Number(query.limit)
 /** GET /catalogue — What a law can be made of; a form is drawn from it. */
 adminRoutes.get('/catalogue', (_req, res) => {
   res.json({
-    acts: ACTS,
+    acts: Object.fromEntries(ACT_CODES.map((code) => [code, { ...ACTS[code], attributes: attributesOf(code) }])),
     detections: DETECTIONS.map((code) => ({ code, active: ACTIVE_DETECTIONS.includes(code) })),
     standingDomains: STANDING_DOMAINS,
     maxFine: env.law.maxFine,
@@ -37,6 +58,31 @@ adminRoutes.get(
   '/jurisdictions',
   asyncHandler(async (_req, res) => {
     res.json({ items: await listJurisdictions() });
+  }),
+);
+
+/** GET /powers — The powers of every level, and how many places their laws reach. */
+adminRoutes.get(
+  '/powers',
+  asyncHandler(async (_req, res) => {
+    res.json({ items: await listPowers() });
+  }),
+);
+
+/** GET /laws/findings — What does not hold together among the laws that stand. */
+adminRoutes.get(
+  '/laws/findings',
+  asyncHandler(async (_req, res) => {
+    res.json({ items: await reviewAll() });
+  }),
+);
+
+/** POST /laws/review — The same for a law being written. Nothing is recorded. */
+adminRoutes.post(
+  '/laws/review',
+  validate(reviewBody),
+  asyncHandler(async (req, res) => {
+    res.json({ findings: await reviewLaw({ ...req.body, startsAt: req.body.startsAt ?? new Date() }) });
   }),
 );
 

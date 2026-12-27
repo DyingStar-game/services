@@ -10,13 +10,22 @@ import { laws, offences, type Law, type LocalizedText, type Offence, type Offenc
 import { t } from '../i18n/index.js';
 import { HttpError, notFound } from '../lib/httpError.js';
 import { page, type Page, type PageParams } from '../lib/pagination.js';
-import { fineOf, meets, standingForUnpaid, standingLosses, stepOf, type Measures } from '../rules.js';
-import { creditPlayer, creditTreasury, debitPlayer, debitTreasury, isInsufficientFunds, playerBalance } from './economy.client.js';
+import {
+  conditionsForGame,
+  fineOf,
+  meets,
+  playerAttributesOf,
+  standingForUnpaid,
+  standingLosses,
+  stepOf,
+  type Measures,
+} from '../rules.js';
+import { CURRENCY, creditPlayer, creditTreasury, debitPlayer, debitTreasury, isInsufficientFunds, playerBalance } from './economy.client.js';
 import { jurisdictionOf, lawsInForce } from './laws.service.js';
 import { isSpared } from './permits.service.js';
+import { KnownPlayer } from './player.service.js';
 import { moveStanding, notify } from './social.client.js';
 
-const CURRENCY = 'credits';
 /** How long (ms) a settlement holds an offence before another may try again. */
 const CLAIM_MS = 120_000;
 /** How many offences one sweep settles. */
@@ -55,19 +64,29 @@ export async function report(fact: Fact): Promise<Judgement> {
   const place = await jurisdictionOf(fact.placeId);
   if (!place) return result;
   const inForce = (await lawsInForce([fact.placeId], occurredAt, fact.act)).get(fact.placeId) ?? [];
+  const player = new KnownPlayer(fact.playerId);
   for (const law of inForce) {
     if (fact.lineId && law.lineId !== fact.lineId) continue;
-    const reason = await sparedBy(law, fact, occurredAt);
+    const judged = await complete(law, fact, player, occurredAt);
+    const reason = await sparedBy(law, judged, player, occurredAt);
     if (reason) result.spared.push({ lawId: law.id, reason });
-    else result.offences.push(await note(law, fact, place.name, occurredAt, now));
+    else result.offences.push(await note(law, judged, place.name, occurredAt, now));
   }
   return result;
 }
 
-async function sparedBy(law: Law, fact: Fact, at: Date): Promise<Spared | null> {
+/** The fact with what `law` looks at of the player; as it is when what was seen already clears them. */
+async function complete(law: Law, fact: Fact, player: KnownPlayer, at: Date): Promise<Fact> {
+  if (!conditionsForGame(law.conditions).every((c) => meets(c, fact.measures))) return fact;
+  const names = playerAttributesOf(law.conditions, law.steps);
+  if (names.length === 0) return fact;
+  return { ...fact, measures: { ...fact.measures, ...(await player.measures(names, law.authorityId, at, fact.key)) } };
+}
+
+async function sparedBy(law: Law, fact: Fact, player: KnownPlayer, at: Date): Promise<Spared | null> {
   if (!law.conditions.every((c) => meets(c, fact.measures))) return 'conditions';
   if (!law.detections.includes(fact.detection)) return 'tolerated';
-  return (await isSpared(law, fact.playerId, at)) ? 'exempt' : null;
+  return (await isSpared(law, player, at)) ? 'exempt' : null;
 }
 
 /** How many times this player already broke this law, as far back as it remembers. */

@@ -22,6 +22,7 @@ use serde::Serialize;
 use time::OffsetDateTime;
 use tracing::{info, warn};
 
+use crate::clients::GovernedPlace;
 use crate::db::{catalog, history};
 use crate::error::{AppError, Result};
 use crate::state::AppState;
@@ -88,7 +89,10 @@ pub async fn run_loop(st: AppState) {
 /// Tells the law service which villages [fed] governs: its laws apply there.
 async fn say_places(st: &AppState, fed: &catalog::Federation) -> Result<()> {
     let villages = crate::db::world::active_villages(&st.pool, fed.id).await?;
-    let places: Vec<_> = villages.into_iter().map(|v| (v.id, v.name)).collect();
+    let places: Vec<_> = villages
+        .into_iter()
+        .map(|v| GovernedPlace { id: v.id, name: v.name, own_power: v.political_entity_id })
+        .collect();
     st.clients.law.set_places(fed.political_entity_id, &fed.name, &places).await
 }
 

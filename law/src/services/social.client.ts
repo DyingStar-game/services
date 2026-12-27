@@ -18,9 +18,24 @@ export async function corporationsOf(playerId: string): Promise<string[]> {
   return items.map((c) => c.id);
 }
 
-/** Whether a player belongs to a power. */
-export async function isMemberOf(playerId: string, authorityId: string): Promise<boolean> {
-  return (await call<unknown>('social', 'GET', `/players/${playerId}/politics?entityId=${authorityId}`)) !== null;
+/** The ids of the powers a player belongs to. */
+export async function powersOf(playerId: string): Promise<string[]> {
+  const { items } = await call<{ items: { id: string }[] }>('social', 'GET', `/players/${playerId}/politics?limit=100`);
+  return items.map((p) => p.id);
+}
+
+const PAGE = 100;
+
+/** Every power, whatever its level. */
+export async function listPowers(): Promise<{ id: string; name: string; level: string; parentId: string | null }[]> {
+  type Entity = { id: string; name: string; type: string; parentId: string | null };
+  const found: Entity[] = [];
+  for (;;) {
+    const { items, total } = await call<{ items: Entity[]; total: number }>('social', 'GET', `/politics?limit=${PAGE}&offset=${found.length}`);
+    found.push(...items);
+    if (items.length === 0 || found.length >= total) break;
+  }
+  return [...new Map(found.map(({ id, name, type, parentId }) => [id, { id, name, level: type, parentId }])).values()];
 }
 
 /** Tells a player something, if they are online. Never fails: a lost message must not undo a settlement. */

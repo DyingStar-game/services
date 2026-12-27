@@ -3,6 +3,8 @@
  */
 import { call, UpstreamError } from './upstream.js';
 
+export const CURRENCY = 'credits';
+
 interface Movement {
   amount: number;
   currency: string;

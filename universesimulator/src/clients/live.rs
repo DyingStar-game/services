@@ -331,8 +331,8 @@ struct HttpLaw(Upstream);
 
 #[async_trait]
 impl LawClient for HttpLaw {
-    async fn set_places(&self, authority: Uuid, name: &str, places: &[(Uuid, String)]) -> Result<()> {
-        let places: Vec<Value> = places.iter().map(|(id, name)| json!({ "id": id, "name": name })).collect();
+    async fn set_places(&self, authority: Uuid, name: &str, places: &[GovernedPlace]) -> Result<()> {
+        let places: Vec<Value> = places.iter().map(|p| json!({ "id": p.id, "name": p.name, "localId": p.own_power })).collect();
         let _: Value = self.0.put(&format!("/authorities/{authority}/places"), &json!({ "name": name, "places": places })).await?;
         Ok(())
     }

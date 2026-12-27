@@ -9,7 +9,7 @@ import { t } from '../i18n/index.js';
 import { notFound } from '../lib/httpError.js';
 import { page, type Page, type PageParams } from '../lib/pagination.js';
 import type { Exemption } from '../rules.js';
-import { corporationsOf, isMemberOf, standingOf } from './social.client.js';
+import type { KnownPlayer } from './player.service.js';
 
 export interface NewPermit {
   authorityId: string;
@@ -59,32 +59,32 @@ export async function listPermits(
   return page(items, total, p.limit, p.offset);
 }
 
-async function meetsExemption(e: Exemption, law: Law, playerId: string, at: Date): Promise<boolean> {
+async function meetsExemption(e: Exemption, law: Law, player: KnownPlayer, at: Date): Promise<boolean> {
   switch (e.type) {
     case 'player':
-      return e.id === playerId;
+      return e.id === player.id;
     case 'corporation':
-      return (await corporationsOf(playerId)).includes(e.id);
+      return (await player.corporations()).includes(e.id);
     case 'member':
-      return isMemberOf(playerId, law.authorityId);
+      return player.belongsTo(law.authorityId);
     case 'standing':
-      return ((await standingOf(playerId))[e.domain] ?? 0) >= e.min;
+      return ((await player.standing())[e.domain] ?? 0) >= e.min;
     case 'permit': {
       const held = await db
         .select({ holderId: permits.holderId, holderType: permits.holderType })
         .from(permits)
         .where(and(eq(permits.authorityId, law.authorityId), eq(permits.code, e.code), valid(at)));
-      if (held.some((p) => p.holderId === playerId)) return true;
+      if (held.some((p) => p.holderId === player.id)) return true;
       const corporations = held.filter((p) => p.holderType === 'corporation').map((p) => p.holderId);
       if (corporations.length === 0) return false;
-      const own = await corporationsOf(playerId);
+      const own = await player.corporations();
       return corporations.some((c) => own.includes(c));
     }
   }
 }
 
 /** Whether `law` spares a player. The answers of Social are asked for only when needed. */
-export async function isSpared(law: Law, playerId: string, at: Date): Promise<boolean> {
-  for (const exemption of law.exemptions) if (await meetsExemption(exemption, law, playerId, at)) return true;
+export async function isSpared(law: Law, player: KnownPlayer, at: Date): Promise<boolean> {
+  for (const exemption of law.exemptions) if (await meetsExemption(exemption, law, player, at)) return true;
   return false;
 }

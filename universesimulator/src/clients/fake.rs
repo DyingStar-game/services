@@ -60,7 +60,7 @@ pub struct FakeState {
     pub items: HashMap<Uuid, PoiItem>,
     pub pois: HashMap<Uuid, NewPoi>,
     /// The places each power governs.
-    pub places: HashMap<Uuid, Vec<(Uuid, String)>>,
+    pub places: HashMap<Uuid, Vec<GovernedPlace>>,
     /// What the laws were asked to judge, once per key.
     pub facts: Vec<DamageFact>,
     pub law_down: bool,
@@ -151,7 +151,7 @@ fn err(service: &'static str, status: u16, code: &str) -> AppError {
 
 #[async_trait]
 impl LawClient for FakeWorld {
-    async fn set_places(&self, authority: Uuid, _name: &str, places: &[(Uuid, String)]) -> Result<()> {
+    async fn set_places(&self, authority: Uuid, _name: &str, places: &[GovernedPlace]) -> Result<()> {
         self.with(|s| s.places.insert(authority, places.to_vec()));
         Ok(())
     }

@@ -1,20 +1,34 @@
 /**
- * Settles the offences that are due, every `LAW_SETTLE_INTERVAL_SECONDS`.
+ * What this service does by itself: settling the offences that are due, and reading the powers again.
  */
 import { env } from './config/env.js';
+import { syncPowers } from './services/powers.service.js';
 import { settleDue } from './services/offences.service.js';
 
-/** Starts the sweep; one that lasts longer than the interval is not doubled. */
-export function startSettlement(): void {
-  if (env.law.settleIntervalSeconds === 0) return;
+/** Runs `task` every `seconds`; one that lasts longer than that is not doubled. */
+function every(seconds: number, what: string, task: () => Promise<unknown>): () => void {
   let running = false;
-  setInterval(() => {
+  const run = () => {
     if (running) return;
     running = true;
-    settleDue()
-      .catch((err: unknown) => console.error('[law] settlement failed', err))
+    task()
+      .catch((err: unknown) => console.error(`[law] ${what} failed`, err))
       .finally(() => {
         running = false;
       });
-  }, env.law.settleIntervalSeconds * 1000).unref();
+  };
+  setInterval(run, seconds * 1000).unref();
+  return run;
+}
+
+/** Settles the offences that are due, every `LAW_SETTLE_INTERVAL_SECONDS`. */
+export function startSettlement(): void {
+  if (env.law.settleIntervalSeconds > 0) every(env.law.settleIntervalSeconds, 'settlement', settleDue);
+}
+
+const POWERS_SYNC_SECONDS = 300;
+
+/** Reads the powers from Social now, then every few minutes: a country may join a federation. */
+export function startPowersSync(): void {
+  if (env.social.apiUrl) every(POWERS_SYNC_SECONDS, 'reading the powers', syncPowers)();
 }

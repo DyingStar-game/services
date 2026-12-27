@@ -3,7 +3,7 @@ info:
   title: DyingStar Law API
   version: 0.1.0
   description: 'Laws of the powers, offences and their consequences. A law never prevents an act: it gives it a
-    cost.
+    cost. In a place apply the laws of every power over it (commune, country, federation...).
 
 
     * **Players** and **narrators** send a Keycloak JWT; a `narrator` writes laws on trial, a `narration_lead` (or
@@ -404,6 +404,128 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/admin/powers:
+    get:
+      tags:
+      - admin
+      summary: The powers of every level, and how many places their laws reach
+      responses:
+        '200':
+          description: Powers
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Power'
+                required:
+                - items
+        '401':
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/admin/laws/findings:
+    get:
+      tags:
+      - admin
+      summary: What does not hold together among the laws that stand; those with nothing to say are left out
+      responses:
+        '200':
+          description: Findings by law
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        lawId:
+                          $ref: '#/components/schemas/Id'
+                        findings:
+                          type: array
+                          items:
+                            $ref: '#/components/schemas/Finding'
+                      required:
+                      - lawId
+                      - findings
+                required:
+                - items
+        '401':
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/admin/laws/review:
+    post:
+      tags:
+      - admin
+      summary: What does not hold together in a law being written, alone and beside the laws of every level; nothing
+        is recorded
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LawToReview'
+      responses:
+        '200':
+          description: Findings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  findings:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Finding'
+                required:
+                - findings
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'FORBIDDEN: missing role; LEAD_REQUIRED: the law is, or would be, in force'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: LAW_STARTS_IN_PAST, LAW_ENDS_BEFORE_START or LAW_INCOHERENT, LAW_FINE_TOO_HIGH
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/admin/laws/preview:
     post:
       tags:
@@ -428,7 +550,8 @@ paths:
                   items:
                     $ref: '#/components/schemas/Condition'
                   maxItems: 10
-                  description: All of them must be met.
+                  description: All of them must be met. At most 30 comparisons in all, in groups nested at most
+                    4 deep.
                 steps:
                   type: array
                   items:
@@ -1028,6 +1151,9 @@ paths:
                       name:
                         type: string
                         maxLength: 120
+                      localId:
+                        $ref: '#/components/schemas/Id'
+                        description: The place's own power (its commune), when it has one below this one.
                     required:
                     - id
                     - name
@@ -1113,7 +1239,8 @@ paths:
                             items:
                               $ref: '#/components/schemas/Condition'
                             maxItems: 10
-                            description: All of them must be met.
+                            description: All of them must be met. At most 30 comparisons in all, in groups nested
+                              at most 4 deep.
                           graceMinutes:
                             type: integer
                 required:
@@ -1323,7 +1450,46 @@ components:
         required:
         - type
         - ids
+    Value:
+      description: 'A number, or one worked out from another measure: `times` it, `plus` something.'
+      oneOf:
+      - type: number
+      - type: object
+        properties:
+          attribute:
+            type: string
+          times:
+            type: number
+            default: 1
+          plus:
+            type: number
+            default: 0
+        required:
+        - attribute
     Condition:
+      oneOf:
+      - $ref: '#/components/schemas/Comparison'
+      - $ref: '#/components/schemas/ConditionGroup'
+    ConditionGroup:
+      type: object
+      properties:
+        op:
+          type: string
+          enum:
+          - any
+          - all
+          - none
+        of:
+          type: array
+          items:
+            $ref: '#/components/schemas/Condition'
+          minItems: 1
+          maxItems: 10
+      required:
+      - op
+      - of
+      description: '`any`: one of them at least; `all`: every one; `none`: except when one of them is met.'
+    Comparison:
       oneOf:
       - type: object
         properties:
@@ -1332,7 +1498,7 @@ components:
           op:
             const: at_least
           value:
-            type: number
+            $ref: '#/components/schemas/Value'
         required:
         - attribute
         - op
@@ -1344,7 +1510,7 @@ components:
           op:
             const: at_most
           value:
-            type: number
+            $ref: '#/components/schemas/Value'
         required:
         - attribute
         - op
@@ -1534,6 +1700,13 @@ components:
                       type: array
                       items:
                         type: string
+                    min:
+                      type: number
+                    max:
+                      type: number
+                    about:
+                      const: player
+                      description: 'About who acts: worked out by this service, whatever the act.'
                   required:
                   - type
                   - label
@@ -1594,7 +1767,7 @@ components:
           items:
             $ref: '#/components/schemas/Condition'
           maxItems: 10
-          description: All of them must be met.
+          description: All of them must be met. At most 30 comparisons in all, in groups nested at most 4 deep.
         exemptions:
           type: array
           items:
@@ -1663,7 +1836,7 @@ components:
           items:
             $ref: '#/components/schemas/Condition'
           maxItems: 10
-          description: All of them must be met.
+          description: All of them must be met. At most 30 comparisons in all, in groups nested at most 4 deep.
         exemptions:
           type: array
           items:
@@ -1743,7 +1916,7 @@ components:
           items:
             $ref: '#/components/schemas/Condition'
           maxItems: 10
-          description: All of them must be met.
+          description: All of them must be met. At most 30 comparisons in all, in groups nested at most 4 deep.
         exemptions:
           type: array
           items:
@@ -1865,6 +2038,19 @@ components:
       properties:
         id:
           $ref: '#/components/schemas/Id'
+        power:
+          type: object
+          properties:
+            id:
+              $ref: '#/components/schemas/Id'
+            name:
+              type: string
+            level:
+              type: string
+          required:
+          - id
+          - name
+          - level
         act:
           type: string
           enum:
@@ -1877,7 +2063,7 @@ components:
           items:
             $ref: '#/components/schemas/Condition'
           maxItems: 10
-          description: All of them must be met.
+          description: All of them must be met. At most 30 comparisons in all, in groups nested at most 4 deep.
         graceMinutes:
           type: integer
         steps:
@@ -1911,6 +2097,7 @@ components:
           description: 'Null: until repealed.'
       required:
       - id
+      - power
       - act
       - conditions
       - graceMinutes
@@ -2174,6 +2361,15 @@ components:
           $ref: '#/components/schemas/Id'
         authorityName:
           type: string
+        localId:
+          oneOf:
+          - $ref: '#/components/schemas/Id'
+          - type: 'null'
+        over:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          description: The powers whose laws apply there, the nearest first.
         updatedAt:
           type: string
           format: date-time
@@ -2182,7 +2378,154 @@ components:
       - name
       - authorityId
       - authorityName
+      - localId
+      - over
       - updatedAt
+    Power:
+      type: object
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+        level:
+          type: string
+          description: commune, agglomeration, department, region, country or federation; `unknown` until Social
+            tells.
+        parentId:
+          oneOf:
+          - $ref: '#/components/schemas/Id'
+          - type: 'null'
+        places:
+          type: integer
+      required:
+      - id
+      - name
+      - level
+      - parentId
+      - places
+    LawToReview:
+      type: object
+      properties:
+        authorityId:
+          $ref: '#/components/schemas/Id'
+        act:
+          type: string
+          enum:
+          - damage
+          - parking
+          - driving
+          - presence
+        scope:
+          $ref: '#/components/schemas/Scope'
+        conditions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Condition'
+          maxItems: 10
+          description: All of them must be met. At most 30 comparisons in all, in groups nested at most 4 deep.
+        exemptions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Exemption'
+          maxItems: 20
+          description: One is enough to be spared.
+        detections:
+          type: array
+          items:
+            type: string
+            enum:
+            - auto
+            - guard
+          minItems: 1
+          description: Who may note an offence; what is seen otherwise is tolerated.
+        graceMinutes:
+          type: integer
+          minimum: 0
+          maximum: 10080
+        steps:
+          type: array
+          items:
+            type: array
+            items:
+              $ref: '#/components/schemas/Sanction'
+            minItems: 1
+            maxItems: 5
+          minItems: 1
+          maxItems: 10
+          description: What the first offence costs, then the second... the last stands for all that follow.
+        startsAt:
+          type: string
+          format: date-time
+          description: 'Default: now. Never in the past.'
+        endsAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          description: 'Null: until repealed.'
+        lineId:
+          $ref: '#/components/schemas/Id'
+          description: The law it amends, not to be compared with itself.
+      required:
+      - authorityId
+      - act
+      - steps
+    Finding:
+      type: object
+      properties:
+        code:
+          type: string
+          enum:
+          - never_met
+          - everybody_guilty
+          - dead_branch
+          - everybody_spared
+          - unknown_value
+          - nobody_watches
+          - milder_repeat
+          - unknown_place
+          - applies_nowhere
+          - punished_twice
+          - exemption_undone
+          - undoes_exemption
+          - impossible_to_obey
+        severity:
+          type: string
+          enum:
+          - error
+          - warning
+          description: '`error`: such a law is refused.'
+        path:
+          type: string
+          description: The part of the law concerned, such as conditions.0.of.1.
+        detail:
+          type: string
+          description: '`punished_twice`: same, covered (by the other law) or covers; the values nobody sends, the
+            unknown places, or the exemption (`permit:code`) otherwise.'
+        other:
+          type: object
+          properties:
+            id:
+              $ref: '#/components/schemas/Id'
+            title:
+              $ref: '#/components/schemas/LocalizedText'
+            authorityId:
+              $ref: '#/components/schemas/Id'
+            powerName:
+              type: string
+            enforced:
+              type: boolean
+          required:
+          - id
+          - title
+          - authorityId
+          - powerName
+          - enforced
+      required:
+      - code
+      - severity
+      description: Something that does not hold together.
     Fact:
       type: object
       properties:

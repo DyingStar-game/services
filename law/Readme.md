@@ -12,12 +12,13 @@ Même pile et mêmes conventions que [`mission`](../mission/). Contrat HTTP : [`
 | Partie | Ce qu'elle permet |
 |---|---|
 | **Acte** | `damage`, `parking`, `driving`, `presence` : ce que le jeu voit vraiment |
-| **Conditions** | sur les mesures de l'acte : vitesse, phares, charge, heure locale, zone, alarme de tempête, type de véhicule, coût |
-| **Lieux** | tous ceux du pouvoir, certains seulement, ou tous sauf certains |
+| **Conditions** | sur les mesures de l'acte (vitesse, phares, charge, heure locale, zone, alarme de tempête, type de véhicule, coût) et sur le joueur (compte, infractions et impayés sur 30 jours, appartenance, réputation par domaine) ; elles se combinent : **toutes**, **une au moins**, **sauf** |
+| **Calculs** | comparer une mesure à une autre : « réparation supérieure à 10 % du compte » ; une amende peut suivre la richesse |
+| **Lieux** | tous ceux du pouvoir, certains seulement, ou tous sauf certains ; on peut nommer un village ou un pouvoir entier en dessous |
 | **Témoins** | `auto` (caméra), `guard` (garde) ; ce qu'un autre témoin voit est toléré |
 | **Exemptions** | titulaire d'un permis, membre du pouvoir, corporation, joueur, réputation suffisante |
 | **Délai** | le temps laissé pour réparer (partir, ralentir) |
-| **Paliers** | ce que coûte la 1re infraction, la 2e, etc. : avertissement, amende (fixe et/ou selon une mesure), réputation |
+| **Paliers** | ce que coûte la 1re infraction, la 2e, etc. : avertissement, amende (fixe et/ou selon une mesure), réputation ; un palier peut en cumuler jusqu'à cinq |
 | **Essai** | `enforced: false` : tout est enregistré, rien n'est prélevé ni dit ; pour régler une loi avant de l'appliquer |
 
 Exemples, sans une ligne de code : limite de vitesse à 10 crédits par km/h de trop, phares obligatoires la
@@ -27,13 +28,48 @@ Un nouvel acte ou une nouvelle mesure s'ajoute dans `src/catalogue.ts` (et le je
 nouvelle sanction ou exemption (la prison, par exemple), dans `src/rules.ts`. Le panneau d'administration
 construit son formulaire à partir du catalogue.
 
+## Les niveaux
+
+Social tient la hiérarchie : commune → agglomération → département → région → pays → fédération. Dans un
+village s'appliquent les lois de **tous** les pouvoirs au-dessus de lui, y compris de sa commune.
+
+- Les lois **s'additionnent** : aucune n'annule celle d'un autre niveau, un village ne peut pas dispenser
+  d'une loi fédérale. Chaque pouvoir touche ses propres amendes.
+- Un permis vaut pour le pouvoir qui le donne. Appartenir à une commune, c'est aussi appartenir à son pays
+  et à sa fédération.
+- La hiérarchie est relue toutes les 5 minutes. Un village qui change de pays change de lois. Si Social ne
+  répond pas, la dernière hiérarchie connue reste.
+
+## Les incohérences
+
+`POST /api/admin/laws/review` relit une loi en cours d'écriture, `GET /api/admin/laws/findings` toutes celles
+qui existent. Le calcul est exact (`src/review.ts`), sauf pour des lois si compliquées que la recherche
+s'arrête : il ne dit alors rien plutôt qu'une erreur.
+
+| Refusé à l'écriture | |
+|---|---|
+| `never_met` | les conditions se contredisent : personne ne pourrait l'enfreindre |
+| `everybody_guilty` | tout le monde l'enfreindrait |
+
+| Signalé, sans bloquer | |
+|---|---|
+| `punished_twice` | une autre loi, de n'importe quel niveau, punit déjà le même acte |
+| `impossible_to_obey` | on ne peut pas respecter deux lois à la fois |
+| `exemption_undone`, `undoes_exemption` | ceux qu'une loi épargne sont punis par l'autre |
+| `everybody_spared` | tous les coupables possibles sont exemptés |
+| `dead_branch` | un des choix « une au moins » ne peut jamais servir |
+| `milder_repeat` | la récidive coûte moins cher que la fois d'avant |
+| `unknown_value`, `nobody_watches` | le jeu n'envoie pas cette valeur, ou n'a pas encore ce témoin |
+| `unknown_place`, `applies_nowhere` | un lieu hors du pouvoir, ou aucun lieu |
+
 ## Comment ça marche
 
-1. Le simulateur donne la liste des lieux de chaque pouvoir (`PUT /api/internal/authorities/{id}/places`).
+1. Le simulateur donne les lieux de chaque pouvoir et leur commune (`PUT /api/internal/authorities/{id}/places`).
 2. Un narrateur écrit une loi (`POST /api/admin/laws`), après l'avoir essayée sur un exemple
    (`/laws/preview`).
 3. Le jeu lit ce qu'il doit surveiller (`GET /api/internal/laws`) et signale un **fait**
-   (`POST /api/internal/offences`). C'est le service qui juge, loi par loi.
+   (`POST /api/internal/offences`). C'est le service qui juge, loi par loi. Le jeu ne connaît pas ce qui
+   touche au joueur : il reçoit des conditions sans cette partie, jamais plus strictes que les vraies.
 4. S'il y a un délai, le joueur est averti. Quand la situation cesse (`/offences/cleared`), l'infraction est
    abandonnée.
 5. Le délai passé, l'amende est prélevée et versée au pouvoir. Ce qui ne peut pas être payé est perdu en
@@ -49,7 +85,7 @@ construit son formulaire à partir du catalogue.
 - **Jamais payé deux fois** : chaque mouvement porte une clé, et le montant est écrit avant le débit.
 - **Réputation** : `social` n'a pas de clé contre les doublons. L'infraction est donc close *avant* le
   retrait : une panne à cet instant fait perdre la sanction, jamais la doubler.
-- **Jamais jugé à l'aveugle** : si `social` ne répond pas pour une exemption, le jeu doit resignaler.
+- **Jamais jugé à l'aveugle** : si `social` ou `economie` ne répond pas pour une condition ou une exemption, le jeu doit resignaler.
 - **Plafond** par infraction (`LAW_MAX_FINE`) et arrêt général (`LAW_SETTLE_INTERVAL_SECONDS=0`).
 
 ## Lancer et tester
