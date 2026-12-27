@@ -137,12 +137,18 @@ pub fn definition_of(lent: &Lent, npc: Uuid, character: bool) -> Result<Definiti
     Ok(d)
 }
 
+/// An office of a village: its political entity in `social`, and the title.
+pub type Office = (Uuid, String);
+
 /// What a round leaves for the services to know.
 #[derive(Debug, Default)]
 pub struct Told {
     /// The heads of companies who are NPCs now: company -> NPC; and those let go.
     pub heads: HashMap<Uuid, Uuid>,
     pub heads_gone: Vec<(Uuid, Uuid)>,
+    /// The same for the offices of the villages: (political entity, title) -> NPC.
+    pub officers: HashMap<Office, Uuid>,
+    pub officers_gone: Vec<(Office, Uuid)>,
     /// Who the transfers spare: village -> the citizens somebody would miss, the most spoken to first.
     pub kept: HashMap<Uuid, Vec<i64>>,
 }
@@ -232,7 +238,11 @@ async fn settle(
                 }
                 store.drop_npc(npc).await?;
                 if let Some(head) = lent_of.get(&citizen).and_then(|l| l.head.as_ref()) {
-                    told.heads_gone.push((head.company, npc));
+                    if head.officer {
+                        told.officers_gone.push(((head.company, head.title.clone()), npc));
+                    } else {
+                        told.heads_gone.push((head.company, npc));
+                    }
                 }
                 info!(%citizen, id = %npc, "nobody speaks to this citizen any more: of the crowd again");
             }
@@ -243,10 +253,15 @@ async fn settle(
     let prominent = store.prominent(CHARACTER_PLAYERS, CHARACTER_DAYS).await?;
     let characters = characters(&prominent, &village_of, &links.keys().copied().collect());
     told.kept = kept(&met, &links);
-    told.heads = met
-        .iter()
-        .filter_map(|(l, ..)| Some((l.head.as_ref()?.company, *links.get(&citizen::citizen_id(l))?)))
-        .collect();
+    for (l, ..) in &met {
+        if let (Some(h), Some(npc)) = (&l.head, links.get(&citizen::citizen_id(l))) {
+            if h.officer {
+                told.officers.insert((h.company, h.title.clone()), *npc);
+            } else {
+                told.heads.insert(h.company, *npc);
+            }
+        }
+    }
     let played = met
         .iter()
         .filter_map(|(l, ..)| {

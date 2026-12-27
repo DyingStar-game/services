@@ -20,12 +20,12 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use super::{
-    companies::CompanyHeads,
+    companies::Holders,
     definition::Definition,
     manage::Manager,
     politics::{MayorOffice, Office, SocialPolitics, MAYOR},
     service_http::ServiceHttp,
-    settlers::Told,
+    settlers::{Office as VillageOffice, Told},
     store::Store,
 };
 use crate::{
@@ -230,7 +230,9 @@ pub struct Embodiments {
     /// The mayors kept in office in social; `None` without social.
     mayors: Option<MayorOffice>,
     /// The heads of the power's companies, likewise.
-    heads: Option<CompanyHeads>,
+    heads: Option<Holders<Uuid>>,
+    /// The villages' offices held by citizens, likewise.
+    officers: Option<Holders<VillageOffice>>,
     /// Whom the transfers spare, as last told to universesimulator.
     kept: Option<HashMap<Uuid, Vec<i64>>>,
 }
@@ -253,7 +255,8 @@ impl Embodiments {
             api: UsimApi::new(ServiceHttp::new(http, token, "universesimulator", &cfg.url)),
             wanted: Vec::new(),
             mayors: social.clone().map(|s| MayorOffice::new(SocialPolitics::new(s))),
-            heads: social.map(CompanyHeads::new),
+            heads: social.clone().map(Holders::new),
+            officers: social.map(Holders::new),
             kept: None,
         }
     }
@@ -262,6 +265,9 @@ impl Embodiments {
     pub async fn tell(&mut self, told: Told) {
         if let Some(heads) = self.heads.as_mut() {
             heads.reconcile(&told.heads, told.heads_gone).await;
+        }
+        if let Some(officers) = self.officers.as_mut() {
+            officers.reconcile(&told.officers, told.officers_gone).await;
         }
         if self.kept.as_ref() != Some(&told.kept) {
             match self.api.keep(&told.kept).await {

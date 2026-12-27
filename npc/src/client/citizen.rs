@@ -40,13 +40,16 @@ pub struct Lent {
     pub around: Around,
 }
 
-/// Who heads one of the power's companies (`universesimulator`, `heads` of a village).
+/// Who heads one of the power's companies, or holds an office of their village (`universesimulator`, `heads` and
+/// `officers` of a village).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Head {
-    /// The corporation in `social`.
+    /// The corporation in `social`; the village's political entity for an `officer`.
     pub company: Uuid,
     pub name: String,
     pub title: String,
+    /// Holds an office of the village, and heads no company.
+    pub officer: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -57,6 +60,8 @@ pub struct Around {
     pub inspection: bool,
     /// Refugees came by convoy these last days.
     pub convoy: bool,
+    /// The village's work lacks goods.
+    pub short: bool,
 }
 
 impl Around {
@@ -79,6 +84,26 @@ impl Around {
             out += " Un convoi de réfugiés d'Icare est arrivé au village ces derniers jours, et on en parle beaucoup.";
         } else if self.convoy {
             out += " Tu es arrivé ces derniers jours, par le dernier convoi.";
+        }
+        if self.short {
+            out += match status {
+                Some(Status::Itinerant | Status::Refugee) => {
+                    " Le site manque de marchandises à travailler : moins de tâches, donc moins de paie, et tu comptes ce \
+                     qui te reste pour ta couchette. Tu espères les prochaines livraisons."
+                }
+                Some(Status::Foreman) => {
+                    " Le site manque de marchandises à travailler, mais tes quotas n'ont pas baissé : tu attends les \
+                     prochaines livraisons."
+                }
+                Some(Status::Executive) => {
+                    " Le site manque de marchandises : ARES en fait venir par convoi, au prix fort, et on te demande des \
+                     comptes."
+                }
+                _ => {
+                    " Le site manque de marchandises à travailler et tourne au ralenti ; toi, tu es payé à l'heure, mais \
+                     tu crains que ça ne dure."
+                }
+            };
         }
         out
     }
@@ -210,6 +235,7 @@ impl Lent {
                 guard: o.get("q").and_then(Value::as_bool).unwrap_or(false),
                 inspection: o.get("i").and_then(Value::as_bool).unwrap_or(false),
                 convoy: o.get("y").and_then(Value::as_bool).unwrap_or(false),
+                short: o.get("l").and_then(Value::as_bool).unwrap_or(false),
             },
         })
     }
@@ -228,6 +254,9 @@ impl Lent {
         }
         if let Some(h) = &self.head {
             v["o"] = json!({ "id": h.company, "n": h.name, "t": h.title });
+            if h.officer {
+                v["o"]["f"] = json!(true);
+            }
         }
         v
     }
@@ -236,12 +265,22 @@ impl Lent {
 impl Head {
     fn from_value(v: &Value) -> Option<Self> {
         let text = |k: &str| v.get(k).and_then(Value::as_str).map(super::politics::plain).unwrap_or_default();
-        let head = Self { company: v.get("id")?.as_str()?.parse().ok()?, name: text("n"), title: text("t") };
-        (!head.name.is_empty()).then_some(head)
+        let officer = v.get("f").and_then(Value::as_bool).unwrap_or(false);
+        let head = Self { company: v.get("id")?.as_str()?.parse().ok()?, name: text("n"), title: text("t"), officer };
+        (!head.name.is_empty() && !(officer && head.title.is_empty())).then_some(head)
     }
 
     /// Who they are, in place of a job and a status.
     fn told(&self) -> String {
+        if self.officer {
+            return format!(
+                "Tu occupes le poste de {title} à {name}, sous les ordres du directeur de site. Tu connais les règles et les \
+                 registres du site, tu tiens à ta place, tu restes poli et précis, et tu renvoies au directeur ce qui le \
+                 regarde.",
+                title = self.title,
+                name = self.name,
+            );
+        }
         let title = if self.title.is_empty() { "dirigeant" } else { &self.title };
         format!(
             "Tu es {title} d'{name} : tu diriges cette entreprise d'ARES et tu sièges au conseil planétaire. Tu es dans ce \
@@ -367,9 +406,9 @@ pub fn citizen(lent: &Lent) -> Citizen {
         "Tu es {name}, {} du village. Tu es {temper}. {line} {gender} {does}{around} Tu ne sais rien de ce qui se passe loin du village et tu ne promets rien que tu ne \
          puisses tenir. Tu réponds en une ou deux phrases courtes.",
         match (&lent.head, lent.female) {
-            (Some(_), _) => "de passage loin de la capitale, dans une maison",
-            (None, true) => "habitante",
-            (None, false) => "habitant",
+            (Some(h), _) if !h.officer => "de passage loin de la capitale, dans une maison",
+            (_, true) => "habitante",
+            (_, false) => "habitant",
         },
         gender = if lent.female {
             "Tu es une femme : tu parles de toi au féminin."
@@ -471,6 +510,18 @@ mod tests {
         assert_eq!(of(Some("mine_portal"), None)[2], "mine");
         assert_eq!(of(None, None).len(), 2);
         assert_eq!(of(Some("guard_post"), Some(Status::Guard))[2], "ares_security");
+    }
+
+    #[test]
+    fn an_officer_of_the_village_is_of_the_village_and_kept_as_one() {
+        let v = json!({ "c": 1, "v": "v", "s": 2, "r": "executive", "l": true,
+            "o": { "id": Uuid::from_u128(9), "n": "M0001", "t": "Greffier", "f": true } });
+        let l = Lent::from_value(&v).unwrap();
+        assert!(l.head.as_ref().unwrap().officer && l.around.short);
+        assert_eq!(Lent::from_value(&l.to_value()).unwrap().head, l.head);
+        let persona = citizen(&l).persona;
+        assert!(persona.contains("Greffier à M0001") && persona.contains("habitant du village"), "{persona}");
+        assert!(persona.contains("au prix fort"), "{persona}");
     }
 
     #[test]
