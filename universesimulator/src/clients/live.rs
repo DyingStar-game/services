@@ -84,6 +84,15 @@ impl SocialClient for HttpSocial {
         Ok(answer.is_some_and(|a| a["adopted"] == true))
     }
 
+    async fn ensure_company(&self, company: &WorldCompany) -> Result<Uuid> {
+        #[derive(Deserialize)]
+        struct Created {
+            id: Uuid,
+        }
+        let created: Created = self.0.put(&format!("/corporations/by-ticker/{}", enc(&company.ticker)), &json!(company)).await?;
+        Ok(created.id)
+    }
+
     async fn ancestors(&self, id: Uuid) -> Result<Vec<PoliticalEntity>> {
         self.0.get(&format!("/politics/{id}/ancestors")).await
     }

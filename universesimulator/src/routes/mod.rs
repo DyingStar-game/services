@@ -54,6 +54,7 @@ pub fn build(st: AppState) -> Router {
         .route("/breakdowns/{id}/repaired", put(machines::repaired))
         .route("/damages", put(damages::report))
         .route("/population/presence", put(population::put_presence))
+        .route("/population/kept", put(population::put_kept))
         .route("/population/embodiments", get(population::embodiments))
         .route("/population/embodiments/{id}", put(population::put_embodiment))
         .route("/orders", post(admin::create_order_internal))

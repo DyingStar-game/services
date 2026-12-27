@@ -108,7 +108,12 @@ fn world_json(initial_treasury: i64) -> String {
         "federation": {
             "code": "ARES", "name": "ARES", "kind": "corporation", "planetInternalName": "tarsis_3", "planetPoiUuid": id(PLANET),
             "initialTreasury": initial_treasury, "treasuryFloor": 0, "mintBatch": 100000, "elasticity": 1.0,
-            "offices": { "commune": [{ "name": "Directeur de site", "isHead": true }, { "name": "Résident", "isDefault": true }] }
+            "offices": { "commune": [{ "name": "Directeur de site", "isHead": true }, { "name": "Résident", "isDefault": true }] },
+            "companies": [
+                { "ticker": "ARES", "name": "ARES" },
+                { "ticker": "AMIN", "name": "ARES Mining", "parent": "ARES", "headTitle": "Généralissime" },
+                { "ticker": "AHAU", "name": "ARES Hauling", "parent": "ARES", "headTitle": "Généralissime" }
+            ]
         },
         "resources": [
             { "code": "water", "name": "Water", "category": "water", "unit": "l", "inventoryGoodType": "water", "massPerUnitKg": 1.0, "basePrice": 2.0 },
@@ -192,6 +197,21 @@ async fn import_builds_villages_from_persistence(pool: PgPool) {
     assert_eq!(head(commune.id).as_deref(), Some("Directeur de site"));
     assert_eq!(head(ares.id), None);
     assert_eq!(r.offices_adopted, 3);
+    // Its companies are corporations; the head of each lives in a village of their own.
+    assert_eq!(r.companies, 3);
+    let (holding, mining) = fake.with(|s| (s.companies["ARES"].0, s.companies["AMIN"].1.clone()));
+    assert_eq!((mining.parent_id, mining.ceo_title.as_deref()), (Some(holding), Some("Généralissime")));
+    let mut heads = Vec::new();
+    for v in [V1, V2, V3] {
+        let village = world::get_village(&st.pool, id(v)).await.unwrap().unwrap();
+        heads.push(crate::db::population::village_facts(&st.pool, &village).await.unwrap().heads.into_iter().map(|h| h.name).collect::<Vec<_>>());
+    }
+    assert_eq!(heads.concat().len(), 2, "the holding has nobody here");
+    assert!(heads.iter().all(|h| h.len() <= 1));
+    let saved = crate::db::population::set_kept(&st.pool, &[(id(V1), 7), (id(V1), 7), (id(V2), 3), (Uuid::from_u128(0xdead), 1)]).await.unwrap();
+    assert_eq!(saved, 2);
+    let v1 = world::get_village(&st.pool, id(V1)).await.unwrap().unwrap();
+    assert_eq!(crate::db::population::village_facts(&st.pool, &v1).await.unwrap().kept, [7]);
 
     // Idempotent; admin changes survive a re-import (defaults only fill what is missing).
     let water_id = city_policy.resource_id;

@@ -61,6 +61,18 @@ const DEFAULTS: &[(&str, f64)] = &[
     ("status_refugee_share", 0.05),
     ("status_worker_share", 0.03),
     ("status_foreman_share", 0.03),
+    // Transfers: an itinerant worker stays this many real days at most, then another takes their place (0 = never). Those
+    // who count for players stay (`village_kept`).
+    ("crowd_transfer_days", 30.0),
+    // Curfew of the itinerant workers, but on production sites: hour of the village's day (0..24) they are in by; 0 = none
+    ("crowd_curfew_hour", 22.0),
+    // An officer's visit: one in each period of that many real days (0 = never), and how long it lasts
+    ("event_inspection_every_days", 7.0),
+    ("event_inspection_hours", 12.0),
+    // A convoy of refugees: the same, what it adds to `status_refugee_share`, and how long until its people are settled
+    ("event_convoy_every_days", 14.0),
+    ("event_convoy_share", 0.1),
+    ("event_convoy_fade_days", 4.0),
     // Couplage: the population acts on the economy (0 = no)
     ("couple_economy", 0.0),
 ];

@@ -356,6 +356,28 @@ pub async fn set_presence(pool: &PgPool, villages: &[(Uuid, i32)]) -> Result<usi
     Ok(saved)
 }
 
+/// The most citizens of one village the transfers may spare: beyond, nobody would ever leave.
+pub const MAX_KEPT: usize = 200;
+
+/// Replaces who the transfers spare, in every village. `(village, citizen)`; an unknown village is skipped.
+pub async fn set_kept(pool: &PgPool, kept: &[(Uuid, i64)]) -> Result<usize> {
+    let (villages, citizens): (Vec<Uuid>, Vec<i64>) = kept.iter().copied().unzip();
+    let mut tx = pool.begin().await?;
+    sqlx::query("DELETE FROM village_kept").execute(&mut *tx).await?;
+    let saved = sqlx::query(
+        "INSERT INTO village_kept (village_id, citizen)
+         SELECT k.village, k.citizen FROM UNNEST($1::uuid[], $2::bigint[]) AS k(village, citizen) JOIN villages v ON v.id = k.village
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(villages)
+    .bind(citizens)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    tx.commit().await?;
+    Ok(saved as usize)
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VillageFacts {
@@ -371,6 +393,14 @@ pub struct VillageFacts {
     pub draw_cap: i64,
     /// Shares of the statuses among those at the village's production; the rest are itinerant workers.
     pub statuses: Statuses,
+    /// Who heads a company of the power and lives here, in the order of their tickers (`companies`).
+    pub heads: Vec<CompanyHead>,
+    /// Real days an itinerant worker stays at most (0 = no transfers), and the citizens who are not transferred.
+    pub transfer_days: f64,
+    pub kept: Vec<i64>,
+    /// Hour of the village's day the itinerant workers are in by (0 = no curfew).
+    pub curfew_hour: f64,
+    pub events: VillageEvents,
     /// Which step of the simulation these figures belong to (0 while the engine is off): two machines with the
     /// same revision hold the same figures, whatever the moment they asked.
     pub revision: i64,
@@ -379,6 +409,22 @@ pub struct VillageFacts {
     pub players_present: i32,
     /// False while the engine is off: the figures are then the world file's population, not a living one.
     pub live: bool,
+}
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanyHead {
+    pub corporation_id: Uuid,
+    pub name: String,
+    pub title: String,
+}
+
+/// What the village lives through right now (`population::events`).
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct VillageEvents {
+    /// From and to, unix seconds; told two hours ahead.
+    pub inspection: Option<[i64; 2]>,
+    pub convoy: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -390,9 +436,10 @@ pub struct Statuses {
 
 impl Statuses {
     /// Never negative, never more than everybody.
-    fn of(s: &crate::population::Settings) -> Self {
+    /// `convoy`: how recent the last convoy of refugees is (1 = just arrived).
+    fn of(s: &crate::population::Settings, convoy: f64) -> Self {
         let share = |k: &str| s.get(k).clamp(0.0, 1.0);
-        let (refugee, worker, foreman) = (share("status_refugee_share"), share("status_worker_share"), share("status_foreman_share"));
+        let (refugee, worker, foreman) = ((s.get("status_refugee_share") + s.get("event_convoy_share") * convoy).clamp(0.0, 1.0), share("status_worker_share"), share("status_foreman_share"));
         let over = (refugee + worker + foreman).max(1.0);
         Self { refugee: refugee / over, worker: worker / over, foreman: foreman / over }
     }
@@ -407,6 +454,8 @@ pub async fn village_facts(pool: &PgPool, village: &crate::db::world::Village) -
     let rows: Vec<(String, i64)> = sqlx::query_as("SELECT stage, count FROM population_cohorts WHERE village_id = $1").bind(village.id).fetch_all(&mut *tx).await?;
     let notables: i64 = sqlx::query_scalar("SELECT count(*) FROM notables WHERE village_id = $1 AND died_years IS NULL").bind(village.id).fetch_one(&mut *tx).await?;
     let players: Option<i32> = sqlx::query_scalar("SELECT players FROM village_presence WHERE village_id = $1 AND seen_at > now() - interval '5 minutes'").bind(village.id).fetch_optional(&mut *tx).await?;
+    let heads: Vec<CompanyHead> = sqlx::query_as("SELECT corporation_id, name, head_title AS title FROM companies WHERE seat_village_id = $1 AND head_title IS NOT NULL ORDER BY ticker").bind(village.id).fetch_all(&mut *tx).await?;
+    let kept: Vec<i64> = sqlx::query_scalar("SELECT citizen FROM village_kept WHERE village_id = $1 ORDER BY citizen").bind(village.id).fetch_all(&mut *tx).await?;
     tx.commit().await?;
     let (live, c) = if rows.is_empty() {
         (false, Cohorts::initial(village.population, &crate::population::Settings::default()))
@@ -425,6 +474,8 @@ pub async fn village_facts(pool: &PgPool, village: &crate::db::world::Village) -
     // Not live: nothing moves, so the revision is always 0.
     let revision = if live { (state.years * 1_000_000.0).round() as i64 } else { 0 };
     let settings = load_settings(pool).await?.for_village(village.id, village.village_type.as_deref());
+    let now_h = time::OffsetDateTime::now_utc().unix_timestamp() as f64 / 3600.0;
+    let events = crate::population::events::at(state.seed, village.id.as_u128(), now_h, &settings);
     Ok(VillageFacts {
         village_id: village.id,
         children: c.child,
@@ -434,7 +485,12 @@ pub async fn village_facts(pool: &PgPool, village: &crate::db::world::Village) -
         notables,
         crowd: crowd_size(c.total(), notables),
         draw_cap: settings.get("crowd_draw_cap").round().max(0.0) as i64,
-        statuses: Statuses::of(&settings),
+        statuses: Statuses::of(&settings, events.convoy),
+        heads,
+        transfer_days: settings.get("crowd_transfer_days").max(0.0),
+        kept,
+        curfew_hour: settings.get("crowd_curfew_hour").clamp(0.0, 24.0),
+        events: VillageEvents { inspection: events.inspection.map(|(from, to)| [from, to].map(|h| (h * 3600.0).round() as i64)), convoy: events.convoy > 0.0 },
         revision,
         identity_seed: format!("{}:{}", state.seed, village.id),
         players_present: players.unwrap_or(0),

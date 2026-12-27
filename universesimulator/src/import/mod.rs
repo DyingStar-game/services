@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 use uuid::Uuid;
 
-use crate::clients::{Holder, Office, PoiItem, PoliticalEntity};
+use crate::clients::{Holder, Office, PoiItem, PoliticalEntity, WorldCompany};
 use crate::db::{catalog::{self, Federation, FederationInput, Resource, ResourceInput}, history, world::{self, CachedEntity, FlowInput, MineralSourceInput, PoiCache, VillageInput, VillagePolicy}};
 use crate::error::{AppError, Result};
 use crate::state::AppState;
@@ -58,6 +58,23 @@ pub struct FederationFile {
     /// offices somebody has changed keeps them.
     #[serde(default)]
     pub offices: BTreeMap<String, Vec<Office>>,
+    /// Its companies, a holding before its subsidiaries: corporations in social, their head vacant.
+    #[serde(default)]
+    pub companies: Vec<CompanyFile>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CompanyFile {
+    pub ticker: String,
+    pub name: String,
+    pub description: Option<String>,
+    /// Ticker of its holding, listed before it.
+    pub parent: Option<String>,
+    /// What its head is called. With one, a citizen of a village is that person; without, nobody on this planet is.
+    pub head_title: Option<String>,
+    /// The village its head lives in, by name; one of its own among the villages otherwise.
+    pub seat: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -194,6 +211,7 @@ pub struct ImportReport {
     pub entities_found: usize,
     /// Entities that took the offices of the world file.
     pub offices_adopted: usize,
+    pub companies: usize,
     pub resources: usize,
     pub villages: usize,
     pub warehouses: usize,
@@ -223,6 +241,50 @@ fn check_offices(offices: &BTreeMap<String, Vec<Office>>) -> Result<()> {
         if !one(|o| o.is_head) || !one(|o| o.is_default) || list.iter().any(|o| o.is_head && o.is_default) {
             return Err(AppError::BadRequest(format!("federation.offices.{level}: exactly one head and one default office, not the same")));
         }
+    }
+    Ok(())
+}
+
+/// The companies of the power, and the village each head lives in: the file's, else the one it has, else one of its own
+/// as long as there are enough villages.
+async fn found_companies(st: &AppState, fed: &Federation, companies: &[CompanyFile], villages: &[(Uuid, String)], report: &mut ImportReport) -> Result<()> {
+    let mut ids: HashMap<&str, Uuid> = HashMap::new();
+    let mut by_name: Vec<&(Uuid, String)> = villages.iter().collect();
+    by_name.sort_by(|a, b| a.1.cmp(&b.1));
+    let headed: Vec<&str> = companies.iter().filter(|c| c.head_title.is_some()).map(|c| c.ticker.as_str()).collect();
+    for c in companies {
+        let parent_id = match &c.parent {
+            Some(p) => Some(*ids.get(p.as_str()).ok_or_else(|| AppError::BadRequest(format!("company {}: its parent {p} is not listed before it", c.ticker)))?),
+            None => None,
+        };
+        let wanted = WorldCompany {
+            ticker: c.ticker.clone(),
+            name: c.name.clone(),
+            description: c.description.clone(),
+            ceo_title: c.head_title.clone(),
+            parent_id,
+            political_entity_id: fed.political_entity_id,
+        };
+        let id = st.clients.social.ensure_company(&wanted).await?;
+        ids.insert(&c.ticker, id);
+        let named = c.seat.as_ref().and_then(|s| by_name.iter().find(|v| v.1 == *s)).map(|v| v.0);
+        let own = headed.iter().position(|t| *t == c.ticker).filter(|_| !by_name.is_empty()).map(|i| by_name[i * by_name.len() / headed.len().max(1)].0);
+        sqlx::query(
+            "INSERT INTO companies (corporation_id, federation_id, ticker, name, head_title, seat_village_id)
+             VALUES ($1, $2, $3, $4, $5, COALESCE($6, $7))
+             ON CONFLICT (federation_id, ticker) DO UPDATE SET corporation_id = $1, name = $4, head_title = $5,
+                seat_village_id = COALESCE($6, companies.seat_village_id, $7)",
+        )
+        .bind(id)
+        .bind(fed.id)
+        .bind(&c.ticker)
+        .bind(&c.name)
+        .bind(&c.head_title)
+        .bind(named)
+        .bind(own)
+        .execute(&st.pool)
+        .await?;
+        report.companies += 1;
     }
     Ok(())
 }
@@ -559,6 +621,10 @@ pub async fn import(st: &AppState, file: WorldFile) -> Result<ImportReport> {
         return Ok(report);
     }
 
+    // 5c. The power's companies, their heads among the villagers.
+    let named: Vec<(Uuid, String)> = positions.iter().map(|(id, name, _)| (*id, name.clone())).collect();
+    found_companies(st, &fed, &file.federation.companies, &named, &mut report).await?;
+
     // 6. Routes: nearest neighbours and the extra ones; the automatic routes no longer wanted
     //    (e.g. a long link made obsolete by a new village in between) are removed.
     let pair = |a: Uuid, b: Uuid| if a < b { (a, b) } else { (b, a) };
@@ -643,6 +709,13 @@ mod tests {
         let mut offices = file.federation.offices;
         check_offices(&offices).unwrap();
         assert!(offices["commune"].iter().any(|o| o.is_head && o.name == "Directeur de site"));
+        // Social's rules on names and tickers.
+        let companies = &file.federation.companies;
+        assert_eq!(companies.iter().filter(|c| c.parent.as_deref() == Some("ARES")).count(), 10, "the ten subsidiaries");
+        for c in companies {
+            assert!((2..=5).contains(&c.ticker.len()) && c.ticker.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()), "{}", c.ticker);
+            assert!(c.name.chars().count() <= 48);
+        }
         offices.get_mut("commune").unwrap().retain(|o| !o.is_head);
         assert!(check_offices(&offices).is_err(), "nobody heads it");
     }

@@ -5,6 +5,7 @@
 //! change shape when places do.
 
 pub mod clock;
+pub mod events;
 pub mod funds;
 pub mod migration;
 #[cfg(test)]

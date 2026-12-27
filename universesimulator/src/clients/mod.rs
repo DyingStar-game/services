@@ -29,6 +29,21 @@ pub struct PoliticalEntity {
     pub parent_id: Option<Uuid>,
 }
 
+/// A company of a power, as `social` creates it (an existing one is left as it is).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorldCompany {
+    #[serde(skip)]
+    pub ticker: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ceo_title: Option<String>,
+    pub parent_id: Option<Uuid>,
+    pub political_entity_id: Uuid,
+}
+
 /// One office of a political entity, as `social` takes it. The head gets every permission.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -53,6 +68,8 @@ pub trait SocialClient: Send + Sync {
     async fn set_parent(&self, id: Uuid, parent_id: Option<Uuid>) -> Result<()>;
     /// Gives an entity these offices, unless somebody has changed its own. Whether they were replaced.
     async fn adopt_offices(&self, id: Uuid, offices: &[Office]) -> Result<bool>;
+    /// The company of the world with this ticker, created without a head when there is none. Its id.
+    async fn ensure_company(&self, company: &WorldCompany) -> Result<Uuid>;
     /// Ancestors from the direct parent up to the root.
     async fn ancestors(&self, id: Uuid) -> Result<Vec<PoliticalEntity>>;
     /// Tells a player something (`{type, data}`), while they are online; not delivered is no error.

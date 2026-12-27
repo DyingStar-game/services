@@ -21,6 +21,19 @@
     "urgencyMax": 1.0,
     "minerShare": 0.6,
     "legBaseReward": 2000,
+    "companies": [
+      { "ticker": "ARES", "name": "ARES", "description": "La mégacorporation qui exploite Sandbox. Dix filiales, une seule direction : la Chambre." },
+      { "ticker": "AMIN", "name": "ARES Mining", "description": "Extrait et raffine le minerai.", "parent": "ARES", "headTitle": "Généralissime" },
+      { "ticker": "AHAU", "name": "ARES Hauling", "description": "Transporte les marchandises et les gens.", "parent": "ARES", "headTitle": "Généralissime" },
+      { "ticker": "AMAC", "name": "ARES Machinery", "description": "Construit et répare les machines et les véhicules.", "parent": "ARES", "headTitle": "Généralissime" },
+      { "ticker": "AENE", "name": "ARES Energy", "description": "Fournit l'électricité.", "parent": "ARES", "headTitle": "Généralissime" },
+      { "ticker": "APHA", "name": "ARES Pharma", "description": "Fabrique les médicaments.", "parent": "ARES", "headTitle": "Généralissime" },
+      { "ticker": "ALIV", "name": "ARES Living", "description": "Fournit la nourriture et les vêtements.", "parent": "ARES", "headTitle": "Généralissime" },
+      { "ticker": "ASEC", "name": "ARES Security", "description": "Garde les sites et surveille les convois.", "parent": "ARES", "headTitle": "Généralissime" },
+      { "ticker": "ASCI", "name": "ARES Science", "description": "Fait la recherche.", "parent": "ARES", "headTitle": "Généralissime" },
+      { "ticker": "ACOR", "name": "ARES Corp", "description": "Gère l'argent et le personnel.", "parent": "ARES", "headTitle": "Généralissime" },
+      { "ticker": "AINF", "name": "ARES Infra", "description": "Bâtit les villages, les villes et les routes.", "parent": "ARES", "headTitle": "Généralissime" }
+    ],
     "offices": {
       "commune": [
         { "name": "Directeur de site", "isHead": true },

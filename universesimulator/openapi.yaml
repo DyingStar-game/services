@@ -1083,6 +1083,50 @@ paths:
                     type: integer
         '400':
           $ref: '#/components/responses/Error'
+  /api/internal/population/kept:
+    put:
+      tags:
+      - Internal
+      operationId: putPopulationKept
+      summary: The NPC client says which citizens count for players; the monthly transfers spare them (replaces the previous list; unknown villages are skipped)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [villages]
+              properties:
+                villages:
+                  type: array
+                  maxItems: 5000
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [villageId, citizens]
+                    properties:
+                      villageId:
+                        $ref: '#/components/schemas/Uuid'
+                      citizens:
+                        type: array
+                        maxItems: 200
+                        items:
+                          type: integer
+                          minimum: 0
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [saved]
+                properties:
+                  saved:
+                    type: integer
+        '400':
+          $ref: '#/components/responses/Error'
   /api/internal/population/embodiments:
     get:
       tags:
@@ -2928,6 +2972,11 @@ components:
       - crowd
       - drawCap
       - statuses
+      - heads
+      - transferDays
+      - kept
+      - curfewHour
+      - events
       - revision
       - identitySeed
       - playersPresent
@@ -2965,6 +3014,44 @@ components:
               type: number
             foreman:
               type: number
+        heads:
+          type: array
+          description: Heads of the power's companies who live here, by ticker; the game gives each a citizen
+          items:
+            type: object
+            required: [corporationId, name, title]
+            properties:
+              corporationId:
+                $ref: '#/components/schemas/Uuid'
+              name:
+                type: string
+              title:
+                type: string
+        transferDays:
+          type: number
+          description: Real days an itinerant worker stays at most before another takes their place (0 = never)
+        kept:
+          type: array
+          description: Citizens the transfers spare (they count for players)
+          items:
+            type: integer
+        curfewHour:
+          type: number
+          description: Hour of the village's day (0..24) the itinerant workers are in by (0 = no curfew)
+        events:
+          type: object
+          required: [inspection, convoy]
+          properties:
+            inspection:
+              type: [array, 'null']
+              description: An officer of the power's police visits, from and to (unix seconds; told two hours ahead)
+              items:
+                type: integer
+              minItems: 2
+              maxItems: 2
+            convoy:
+              type: boolean
+              description: A convoy of refugees arrived lately (counted in statuses.refugee)
         revision:
           type: integer
           description: The simulation step these figures belong to (0 while not live). The same revision means the same figures for everyone; the figures and the revision are read in one snapshot
@@ -3230,6 +3317,7 @@ components:
       - entitiesCreated
       - entitiesFound
       - officesAdopted
+      - companies
       - resources
       - villages
       - warehouses
@@ -3249,6 +3337,9 @@ components:
           $ref: '#/components/schemas/Uuid'
         entitiesCreated:
           type: integer
+        companies:
+          type: integer
+          description: Companies of the world file (`federation.companies`), corporations in social.
         officesAdopted:
           type: integer
           description: Entities that took the offices of the world file (`federation.offices`).

@@ -125,6 +125,29 @@ pub async fn put_presence(State(st): State<AppState>, Extension(c): Extension<Ca
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct KeptBody {
+    pub villages: Vec<KeptVillage>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct KeptVillage {
+    pub village_id: Uuid,
+    pub citizens: Vec<i64>,
+}
+
+/// The NPC client says which citizens count for players: the monthly transfers spare them. Replaces the previous list.
+pub async fn put_kept(State(st): State<AppState>, Extension(c): Extension<Caller>, Json(body): Json<KeptBody>) -> Result<Json<Value>> {
+    c.require_role(crate::auth::ROLE_WRITE)?;
+    if body.villages.len() > 5000 || body.villages.iter().any(|v| v.citizens.len() > db::MAX_KEPT || v.citizens.iter().any(|n| *n < 0)) {
+        return Err(AppError::BadRequest(format!("at most 5000 villages and {} citizens each, numbers >= 0", db::MAX_KEPT)));
+    }
+    let list: Vec<(Uuid, i64)> = body.villages.iter().flat_map(|v| v.citizens.iter().map(|n| (v.village_id, *n))).collect();
+    Ok(Json(json!({ "saved": db::set_kept(&st.pool, &list).await? })))
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EmbodimentQuery {
     pub village: Option<Uuid>,
