@@ -339,7 +339,7 @@ impl Bm25Lore {
 
 impl LoreStore for Bm25Lore {
     fn search(&self, query: &str, scope: &[String], limit: usize) -> Vec<Passage> {
-        let q: BTreeSet<String> = tokens(query).into_iter().collect();
+        let q: BTreeSet<String> = asked_words(query).into_iter().collect();
         if q.is_empty() || limit == 0 {
             return Vec::new();
         }
@@ -374,6 +374,27 @@ fn tokens(text: &str) -> Vec<String> {
     crate::dialogue::normalize(text).split(' ').filter(|w| w.chars().count() >= 3).map(stem).collect()
 }
 
+/// Words of a question that say nothing of what it is about: they brought passages beside the point, which a small model
+/// then told as an answer.
+const EMPTY: [&str; 66] = [
+    "les", "des", "une", "est", "sont", "suis", "etes", "que", "qui", "quoi", "quel", "quelle", "quels", "quelles",
+    "comment", "pourquoi", "quand", "combien", "ici", "dans", "sur", "pour", "avec", "sans", "par", "pas", "plus",
+    "tout", "tous", "toi", "moi", "vous", "nous", "elle", "ils", "elles", "ton", "tes", "votre", "vos", "mon", "mes",
+    "son", "ses", "cette", "ces", "cela", "bien", "tres", "peu", "fait", "fais", "faire", "sais", "savoir", "peux",
+    "dis", "dire", "parle", "parler", "connais", "coin", "the", "what", "who", "where",
+];
+
+fn asked_words(query: &str) -> Vec<String> {
+    let words = crate::dialogue::normalize(query);
+    let said: Vec<&str> = words.split(' ').filter(|w| !EMPTY.contains(w)).collect();
+    let has = |any: &[&str]| words.split(' ').any(|w| any.contains(&w));
+    // « On est où ? », « where are we »: nothing but empty words, and still a question.
+    if tokens(&said.join(" ")).is_empty() && has(&["ou", "where"]) && has(&["on", "sommes", "suis", "we", "am"]) {
+        return tokens("sommes");
+    }
+    tokens(&said.join(" "))
+}
+
 /// The plural, then one ending of the verb or of the feminine, as long as four letters remain.
 fn stem(word: &str) -> String {
     let w = word.strip_suffix('s').or_else(|| word.strip_suffix('x')).unwrap_or(word);
@@ -401,6 +422,14 @@ impl LoreStore for FakeLore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_empty_words_of_a_question_find_nothing() {
+        assert!(asked_words("Tu es qui, toi ? Et vous, comment ça va ici ?").is_empty());
+        assert_eq!(asked_words("Qui commande ici ?"), tokens("commande"));
+        assert_eq!(asked_words("On est où ici ?"), tokens("sommes"));
+        assert!(EMPTY.iter().all(|w| crate::dialogue::normalize(w) == *w), "as the phrase is once normalised");
+    }
 
     const PAGE: &str = "---\nid: tarsis-3\nniveau: public\ntags: [tarsis_3]\n---\n# Tarsis 3\n\nTarsis 3 est une colonie minière sur une lune aride. On y extrait du minerai de fer.\n\n---\nid: ares\nniveau: local\ntags: [ares, tarsis_3]\nroles: [villager]\n---\nLa corporation Arès contrôle le port de Tarsis 3 et en tire les droits de passage.\n\n---\nid: coffre\nniveau: secret\ntags: [ares]\n---\nLe coffre du directeur cache un journal.\n\n---\nid: bruit\nniveau: rumeur\ntags: [ares]\n---\nOn dit que le directeur d'Arès vend du minerai en cachette.\n";
 

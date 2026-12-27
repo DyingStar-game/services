@@ -162,6 +162,17 @@ pub fn citizen_name(lent: &Lent) -> String {
     format!("{} {}", given[pick(lent, "first", given.len())], FAMILY[pick(lent, "family", FAMILY.len())])
 }
 
+/// What of the lore they know (`llm::lore`, tags): what is told in the village, and what their work teaches.
+pub fn knowledge_of(workplace: Option<&str>) -> Vec<String> {
+    let work = match workplace {
+        Some("cargo_depot") => "depot",
+        Some("garage") => "garage",
+        Some(w) if w.starts_with("mine_") || w == "changing_rooms" => "mine",
+        _ => "",
+    };
+    ["tarsis_3", "village", work].into_iter().filter(|t| !t.is_empty()).map(String::from).collect()
+}
+
 /// Who the lent citizen is: a name, a temper, a job, and what they know and do not.
 pub fn citizen(lent: &Lent) -> Citizen {
     let name = citizen_name(lent);
@@ -228,6 +239,13 @@ mod tests {
         assert_eq!(Day { lag: 12.0, ..day }.phase(23.0, 24.0), Phase::Work, "works at night");
         let broken = json!({ "c": 1, "v": "v", "s": 2, "h": [1, 0], "w": [3, 0, 4], "t": [6, 17, 22, 0] });
         assert_eq!(Lent::from_value(&broken).unwrap().day, None);
+    }
+
+    #[test]
+    fn a_citizen_knows_the_village_and_their_work() {
+        assert_eq!(knowledge_of(Some("garage")), ["tarsis_3", "village", "garage"]);
+        assert_eq!(knowledge_of(Some("mine_portal"))[2], "mine");
+        assert_eq!(knowledge_of(None).len(), 2);
     }
 
     #[test]

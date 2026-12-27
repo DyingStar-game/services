@@ -98,6 +98,7 @@ pub fn definition_of(lent: &Lent, npc: Uuid) -> Result<Definition> {
     let mut d = Definition::parse_as(&yaml, &key_of(citizen::citizen_id(lent)))?;
     if let Some(llm) = d.llm.as_mut() {
         llm.persona = Some(who.persona);
+        llm.knowledge = citizen::knowledge_of(lent.workplace.as_deref());
         llm.remembers_as = Some(citizen::citizen_id(lent));
     }
     if let Some(day) = &lent.day {

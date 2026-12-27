@@ -49,8 +49,9 @@ npc-client lore search config/lore "qui contrôle le port ?" --knowledge ares,vi
 `check` refuse un en-tête incomplet, un niveau inconnu, un `id` en double. `search` montre ce que
 saurait un PNJ de ce périmètre ; « nothing » veut dire qu'il répondrait qu'il ne sait pas.
 
-`config/lore/tarsis_3/exemple.md` n'est qu'une page d'exemple de la convention, à remplacer par
-l'export du wiki de l'équipe narrative.
+`config/lore/tarsis_3/` vient de la documentation narrative (developer.dyingstar-game.com, « narrativeDesign », lue le
+27 décembre 2026) : rien n'y est inventé. `secrets.md` reste dans le dépôt mais hors des images (`.dockerignore`). Un
+citoyen connaît le village et son métier (`client::citizen::knowledge_of`). Les mots vides d'une question ne comptent pas.
 
 **Pas fait** : service `lore` pour les passages débloquables par progression, embeddings, paquets par
 rôle générés en CI (le filtrage par `knowledge` à l'exécution et l'exclusion des `secret` au chargement
