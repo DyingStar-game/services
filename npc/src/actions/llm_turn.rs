@@ -759,14 +759,7 @@ impl LlmTurn {
                 self.speak(ctx, &h.uuid, text).await?;
             }
             Line::Brief { brief, facts, fallback } => {
-                let mut b = format!("\nTu suis un dialogue écrit. Consigne pour ta réplique : {brief}.");
-                if !facts.is_empty() {
-                    b.push_str(&format!(" Faits que tu peux donner, et aucun autre : {}.", facts.join(" ; ")));
-                }
-                if let Some(f) = &fallback {
-                    b.push_str(&format!(" Exemple de réplique, à dire avec tes mots : « {f} »."));
-                }
-                b.push_str(" Réponds en une ou deux phrases, avec ta façon de parler.");
+                let b = crate::dialogue::told_to_model(&brief, &facts, fallback.as_deref());
                 // Le modèle se tait : la réplique écrite, s'il y en a une.
                 if !self.formulate(ctx, &h.uuid, b, data.clone(), "dialogue").await? {
                     if let Some(f) = fallback {
@@ -957,31 +950,7 @@ impl LlmTurn {
 
     /// Sa persona, et sa façon de parler tirée de ses dialogues (ton, exemples).
     fn persona(&self, cfg: &LlmConfig) -> String {
-        let mut p = cfg.persona.clone().unwrap_or_default();
-        if let Some(style) = self.dialogues.lock().unwrap().style() {
-            p.push('\n');
-            p.push_str(&style);
-        }
-        // His voice, shown by example: a small model copies what it is shown.
-        let quote = |l: &[String]| {
-            l.iter()
-                .take(3)
-                .map(|x| format!("« {} »", crate::llm::validate::sanitize_text(x)))
-                .collect::<Vec<_>>()
-                .join(" ; ")
-        };
-        let written = self.dialogues.lock().unwrap().language();
-        if let Some(line) = cfg.language_line(written.as_deref()) {
-            p.push('\n');
-            p.push_str(&line);
-        }
-        if !cfg.examples.is_empty() {
-            p.push_str(&format!("\nTa façon de parler, par exemple : {}.", quote(&cfg.examples)));
-        }
-        if !cfg.counter_examples.is_empty() {
-            p.push_str(&format!("\nTu ne dis jamais des choses comme : {}.", quote(&cfg.counter_examples)));
-        }
-        p
+        cfg.persona_with(&self.dialogues.lock().unwrap())
     }
 
     /// Une réplique que le modèle formule d'après `brief`, avec sa persona, pour

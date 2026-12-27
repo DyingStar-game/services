@@ -721,6 +721,31 @@ impl LlmConfig {
         settings.tier_of(self.effective_model(settings))
     }
 
+    /// Its persona as the model gets it: with the tone, the examples and the language of its written dialogues
+    /// (in game and in the studio's trial).
+    pub fn persona_with(&self, dialogues: &crate::dialogue::Dialogues) -> String {
+        let mut p = self.persona.clone().unwrap_or_default();
+        if let Some(style) = dialogues.style() {
+            p.push('\n');
+            p.push_str(&style);
+        }
+        // His voice, shown by example: a small model copies what it is shown.
+        let quote = |l: &[String]| {
+            l.iter().take(3).map(|x| format!("« {} »", validate::sanitize_text(x))).collect::<Vec<_>>().join(" ; ")
+        };
+        if let Some(line) = self.language_line(dialogues.language().as_deref()) {
+            p.push('\n');
+            p.push_str(&line);
+        }
+        if !self.examples.is_empty() {
+            p.push_str(&format!("\nTa façon de parler, par exemple : {}.", quote(&self.examples)));
+        }
+        if !self.counter_examples.is_empty() {
+            p.push_str(&format!("\nTu ne dis jamais des choses comme : {}.", quote(&self.counter_examples)));
+        }
+        p
+    }
+
     /// The line of the persona that fixes his language, when he has only one: an exception to the
     /// rule « answer in the player's language » (a foreigner, an alien, a villager with his dialect).
     /// `written`: the language its dialogues are written in; its own `llm.language` comes first.

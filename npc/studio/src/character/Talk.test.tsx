@@ -33,3 +33,41 @@ describe('the prompt preview of a character', () => {
     expect(api.writes().map((w) => w.call)).toEqual(['POST /api/characters/prompt']);
   });
 });
+
+describe('the trial talk', () => {
+  const answer = { say: null, source: 'model', dialogue: null, node: null, ended: false, choice: null, lore: [], model: 'm', latencyMs: 1 };
+  const say = (text: string) => {
+    fireEvent.change(screen.getByLabelText('Votre réplique'), { target: { value: text } });
+    fireEvent.click(screen.getByRole('button', { name: 'Dire' }));
+  };
+
+  it('says where each line comes from, and sends the talk so far with the branch the model picked', async () => {
+    const answers = [
+      { ...answer, say: 'Tu sais miner ?', source: 'written', dialogue: 'forge', node: 'accueil', choice: 0 },
+      { ...answer, source: 'noText', dialogue: 'forge', node: 'proposer', ended: true },
+    ];
+    const api = mockApi({ 'POST /api/characters/talk': () => answers.shift() });
+    render(<Talk d={form} />);
+    say('Du travail ?');
+    await screen.findByText(/Réplique écrite « accueil »/);
+    fireEvent.click(screen.getByLabelText(/Sans modèle de langage/));
+    say('Oui');
+    await screen.findByText(/il reste muet/);
+    expect(api.writes()[1].body).toMatchObject({
+      text: 'Oui',
+      history: [['player', 'Du travail ?'], ['npc', 'Tu sais miner ?']],
+      choices: [0],
+      lang: 'fr',
+      withoutModel: true,
+    });
+  });
+
+  it('gives the line back when nobody answered', async () => {
+    mockApi({});
+    render(<Talk d={form} />);
+    say('Bonjour');
+    await screen.findByRole('alert');
+    expect((screen.getByLabelText('Votre réplique') as HTMLInputElement).value).toBe('Bonjour');
+    expect(screen.getByText('Dites-lui quelque chose.')).toBeTruthy();
+  });
+});

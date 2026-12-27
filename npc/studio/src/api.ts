@@ -27,6 +27,9 @@ export type Bench = Schemas['Bench'];
 export type MindCatalog = Schemas['MindCatalog'];
 export type DefinitionCatalog = Schemas['DefinitionCatalog'];
 export type TryStep = Schemas['TryStep'];
+/** The talk so far, as sent with each line (nothing is kept by the client). */
+export type TalkPast = { history: [string, string][]; choices: (number | null)[]; lang: string };
+export type TalkAnswer = Reply<'talkToCharacter'>;
 export type CharacterPrompt = Reply<'characterPrompt'>;
 export type CharacterBench = Reply<'characterBench'>;
 /** One case of the bench written by an author (the format of `config/eval/cases.yaml`). */
@@ -112,13 +115,13 @@ export const api = {
   dashboard: () => call<Reply<'dashboard'>>('GET', '/api/dashboard'),
   auth: () => call<Reply<'authInfo'>>('GET', '/api/auth'),
   renameCharacter: (key: string, name: string) => call<Reply<'renameCharacter'>>('POST', `/api/characters/${enc(key)}/rename`, { name }),
-  talk: (form: unknown, text: string, history: [string, string][]) =>
-    call<Reply<'talkToCharacter'>>('POST', '/api/characters/talk', { form, text, history }),
+  talk: (form: unknown, text: string, how: TalkPast & { withoutModel: boolean }) =>
+    call<TalkAnswer>('POST', '/api/characters/talk', { form, text, ...how }),
   speedLlm: () => call<Reply<'speedLlm'>>('POST', '/api/settings/llm/speed', {}),
   characterBench: (form: unknown, families: string[], cases: BenchCase[]) =>
     call<Reply<'characterBench'>>('POST', '/api/characters/bench', { form, families, cases }),
-  characterPrompt: (form: unknown, text: string, history: [string, string][]) =>
-    call<Reply<'characterPrompt'>>('POST', '/api/characters/prompt', { form, text, history }),
+  characterPrompt: (form: unknown, text: string, past: TalkPast) =>
+    call<Reply<'characterPrompt'>>('POST', '/api/characters/prompt', { form, text, ...past }),
   suggestPersona: (b: Body<'suggestPersona'>) => call<Reply<'suggestPersona'>>('POST', '/api/characters/persona', b),
   suggestName: () => call<Reply<'suggestName'>>('GET', '/api/names/suggest'),
   checkName: (name: string) => call<Reply<'checkName'>>('GET', `/api/names/check?name=${enc(name)}`),

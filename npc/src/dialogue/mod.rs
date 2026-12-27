@@ -166,6 +166,24 @@ pub enum Line {
     Brief { brief: String, facts: Vec<String>, fallback: Option<String> },
 }
 
+/// What the model is told of a [`Line::Brief`], after the situation: the same in game and in the studio's trial.
+pub fn told_to_model(brief: &str, facts: &[String], fallback: Option<&str>) -> String {
+    let mut b = format!("\nTu suis un dialogue écrit. Consigne pour ta réplique : {brief}.");
+    if !facts.is_empty() {
+        b.push_str(&format!(" Faits que tu peux donner, et aucun autre : {}.", facts.join(" ; ")));
+    }
+    if let Some(f) = fallback {
+        b.push_str(&format!(" Exemple de réplique, à dire avec tes mots : « {f} »."));
+    }
+    b.push_str(" Réponds en une ou deux phrases, avec ta façon de parler.");
+    b
+}
+
+/// The value a fact set by a node has for conditions (a yes is 1, a text is nothing).
+pub fn fact_value(v: &serde_yaml::Value) -> f64 {
+    v.as_f64().or_else(|| v.as_bool().map(|b| f64::from(u8::from(b)))).unwrap_or(0.0)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Choice {
     words: Vec<Vec<String>>,

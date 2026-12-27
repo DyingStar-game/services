@@ -108,6 +108,10 @@ export function check(d: DialogueFile): Issue[] {
     out.push({ node: null, text: t('dialogue.nothingOpensAddWord'), blocking: false });
   for (const [id, n] of Object.entries(d.nodes)) {
     if (!n.say?.trim() && !n.llm?.trim()) out.push({ node: id, text: t('dialogue.lineEmptyWriteWhat'), blocking: true });
+    // What needs a model: with none on, the player gets a silence, or is not understood.
+    if (n.llm?.trim() && !n.say?.trim()) out.push({ node: id, text: t('dialogue.lineMuteWithoutModel'), blocking: false });
+    if ((n.choices ?? []).some((c) => c.intent && !c.match?.length))
+      out.push({ node: id, text: t('dialogue.answerNeedsModel'), blocking: false });
     for (const c of n.choices ?? []) {
       if (!d.nodes[c.to]) out.push({ node: id, text: t('dialogue.answerLeadsLineNo'), blocking: true });
       if (!c.match?.length && !c.intent) out.push({ node: id, text: t('dialogue.answerHasNeitherKeyword'), blocking: true });

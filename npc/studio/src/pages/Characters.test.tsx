@@ -322,13 +322,14 @@ describe('characters', () => {
 
   it('talks to a character that is not in game, with the form as on screen', async () => {
     resetRouter('#/characters/lea_morel');
-    const api = mockApi({ ...world, 'POST /api/characters/talk': { say: 'Bienvenue au village !', model: 'qwen', latencyMs: 420 } });
+    const api = mockApi({ ...world, 'POST /api/characters/talk': { say: 'Bienvenue au village !', source: 'model', dialogue: null, node: null, ended: false, choice: null, lore: [{ id: 'x', text: 'y' }], model: 'qwen', latencyMs: 420 } });
     render(<App />);
     fireEvent.click(await screen.findByRole('tab', { name: 'Parler à lui' }));
     fireEvent.change(await screen.findByLabelText('Votre réplique'), { target: { value: 'Bonjour' } });
     fireEvent.click(screen.getByRole('button', { name: 'Dire' }));
     await screen.findByText('Bienvenue au village !');
     expect(screen.getByText(/Répondu par « qwen » en 420 ms/)).toBeTruthy();
+    expect(screen.getByText(/1 passage\(s\) du lore/)).toBeTruthy();
     const w = api.writes().find((x) => x.call === 'POST /api/characters/talk')!;
     expect(w.body).toMatchObject({ text: 'Bonjour', history: [], form: { name: 'Léa Morel' } });
     // The next line carries what was said.

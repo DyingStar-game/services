@@ -68,8 +68,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Talk to a character without it being in game (its model answers a line)
-         * @description With the character as it is on the screen (saved or not): its persona and voice, the language model in force (Settings). Nothing is kept. Refused (409) with no model on.
+         * Talk to a character without it being in game, as a player would hear it
+         * @description With the character as it is on the screen (saved or not) and its written dialogues as saved. As in game: its dialogues answer first, then its model, with its tone, its language and the lore it knows. With no model on, only what is written is said. Nothing is kept: the talk so far is sent with each line.
          */
         post: operations["talkToCharacter"];
         delete?: never;
@@ -1709,11 +1709,17 @@ export interface operations {
                     text: string;
                     /** @description The talk so far: [who, what], who being `player` or `npc` */
                     history?: string[][];
+                    /** @description For each line of the player in `history`, the `choice` of the answer it got */
+                    choices?: (number | null)[];
+                    /** @description The language of the player's game (« fr »); absent */
+                    lang?: string;
+                    /** @description As if no model were on */
+                    withoutModel?: boolean;
                 };
             };
         };
         responses: {
-            /** @description What it says (null, it keeps quiet) */
+            /** @description What it says (null, it keeps quiet) and where the line comes from */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1721,20 +1727,32 @@ export interface operations {
                 content: {
                     "application/json": {
                         say: string | null;
-                        model: string;
+                        /**
+                         * @description `written`: word for word; `phrased`: a written brief the model put into words; `model`: free talk. It says nothing: `quiet`, the model chose to; `noModel`, nothing written answers and no model is on; `noText`, a written brief with no line to say without a model.
+                         * @enum {string}
+                         */
+                        source: "written" | "phrased" | "model" | "quiet" | "noModel" | "noText";
+                        /** @description The written dialogue that answered */
+                        dialogue: string | null;
+                        /** @description The step it is at */
+                        node: string | null;
+                        /** @description The written dialogue is over */
+                        ended: boolean;
+                        /** @description The branch the model picked; to send back in `choices` */
+                        choice: number | null;
+                        /** @description The passages of lore the model was given (never a secret one) */
+                        lore: {
+                            id: string;
+                            text: string;
+                        }[];
+                        /** @description The model in force, null when none is */
+                        model: string | null;
                         latencyMs: number;
                     };
                 };
             };
-            /** @description No voice */
+            /** @description A character that does not read */
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description No language model is on */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1764,6 +1782,12 @@ export interface operations {
                     };
                     text: string;
                     history?: string[][];
+                    /** @description For each line of the player in `history`, the `choice` of the answer it got */
+                    choices?: (number | null)[];
+                    /** @description The language of the player's game (« fr »); absent */
+                    lang?: string;
+                    /** @description As if no model were on */
+                    withoutModel?: boolean;
                 };
             };
         };

@@ -471,9 +471,11 @@ en trois étapes : *Qui* (le nom en jeu, tapé ou proposé par la gateway — `G
 message `suggest_name` —, vérifié dès « Suivant » : prénom et nom, libre dans tout le jeu),
 *Quoi* (un modèle, ou rien), *Comment* (une phrase de caractère, et pour chaque trait de son
 esprit : au hasard, plutôt bas, plutôt haut, avec les mots de l'esprit). Dans l'éditeur du
-personnage, un onglet « Parler à lui » (`POST /api/characters/talk`) fait répondre son modèle à
-une réplique, avec le personnage tel qu'il est à l'écran (enregistré ou non), sans l'envoyer en
-jeu ; rien n'est gardé ; 409 si aucun modèle n'est activé (Réglages).
+personnage, un onglet « Parler à lui » (`POST /api/characters/talk`) lui dit une réplique comme un
+joueur, sans l'envoyer en jeu : ses dialogues écrits (enregistrés) répondent d'abord, puis son modèle
+avec son ton, sa langue et le lore qu'il connaît, le personnage étant celui de l'écran. Chaque réponse
+dit d'où elle vient (`source`) ; « Sans modèle » montre ce que les joueurs entendent quand il est
+éteint. Rien n'est gardé : la conversation est renvoyée à chaque réplique et rejouée.
 
 Quatorzième lot (fait, 2026-12-01) : **confort du studio**. Mes PNJ : recherche (nom, rôle,
 village, sans tenir compte des accents) et filtres (actifs / désactivés, en jeu / hors jeu,

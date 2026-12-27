@@ -85,10 +85,11 @@ paths:
   /api/characters/talk:
     post:
       operationId: talkToCharacter
-      summary: Talk to a character without it being in game (its model answers a line)
+      summary: Talk to a character without it being in game, as a player would hear it
       description: >-
-        With the character as it is on the screen (saved or not): its persona and voice, the
-        language model in force (Settings). Nothing is kept. Refused (409) with no model on.
+        With the character as it is on the screen (saved or not) and its written dialogues as saved. As in game: its
+        dialogues answer first, then its model, with its tone, its language and the lore it knows. With no model on,
+        only what is written is said. Nothing is kept: the talk so far is sent with each line.
       requestBody:
         required: true
         content:
@@ -104,20 +105,45 @@ paths:
                   type: array
                   description: 'The talk so far: [who, what], who being `player` or `npc`'
                   items: { type: array, minItems: 2, maxItems: 2, items: { type: string } }
+                choices:
+                  type: array
+                  description: 'For each line of the player in `history`, the `choice` of the answer it got'
+                  items: { type: [integer, 'null'] }
+                lang: { type: string, description: The language of the player's game (« fr »); absent, not known }
+                withoutModel: { type: boolean, description: As if no model were on }
       responses:
         '200':
-          description: 'What it says (null, it keeps quiet)'
+          description: 'What it says (null, it keeps quiet) and where the line comes from'
           content:
             application/json:
               schema:
                 type: object
-                required: [say, model, latencyMs]
+                required: [say, source, dialogue, node, ended, choice, lore, model, latencyMs]
                 properties:
                   say: { type: [string, 'null'] }
-                  model: { type: string }
+                  source:
+                    type: string
+                    enum: [written, phrased, model, quiet, noModel, noText]
+                    description: >-
+                      `written`: word for word; `phrased`: a written brief the model put into words; `model`: free
+                      talk. It says nothing: `quiet`, the model chose to; `noModel`, nothing written answers and no
+                      model is on; `noText`, a written brief with no line to say without a model.
+                  dialogue: { type: [string, 'null'], description: The written dialogue that answered }
+                  node: { type: [string, 'null'], description: The step it is at }
+                  ended: { type: boolean, description: The written dialogue is over }
+                  choice: { type: [integer, 'null'], description: The branch the model picked; to send back in `choices` }
+                  lore:
+                    type: array
+                    description: The passages of lore the model was given (never a secret one)
+                    items:
+                      type: object
+                      required: [id, text]
+                      properties:
+                        id: { type: string }
+                        text: { type: string }
+                  model: { type: [string, 'null'], description: 'The model in force, null when none is' }
                   latencyMs: { type: integer }
-        '400': { description: No voice, or a line not 1 to 300 characters }
-        '409': { description: No language model is on }
+        '400': { description: A character that does not read, or a line not 1 to 300 characters }
         '502': { description: The model server did not answer }
   /api/characters/prompt:
     post:
@@ -142,6 +168,12 @@ paths:
                 history:
                   type: array
                   items: { type: array, minItems: 2, maxItems: 2, items: { type: string } }
+                choices:
+                  type: array
+                  description: 'For each line of the player in `history`, the `choice` of the answer it got'
+                  items: { type: [integer, 'null'] }
+                lang: { type: string, description: The language of the player's game (« fr »); absent, not known }
+                withoutModel: { type: boolean, description: As if no model were on }
       responses:
         '200':
           description: The messages that would be sent

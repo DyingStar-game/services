@@ -72,6 +72,9 @@ ol.steps li.done { color: var(--text); }
 ol.steps li.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .talk-log { min-height: 160px; max-height: 360px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 0; }
 .talk-log .line { margin: 0; padding: 6px 10px; border-radius: 10px; background: var(--line); max-width: 85%; }
+.talk-log .origin { display: block; margin-top: 3px; color: var(--muted); }
+.talk-log .origin.warn { color: var(--warn); }
+.talk-options { gap: 16px; align-items: center; }
 .talk-log .line.player { align-self: flex-end; background: var(--accent-soft); }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 6px 0 14px; }
 .tile { display: flex; flex-direction: column; gap: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
