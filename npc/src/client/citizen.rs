@@ -117,6 +117,70 @@ pub struct Around {
 }
 
 impl Around {
+    /// What those a convoy brings or takes answer about it, with no model: it said another day than theirs.
+    pub fn answers(self, citizen: i64) -> Vec<crate::dialogue::Dialogue> {
+        const CAME_FR: [&str; 13] = [
+            "viens d'arriver",
+            "venez d'arriver",
+            "tu arrives",
+            "vous arrivez",
+            "nouveau ici",
+            "nouvelle ici",
+            "d'où tu viens",
+            "tu viens d'où",
+            "d'où viens-tu",
+            "d'où venez-vous",
+            "vous venez d'où",
+            "depuis longtemps",
+            "depuis quand",
+        ];
+        const CAME_EN: [&str; 6] = [
+            "just arrive",
+            "just arrived",
+            "new here",
+            "where are you from",
+            "where do you come from",
+            "been here long",
+        ];
+        const CAME: [(&str, &str); 3] = [
+            (
+                "Oui, par le dernier convoi. Je ne connais presque personne ici, et on ne m'a pas dit pour combien de temps.",
+                "Yes, with the last convoy. I hardly know anyone here, and nobody told me for how long.",
+            ),
+            (
+                "Ça se voit ? Le convoi nous a laissés au dépôt, un sac chacun. Je cherche encore mes marques.",
+                "Does it show? The convoy left us at the depot, one bag each. I'm still finding my feet.",
+            ),
+            (
+                "Je viens d'Icare, comme tous ceux du convoi. Ici, tout est à réapprendre.",
+                "I'm from Icare, like everyone in the convoy. Here, I have everything to learn again.",
+            ),
+        ];
+        const GOES_FR: [&str; 7] =
+            ["tu pars", "vous partez", "tu t'en vas", "tu vas où", "où tu vas", "où vas-tu", "où allez-vous"];
+        const GOES_EN: [&str; 3] = ["are you leaving", "where are you going", "where do you go"];
+        const GOES: [(&str, &str); 2] = [
+            (
+                "Je repars avec le convoi. Où, on ne nous l'a pas dit.",
+                "I'm leaving with the convoy. Where to, they didn't say.",
+            ),
+            (
+                "Mon nom est sur la liste du convoi. Je commençais tout juste à m'habituer.",
+                "My name is on the convoy's list. I was only just getting used to this place.",
+            ),
+        ];
+        let owned = |l: &[&str]| l.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        let (fr, en, lines): (&[&str], &[&str], &[(&str, &str)]) = match (self.newcomer, self.leaving) {
+            (true, _) => (&CAME_FR, &CAME_EN, &CAME),
+            (_, true) => (&GOES_FR, &GOES_EN, &GOES),
+            _ => return Vec::new(),
+        };
+        let (say_fr, say_en) = lines[citizen.rem_euclid(lines.len() as i64) as usize];
+        super::who::answer("who_convoy".into(), (owned(fr), say_fr.into()), (owned(en), say_en.into()))
+            .into_iter()
+            .collect()
+    }
+
     fn told(self, status: Option<Status>, seed: i64) -> String {
         let of_the_order = matches!(status, Some(Status::Guard | Status::Executive));
         let mut out = String::new();
@@ -667,5 +731,25 @@ mod tests {
         assert!(Lent::from_value(&json!(null)).is_none());
         assert!(Lent::from_value(&json!("")).is_none());
         assert_eq!(Lent::from_value(&json!({ "c": 1, "v": "a", "s": 2, "k": "" })).unwrap().workplace, None);
+    }
+
+    #[test]
+    fn who_came_by_convoy_says_so_without_the_model() {
+        use crate::dialogue::{Dialogues, Line, Outcome};
+        let said = |a: Around, text: &str, lang| match Dialogues::new(a.answers(5972)).heard_in(
+            "p",
+            text,
+            lang,
+            std::time::Instant::now(),
+            &Default::default(),
+        ) {
+            Outcome::Reply { line: Line::Exact(s), .. } => Some(s),
+            _ => None,
+        };
+        let came = Around { newcomer: true, ..Default::default() };
+        assert!(said(came, "Bonjour ! Tu viens d'arriver ?", None).unwrap().contains("convoi"));
+        assert!(said(came, "Where are you from?", Some("en")).unwrap().contains("convoy"));
+        assert!(said(Around { leaving: true, ..Default::default() }, "Tu pars ?", None).is_some());
+        assert_eq!(said(Around::default(), "Tu viens d'arriver ?", None), None);
     }
 }

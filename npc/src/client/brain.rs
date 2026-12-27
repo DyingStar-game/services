@@ -1359,6 +1359,7 @@ impl Brain {
                 self.tell_who(&mut cfg, &lent.village, me);
                 let mut known = self.who_answers(&lent.village, me);
                 known.extend(ties::answers_of(lent));
+                known.extend(lent.around.answers(lent.citizen));
                 if let Some(own) = l.saved_talks.take() {
                     *l.spec.dialogues.lock().unwrap() = own;
                 }
