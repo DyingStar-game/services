@@ -289,3 +289,14 @@ Réponses aux questions d'affinage de la 2e passe (ce sont des **orientations**,
   devient notable.
 - Questions 1 à 4 ci-dessus (train pilotable, faune ambiance vs gameplay, persistance au redémarrage,
   frontières de zones).
+
+## Statuts, mutations et événements liés au lore (2026-12-27)
+
+- **Fait** : la composition sociale d'un village (réfugiés, ouvriers, contremaîtres ; le reste est ambulant) est réglée
+  ici, `status_*_share`, par village ou type de village, et part dans les faits du village (`statuses`). Le jeu en tire
+  le statut de chaque citoyen. Les métiers des bâtiments de service sont des parts fixes côté jeu (`CrowdStatus.POSTS`),
+  car serveur et clients doivent tirer les mêmes sans rien se dire.
+- **Décidé (utilisateur)** : les ambulants sont mutés au bout d'un mois au plus, **sauf ceux qui comptent pour les
+  joueurs**. Pas encore écrit.
+- **Proposé, à écrire ici plutôt que sur le serveur de jeu** : convois de réfugiés (la part monte, puis se résorbe),
+  visite du capo, couvre-feu ; le jeu ne ferait que les montrer.
