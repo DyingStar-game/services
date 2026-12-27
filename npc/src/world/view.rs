@@ -68,14 +68,14 @@ impl WorldView {
     }
 
     /// Resolve a position expressed in `parent_id`'s frame into the root frame
-    /// by summing ancestor positions, the way Horizon does internally.
+    /// through each ancestor's position and turn, as the game draws it.
     ///
     /// An absent or empty `parent_id` already means the root frame. Returns
     /// `None` when an ancestor is not in the view, since a partial sum would be
     /// a plausible-looking wrong answer rather than an obvious failure.
     ///
-    /// Like Horizon, this is translation-only: it ignores parent rotation, so
-    /// entities on a rotating parent drift from the client's true transform.
+    /// Horizon itself only sums the positions: in a turned building it is metres
+    /// off, and an NPC that did the same turned its back on who spoke to it.
     pub fn resolve_global(&self, local: Vec3, parent_id: Option<&str>) -> Option<Vec3> {
         /// Depth cap: guards against a parent cycle in malformed data.
         const MAX_DEPTH: usize = 16;
@@ -87,12 +87,28 @@ impl WorldView {
                 return Some(acc);
             };
             let parent = self.objects.get(&pid)?;
-            acc.x += parent.position.x;
-            acc.y += parent.position.y;
-            acc.z += parent.position.z;
+            acc = out_of(acc, &parent);
             cursor = parent.parent_id.clone();
         }
         None
+    }
+
+    /// `d`, a difference between two root-frame positions, along the axes of `frame`.
+    pub fn along_axes_of(&self, d: Vec3, frame: Option<&str>) -> Option<Vec3> {
+        let origin = self.resolve_global(Vec3::default(), frame)?;
+        let axis = |x, y, z| {
+            let a = self.resolve_global(Vec3 { x, y, z }, frame)?;
+            Some(d.x * (a.x - origin.x) + d.y * (a.y - origin.y) + d.z * (a.z - origin.z))
+        };
+        Some(Vec3 { x: axis(1.0, 0.0, 0.0)?, y: axis(0.0, 1.0, 0.0)?, z: axis(0.0, 0.0, 1.0)? })
+    }
+
+    /// A root-frame position in this NPC's own frame, as its orders give it.
+    pub fn in_my_frame(&self, global: Vec3) -> Option<Vec3> {
+        let (here, local) = (self.my_global_position()?, self.my_position()?);
+        let away = Vec3 { x: global.x - here.x, y: global.y - here.y, z: global.z - here.z };
+        let d = self.along_axes_of(away, self.my_frame().as_deref())?;
+        Some(Vec3 { x: local.x + d.x, y: local.y + d.y, z: local.z + d.z })
     }
 
     /// The vehicle this NPC is seated in, according to the vehicles' replicated
@@ -148,7 +164,7 @@ impl WorldView {
             };
             self.resolve_global(pos, pid.as_deref())?
         };
-        Some(Vec3 { x: npc.x - origin.x, y: npc.y - origin.y, z: npc.z - origin.z })
+        self.along_axes_of(Vec3 { x: npc.x - origin.x, y: npc.y - origin.y, z: npc.z - origin.z }, Some(frame))
     }
 
     /// `local` (expressed in `parent_id`'s frame) re-expressed in `frame`'s
@@ -165,9 +181,7 @@ impl WorldView {
                 return Some(acc);
             }
             let parent = self.objects.get(&pid)?;
-            acc.x += parent.position.x;
-            acc.y += parent.position.y;
-            acc.z += parent.position.z;
+            acc = out_of(acc, &parent);
             cursor = parent.parent_id.clone();
         }
         None
@@ -417,10 +431,53 @@ pub enum WorldEvent {
     ObjectUpdated(String),
 }
 
+/// `local`, in the frame of `parent`, in the frame `parent` itself is in.
+fn out_of(local: Vec3, parent: &ObjectState) -> Vec3 {
+    let v = turn(local, parent.rotation);
+    Vec3 { x: v.x + parent.position.x, y: v.y + parent.position.y, z: v.z + parent.position.z }
+}
+
+/// `v` turned by a node's `rotation` (rad), in Godot's Euler order: Z, then X, then Y.
+fn turn(v: Vec3, rotation: Vec3) -> Vec3 {
+    if rotation == Vec3::default() {
+        return v;
+    }
+    let (s, c) = rotation.z.sin_cos();
+    let v = Vec3 { x: c * v.x - s * v.y, y: s * v.x + c * v.y, z: v.z };
+    let (s, c) = rotation.x.sin_cos();
+    let v = Vec3 { x: v.x, y: c * v.y - s * v.z, z: s * v.y + c * v.z };
+    let (s, c) = rotation.y.sin_cos();
+    Vec3 { x: c * v.x + s * v.z, y: v.y, z: c * v.z - s * v.x }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Measured in the game on 2026-12-27: a player in a turned building of M0001, 2.3 m from an NPC in the planet's
+    /// frame. Without the building's turn the player was 8 m away, elsewhere.
+    #[test]
+    fn a_turned_building_puts_the_player_where_the_game_draws_them() {
+        let v = WorldView::new("me".into());
+        v.apply(&enter_object("planet", (0.0, 0.0, 0.0), None));
+        let mut b = enter_object("home", (4450496.6, 2673967.165, 3676039.18), Some("planet"));
+        b.data["rotation"] = json!({"x": 0.0001, "y": -0.6903, "z": -1.137});
+        v.apply(&b);
+        let mut me = enter_player("me", (4450493.415, 2673969.679, 3676041.417));
+        me.data["parent_id"] = json!("planet");
+        v.apply(&me);
+        let local = Vec3 { x: -5.032, y: 0.12, z: 3.729 };
+        let there = v.resolve_global(local, Some("home")).unwrap();
+        let here = v.my_global_position().unwrap();
+        let d = ((there.x - here.x).powi(2) + (there.y - here.y).powi(2) + (there.z - here.z).powi(2)).sqrt();
+        assert!((d - 2.317).abs() < 0.01, "{d}");
+        let home = v.objects.get("home").unwrap().position;
+        let back =
+            v.along_axes_of(Vec3 { x: there.x - home.x, y: there.y - home.y, z: there.z - home.z }, Some("home"));
+        let back = back.unwrap();
+        assert!((back.x - local.x).abs() + (back.y - local.y).abs() + (back.z - local.z).abs() < 1e-6, "{back:?}");
+    }
 
     fn enter_player(uuid: &str, pos: (f64, f64, f64)) -> GorcFrame {
         GorcFrame {

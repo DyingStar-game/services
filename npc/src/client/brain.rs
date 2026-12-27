@@ -810,9 +810,7 @@ impl Brain {
         };
         let mut spec = spec;
         self.shared.models.apply(player_id, &self.name, spec.llm.as_mut());
-        if let (Some(p), Some(told)) =
-            (spec.llm.as_mut().and_then(|l| l.persona.as_mut()), looks::told(&self.name))
-        {
+        if let (Some(p), Some(told)) = (spec.llm.as_mut().and_then(|l| l.persona.as_mut()), looks::told(&self.name)) {
             p.push(' ');
             p.push_str(told);
         }

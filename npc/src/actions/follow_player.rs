@@ -114,7 +114,7 @@ impl Action for FollowPlayer {
 
     async fn run(&self, ctx: &mut ActionContext) -> Result<()> {
         let frame = ctx.world.my_parent().unwrap_or_default();
-        let Some((uuid, here, goal)) = self.plan(ctx) else {
+        let Some((uuid, _, goal)) = self.plan(ctx) else {
             // Rien à viser : arrivé près du joueur.
             ctx.send.send("player", "client_action", ack(&frame)).await?;
             ctx.world.clear_arrived();
@@ -122,14 +122,9 @@ impl Action for FollowPlayer {
             return Ok(());
         };
         // Cible exprimée dans le repère du PNJ (comme `take_a_walk`).
-        let Some(local) = ctx.world.my_position() else {
+        let Some(order) = ctx.world.in_my_frame(goal) else {
             return Ok(());
         };
-        let order = json!({
-            "x": local.x + (goal.x - here.x),
-            "y": local.y + (goal.y - here.y),
-            "z": local.z + (goal.z - here.z),
-        });
         debug!(npc = %ctx.npc_name, player = %uuid, "je suis le joueur que j'ai promis de suivre");
         // Un `npc_arrived` périmé validerait le trajet sur-le-champ (cf. GoToPlace).
         ctx.send.send("player", "client_action", ack(&frame)).await?;

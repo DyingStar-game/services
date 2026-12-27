@@ -30,7 +30,6 @@ use crate::planning::{self, Fact, Facts, Goal, Skill};
 use crate::{
     error::Result,
     gateway::act::{Act, WAVE},
-    horizon::messages::Vec3,
     llm::{
         decide,
         memory::{render_memories, HistoryLine, Threads, RECALL_LIMIT},
@@ -512,23 +511,20 @@ impl LlmTurn {
     /// R30, body language without the model: an idle character turns to face the player who speaks
     /// (the server pivots the body). Never while he walks, follows or sits in a vehicle.
     async fn face_speaker(&self, ctx: &ActionContext, uuid: &str) -> Result<()> {
-        if ctx.state.status() != NpcStatus::Idle || vehicle_access::aboard(&ctx.world).is_some() {
+        if !matches!(ctx.state.status(), NpcStatus::Idle | NpcStatus::AtHome)
+            || vehicle_access::aboard(&ctx.world).is_some()
+        {
             return Ok(());
         }
-        let (Some(here), Some(local)) = (ctx.world.my_global_position(), ctx.world.my_position()) else {
-            return Ok(());
-        };
-        // Without a parent frame the server has nothing to pivot in.
-        let Some(frame) = ctx.world.my_parent().filter(|f| !f.is_empty()) else {
-            return Ok(());
-        };
-        let Some(there) =
-            ctx.world.players.get(uuid).and_then(|p| ctx.world.resolve_global(p.position, p.parent_id.as_deref()))
+        // Told in the speaker's frame: the server knows how each one is turned.
+        let Some((frame, position)) = ctx
+            .world
+            .players
+            .get(uuid)
+            .and_then(|p| Some((p.parent_id.clone().filter(|f| !f.is_empty())?, p.position)))
         else {
             return Ok(());
         };
-        let position =
-            Vec3 { x: local.x + (there.x - here.x), y: local.y + (there.y - here.y), z: local.z + (there.z - here.z) };
         ctx.send.act(&Act::Face { frame, position }, &ctx.world.my_uuid).await
     }
 

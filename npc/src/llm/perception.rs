@@ -210,7 +210,7 @@ pub fn vehicle_place(
     }) {
         return Some(place);
     }
-    let (here, local) = (world.my_global_position()?, world.my_position()?);
+    let here = world.my_global_position()?;
     let v = world.objects.get(&near.uuid)?;
     let g = world.resolve_global(v.position, v.parent_id.as_deref())?;
     let k = (VEHICLE_STAND_M / near.distance_m.max(f64::EPSILON)).min(1.0);
@@ -218,11 +218,11 @@ pub fn vehicle_place(
         id: "vehicle".into(),
         desc: format!("le véhicule le plus proche, à {:.0} m", near.distance_m),
         frame: world.my_parent().unwrap_or_default(),
-        position: Vec3 {
-            x: local.x + (g.x - here.x) + (here.x - g.x) * k,
-            y: local.y + (g.y - here.y) + (here.y - g.y) * k,
-            z: local.z + (g.z - here.z) + (here.z - g.z) * k,
-        },
+        position: world.in_my_frame(Vec3 {
+            x: g.x + (here.x - g.x) * k,
+            y: g.y + (here.y - g.y) * k,
+            z: g.z + (here.z - g.z) * k,
+        })?,
     })
 }
 
@@ -235,7 +235,7 @@ pub const CONVERSATION_STAND_M: f64 = 2.0;
 /// `follow_player`) : où s'arrêter pour lui parler. `None` si l'un des deux n'a pas de
 /// position résoluble.
 pub fn player_place(world: &WorldView, uuid: &str, stand_m: f64) -> Option<Place> {
-    let (here, local) = (world.my_global_position()?, world.my_position()?);
+    let here = world.my_global_position()?;
     let p = world.players.get(uuid)?;
     let g = world.resolve_global(p.position, p.parent_id.as_deref())?;
     let d = ((g.x - here.x).powi(2) + (g.y - here.y).powi(2) + (g.z - here.z).powi(2)).sqrt();
@@ -244,11 +244,11 @@ pub fn player_place(world: &WorldView, uuid: &str, stand_m: f64) -> Option<Place
         id: "player".into(),
         desc: format!("le joueur qui te parle, à {d:.0} m"),
         frame: world.my_parent().unwrap_or_default(),
-        position: Vec3 {
-            x: local.x + (g.x - here.x) + (here.x - g.x) * k,
-            y: local.y + (g.y - here.y) + (here.y - g.y) * k,
-            z: local.z + (g.z - here.z) + (here.z - g.z) * k,
-        },
+        position: world.in_my_frame(Vec3 {
+            x: g.x + (here.x - g.x) * k,
+            y: g.y + (here.y - g.y) * k,
+            z: g.z + (here.z - g.z) * k,
+        })?,
     })
 }
 

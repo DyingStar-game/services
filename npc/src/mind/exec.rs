@@ -219,7 +219,10 @@ pub async fn run(
             let stand = match (here, there) {
                 (Some(h), Some(t)) if dist(h, t) > MEET_STAND_M => {
                     let k = MEET_STAND_M / dist(h, t);
-                    Vec3 { x: at.x + (h.x - t.x) * k, y: at.y + (h.y - t.y) * k, z: at.z + (h.z - t.z) * k }
+                    let back = Vec3 { x: (h.x - t.x) * k, y: (h.y - t.y) * k, z: (h.z - t.z) * k };
+                    let d =
+                        ctx.world.along_axes_of(back, (!frame.is_empty()).then_some(frame.as_str())).unwrap_or(back);
+                    Vec3 { x: at.x + d.x, y: at.y + d.y, z: at.z + d.z }
                 }
                 _ => at,
             };
