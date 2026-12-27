@@ -3340,6 +3340,9 @@ components:
         companies:
           type: integer
           description: Companies of the world file (`federation.companies`), corporations in social.
+        companiesRefused:
+          type: [string, 'null']
+          description: Why social did not take them; the rest of the world is imported all the same.
         officesAdopted:
           type: integer
           description: Entities that took the offices of the world file (`federation.offices`).

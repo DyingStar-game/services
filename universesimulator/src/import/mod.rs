@@ -212,6 +212,8 @@ pub struct ImportReport {
     /// Entities that took the offices of the world file.
     pub offices_adopted: usize,
     pub companies: usize,
+    /// Why the companies could not be founded (social refused); the rest of the world is imported all the same.
+    pub companies_refused: Option<String>,
     pub resources: usize,
     pub villages: usize,
     pub warehouses: usize,
@@ -623,7 +625,14 @@ pub async fn import(st: &AppState, file: WorldFile) -> Result<ImportReport> {
 
     // 5c. The power's companies, their heads among the villagers.
     let named: Vec<(Uuid, String)> = positions.iter().map(|(id, name, _)| (*id, name.clone())).collect();
-    found_companies(st, &fed, &file.federation.companies, &named, &mut report).await?;
+    match found_companies(st, &fed, &file.federation.companies, &named, &mut report).await {
+        Err(e @ AppError::BadRequest(_)) => return Err(e),
+        Err(e) => {
+            warn!(federation = %fed.code, error = %e, "companies not founded; import again once social takes them");
+            report.companies_refused = Some(e.to_string());
+        }
+        Ok(()) => {}
+    }
 
     // 6. Routes: nearest neighbours and the extra ones; the automatic routes no longer wanted
     //    (e.g. a long link made obsolete by a new village in between) are removed.

@@ -162,6 +162,20 @@ async fn legs(st: &AppState) -> Vec<orders::Leg> {
 }
 
 #[sqlx::test(migrations = "./migrations")]
+async fn companies_social_refuses_do_not_stop_the_import(pool: PgPool) {
+    let fake = Arc::new(FakeWorld::new());
+    populate(&fake);
+    fake.with(|s| s.refuses_companies = true);
+    let st = state(pool, fake.clone(), config());
+    let r = import::import(&st, world_file(1_000_000)).await.unwrap();
+    assert_eq!((r.companies, r.villages, r.routes_created), (0, 3, 2));
+    assert!(r.companies_refused.is_some());
+    fake.with(|s| s.refuses_companies = false);
+    let again = import::import(&st, world_file(1_000_000)).await.unwrap();
+    assert_eq!((again.companies, again.companies_refused), (3, None));
+}
+
+#[sqlx::test(migrations = "./migrations")]
 async fn import_builds_villages_from_persistence(pool: PgPool) {
     let fake = Arc::new(FakeWorld::new());
     populate(&fake);

@@ -29,6 +29,8 @@ pub struct FakeState {
     pub entities: HashMap<Uuid, PoliticalEntity>,
     /// By ticker.
     pub companies: HashMap<String, (Uuid, WorldCompany)>,
+    /// The account has not the role to found them.
+    pub refuses_companies: bool,
     /// Offices given to an entity (the usual ones otherwise).
     pub offices: HashMap<Uuid, Vec<Office>>,
     pub stacks: HashMap<(Holder, String), i64>,
@@ -172,6 +174,9 @@ impl SocialClient for FakeWorld {
     }
 
     async fn ensure_company(&self, company: &WorldCompany) -> Result<Uuid> {
+        if self.with(|s| s.refuses_companies) {
+            return Err(err("social", 403, "FORBIDDEN"));
+        }
         Ok(self.with(|s| s.companies.entry(company.ticker.clone()).or_insert_with(|| (Uuid::new_v4(), company.clone())).0))
     }
 
