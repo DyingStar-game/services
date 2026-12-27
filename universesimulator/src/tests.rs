@@ -176,6 +176,18 @@ async fn companies_social_refuses_do_not_stop_the_import(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "./migrations")]
+async fn a_ticker_players_took_costs_that_company_only(pool: PgPool) {
+    let fake = Arc::new(FakeWorld::new());
+    populate(&fake);
+    let holding = world_file(1_000_000).federation.companies[0].ticker.clone();
+    fake.with(|s| s.players_tickers = vec![holding.clone()]);
+    let st = state(pool, fake.clone(), config());
+    let r = import::import(&st, world_file(1_000_000)).await.unwrap();
+    assert_eq!((r.companies, r.villages), (2, 3), "the holding is refused, not its subsidiaries");
+    assert!(r.companies_refused.unwrap().contains(&holding));
+}
+
+#[sqlx::test(migrations = "./migrations")]
 async fn import_builds_villages_from_persistence(pool: PgPool) {
     let fake = Arc::new(FakeWorld::new());
     populate(&fake);

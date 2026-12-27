@@ -256,7 +256,11 @@ async fn found_companies(st: &AppState, fed: &Federation, companies: &[CompanyFi
     let headed: Vec<&str> = companies.iter().filter(|c| c.head_title.is_some()).map(|c| c.ticker.as_str()).collect();
     for c in companies {
         let parent_id = match &c.parent {
-            Some(p) => Some(*ids.get(p.as_str()).ok_or_else(|| AppError::BadRequest(format!("company {}: its parent {p} is not listed before it", c.ticker)))?),
+            Some(p) if !companies.iter().take_while(|o| o.ticker != c.ticker).any(|o| o.ticker == *p) => {
+                return Err(AppError::BadRequest(format!("company {}: its parent {p} is not listed before it", c.ticker)));
+            }
+            // None too when players have the parent's ticker.
+            Some(p) => ids.get(p.as_str()).copied(),
             None => None,
         };
         let wanted = WorldCompany {
@@ -267,7 +271,16 @@ async fn found_companies(st: &AppState, fed: &Federation, companies: &[CompanyFi
             parent_id,
             political_entity_id: fed.political_entity_id,
         };
-        let id = st.clients.social.ensure_company(&wanted).await?;
+        let id = match st.clients.social.ensure_company(&wanted).await {
+            Ok(id) => id,
+            // A corporation of players has the ticker or the name: it stays theirs, the others are founded.
+            Err(e) if e.upstream_status() == Some(409) => {
+                warn!(company = %c.ticker, error = %e, "company not founded");
+                report.companies_refused = Some(format!("{}: {e}", c.ticker));
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
         ids.insert(&c.ticker, id);
         let named = c.seat.as_ref().and_then(|s| by_name.iter().find(|v| v.1 == *s)).map(|v| v.0);
         let own = headed.iter().position(|t| *t == c.ticker).filter(|_| !by_name.is_empty()).map(|i| by_name[i * by_name.len() / headed.len().max(1)].0);
