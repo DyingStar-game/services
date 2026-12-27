@@ -93,6 +93,10 @@ pub fn age_label(then: OffsetDateTime, now: OffsetDateTime) -> String {
     }
 }
 
+/// Said before the notes when some are about who is speaking: without it, the small model does not make the link
+/// (« je ne te connais pas, mais je me souviens d'un camion rouge »).
+pub const MET: &str = "tu as déjà rencontré la personne qui te parle, et voici ce que tu retiens d'elle";
+
 /// Lignes de souvenirs prêtes pour le prompt.
 pub fn render_memories(memories: &[Memory], now: OffsetDateTime) -> Vec<String> {
     memories
@@ -102,6 +106,9 @@ pub fn render_memories(memories: &[Memory], now: OffsetDateTime) -> Vec<String> 
             // Where a note comes from: what a player said is not a fact, and the model sees whose word it is.
             let told = match m.subject_name.as_deref().map(super::validate::sanitize_text).filter(|n| !n.is_empty()) {
                 // Noted as it was said, « je cherche un camion » would be the NPC's own search.
+                Some(who) if in_first_person(&note) && third_person(&note).is_some() => {
+                    format!("{who} {}", third_person(&note).unwrap_or_default())
+                }
                 Some(who) if in_first_person(&note) => {
                     let note = note.replace(['«', '»'], "");
                     format!("{who} t'a dit de soi : « {} » (c'est {who}, pas toi)", note.trim())
@@ -112,6 +119,60 @@ pub fn render_memories(memories: &[Memory], now: OffsetDateTime) -> Vec<String> 
             format!("({}) {told}", age_label(m.at, now))
         })
         .collect()
+}
+
+/// « je cherche mon camion » as said of someone else: « cherche son camion ». `None` when the verb is not known: most
+/// French verbs in -e are written the same, the usual others are listed.
+fn third_person(note: &str) -> Option<String> {
+    const OTHERS: [(&str, &str); 18] = [
+        ("suis", "est"),
+        ("ai", "a"),
+        ("vais", "va"),
+        ("veux", "veut"),
+        ("viens", "vient"),
+        ("peux", "peut"),
+        ("fais", "fait"),
+        ("dois", "doit"),
+        ("sais", "sait"),
+        ("vis", "vit"),
+        ("conduis", "conduit"),
+        ("pars", "part"),
+        ("reviens", "revient"),
+        ("connais", "connaît"),
+        ("dors", "dort"),
+        ("attends", "attend"),
+        ("vends", "vend"),
+        ("perds", "perd"),
+    ];
+    let note = note.replace('’', "'");
+    let (first, rest) = note.split_once([' ', '\''])?;
+    if !["je", "j"].contains(&first.to_lowercase().as_str()) {
+        return None;
+    }
+    // « m'appelle », « ne trouve pas »: what stands before the verb.
+    let (before, rest) = [("m'", "s'"), ("me ", "se "), ("ne ", "ne "), ("n'", "n'")]
+        .iter()
+        .find_map(|(mine, theirs)| Some((*theirs, rest.strip_prefix(mine)?)))
+        .unwrap_or(("", rest));
+    let (verb, rest) = rest.split_once(' ').unwrap_or((rest, ""));
+    let verb = match OTHERS.iter().find(|(mine, _)| *mine == verb) {
+        Some((_, theirs)) => theirs,
+        None if verb.ends_with('e') => verb,
+        None => return None,
+    };
+    let rest: Vec<&str> = rest
+        .split(' ')
+        .map(|w| match w {
+            "mon" => "son",
+            "ma" => "sa",
+            "mes" => "ses",
+            "moi" => "soi",
+            w => w,
+        })
+        .collect();
+    // A second « je », or « me »: too much to put right word by word.
+    let mine = |w: &&str| ["je", "me"].contains(w) || w.starts_with("j'") || w.starts_with("m'");
+    (!rest.iter().any(|w| mine(&w))).then(|| format!("{before}{verb} {}", rest.join(" ")).trim_end().to_string())
 }
 
 /// Whether whoever said `note` spoke of themselves, in the languages the game is played in.
@@ -274,11 +335,14 @@ mod tests {
             let m = Memory { at: now, subject_name: Some("Alice".into()), note: note.into(), importance: 3 };
             render_memories(&[m], now).remove(0)
         };
+        assert_eq!(said("je cherche un camion rouge"), "(à l'instant) Alice cherche un camion rouge");
+        assert_eq!(said("J'ai perdu mon badge"), "(à l'instant) Alice a perdu son badge");
+        assert_eq!(said("je m’appelle Damien"), "(à l'instant) Alice s'appelle Damien");
+        assert_eq!(said("je suis pilote"), "(à l'instant) Alice est pilote");
         assert_eq!(
-            said("je cherche un camion rouge"),
-            "(à l'instant) Alice t'a dit de soi : « je cherche un camion rouge » (c'est Alice, pas toi)"
+            said("je pense que je reviendrai"),
+            "(à l'instant) Alice t'a dit de soi : « je pense que je reviendrai » (c'est Alice, pas toi)"
         );
-        assert!(said("J'ai une sœur").contains("t'a dit de soi"));
         assert!(said("I'm looking for a truck").contains("t'a dit de soi"));
         assert_eq!(said("jeune pilote de camion"), "(à l'instant) d'après Alice : jeune pilote de camion");
     }

@@ -505,7 +505,8 @@ impl Mirror {
             p.parent_id = e.parent;
             p.position = e.position;
             p.rotation = e.rotation;
-            p.name = e.name;
+            p.name = e.name.clone().filter(|_| e.is_npc || world.is_acquainted(&p.uuid));
+            p.real_name = e.name;
             p.is_npc = e.is_npc;
             p.last_seen = now;
         }

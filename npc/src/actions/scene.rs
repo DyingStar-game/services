@@ -216,6 +216,7 @@ async fn live_scene() {
         seed: 4242,
         female: true,
         workplace: Some("garage".into()),
+        day: None,
     };
     let who = citizen::citizen(&lent);
     let villager = json!({ "tools": ["say", "no_op"], "persona": "Habitant du village minier, serviable, parle peu." });

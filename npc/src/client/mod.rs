@@ -400,6 +400,14 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
             }
             let source = match definition_for(&defs, &npc, &declared) {
                 Some(def) => {
+                    // A citizen asleep is in the crowd's keeping.
+                    let asleep = def.citizen.as_ref().and_then(|c| c.day).is_some_and(|d| {
+                        d.phase(routine::Clock::new(npc.clock).now().hour_f, npc.clock.rotation_h)
+                            == citizen::Phase::Night
+                    });
+                    if asleep && !forced.contains(&npc.id) {
+                        continue;
+                    }
                     // Off its hours, it has no business in game.
                     let off = def.schedule.as_ref().is_some_and(|t| {
                         routine::Routine::new(t, &def.action_profile).may_leave(routine::Clock::new(npc.clock).now())

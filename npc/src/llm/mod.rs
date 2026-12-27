@@ -509,6 +509,12 @@ pub struct LlmConfig {
     /// Whose notes and talks these are, when not the body's: a citizen of the crowd (`client::citizen`).
     #[serde(skip)]
     pub remembers_as: Option<uuid::Uuid>,
+    /// Somebody came to talk to them: they turn and wave, and let them speak first.
+    #[serde(skip)]
+    pub lets_speak_first: bool,
+    /// Where a citizen works (scene of the building), to answer it with no model (`npc::small_talk`).
+    #[serde(skip)]
+    pub workplace: Option<String>,
 
     /// Fiche de personnage complétant celle du rôle (3–5 traits, ton, savoirs).
     #[serde(default)]
@@ -602,6 +608,8 @@ impl Default for LlmConfig {
         Self {
             enabled: true,
             remembers_as: None,
+            lets_speak_first: false,
+            workplace: None,
             model: None,
             provider: None,
             max_tokens: default_max_tokens(),

@@ -236,7 +236,12 @@ ouvre le canal de gestion, lit la liste des PNJ de son jeton, puis :
   citoyen, hors de la vue des joueurs. Leur nombre ne dépasse jamais `NPC_SETTLERS` : quand tout est pris, celui à qui
   personne n'a parlé depuis le plus longtemps (un jour au moins) laisse sa place à un nouveau ; après sept jours sans un
   mot il la quitte de toute façon. Il redevient alors un citoyen de la foule, même nom, même visage, mêmes souvenirs,
-  jamais à moins de 40 m d'un joueur. Les souvenirs sont au citoyen, pas au corps qu'on lui prête : il reconnaît un joueur dès la deuxième fois ;
+  jamais à moins de 40 m d'un joueur. Les souvenirs sont au citoyen, pas au corps qu'on lui prête : il reconnaît un
+  joueur dès la deuxième fois. Sa journée est celle du plan de la foule (`lent` : `h`, `w`, `t`) : au travail, puis en
+  promenade le soir ; la nuit, rentré chez lui, il quitte le jeu et la foule le reprend jusqu'au matin ;
+- les **noms** : un PNJ ne connaît le nom d'un joueur que si celui-ci l'a dit devant lui (`WorldView::meet`, table
+  `names`) ; avant, le modèle ne le reçoit pas. Un citoyen qu'on aborde se tourne, fait signe et laisse parler. Sans
+  modèle, il répond par écrit à ce qu'on demande à n'importe qui (`npc/small_talk.rs` : nom, métier, bonjour, au revoir) ;
 - l'**apparence** (`client/looks.rs`) : le champ `appearance` de la définition (un aspect tel que le créateur de
   personnage l'écrit) ; sinon un aspect préparé pour le rôle (`mayor`, `merchant` : âge et tenue) ; sinon, si le corps
   que le jeu tire de l'id ne va pas avec le prénom (`npc/sex.rs`), un aspect du bon sexe. Envoyée en début de session

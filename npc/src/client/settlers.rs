@@ -12,12 +12,12 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use super::{
-    citizen::{self, Lent},
-    definition::Definition,
+    citizen::{self, Lent, Phase},
+    definition::{Definition, Spot},
     manage::{self, Manager},
     store::Store,
 };
-use crate::error::Result;
+use crate::{error::Result, npc::spec::PlaceWhereWork};
 
 /// What an NPC is kept under in the store while it is a citizen for good: `citizen:<id>`.
 pub const KEY_PREFIX: &str = "citizen:";
@@ -78,6 +78,15 @@ pub fn plan(met: &[Met], links: &HashMap<Uuid, Uuid>, watched: &HashSet<Uuid>, m
     steps
 }
 
+/// What they do at that time of their day; talking comes with all of it.
+pub fn actions_of(phase: Phase) -> &'static [&'static str] {
+    match phase {
+        Phase::Work => &["llm_turn", "detect_player_and_greet", "going_to_work"],
+        Phase::Evening => &["llm_turn", "detect_player_and_greet", "take_a_walk"],
+        Phase::Night => &["llm_turn", "go_home"],
+    }
+}
+
 /// What the citizen is played on: their persona, and a quiet life around where the game puts them.
 pub fn definition_of(lent: &Lent, npc: Uuid) -> Result<Definition> {
     let who = citizen::citizen(lent);
@@ -90,6 +99,11 @@ pub fn definition_of(lent: &Lent, npc: Uuid) -> Result<Definition> {
     if let Some(llm) = d.llm.as_mut() {
         llm.persona = Some(who.persona);
         llm.remembers_as = Some(citizen::citizen_id(lent));
+    }
+    if let Some(day) = &lent.day {
+        let at = |position| Some(Spot::Fixed(PlaceWhereWork { uuid: lent.village.clone(), planet: None, position }));
+        (d.home, d.work_place) = (at(day.home), at(day.work));
+        d.action_profile.extend(["going_to_work", "go_home"].map(String::from));
     }
     d.citizen = Some(lent.clone());
     Ok(d)
@@ -227,11 +241,20 @@ mod tests {
 
     #[test]
     fn the_npc_is_the_citizen() {
-        let lent = Lent { citizen: 17, village: "v".into(), seed: 4242, female: true, workplace: None };
+        let lent = Lent { citizen: 17, village: "v".into(), seed: 4242, female: true, workplace: None, day: None };
         let d = definition_of(&lent, id(100)).unwrap();
         assert_eq!(d.name, "Sofia Moreno");
         assert_eq!(d.citizen.as_ref(), Some(&lent));
         assert!(d.action_profile.iter().any(|a| a == "take_a_walk"), "a life, not only talk");
+        assert!(d.work_place.is_none(), "a game that does not tell their day: they stroll");
+        let place = |x| crate::horizon::messages::Vec3 { x, y: 0.0, z: 0.0 };
+        let day = citizen::Day { home: place(1.0), work: place(9.0), wake: 6.0, end: 17.0, sleep: 22.0, lag: 0.0 };
+        let worker = definition_of(&Lent { day: Some(day), ..lent.clone() }, id(100)).unwrap();
+        let spec = worker.to_spec("me", false).unwrap();
+        assert_eq!(spec.place_where_work.map(|p| (p.uuid, p.position.x)), Some(("v".into(), 9.0)));
+        for phase in [Phase::Work, Phase::Evening, Phase::Night] {
+            assert!(actions_of(phase).iter().all(|a| worker.action_profile.iter().any(|p| p == a)), "{phase:?}");
+        }
         let llm = d.llm.unwrap();
         assert!(llm.persona.unwrap().contains("Sofia Moreno"));
         assert_eq!(llm.remembers_as, Some(citizen::citizen_id(&lent)), "what they were told before is theirs");

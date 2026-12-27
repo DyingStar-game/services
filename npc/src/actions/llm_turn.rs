@@ -35,7 +35,7 @@ use crate::{
         memory::{render_memories, HistoryLine, Threads, RECALL_LIMIT},
         perception::{
             known_places, perceive, player_place, render_situation, vehicle_place, Heard, Perception, Place,
-            CONVERSATION_STAND_M, CONVERSATION_START_M,
+            CONVERSATION_STAND_M, CONVERSATION_START_M, STRANGER,
         },
         Intent, LlmConfig, LlmError, LlmRuntime, ToolKind, Turn, ValidationContext,
     },
@@ -512,7 +512,9 @@ impl LlmTurn {
     /// R30, body language without the model: an idle character turns to face the player who speaks
     /// (the server pivots the body). Never while he walks, follows or sits in a vehicle.
     async fn face_speaker(&self, ctx: &ActionContext, uuid: &str) -> Result<()> {
-        if !matches!(ctx.state.status(), NpcStatus::Idle | NpcStatus::AtHome)
+        // A citizen at work turns to whoever talks to them; a storekeeper has a box in hand.
+        let citizen_at_work = ctx.state.status() == NpcStatus::AtWork && self.is_citizen();
+        if !(citizen_at_work || matches!(ctx.state.status(), NpcStatus::Idle | NpcStatus::AtHome))
             || vehicle_access::aboard(&ctx.world).is_some()
         {
             return Ok(());
@@ -531,6 +533,11 @@ impl LlmTurn {
 
     /// Someone just spoke to him, by name so to say: he stops his stroll and looks at them at once, before
     /// the model reads the line (it may take seconds). A line said to nobody in particular waits for that.
+    /// A citizen of the crowd (`client::citizen`), for a talk or for good.
+    fn is_citizen(&self) -> bool {
+        self.cfg.as_ref().is_some_and(|c| c.remembers_as.is_some())
+    }
+
     async fn show_attention(&self, ctx: &mut ActionContext, p: &Perception) -> Result<()> {
         let Some(who) = self.unseen(p).into_iter().find(|h| h.to_me && !h.is_npc).map(|h| h.uuid) else {
             return Ok(());
@@ -543,7 +550,9 @@ impl LlmTurn {
     /// quelqu'un qui s'éloigne. Sans effet sur les autres activités.
     async fn settle_for_conversation(&self, ctx: &mut ActionContext) -> Result<()> {
         ctx.state.talk_for(CONVERSATION_HOLD);
-        if !matches!(ctx.state.status(), NpcStatus::Walking | NpcStatus::WalkPause) {
+        let commuting =
+            self.is_citizen() && matches!(ctx.state.status(), NpcStatus::GoingToWork | NpcStatus::GoingHome);
+        if !commuting && !matches!(ctx.state.status(), NpcStatus::Walking | NpcStatus::WalkPause) {
             return Ok(());
         }
         let frame = ctx.world.my_parent().unwrap_or_default();
@@ -772,6 +781,16 @@ impl LlmTurn {
         spoken_to: bool,
     ) -> Result<TurnResult> {
         self.count_turn(rt, cfg, npc_id, trigger, interlocutor, true);
+        if let Trigger::Heard(h) = trigger {
+            let turn = self.threads.history(&h.uuid, Instant::now()).len();
+            let written = crate::npc::small_talk::answer;
+            if let Some(line) = written(&h.text, &ctx.npc_name, cfg.workplace.as_deref(), h.lang.as_deref(), turn)
+                .filter(|_| self.is_citizen() && !h.is_npc)
+            {
+                self.speak(ctx, interlocutor, line).await?;
+                return Ok(TurnResult::default());
+            }
+        }
         // Between two characters, silence: they would ask each other to say it again without end.
         if !matches!(trigger, Trigger::Heard(h) if h.is_npc) {
             self.wait_line(ctx, cfg, interlocutor, spoken_to).await?;
@@ -1557,6 +1576,12 @@ impl LlmTurn {
             }
             Trigger::Newcomer(uuid) => {
                 self.approached.lock().unwrap().insert(uuid.clone(), now);
+                if cfg.lets_speak_first {
+                    ctx.state.talk_for(CONVERSATION_HOLD);
+                    self.face_speaker(ctx, uuid).await?;
+                    ctx.send.act(&Act::Emote { key: WAVE.into() }, &ctx.world.my_uuid).await?;
+                    return Ok(TurnResult::default());
+                }
                 None
             }
         };
@@ -1768,6 +1793,7 @@ impl LlmTurn {
         // (même si le modèle échoue, elle fait partie de la conversation).
         let mut history = self.threads.history(&interlocutor, now);
         history.extend(self.overheard_since(&interlocutor));
+        let question = heard.as_ref().map(|h| h.text.clone()).unwrap_or_default();
         if let Some(h) = &heard {
             self.threads.push(&interlocutor, HistoryLine::Player(h.text.clone()), now);
         }
@@ -1777,7 +1803,13 @@ impl LlmTurn {
             // l'arrivée d'un joueur il n'a que `say`, et c'est là qu'il doit se souvenir de lui.
             Some((s, id)) if cfg.tool_kinds().contains(&ToolKind::Remember) => {
                 match tokio::time::timeout(RECALL_TIMEOUT, s.recall(id, Some(&interlocutor), RECALL_LIMIT)).await {
-                    Ok(Ok(m)) => render_memories(&m, time::OffsetDateTime::now_utc()),
+                    Ok(Ok(m)) => {
+                        let mut lines = render_memories(&m, time::OffsetDateTime::now_utc());
+                        if m.iter().any(|m| m.subject_name.is_some()) {
+                            lines.insert(0, crate::llm::memory::MET.into());
+                        }
+                        lines
+                    }
                     Ok(Err(e)) => {
                         warn!(npc = %ctx.npc_name, error = %e, "souvenirs illisibles, tour sans mémoire");
                         Vec::new()
@@ -1803,7 +1835,7 @@ impl LlmTurn {
                 Some(h) => h.lang.clone(),
                 None => ctx.world.players.get(&interlocutor).and_then(|p| p.conversation_lang.clone()),
             },
-            heard: heard.map(|h| (h.name.unwrap_or_else(|| "inconnu".into()), h.text)),
+            heard: heard.map(|h| (h.name.unwrap_or_else(|| STRANGER.into()), h.text)),
             history,
             memories,
             lore,
@@ -2087,6 +2119,7 @@ impl LlmTurn {
                 self.threads.push(&interlocutor, HistoryLine::Event("tu te mets à le suivre".into()), Instant::now());
             }
             Intent::Say { to: _, text } => {
+                let text = crate::llm::language::mend_echo(&text, &question);
                 // L'interlocuteur est celui du déclencheur : le modèle ne choisit
                 // pas à qui il parle (il confondait les joueurs proches).
                 self.speak(ctx, &interlocutor, text).await?;

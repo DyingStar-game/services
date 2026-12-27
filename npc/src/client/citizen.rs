@@ -8,10 +8,10 @@
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::hash::stable_hash;
+use crate::{hash::stable_hash, horizon::messages::Vec3};
 
-/// What a lent NPC still does: talk (greet whoever comes near, answer them). Nothing that would walk it away from the spot.
-pub const LENT_ACTIONS: [&str; 2] = ["llm_turn", "detect_player_and_greet"];
+/// What a lent NPC still does: talk, once spoken to. Nothing that would walk it away from the spot.
+pub const LENT_ACTIONS: [&str; 1] = ["llm_turn"];
 
 /// Whether the NPC named `name` only lends its body to citizens: the game knows them by this prefix
 /// (`CrowdBorrowServer.PARLEUR_PREFIX`).
@@ -28,6 +28,51 @@ pub struct Lent {
     pub female: bool,
     /// Scene file name (without extension) of their workplace, if any.
     pub workplace: Option<String>,
+    /// Their day in the crowd's plan, when the game tells it.
+    pub day: Option<Day>,
+}
+
+/// A citizen's day, as the crowd's plan has it (`CrowdPlan.profile`): places local to the village, hours of a day of 24.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Day {
+    pub home: Vec3,
+    pub work: Vec3,
+    pub wake: f64,
+    pub end: f64,
+    pub sleep: f64,
+    /// Added to all of it: those who work at night.
+    pub lag: f64,
+}
+
+/// What a citizen is at, at some hour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Work,
+    Evening,
+    Night,
+}
+
+impl Day {
+    /// `hour` of a day of `rotation_h` hours.
+    pub fn phase(&self, hour: f64, rotation_h: f64) -> Phase {
+        let h = (hour * 24.0 / rotation_h.max(1.0) - self.lag).rem_euclid(24.0);
+        match h {
+            h if h < self.wake || h >= self.sleep => Phase::Night,
+            h if h < self.end => Phase::Work,
+            _ => Phase::Evening,
+        }
+    }
+
+    /// `{ "h": home, "w": work, "t": [wake, end, sleep, lag] }`, in the `lent` property.
+    fn from_lent(o: &serde_json::Map<String, Value>) -> Option<Self> {
+        let at = |k: &str| {
+            let v: Vec<f64> = serde_json::from_value(o.get(k)?.clone()).ok()?;
+            (v.len() == 3 && v.iter().all(|x| x.is_finite())).then(|| Vec3 { x: v[0], y: v[1], z: v[2] })
+        };
+        let t: Vec<f64> = serde_json::from_value(o.get("t")?.clone()).ok()?;
+        let [wake, end, sleep, lag] = t[..] else { return None };
+        Some(Self { home: at("h")?, work: at("w")?, wake, end, sleep, lag })
+    }
 }
 
 impl Lent {
@@ -40,13 +85,20 @@ impl Lent {
             seed: o.get("s")?.as_i64()?,
             female: o.get("g").and_then(Value::as_str) == Some("f"),
             workplace: o.get("k").and_then(Value::as_str).filter(|k| !k.is_empty()).map(str::to_string),
+            day: Day::from_lent(o),
         })
     }
 
     /// As [`from_value`](Self::from_value) reads it.
     pub fn to_value(&self) -> Value {
         let sex = if self.female { "f" } else { "m" };
-        json!({ "c": self.citizen, "v": self.village, "s": self.seed, "g": sex, "k": self.workplace })
+        let mut v = json!({ "c": self.citizen, "v": self.village, "s": self.seed, "g": sex, "k": self.workplace });
+        if let Some(d) = &self.day {
+            v["h"] = json!([d.home.x, d.home.y, d.home.z]);
+            v["w"] = json!([d.work.x, d.work.y, d.work.z]);
+            v["t"] = json!([d.wake, d.end, d.sleep, d.lag]);
+        }
+        v
     }
 }
 
@@ -134,7 +186,7 @@ mod tests {
     use serde_json::json;
 
     fn lent(c: i64) -> Lent {
-        Lent { citizen: c, village: "v".into(), seed: 4242, female: false, workplace: Some("garage".into()) }
+        Lent { citizen: c, village: "v".into(), seed: 4242, female: false, workplace: Some("garage".into()), day: None }
     }
 
     #[test]
@@ -160,6 +212,21 @@ mod tests {
         assert_eq!(Lent::from_value(&lent(17).to_value()), Some(lent(17)));
         let idle = Lent { workplace: None, female: true, ..lent(3) };
         assert_eq!(Lent::from_value(&idle.to_value()), Some(idle));
+    }
+
+    #[test]
+    fn a_citizens_day_is_that_of_the_crowd() {
+        let v = json!({ "c": 1, "v": "v", "s": 2, "h": [1, 0, 2], "w": [30.5, 0, 4], "t": [6.5, 17.0, 22.0, 0] });
+        let lent = Lent::from_value(&v).unwrap();
+        let day = lent.day.unwrap();
+        assert_eq!((day.work.x, day.wake), (30.5, 6.5));
+        assert_eq!(Lent::from_value(&lent.to_value()), Some(lent), "kept whole");
+        let at = |hour| day.phase(hour, 24.0);
+        assert_eq!([at(3.0), at(7.0), at(18.0), at(23.0)], [Phase::Night, Phase::Work, Phase::Evening, Phase::Night]);
+        assert_eq!(day.phase(24.5, 25.0), Phase::Night, "a longer day");
+        assert_eq!(Day { lag: 12.0, ..day }.phase(23.0, 24.0), Phase::Work, "works at night");
+        let broken = json!({ "c": 1, "v": "v", "s": 2, "h": [1, 0], "w": [3, 0, 4], "t": [6, 17, 22, 0] });
+        assert_eq!(Lent::from_value(&broken).unwrap().day, None);
     }
 
     #[test]

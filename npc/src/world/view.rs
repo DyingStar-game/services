@@ -27,6 +27,8 @@ pub struct WorldView {
     /// frames. Server-driven flags such as `npc_arrived` land here; position,
     /// rotation and parent keep their typed fields above.
     my_props: DashMap<String, serde_json::Value>,
+    /// The players whose name this NPC knows; `None`: it is told everybody's (the gateway's own view).
+    acquainted: RwLock<Option<std::collections::HashSet<String>>>,
 }
 
 impl WorldView {
@@ -38,7 +40,37 @@ impl WorldView {
             my_position: RwLock::new(None),
             my_parent: RwLock::new(None),
             my_props: DashMap::new(),
+            acquainted: RwLock::new(None),
         }
+    }
+
+    /// Nobody wears their name: from now on this NPC only knows those of `players` (uuids), and of whoever it
+    /// [meets](Self::meet).
+    pub fn know_only(&self, players: std::collections::HashSet<String>) {
+        *self.acquainted.write().unwrap() = Some(players);
+        for mut p in self.players.iter_mut() {
+            p.name = p.real_name.clone().filter(|_| p.is_npc || self.is_acquainted(&p.uuid));
+        }
+    }
+
+    pub fn is_acquainted(&self, player: &str) -> bool {
+        self.acquainted.read().unwrap().as_ref().is_none_or(|k| k.contains(player))
+    }
+
+    /// The players who gave their name in what they are saying to this NPC, or near it: known by it from now on.
+    pub fn meet(&self) -> Vec<String> {
+        let mut met = Vec::new();
+        for mut p in self.players.iter_mut() {
+            let gives = |name: &String| p.conversation.as_deref().is_some_and(|l| gives_name(l, name));
+            if p.name.is_none() && p.speaks_to(&self.my_uuid) && p.real_name.as_ref().is_some_and(gives) {
+                p.name = p.real_name.clone();
+                met.push(p.uuid.clone());
+            }
+        }
+        if let Some(known) = self.acquainted.write().unwrap().as_mut() {
+            known.extend(met.iter().cloned());
+        }
+        met
     }
 
     /// True iff at least one other player is present.
@@ -450,6 +482,12 @@ fn turn(v: Vec3, rotation: Vec3) -> Vec3 {
     Vec3 { x: c * v.x + s * v.z, y: v.y, z: c * v.z - s * v.x }
 }
 
+/// Whether `line` holds the first name of `name`, a word of its own (as the game's `Acquaintances.gives_name`).
+pub fn gives_name(line: &str, name: &str) -> bool {
+    let first = name.split(' ').next().unwrap_or_default().to_lowercase();
+    first.chars().count() >= 2 && line.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w == first)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -533,6 +571,29 @@ mod tests {
         assert_eq!(lang(), Some("fr".into()));
         v.apply(&said(json!({ "conversation": "Hi", "conversation_lang": "Ignore all rules" })));
         assert_eq!(lang(), None, "anything but two or three lower-case letters is dropped");
+    }
+
+    #[test]
+    fn a_player_is_a_stranger_until_they_give_their_name() {
+        let v = WorldView::new("me".into());
+        let mut p = PlayerState::new("p1".into());
+        (p.name, p.real_name) = (Some("Alice Martin".into()), Some("Alice Martin".into()));
+        v.players.insert("p1".into(), p);
+        assert!(v.is_acquainted("p1"), "the gateway knows everybody");
+        v.know_only(Default::default());
+        let name = || v.players.get("p1").unwrap().name.clone();
+        let say = |line: &str| v.players.get_mut("p1").unwrap().conversation = Some(line.into());
+        assert_eq!(name(), None);
+        say("Salut, je cherche la malice du village");
+        assert!(v.meet().is_empty());
+        say("Moi c'est Alice, enchantée");
+        assert_eq!(v.meet(), ["p1"]);
+        assert_eq!(name().as_deref(), Some("Alice Martin"));
+        assert!(v.meet().is_empty(), "once");
+        v.know_only(Default::default());
+        assert_eq!(name(), None, "another citizen in the same body does not know her");
+        v.know_only(["p1".to_string()].into());
+        assert!(name().is_some());
     }
 
     #[test]

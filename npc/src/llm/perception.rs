@@ -308,13 +308,16 @@ fn status_label(s: NpcStatus) -> &'static str {
     }
 }
 
+/// Someone whose name the NPC was not given.
+pub const STRANGER: &str = "quelqu'un dont tu ne connais pas le nom";
+
 /// Texte de situation du prompt. Les noms de joueurs sont du contenu non
 /// fiable : nettoyés et bornés ici, comme leurs répliques le sont ailleurs.
 pub fn render_situation(npc_name: &str, status: NpcStatus, p: &Perception, places: &[Place]) -> String {
     use super::validate::sanitize_text;
     let label = |n: &Option<String>| match n.as_deref().map(sanitize_text).filter(|s| !s.is_empty()) {
         Some(n) => n.chars().take(32).collect::<String>(),
-        None => "inconnu".to_string(),
+        None => STRANGER.to_string(),
     };
     let mut s = format!("Tu t'appelles {}. Actuellement, {}.", sanitize_text(npc_name), status_label(status));
     if p.nearby.is_empty() {

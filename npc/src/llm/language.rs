@@ -94,6 +94,21 @@ pub fn mend_own_name(text: &str, name: &str) -> String {
     words.join(" ")
 }
 
+/// Asked « je cherchais quoi ? », a small model answers « Je cherchais un camion », as if of itself: « Tu cherchais ».
+/// Only when the answer opens with the very verb of the question, written alike for « je » and « tu ».
+pub fn mend_echo(answer: &str, asked: &str) -> String {
+    let Some(rest) = answer.strip_prefix("Je ") else { return answer.to_string() };
+    let verb = rest.split(|c: char| !c.is_alphabetic()).next().unwrap_or_default();
+    let alike = verb.chars().count() > 2 && (verb.ends_with('s') || verb.ends_with('x')) && verb != "suis";
+    let asked = asked.to_lowercase();
+    let own = asked.contains('?') && format!(" {asked} ").contains(&format!(" je {verb} "));
+    if alike && own {
+        let rest = rest.replace(" mon ", " ton ").replace(" ma ", " ta ").replace(" mes ", " tes ");
+        return format!("Tu {rest}");
+    }
+    answer.to_string()
+}
+
 /// French elisions left before a consonant (« d'particulier »: Qwen elides, then changes its mind) written in full.
 /// Short words are left alone: « d'la » is how some speak.
 pub fn mend_elision(text: &str) -> String {
@@ -139,6 +154,14 @@ pub fn player_speaks_english(lang: Option<&str>, heard: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_player_asks_of_themselves_is_answered_of_them() {
+        assert_eq!(mend_echo("Je cherchais mon camion.", "Je cherchais quoi, déjà ?"), "Tu cherchais ton camion.");
+        assert_eq!(mend_echo("Je dois finir.", "Tu dois partir ?"), "Je dois finir.", "asked of the NPC");
+        assert_eq!(mend_echo("Je suis garagiste.", "Je suis où ?"), "Je suis garagiste.");
+        assert_eq!(mend_echo("Tu cherchais un camion.", "Je cherchais quoi ?"), "Tu cherchais un camion.");
+    }
 
     #[test]
     fn a_garbled_family_name_is_mended_after_the_first_name_only() {

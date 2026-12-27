@@ -27,6 +27,8 @@ use crate::{
 };
 
 pub const PAGE: usize = 50;
+/// A player in the notes of an NPC they never gave their name to (« la personne qui te parle », `llm::memory::MET`).
+const STRANGER: &str = "elle";
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS memories (
@@ -68,6 +70,11 @@ CREATE TABLE IF NOT EXISTS conversations (
     first_at   INTEGER NOT NULL,
     last_at    INTEGER NOT NULL,
     PRIMARY KEY (npc_id, player, day, version)
+);
+CREATE TABLE IF NOT EXISTS names (
+    npc_id  TEXT NOT NULL,
+    player  TEXT NOT NULL,
+    PRIMARY KEY (npc_id, player)
 );
 CREATE TABLE IF NOT EXISTS citizens (
     citizen  TEXT PRIMARY KEY,
@@ -419,6 +426,8 @@ impl Store {
         // Ce que chaque PNJ ressent pour lui s'efface aussi.
         let gone = sqlx::query("DELETE FROM conversations WHERE player = $1").bind(player).execute(&self.pool).await;
         n += gone.map_err(db_err)?.rows_affected();
+        let gone = sqlx::query("DELETE FROM names WHERE player = $1").bind(player).execute(&self.pool).await;
+        n += gone.map_err(db_err)?.rows_affected();
         let rows: Vec<(String, String)> =
             sqlx::query_as("SELECT npc_id, scores FROM affinity").fetch_all(&self.pool).await.map_err(db_err)?;
         for (npc, scores) in rows {
@@ -685,9 +694,18 @@ impl Store {
 
     /// Forget an NPC entirely: it is no longer this client's.
     pub async fn drop_npc(&self, npc: Uuid) -> Result<()> {
-        for table in
-            ["memories", "assignments", "needs", "promises", "declared", "paused", "tasks", "overrides", "unheard"]
-        {
+        for table in [
+            "memories",
+            "names",
+            "assignments",
+            "needs",
+            "promises",
+            "declared",
+            "paused",
+            "tasks",
+            "overrides",
+            "unheard",
+        ] {
             sqlx::query(&format!("DELETE FROM {table} WHERE npc_id = $1"))
                 .bind(npc.to_string())
                 .execute(&self.pool)
@@ -776,6 +794,29 @@ impl Store {
         .execute(&self.pool)
         .await
         .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// The players whose name `npc` was given; those its notes name, too (kept before names were).
+    pub async fn acquainted(&self, npc: Uuid) -> Result<HashSet<String>> {
+        let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT player FROM names WHERE npc_id = $1
+             UNION SELECT subject FROM memories WHERE npc_id = $1 AND subject IS NOT NULL AND subject_name IS NOT NULL",
+        )
+        .bind(npc.to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_err)?;
+        Ok(rows.into_iter().collect())
+    }
+
+    pub async fn meet(&self, npc: Uuid, player: &str) -> Result<()> {
+        sqlx::query("INSERT INTO names (npc_id, player) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+            .bind(npc.to_string())
+            .bind(player)
+            .execute(&self.pool)
+            .await
+            .map_err(db_err)?;
         Ok(())
     }
 
@@ -909,7 +950,13 @@ impl MemoryStore for Store {
         Ok(rows
             .iter()
             .map(Self::note)
-            .map(|n| Memory { at: n.at, subject_name: n.subject_name, note: n.note, importance: n.importance })
+            .map(|n| Memory {
+                at: n.at,
+                // Somebody's word all the same, when their name is not known.
+                subject_name: n.subject_name.or_else(|| n.subject.map(|_| STRANGER.into())),
+                note: n.note,
+                importance: n.importance,
+            })
             .collect())
     }
 
@@ -1127,9 +1174,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_npc_knows_who_gave_it_their_name_and_forgets_them_on_demand() {
+        let s = Store::in_memory().await.unwrap();
+        let (npc, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let note = MemoryNote { text: "cherche un camion".into(), importance: 3 };
+        s.meet(npc, "p").await.unwrap();
+        s.meet(npc, "p").await.unwrap();
+        s.remember(npc, Some(("q", Some("Alice"))), &note).await.unwrap();
+        s.remember(npc, Some(("stranger", None)), &note).await.unwrap();
+        assert_eq!(s.acquainted(npc).await.unwrap(), ["p".to_string(), "q".to_string()].into());
+        assert!(s.acquainted(other).await.unwrap().is_empty());
+        let kept = s.recall(npc, Some("stranger"), 5).await.unwrap();
+        assert_eq!(kept[0].subject_name.as_deref(), Some(STRANGER), "their word, not a fact");
+        s.forget_player("p").await.unwrap();
+        assert_eq!(s.acquainted(npc).await.unwrap(), ["q".to_string()].into());
+    }
+
+    #[tokio::test]
     async fn citizens_are_known_by_how_much_they_were_spoken_to() {
         let s = Store::in_memory().await.unwrap();
-        let of = |citizen| Lent { citizen, village: "v".into(), seed: 1, female: false, workplace: None };
+        let of = |citizen| Lent { citizen, village: "v".into(), seed: 1, female: false, workplace: None, day: None };
         for c in [1, 2, 3] {
             s.meet_citizen(&of(c)).await.unwrap();
             s.meet_citizen(&of(c)).await.unwrap();

@@ -25,10 +25,11 @@ use tracing::{debug, info, warn, Instrument};
 use uuid::Uuid;
 
 use super::{
-    citizen::{self, Lent},
+    citizen::{self, Lent, Phase},
     definition::Definition,
     looks,
     routine::{Clock, Routine},
+    settlers,
     shelter::{self, Shelter},
     store::{Assignment, Store},
 };
@@ -266,6 +267,8 @@ struct Life {
     /// A citizen for good: when the game gave it their place, and when it was last asked for.
     placed: Option<Instant>,
     place_asked: Option<Instant>,
+    /// Whose acquaintances its view has (`know_names`).
+    names_of: Option<Uuid>,
     /// The look to give it (`client::looks`).
     look: Option<String>,
     /// How many times it was given ([`DRESS_AT`]).
@@ -616,6 +619,7 @@ impl Brain {
                         continue;
                     }
                     self.hear_alarm(l);
+                    self.know_names(l).await;
                     // Lent to a citizen of the crowd: only talks, in their name, until handed back.
                     let lent = self.lent_tick(l);
                     if lent && citizen::is_parleur(&self.name) {
@@ -628,6 +632,12 @@ impl Brain {
                     if let Some(c) = self.settler() {
                         if self.wait_for_place(l, &sender, c, lent).await {
                             continue;
+                        }
+                        // The game tells their day, which this definition was made without: played again with it.
+                        let told = l.lent.as_ref().is_some_and(|now| now.day.is_some() && now.day != c.day);
+                        if told && !l.state.in_conversation() && !player_within(&l.world, WATCHED_M) {
+                            info!("their day is known now; taken again with it");
+                            return End::Off;
                         }
                     } else if DRESS_AT.get(l.dressed).is_some_and(|t| l.since.elapsed() > *t) {
                         l.dressed += 1;
@@ -662,6 +672,18 @@ impl Brain {
                                 }
                                 if r.may_leave(t) && l.state.status() == NpcStatus::AtHome {
                                     info!("home and off; leaving the game");
+                                    return End::Off;
+                                }
+                            }
+                            if let Some((day, t)) = self.settler().and_then(|c| c.day).zip(clock) {
+                                let phase = day.phase(t.now().hour_f, t.rotation_h());
+                                // In talk, whatever the hour: nobody walks out on somebody.
+                                let talking = l.state.in_conversation();
+                                let may = if talking { &["llm_turn"][..] } else { settlers::actions_of(phase) };
+                                allowed = Some(may.iter().map(|a| a.to_string()).collect());
+                                let home = phase == Phase::Night && l.state.status() == NpcStatus::AtHome;
+                                if home && !talking && !player_within(&l.world, WATCHED_M) {
+                                    info!("home for the night; of the crowd again");
                                     return End::Off;
                                 }
                             }
@@ -863,6 +885,7 @@ impl Brain {
             saved_llm: None,
             placed: None,
             place_asked: None,
+            names_of: None,
             look: self.look_for(player_id),
             dressed: 0,
             alarm: None,
@@ -1257,6 +1280,8 @@ impl Brain {
                 cfg.persona = Some(who.persona);
                 // The notes are the citizen's, not the body's: they know who came back, the next one it stands for does not.
                 cfg.remembers_as = Some(citizen::citizen_id(lent));
+                cfg.workplace = lent.workplace.clone();
+                cfg.lets_speak_first = citizen::is_parleur(&self.name);
                 let remember = crate::llm::ToolKind::Remember.name();
                 if !cfg.tools.iter().any(|t| t == remember) {
                     cfg.tools.push(remember.into());
@@ -1279,6 +1304,29 @@ impl Brain {
         l.lent = wanted;
         l.registry = Arc::new(ActionRegistry::from_spec(&l.spec, self.llm.as_ref()));
         l.lent.is_some()
+    }
+
+    /// Nobody wears their name: it knows the players who gave it theirs, in this session or another. A body lent to
+    /// another citizen forgets them, that citizen has their own.
+    async fn know_names(&self, l: &mut Life) {
+        let whose = l.spec.llm.as_ref().and_then(|c| c.remembers_as).or(l.id);
+        let Some(me) = whose else { return };
+        if l.names_of != whose {
+            match self.shared.store.acquainted(me).await {
+                Ok(known) => l.world.know_only(known),
+                Err(e) => {
+                    warn!(error = %e, "cannot read whom it knows");
+                    l.world.know_only(HashSet::new());
+                }
+            }
+            l.names_of = whose;
+        }
+        for player in l.world.meet() {
+            info!(%player, "somebody gave it their name");
+            if let Err(e) = self.shared.store.meet(me, &player).await {
+                warn!(error = %e, "a name learnt is not kept");
+            }
+        }
     }
 
     /// The citizen of the crowd it is for good (`client::settlers`).

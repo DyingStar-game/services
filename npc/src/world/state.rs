@@ -13,6 +13,10 @@ pub struct PlayerState {
     /// Display name Horizon replicates on channel 0. `None` until a frame
     /// carrying it arrives.
     pub name: Option<String>,
+    /// Their name as the game tells it; `name` is what this NPC knows of it ([`WorldView::know_only`]).
+    ///
+    /// [`WorldView::know_only`]: crate::world::view::WorldView::know_only
+    pub real_name: Option<String>,
     pub parent_id: Option<String>,
     pub position: Vec3,
     pub rotation: Vec3,
@@ -47,6 +51,7 @@ impl PlayerState {
         Self {
             uuid,
             name: None,
+            real_name: None,
             parent_id: None,
             position: Vec3::default(),
             rotation: Vec3::default(),

@@ -77,7 +77,7 @@ fn last_said(history: &[HistoryLine], n: usize) -> impl Iterator<Item = &String>
 
 /// Version of the prompt's wording, written in each turn's journal: change it with the rules, so
 /// that a better or worse run can be tied to the prompt it was played with.
-pub const PROMPT_VERSION: &str = "2026-12-27.1";
+pub const PROMPT_VERSION: &str = "2026-12-27.2";
 
 const SYSTEM_RULES: &str = "Tu incarnes un personnage non-joueur dans un jeu de science-fiction. \
 Tu réponds TOUJOURS par un unique objet JSON, sans texte autour. \
