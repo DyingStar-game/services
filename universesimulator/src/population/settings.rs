@@ -66,6 +66,9 @@ const DEFAULTS: &[(&str, f64)] = &[
     ("crowd_transfer_days", 30.0),
     // Curfew of the itinerant workers, but on production sites: hour of the village's day (0..24) they are in by; 0 = none
     ("crowd_curfew_hour", 22.0),
+    // To look at another hour of a village's day (tests, filming): hours its people are moved on by, the sky and the NPCs
+    // staying where they are (-24..24); 0 = they live by their sun
+    ("crowd_hour_shift", 0.0),
     // An officer's visit: one in each period of that many real days (0 = never), and how long it lasts
     ("event_inspection_every_days", 7.0),
     ("event_inspection_hours", 12.0),

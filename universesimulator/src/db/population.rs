@@ -527,6 +527,8 @@ pub struct VillageFacts {
     pub kept: Vec<i64>,
     /// Hour of the village's day the itinerant workers are in by (0 = no curfew).
     pub curfew_hour: f64,
+    /// Hours the village's day is moved on by (0 but in a test).
+    pub hour_shift: f64,
     pub events: VillageEvents,
     /// Which step of the simulation these figures belong to (0 while the engine is off): two machines with the
     /// same revision hold the same figures, whatever the moment they asked.
@@ -633,6 +635,7 @@ pub async fn village_facts(pool: &PgPool, village: &crate::db::world::Village) -
         transfer_days: settings.get("crowd_transfer_days").max(0.0),
         kept,
         curfew_hour: settings.get("crowd_curfew_hour").clamp(0.0, 24.0),
+        hour_shift: settings.get("crowd_hour_shift").clamp(-24.0, 24.0),
         events: VillageEvents { inspection: events.inspection.map(|(from, to)| [from, to].map(|h| (h * 3600.0).round() as i64)), convoy: events.convoy > 0.0 },
         revision,
         identity_seed: format!("{}:{}", state.seed, village.id),

@@ -3008,6 +3008,7 @@ components:
       - transferDays
       - kept
       - curfewHour
+      - hourShift
       - events
       - revision
       - identitySeed
@@ -3086,6 +3087,9 @@ components:
         curfewHour:
           type: number
           description: Hour of the village's day (0..24) the itinerant workers are in by (0 = no curfew)
+        hourShift:
+          type: number
+          description: Hours the village's day is moved on by, to look at another hour (setting crowd_hour_shift; 0 otherwise)
         events:
           type: object
           required: [inspection, convoy]
