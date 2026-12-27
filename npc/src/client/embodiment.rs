@@ -23,7 +23,7 @@ use super::{
     companies::Holders,
     definition::Definition,
     manage::Manager,
-    politics::{MayorOffice, Office, SocialPolitics, MAYOR},
+    politics::{plain, Entities, MayorOffice, Office, SocialPolitics, MAYOR},
     service_http::ServiceHttp,
     settlers::{Office as VillageOffice, Told},
     store::Store,
@@ -162,7 +162,8 @@ pub fn definition_of(w: &Wanted, npc: Uuid, mind: Option<&str>, office: &Office)
     // The narration's portraits name an office as the game does (« Directeur de site »), else by its kind (« mayor »).
     let title = if w.post.as_deref() == Some(MAYOR) { office.title.clone() } else { String::new() };
     let title = if title.is_empty() { w.post.clone().unwrap_or_default() } else { title };
-    d.post = Some(super::portrait::Post { title, at: String::new() });
+    let heads = (w.post.as_deref() == Some(MAYOR)).then(|| w.village_id.to_string());
+    d.post = Some(super::portrait::Post { title, at: office.village.clone(), heads });
     Ok(d)
 }
 
@@ -197,7 +198,7 @@ impl UsimApi {
 
     /// The political entity of a village (its commune in social) and its federation's (ARES, which names
     /// its mayors). Without the federation's, the mayor is still named, only the journal does not say by whom.
-    pub async fn political_entities(&self, village: Uuid) -> Result<(Uuid, Option<Uuid>)> {
+    pub async fn political_entities(&self, village: Uuid) -> Result<Entities> {
         let id = |v: &Value, p: &str| v.pointer(p).and_then(Value::as_str).and_then(|e| e.parse::<Uuid>().ok());
         let v: Value = self.0.get_json(&format!("/api/internal/villages/{village}")).await?;
         let commune = id(&v, "/village/politicalEntityId").ok_or_else(|| {
@@ -213,7 +214,8 @@ impl UsimApi {
             }),
             None => None,
         };
-        Ok((commune, sovereign))
+        let village = plain(v.pointer("/village/name").and_then(Value::as_str).unwrap_or_default());
+        Ok(Entities { commune, sovereign, village })
     }
 }
 
@@ -430,10 +432,13 @@ mod tests {
         assert!(format!("{:?}", d.llm).contains("Maire du village"));
         let with_mind = definition_of(&w(1, "arriving"), npc, Some("villager"), &Office::default()).unwrap();
         assert_eq!(with_mind.mind.as_deref(), Some("villager"));
-        let ares = Office { title: "Directeur de site".into(), power: "ARES".into() };
+        let ares = Office { title: "Directeur de site".into(), power: "ARES".into(), village: "M0001".into() };
         let director = format!("{:?}", definition_of(&w(1, "arriving"), npc, None, &ares).unwrap().llm);
         assert!(director.contains("Directeur de site du village") && director.contains("comptes à ARES"), "{director}");
         assert!(!director.contains("Maire"));
+        let post = definition_of(&w(1, "arriving"), npc, None, &ares).unwrap().post.unwrap();
+        assert_eq!((post.title.as_str(), post.at.as_str()), ("Directeur de site", "M0001"));
+        assert_eq!(post.heads, Some(w(1, "arriving").village_id.to_string()));
         // A notable with no post or traits still gets a valid definition.
         let bare = Wanted { post: None, traits: json!({}), ..w(2, "arriving") };
         assert!(definition_of(&bare, npc, None, &Office::default()).is_ok());

@@ -135,6 +135,7 @@ pub fn definition_of(lent: &Lent, npc: Uuid, character: bool) -> Result<Definiti
     d.action_profile.push("follow_player".into());
     d.post = lent.head.as_ref().map(citizen::Head::post);
     d.citizen = Some(lent.clone());
+    d.character = character;
     Ok(d)
 }
 
@@ -150,6 +151,8 @@ pub struct Told {
     /// The same for the offices of the villages: (political entity, title) -> NPC.
     pub officers: HashMap<Office, Uuid>,
     pub officers_gone: Vec<(Office, Uuid)>,
+    /// The citizens spoken to, the last one spoken to at the end.
+    pub met: Vec<Lent>,
     /// Who the transfers spare: village -> the citizens somebody would miss, the most spoken to first.
     pub kept: HashMap<Uuid, Vec<i64>>,
 }
@@ -254,6 +257,9 @@ async fn settle(
     let prominent = store.prominent(CHARACTER_PLAYERS, CHARACTER_DAYS).await?;
     let characters = characters(&prominent, &village_of, &links.keys().copied().collect());
     told.kept = kept(&met, &links);
+    let mut by_time: Vec<&(Lent, i64, i64)> = met.iter().collect();
+    by_time.sort_by_key(|(.., last)| *last);
+    told.met = by_time.into_iter().map(|(l, ..)| l.clone()).collect();
     for (l, ..) in &met {
         if let (Some(h), Some(npc)) = (&l.head, links.get(&citizen::citizen_id(l))) {
             if h.officer {
@@ -371,6 +377,7 @@ mod tests {
             status: None,
             day: None,
             head: None,
+            notables: Vec::new(),
             around: Default::default(),
         };
         let d = definition_of(&lent, id(100), false).unwrap();

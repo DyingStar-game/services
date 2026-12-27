@@ -255,6 +255,11 @@ ouvre le canal de gestion, lit la liste des PNJ de son jeton, puis :
   `DyingStar/tools/npc/npc_looks.tscn`. Le modèle sait aussi par le prénom s'il parle au féminin ou au masculin ;
 - un PNJ qui n'est plus à son jeton (cédé, supprimé) est oublié ; seuls ceux que la
   gateway laisse jouer (interrupteur global, modération) entrent en jeu.
+- **Qui est qui** (`client/who.rs`) : chaque habitant connaît de nom le directeur du village, ses offices (Second,
+  Greffier…) et les dirigeants qui y vivent, et sait lequel il est lui-même. Le modèle le reçoit dans le persona ; « qui est
+  le Second ? », « où est le directeur ? », « tu connais Lena Novak ? » ont une réponse écrite, en français et en anglais,
+  sans modèle. Le serveur de jeu donne les titulaires (`lent` : `p`) et le garde tout proche (`u`), universesimulator le
+  directeur. Un dialogue ou une esquive écrits par la narration passent avant.
 
 **Distribution aux joueurs** (2026-11-29) : une archive par système (Linux, Windows, macOS
 Intel et Apple), publiée par `.github/workflows/release-npc-client.yaml` sur une étiquette

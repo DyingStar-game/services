@@ -50,15 +50,19 @@ impl SocialPolitics {
     }
 
     /// What the head of `village`'s entity is called there, and the power above it.
-    async fn office(&self, village: Uuid, power: Option<Uuid>) -> Result<Office> {
+    async fn office(&self, of: &Entities) -> Result<Office> {
         let entity = |id: Uuid| async move { self.0.get_json::<Value>(&format!("/api/internal/politics/{id}")).await };
-        let title = plain(entity(village).await?["headTitle"].as_str().unwrap_or_default());
-        let power = match power {
+        let title = plain(entity(of.commune).await?["headTitle"].as_str().unwrap_or_default());
+        let power = match of.sovereign {
             Some(p) => plain(entity(p).await?["name"].as_str().unwrap_or_default()),
             None => String::new(),
         };
         // Social's own word for it, when no power gave its own.
-        Ok(Office { title: if title == USUAL_TITLE { String::new() } else { title }, power })
+        Ok(Office {
+            title: if title == USUAL_TITLE { String::new() } else { title },
+            power,
+            village: of.village.clone(),
+        })
     }
 
     async fn post(&self, method: Method, path: &str, body: Value) -> Result<()> {
@@ -80,11 +84,22 @@ impl SocialPolitics {
     }
 }
 
+/// The political entities of a village: its own, and its federation's when it is known.
+#[derive(Debug, Clone, Default)]
+pub struct Entities {
+    pub commune: Uuid,
+    pub sovereign: Option<Uuid>,
+    /// The village's name.
+    pub village: String,
+}
+
 /// The head office of a village as its power calls it (ARES: « Directeur de site »); empty = nothing particular.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Office {
     pub title: String,
     pub power: String,
+    /// The village's name.
+    pub village: String,
 }
 
 /// How `social` calls the head of a village nobody gave titles to.
@@ -128,8 +143,8 @@ pub struct MayorOffice {
     /// Notable -> (village, NPC).
     in_office: HashMap<Uuid, (Uuid, Uuid)>,
     retry_at: HashMap<Uuid, Instant>,
-    /// Village -> (its entity, the federation's): they do not move.
-    entities: HashMap<Uuid, (Uuid, Option<Uuid>)>,
+    /// They do not move.
+    entities: HashMap<Uuid, Entities>,
     /// Village -> its head office, and when it was read.
     offices: HashMap<Uuid, (Office, Instant)>,
 }
@@ -145,12 +160,12 @@ impl MayorOffice {
         }
     }
 
-    async fn entities(&mut self, usim: &UsimApi, village: Uuid) -> Result<(Uuid, Option<Uuid>)> {
+    async fn entities(&mut self, usim: &UsimApi, village: Uuid) -> Result<Entities> {
         if let Some(e) = self.entities.get(&village) {
-            return Ok(*e);
+            return Ok(e.clone());
         }
         let e = usim.political_entities(village).await?;
-        self.entities.insert(village, e);
+        self.entities.insert(village, e.clone());
         Ok(e)
     }
 
@@ -162,7 +177,7 @@ impl MayorOffice {
                 continue;
             }
             let read = match self.entities(usim, village).await {
-                Ok((entity, power)) => self.social.office(entity, power).await,
+                Ok(of) => self.social.office(&of).await,
                 Err(e) => Err(e),
             };
             let office = read.unwrap_or_else(|e| {
@@ -201,7 +216,7 @@ impl MayorOffice {
             if self.waiting(&notable, now) {
                 continue;
             }
-            let (entity, by) = match self.entities(usim, village).await {
+            let of = match self.entities(usim, village).await {
                 Ok(e) => e,
                 Err(e) => {
                     warn!(%notable, %village, error = %e, "no political entity for the village; tried again later");
@@ -209,7 +224,7 @@ impl MayorOffice {
                     continue;
                 }
             };
-            match self.social.appoint(entity, npc, by).await {
+            match self.social.appoint(of.commune, npc, of.sovereign).await {
                 Ok(()) => {
                     info!(%notable, %village, %npc, "mayor in office in its village's political entity");
                     self.in_office.insert(notable, (village, npc));
@@ -224,8 +239,8 @@ impl MayorOffice {
     }
 
     async fn revoke(&mut self, usim: &UsimApi, village: Uuid, npc: Uuid) -> Result<()> {
-        let (entity, by) = self.entities(usim, village).await?;
-        self.social.revoke(entity, npc, by).await
+        let of = self.entities(usim, village).await?;
+        self.social.revoke(of.commune, npc, of.sovereign).await
     }
 
     /// The NPC of a released notable goes: if it heads its village's entity, the office is left vacant

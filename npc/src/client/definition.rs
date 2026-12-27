@@ -106,6 +106,9 @@ pub struct Definition {
     /// The citizen of the crowd it is for good (`client::settlers`); not written in it.
     #[serde(skip)]
     pub citizen: Option<super::citizen::Lent>,
+    /// That citizen is a character of the village (`client::settlers::characters`); not written in it.
+    #[serde(skip)]
+    pub character: bool,
     /// The office it holds, for the portraits (`client::portrait`); not written in it.
     #[serde(skip)]
     pub post: Option<super::portrait::Post>,

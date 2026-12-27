@@ -32,6 +32,7 @@ use super::{
     settlers,
     shelter::{self, Shelter},
     store::{Assignment, Store},
+    who,
 };
 use crate::{
     actions::{
@@ -53,7 +54,7 @@ use crate::{
         view::Mirror,
     },
     horizon::client::HorizonSender,
-    llm::LlmRuntime,
+    llm::{LlmConfig, LlmRuntime},
     mind::{
         agent::{Agent, Next},
         plan::Planned,
@@ -864,6 +865,9 @@ impl Brain {
         let mut spec = spec;
         if let (Source::Defined(d), Some(llm)) = (&self.source, spec.llm.as_mut()) {
             portrait::tell(llm, &self.portraits(d.post.as_ref(), &self.name));
+            if let Some((village, me)) = place_of(d) {
+                self.tell_who(llm, village, me);
+            }
         }
         self.shared.models.apply(player_id, &self.name, spec.llm.as_mut());
         if let (Some(p), Some(told)) = (spec.llm.as_mut().and_then(|l| l.persona.as_mut()), looks::told(&self.name)) {
@@ -957,6 +961,18 @@ impl Brain {
         portrait::of(self.shared.board.portraits.read().unwrap().values(), post, name)
     }
 
+    /// Who is who in its village, for the model.
+    fn tell_who(&self, cfg: &mut LlmConfig, village: &str, me: who::Me) {
+        if let Some(v) = self.shared.board.who.read().unwrap().get(village) {
+            cfg.persona.get_or_insert_with(String::new).push_str(&v.told(me));
+        }
+    }
+
+    /// The same, answered with no model.
+    fn who_answers(&self, village: &str, me: who::Me) -> Vec<crate::dialogue::Dialogue> {
+        self.shared.board.who.read().unwrap().get(village).map(|v| v.answers(me)).unwrap_or_default()
+    }
+
     /// Its dialogue trees: its definition's and its mind's, and first the subjects it dodges.
     fn give_dialogues(&self, spec: &mut NpcSpec, mind: Option<&Mind>) {
         let (own, dodges, post) = match &self.source {
@@ -966,13 +982,28 @@ impl Brain {
         let ids = own.iter().chain(mind.map_or(&[][..], |m| m.dialogues.as_slice()));
         let all = self.shared.dialogues.read().unwrap();
         let written = ids.filter_map(|id| all.get(id)).map(|d| d.as_ref().clone());
-        let list = dodges.into_iter().chain(written).collect();
+        let place = match &self.source {
+            Source::Defined(d) => place_of(d),
+            Source::Assigned => None,
+        };
+        let known = place.map(|(village, me)| self.who_answers(village, me)).unwrap_or_default();
+        let list = dodges.into_iter().chain(written).chain(known).collect();
         let talks = portrait::talks(&self.portraits(post, &self.name), list, |id| all.get(id).cloned());
         drop(all);
         spec.dialogues = Arc::new(std::sync::Mutex::new(talks));
         // The studio updates them while it plays (`client::content::apply`).
         if let Ok(id) = spec.uuid.parse() {
             self.shared.board.talks.lock().unwrap().insert(id, Arc::clone(&spec.dialogues));
+        }
+    }
+
+    /// What a character of the village is besides, when it is this citizen for good (`settlers::definition_of`).
+    fn standing(&self, lent: &Lent) -> String {
+        match &self.source {
+            Source::Defined(d) if d.character && d.citizen.as_ref().is_some_and(|c| c.citizen == lent.citizen) => {
+                citizen::standing_of(lent)
+            }
+            _ => String::new(),
         }
     }
 
@@ -1296,16 +1327,25 @@ impl Brain {
                 }
                 let mut cfg = l.saved_llm.clone().flatten().unwrap_or_default();
                 cfg.enabled = true;
-                cfg.persona = Some(who.persona);
+                who::Village::learn(&mut self.shared.board.who.write().unwrap(), lent);
+                cfg.persona = Some(who.persona + &self.standing(lent));
                 let post = lent.head.as_ref().map(citizen::Head::post);
                 let portraits = self.portraits(post.as_ref(), &who.name);
                 portrait::tell(&mut cfg, &portraits);
+                let me = who::Me::Citizen(lent.citizen);
+                self.tell_who(&mut cfg, &lent.village, me);
+                let known = self.who_answers(&lent.village, me);
                 if let Some(own) = l.saved_talks.take() {
                     *l.spec.dialogues.lock().unwrap() = own;
                 }
-                if !portraits.is_empty() {
+                if !portraits.is_empty() || !known.is_empty() {
+                    // The body's own talk goes on under the citizen's, but a notable has theirs.
+                    let mut own =
+                        if portraits.is_empty() { l.spec.dialogues.lock().unwrap().list.clone() } else { Vec::new() };
+                    own.retain(|d| !d.id.starts_with("who_"));
+                    own.extend(known);
                     let all = self.shared.dialogues.read().unwrap();
-                    let theirs = portrait::talks(&portraits, Vec::new(), |id| all.get(id).cloned());
+                    let theirs = portrait::talks(&portraits, own, |id| all.get(id).cloned());
                     l.saved_talks = Some(std::mem::replace(&mut *l.spec.dialogues.lock().unwrap(), theirs));
                 }
                 cfg.knowledge = citizen::knowledge_of(lent);
@@ -1713,6 +1753,12 @@ fn nearest_player(world: &WorldView) -> Option<String> {
         .map(|(_, u)| u)
 }
 
+/// The village it is known in, and who it is there.
+fn place_of(d: &Definition) -> Option<(&str, who::Me)> {
+    let citizen = d.citizen.as_ref().map(|c| (c.village.as_str(), who::Me::Citizen(c.citizen)));
+    citizen.or_else(|| Some((d.post.as_ref()?.heads.as_deref()?, who::Me::Head)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1872,10 +1918,18 @@ mod tests {
         let told = format!("{:?}", l.spec.llm);
         assert!(told.contains("par son numéro") && !told.contains("falsifie"), "{told}");
         assert!(l.spec.dialogues.lock().unwrap().has("dodge_portrait0_0"));
+        l.world.apply(&lent(json!({ "c": 4, "v": "v", "s": 7,
+            "p": [{ "c": 3, "g": "m", "t": "Greffier", "k": "town_hall" }] })));
+        assert!(b.lent_tick(&mut l), "lent to a neighbour of theirs");
+        let clerk = citizen::name_of(7, 3, false);
+        assert!(format!("{:?}", l.spec.llm).contains(&format!("{clerk} (Greffier")), "whom the neighbour knows");
+        assert!(l.spec.dialogues.lock().unwrap().has("who_0"), "and names with no model");
+        assert!(!l.spec.dialogues.lock().unwrap().has("dodge_portrait0_0"));
         l.world.apply(&lent(Value::Null));
         assert!(!b.lent_tick(&mut l), "handed back");
         assert_eq!(l.spec.llm.as_ref().and_then(|c| c.persona.clone()), own);
         assert!(!l.spec.dialogues.lock().unwrap().has("dodge_portrait0_0"));
+        assert!(!l.spec.dialogues.lock().unwrap().has("who_0"));
         std::fs::remove_dir_all(dir).ok();
     }
 }

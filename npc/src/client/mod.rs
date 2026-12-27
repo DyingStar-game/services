@@ -28,6 +28,7 @@ pub mod shelter;
 pub mod store;
 pub mod tasks;
 pub mod unheard;
+pub mod who;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -379,10 +380,27 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
             let mind = shared.minds.read().unwrap().contains_key("villager").then_some("villager");
             let playing_now: HashSet<Uuid> =
                 playing.iter().filter(|(_, p)| !p.0.is_finished()).map(|(id, _)| *id).collect();
-            all.extend(e.round(&mut m, &shared.store, &playing_now, mind).await);
+            let notables = e.round(&mut m, &shared.store, &playing_now, mind).await;
+            let mut who = shared.board.who.write().unwrap();
+            who.values_mut().for_each(|v| v.head = None);
+            for (post, id) in notables.iter().filter_map(|d| Some((d.post.as_ref()?, d.npc.as_ref()?))) {
+                let named = m.npcs.iter().find(|n| n.id.to_string() == **id);
+                if let (Some(village), Some(npc)) = (&post.heads, named) {
+                    who.entry(village.clone()).or_default().head = Some((post.title.clone(), npc.name.clone()));
+                }
+            }
+            drop(who);
+            all.extend(notables);
         }
         let watched = shared.board.watched.lock().unwrap().clone();
         let (settled, told) = settlers::round(&mut m, &shared.store, &watched, cfg.settlers).await;
+        {
+            // The latest they spoke to last: what it says of its village is the freshest.
+            let mut who = shared.board.who.write().unwrap();
+            for lent in told.iter().flat_map(|t| &t.met) {
+                who::Village::learn(&mut who, lent);
+            }
+        }
         all.extend(settled);
         if let (Some(e), Some(told)) = (embodiments.as_mut(), told) {
             e.tell(told).await;
@@ -567,6 +585,8 @@ pub struct Board {
     pub defs: std::sync::RwLock<Arc<Vec<Definition>>>,
     /// The narration's portraits of the notables, by name (`portrait`).
     pub portraits: std::sync::RwLock<HashMap<String, Arc<portrait::Portrait>>>,
+    /// Who is who in the villages, as everybody there knows (`who`).
+    pub who: std::sync::RwLock<who::Directory>,
     /// The NPCs with an open manual task (`tasks`): their brains look for it.
     pub tasks: std::sync::Mutex<HashSet<Uuid>>,
     /// Tasks cancelled while running: their brains stop them.

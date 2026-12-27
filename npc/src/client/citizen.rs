@@ -36,6 +36,8 @@ pub struct Lent {
     pub day: Option<Day>,
     /// The company they head, for the few who do.
     pub head: Option<Head>,
+    /// Who holds an office of the village or heads a company there, as everybody in it knows.
+    pub notables: Vec<Notable>,
     /// What is going on around them as they are lent; not a part of who they are ([`Lent::to_value`] leaves it out).
     pub around: Around,
 }
@@ -52,10 +54,44 @@ pub struct Head {
     pub officer: bool,
 }
 
+/// Another citizen everybody in the village knows, by what they are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notable {
+    pub citizen: i64,
+    pub female: bool,
+    pub title: String,
+    /// The company they head; empty for an office of the village.
+    pub company: String,
+    pub workplace: Option<String>,
+}
+
+impl Notable {
+    /// `{ "c": number, "g": "f"|"m", "t": title, "n": company, "k": workplace }`.
+    fn from_value(v: &Value) -> Option<Self> {
+        let text = |k: &str| v.get(k).and_then(Value::as_str).map(super::politics::plain).unwrap_or_default();
+        let known = Self {
+            citizen: v.get("c")?.as_i64()?,
+            female: v.get("g").and_then(Value::as_str) == Some("f"),
+            title: text("t"),
+            company: text("n"),
+            workplace: v.get("k").and_then(Value::as_str).filter(|k| !k.is_empty()).map(str::to_string),
+        };
+        (!known.title.is_empty() || !known.company.is_empty()).then_some(known)
+    }
+
+    fn to_value(&self) -> Value {
+        let sex = if self.female { "f" } else { "m" };
+        json!({ "c": self.citizen, "g": sex, "t": self.title, "n": self.company, "k": self.workplace })
+    }
+}
+
+/// As many as are read of a village: more than any has.
+const MAX_NOTABLES: usize = 12;
+
 impl Head {
     /// As the narration's portraits name it.
     pub fn post(&self) -> super::portrait::Post {
-        super::portrait::Post { title: self.title.clone(), at: self.name.clone() }
+        super::portrait::Post { title: self.title.clone(), at: self.name.clone(), heads: None }
     }
 }
 
@@ -63,6 +99,8 @@ impl Head {
 pub struct Around {
     /// A guard is close enough to hear them.
     pub guard: bool,
+    /// Which one: their number, and whether she is a woman.
+    pub guard_is: Option<(i64, bool)>,
     /// An officer inspects the village today.
     pub inspection: bool,
     /// Refugees came by convoy these last days.
@@ -72,12 +110,15 @@ pub struct Around {
 }
 
 impl Around {
-    fn told(self, status: Option<Status>) -> String {
+    fn told(self, status: Option<Status>, seed: i64) -> String {
         let of_the_order = matches!(status, Some(Status::Guard | Status::Executive));
         let mut out = String::new();
         if self.guard && !of_the_order {
-            out += " Un garde d'ARES est tout près et peut t'entendre : tu parles bas, tu pèses tes mots, tu ne te plains \
-                    de rien et tu ne dis rien contre ARES.";
+            let name = self.guard_is.map(|(c, f)| format!(", {},", name_of(seed, c, f))).unwrap_or_default();
+            out += &format!(
+                " Un garde d'ARES{name} est tout près et peut t'entendre : tu parles bas, tu pèses tes mots, tu ne te \
+                 plains de rien et tu ne dis rien contre ARES."
+            );
         }
         if self.inspection {
             out += if of_the_order {
@@ -238,8 +279,14 @@ impl Lent {
             status: o.get("r").and_then(Value::as_str).and_then(Status::from_name),
             day: Day::from_lent(o),
             head: o.get("o").and_then(Head::from_value),
+            notables: o
+                .get("p")
+                .and_then(Value::as_array)
+                .map(|all| all.iter().take(MAX_NOTABLES).filter_map(Notable::from_value).collect())
+                .unwrap_or_default(),
             around: Around {
                 guard: o.get("q").and_then(Value::as_bool).unwrap_or(false),
+                guard_is: o.get("u").and_then(|u| Some((u.get("c")?.as_i64()?, u.get("g")?.as_str()? == "f"))),
                 inspection: o.get("i").and_then(Value::as_bool).unwrap_or(false),
                 convoy: o.get("y").and_then(Value::as_bool).unwrap_or(false),
                 short: o.get("l").and_then(Value::as_bool).unwrap_or(false),
@@ -264,6 +311,9 @@ impl Lent {
             if h.officer {
                 v["o"]["f"] = json!(true);
             }
+        }
+        if !self.notables.is_empty() {
+            v["p"] = self.notables.iter().map(Notable::to_value).collect();
         }
         v
     }
@@ -341,8 +391,8 @@ fn job_of(workplace: Option<&str>) -> &'static str {
 
 /// One draw of a citizen among `n`, the same on every machine and every build ([`stable_hash`]), one per salt. The high
 /// bits: FNV-1a's low bits barely move between close inputs (citizens 17 and 18).
-fn pick(lent: &Lent, salt: &str, n: usize) -> usize {
-    ((stable_hash(&["citizen", &lent.seed.to_string(), &lent.citizen.to_string(), salt]) >> 32) % n as u64) as usize
+fn draw(seed: i64, citizen: i64, salt: &str, n: usize) -> usize {
+    ((stable_hash(&["citizen", &seed.to_string(), &citizen.to_string(), salt]) >> 32) % n as u64) as usize
 }
 
 /// The citizen's own id, whichever body stands for them: their notes and their talks are kept under it.
@@ -362,8 +412,17 @@ const TEMPERS: [(&str, &str); 6] = [
 
 /// Their name. The game draws the same one (`citizen_name.gd`): the lists, their order and the draw go together.
 pub fn citizen_name(lent: &Lent) -> String {
-    let given = if lent.female { FEMALE } else { MALE };
-    format!("{} {}", given[pick(lent, "first", given.len())], FAMILY[pick(lent, "family", FAMILY.len())])
+    name_of(lent.seed, lent.citizen, lent.female)
+}
+
+/// The name of any citizen of the village drawn from `seed`.
+pub fn name_of(seed: i64, citizen: i64, female: bool) -> String {
+    let given = if female { FEMALE } else { MALE };
+    format!(
+        "{} {}",
+        given[draw(seed, citizen, "first", given.len())],
+        FAMILY[draw(seed, citizen, "family", FAMILY.len())]
+    )
 }
 
 /// What of the lore they know (`llm::lore`, tags): what is told in the village, and what their work teaches.
@@ -400,7 +459,7 @@ pub fn standing_of(lent: &Lent) -> String {
 /// Who the lent citizen is: a name, a temper, a job, and what they know and do not.
 pub fn citizen(lent: &Lent) -> Citizen {
     let name = citizen_name(lent);
-    let (temper, line) = TEMPERS[pick(lent, "temper", TEMPERS.len())];
+    let (temper, line) = TEMPERS[draw(lent.seed, lent.citizen, "temper", TEMPERS.len())];
     let does = match (&lent.head, lent.status.map(|s| s.told(lent.female))) {
         (Some(head), _) => head.told(),
         (None, Some((what, thinks))) => format!("Tu {} ; tu es {what}. {thinks}", job_of(lent.workplace.as_deref())),
@@ -422,7 +481,7 @@ pub fn citizen(lent: &Lent) -> Citizen {
         } else {
             "Tu es un homme : tu parles de toi au masculin."
         },
-        around = lent.around.told(lent.status),
+        around = lent.around.told(lent.status, lent.seed),
     );
     Citizen { name, persona }
 }
@@ -442,6 +501,7 @@ mod tests {
             status: None,
             day: None,
             head: None,
+            notables: Vec::new(),
             around: Around::default(),
         }
     }

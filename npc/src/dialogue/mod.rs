@@ -297,6 +297,14 @@ pub struct Dialogue {
     variants: HashMap<String, Dialogue>,
 }
 
+impl Dialogue {
+    /// The same dialogue as it is played for whoever plays in `lang`: same nodes, same order.
+    pub fn in_language(mut self, lang: &str, d: Dialogue) -> Self {
+        self.variants.insert(lang.into(), d);
+        self
+    }
+}
+
 fn bad(m: String) -> NpcError {
     NpcError::BadRequest(m)
 }

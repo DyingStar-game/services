@@ -206,7 +206,11 @@ async fn live_scene() {
         .unwrap(),
         mayor_id,
         None,
-        &crate::client::politics::Office { title: "Directeur de site".into(), power: "ARES".into() },
+        &crate::client::politics::Office {
+            title: "Directeur de site".into(),
+            power: "ARES".into(),
+            village: String::new(),
+        },
     )
     .unwrap();
     let mut mayor = mayor.to_spec(&mayor_id.to_string(), false).unwrap();
@@ -220,6 +224,7 @@ async fn live_scene() {
         status: Some(citizen::Status::Itinerant),
         day: None,
         head: None,
+        notables: Vec::new(),
         around: Default::default(),
     };
     let who = citizen::citizen(&lent);

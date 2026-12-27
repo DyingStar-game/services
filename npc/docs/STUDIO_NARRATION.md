@@ -171,8 +171,8 @@ touche aux missions.
 >   mais pas en jeu. Page « À relire » : ce qui change, publier (dialogues d'abord), demander une correction, retirer.
 > - **Coulisses** (lot G, en partie) : histoire, secrets, notes ; ôtés de toute lecture pour qui n'est pas de la narration.
 > - **Ce qu'il esquive** (lot G, en partie) : sujets et réponses écrites, joués en premier, même sans modèle.
-> - **Portraits de notables** (lot E) : par fonction, fonction et lieu, ou personne (`src/client/portrait.rs`). Limite : le
->   directeur d'un village incarné par le service social n'est reconnu que par sa fonction ou son nom, pas par son lieu.
+> - **Portraits de notables** (lot E) : par fonction, fonction et lieu, ou personne (`src/client/portrait.rs`). Le
+>   directeur d'un village est reconnu par sa fonction, son village ou son nom.
 > - **Dialogues orphelins** (M1) : supprimer un personnage emporte son comportement et ses dialogues que personne d'autre n'utilise.
 >
 > Reste : révéler un secret (relation par joueur, fait de monde), l'arc d'un personnage, les lots D, F, H, I, J.

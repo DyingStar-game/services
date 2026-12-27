@@ -42,6 +42,8 @@ pub struct Backstage {
 pub struct Post {
     pub title: String,
     pub at: String,
+    /// The village it heads, by its id.
+    pub heads: Option<String>,
 }
 
 /// Whom a portrait is of: all that is given must fit.
@@ -207,7 +209,7 @@ mod tests {
             p("{ title: Greffier, at: M0001 }", "Lieu"),
             p("{ title: Greffier, at: M0002 }", "Ailleurs"),
         ];
-        let post = Post { title: "Greffier".into(), at: "M0001".into() };
+        let post = Post { title: "Greffier".into(), at: "M0001".into(), heads: None };
         let his = of(all.iter(), Some(&post), "Lars Ahmadi");
         let mut cfg = LlmConfig { persona: Some("Tu es Lars.".into()), ..Default::default() };
         tell(&mut cfg, &his);

@@ -1412,6 +1412,7 @@ mod tests {
             status: None,
             day: None,
             head: None,
+            notables: Vec::new(),
             around: Default::default(),
         };
         for c in [1, 2, 3] {
@@ -1441,6 +1442,7 @@ mod tests {
             status: None,
             day: None,
             head: None,
+            notables: Vec::new(),
             around: Default::default(),
         };
         // 1: three players, three days. 2: one player, every day. 3: three players, one day.
