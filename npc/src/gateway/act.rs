@@ -12,7 +12,9 @@ const MAX_SAY: usize = 300;
 pub const MAX_APPEARANCE: usize = 2048;
 /// The emotes of the game's wheel (`EmoteCatalog`) an NPC may play: gestures that say a feeling. Not those that
 /// change its posture (`sit`, `lay`), not the gag ones (`tpose`, `zombie`), not the gameplay ones.
-pub const EMOTES: [&str; 8] = ["yes", "no", "surprise", "celebration", "crying", "rage", "dance", "drink"];
+/// The hand raised to who arrives.
+pub const WAVE: &str = "wave";
+pub const EMOTES: [&str; 9] = [WAVE, "yes", "no", "surprise", "celebration", "crying", "rage", "dance", "drink"];
 /// Within reach of a hand (a box, a shelf), with slack for the view's lag.
 pub const REACH_M: f64 = 6.0;
 /// A kiosk is pressed from within its garage.

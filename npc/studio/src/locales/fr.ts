@@ -323,6 +323,7 @@ export const fr = {
   "emote.yes": "Oui de la tête",
   "emote.no": "Non de la tête",
   "emote.surprise": "Surprise",
+  "emote.wave": "Salut de la main",
   "emote.celebration": "Joie",
   "emote.crying": "Pleurs",
   "emote.rage": "Colère",

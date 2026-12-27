@@ -11,9 +11,7 @@ use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
 
 use crate::{
-    actions::{
-        depot_store_item::SHELF_BOX_IN_HANDS_KEY, depot_store_reception_to_temp_area::BOX_IN_HANDS_KEY, vehicle_access,
-    },
+    actions::{depot_common, vehicle_access},
     hash::stable_hash,
     horizon::messages::Vec3,
     mind::exec,
@@ -164,8 +162,7 @@ pub fn free_to_go(world: &WorldView, state: &NpcState, since: Instant, now: Inst
     if vehicle_access::aboard(world).is_some() || state.status() == NpcStatus::Driving {
         return false;
     }
-    let carrying = [SHELF_BOX_IN_HANDS_KEY, BOX_IN_HANDS_KEY].iter().any(|k| state.get(k).is_some());
-    !carrying || now.saturating_duration_since(since) >= PUT_DOWN
+    !depot_common::hands_full(state) || now.saturating_duration_since(since) >= PUT_DOWN
 }
 
 /// What it says before it leaves, in the player's language when the game told it.
@@ -182,6 +179,9 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::actions::{
+        depot_store_item::SHELF_BOX_IN_HANDS_KEY, depot_store_reception_to_temp_area::BOX_IN_HANDS_KEY,
+    };
     use crate::world::alarm::tests::standing;
 
     fn at(x: f64) -> Point {

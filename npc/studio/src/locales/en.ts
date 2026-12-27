@@ -324,6 +324,7 @@ export const en: Record<Key, string> = {
   "emote.yes": "Nod yes",
   "emote.no": "Shake no",
   "emote.surprise": "Surprise",
+  "emote.wave": "Wave",
   "emote.celebration": "Joy",
   "emote.crying": "Crying",
   "emote.rage": "Rage",

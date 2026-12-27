@@ -65,7 +65,7 @@ export const answers: Record<string, unknown> = {
     dialogues: ['accueil'],
     model: { enabled: true, default: 'qwen', providers: ['default', 'groq'] },
     scheduleLetters: { T: 'work', '.': 'off' },
-    emotes: ['yes', 'no', 'surprise', 'celebration', 'crying', 'rage', 'dance', 'drink'],
+    emotes: ['wave', 'yes', 'no', 'surprise', 'celebration', 'crying', 'rage', 'dance', 'drink'],
     barkOccasions: ['greeting', 'busy'],
     benchFamilies: ['assistant', 'inject', 'others', 'pay'],
     benchMax: 40,

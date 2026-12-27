@@ -29,7 +29,7 @@ use crate::llm::intent::{self, Asks, Situation};
 use crate::planning::{self, Fact, Facts, Goal, Skill};
 use crate::{
     error::Result,
-    gateway::act::Act,
+    gateway::act::{Act, WAVE},
     horizon::messages::Vec3,
     llm::{
         decide,
@@ -1849,7 +1849,8 @@ impl LlmTurn {
         };
         self.count_turn(rt, cfg, npc_id, &trigger, &interlocutor, false);
         rt.stats.record_ok(&decision);
-        if matches!(trigger, Trigger::Newcomer(_)) && self.greeted_meanwhile(ctx, &interlocutor).await {
+        let welcome = matches!(trigger, Trigger::Newcomer(_));
+        if welcome && self.greeted_meanwhile(ctx, &interlocutor).await {
             return Ok(TurnResult::default());
         }
         if let Some(id) = npc_id {
@@ -2086,6 +2087,9 @@ impl LlmTurn {
                 // L'interlocuteur est celui du déclencheur : le modèle ne choisit
                 // pas à qui il parle (il confondait les joueurs proches).
                 self.speak(ctx, &interlocutor, text).await?;
+                if welcome && aboard.is_none() && !crate::actions::depot_common::hands_full(&ctx.state) {
+                    ctx.send.act(&Act::Emote { key: WAVE.into() }, &ctx.world.my_uuid).await?;
+                }
             }
             Intent::GoToPlace { place_id, say } => {
                 if let Some(place) = places.iter().find(|p| p.id == place_id) {
@@ -4221,7 +4225,7 @@ mod tests {
         let w = world_with_alice(1005.0);
         let (mut c, mut rx) = ctx(w);
         a.run(&mut c).await.unwrap();
-        assert_eq!(names(&mut rx), ["dialog"], "salue, ne s'approche pas : le joueur n'a rien demandé");
+        assert_eq!(names(&mut rx), ["dialog", "emote"], "salue, ne s'approche pas : le joueur n'a rien demandé");
     }
 
     #[tokio::test(start_paused = true)]

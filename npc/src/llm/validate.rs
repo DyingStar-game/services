@@ -173,7 +173,25 @@ pub fn sanitize_text(text: &str) -> String {
 
 /// What the model has the character say, clean and well elided.
 fn spoken(text: &str) -> String {
-    super::language::mend_elision(&sanitize_text(text))
+    super::language::mend_elision(&without_ids(&sanitize_text(text)))
+}
+
+/// `text` without the ids said aloud: of a player whose name is not known yet, the model says « Salut, bfc757c9-… ».
+fn without_ids(text: &str) -> String {
+    let mut kept: Vec<String> = Vec::new();
+    for word in text.split(' ') {
+        let id = word.trim_matches(|c: char| !c.is_ascii_hexdigit());
+        if id.len() != 36 || uuid::Uuid::parse_str(id).is_err() {
+            kept.push(word.to_string());
+            continue;
+        }
+        let after = &word[word.find(id).unwrap_or(0) + id.len()..];
+        if let Some(last) = kept.last_mut().filter(|_| !after.is_empty()) {
+            last.truncate(last.trim_end_matches(',').len());
+            last.push_str(after);
+        }
+    }
+    kept.join(" ")
 }
 
 /// Valide une sortie brute contre l'état courant.
@@ -477,6 +495,14 @@ mod tests {
         let said = validate(&say("Salut", Some("Bob [3f1c0000-0000-40")), &named);
         assert_eq!(said, Ok(Intent::Say { to: BOB.into(), text: "Salut".into() }));
         assert!(validate(&say("Salut", Some("Carl [x]")), &named).is_err());
+    }
+
+    #[test]
+    fn an_id_is_never_said_aloud() {
+        assert_eq!(spoken(&format!("Salut, {ALICE}. Tout va bien ici.")), "Salut. Tout va bien ici.");
+        assert_eq!(spoken(&format!("Hello {BOB}, what's up?")), "Hello, what's up?");
+        assert_eq!(spoken("Salut, Alice. Tout va bien ?"), "Salut, Alice. Tout va bien ?");
+        assert_eq!(spoken(ALICE), "", "nothing else: refused as empty");
     }
 
     #[test]
