@@ -312,3 +312,5 @@ fieldset.row { border: 1px solid var(--line); border-radius: 8px; padding: 8px 1
 .proposals { margin-bottom: 14px; }
 .proposal { border-top: 1px solid var(--line); padding-top: 8px; }
 .proposal .row-buttons { align-items: center; }
+.proposal .row-buttons > input[type='checkbox'] { width: auto; flex: 0 0 auto; margin: 0; }
+.bar input.note { width: 220px; }
