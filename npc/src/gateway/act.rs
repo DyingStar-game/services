@@ -9,7 +9,7 @@ use crate::{actions::vehicle_access, horizon::messages::Vec3, world::view::World
 
 const MAX_SAY: usize = 300;
 /// A look is 58 bytes plus 2 per slider moved and 3 per garment worn, in base64url: well under this.
-const MAX_APPEARANCE: usize = 2048;
+pub const MAX_APPEARANCE: usize = 2048;
 /// The emotes of the game's wheel (`EmoteCatalog`) an NPC may play: gestures that say a feeling. Not those that
 /// change its posture (`sit`, `lay`), not the gag ones (`tpose`, `zombie`), not the gameplay ones.
 pub const EMOTES: [&str; 8] = ["yes", "no", "surprise", "celebration", "crying", "rage", "dance", "drink"];

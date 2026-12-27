@@ -13,6 +13,7 @@ pub mod definition;
 pub mod embodiment;
 pub mod legacy;
 pub mod llm_settings;
+pub mod looks;
 pub mod manage;
 pub mod models;
 pub mod operator;

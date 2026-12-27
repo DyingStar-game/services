@@ -230,6 +230,11 @@ ouvre le canal de gestion, lit la liste des PNJ de son jeton, puis :
   une définition bâtie du caractère du notable (`client/embodiment.rs`), puis rendu à sa mort. Le PNJ garde son nom ;
   le notable prend son visage (le simulateur met son `appearance_uuid` à l'id du PNJ). La gateway ne porte rien de
   cela. Le village où Horizon a fait apparaître le PNJ n'est pas encore relevé (`arrivalVillageId` reste vide) ;
+- l'**apparence** (`client/looks.rs`) : le champ `appearance` de la définition (un aspect tel que le créateur de
+  personnage l'écrit) ; sinon un aspect préparé pour le rôle (`mayor`, `merchant` : âge et tenue) ; sinon, si le corps
+  que le jeu tire de l'id ne va pas avec le prénom (`npc/sex.rs`), un aspect du bon sexe. Envoyée une fois par session
+  (`set_appearance`), gardée par le jeu. Les aspects préparés (`client/looks.yaml`) sont écrits par
+  `DyingStar/tools/npc/npc_looks.tscn`. Le modèle sait aussi par le prénom s'il parle au féminin ou au masculin ;
 - un PNJ qui n'est plus à son jeton (cédé, supprimé) est oublié ; seuls ceux que la
   gateway laisse jouer (interrupteur global, modération) entrent en jeu.
 

@@ -27,6 +27,7 @@ use uuid::Uuid;
 use super::{
     citizen::{self, Lent},
     definition::Definition,
+    looks,
     routine::{Clock, Routine},
     shelter::{self, Shelter},
     store::{Assignment, Store},
@@ -67,6 +68,8 @@ use crate::{
     world_data::WorldData,
 };
 
+/// How long after it is in game an NPC is given its look.
+const DRESS_AFTER: Duration = Duration::from_secs(2);
 const TICK: Duration = Duration::from_millis(200);
 const STATE_EVERY: Duration = Duration::from_secs(10);
 const STATS_EVERY: Duration = Duration::from_secs(30);
@@ -243,6 +246,8 @@ struct Life {
     /// model settings it had before, put back when it is handed back.
     lent: Option<Lent>,
     saved_llm: Option<Option<crate::llm::LlmConfig>>,
+    /// The look still to be given in this session (`client::looks`).
+    look: Option<String>,
     /// The village's storm alarm, since when, and whether it warned the player it talked with of it.
     alarm: Option<(Alarm, Instant)>,
     alarm_read: Instant,
@@ -596,6 +601,13 @@ impl Brain {
                         self.think(l, &sender, Some(talk), DepotRole::Uncoordinated);
                         continue;
                     }
+                    // Dressed once the game has settled it in: its first acts come from where it stands.
+                    if l.since.elapsed() > DRESS_AFTER {
+                        if let Some(appearance) = l.look.take() {
+                            info!("given its look");
+                            let _ = sender.act(&Act::SetAppearance { appearance }, &l.me).await;
+                        }
+                    }
                     // A task given by hand comes before its own life.
                     if self.manual_task(l, &sender).await {
                         continue;
@@ -795,6 +807,12 @@ impl Brain {
         };
         let mut spec = spec;
         self.shared.models.apply(player_id, &self.name, spec.llm.as_mut());
+        if let (Some(p), Some(told)) =
+            (spec.llm.as_mut().and_then(|l| l.persona.as_mut()), looks::told(&self.name))
+        {
+            p.push(' ');
+            p.push_str(told);
+        }
         let mind = self.mind_for(fields);
         self.give_dialogues(&mut spec, mind.as_ref().map(|(m, _)| m.as_ref()));
         let mut l = Life {
@@ -817,6 +835,7 @@ impl Brain {
             task: None,
             lent: None,
             saved_llm: None,
+            look: self.look_for(player_id),
             alarm: None,
             alarm_read: Instant::now(),
             warned: false,
@@ -854,6 +873,15 @@ impl Brain {
     }
 
     /// The traits its definition sets.
+    /// The look to give it, if the game's own does not do.
+    fn look_for(&self, player_id: &str) -> Option<String> {
+        let (role, own) = match &self.source {
+            Source::Defined(d) => (Some(d.name.as_str()), d.appearance.as_deref()),
+            Source::Assigned => (None, None),
+        };
+        looks::look_of(player_id.parse().ok()?, &self.name, role, own)
+    }
+
     fn traits(&self) -> &std::collections::BTreeMap<String, f64> {
         static NONE: std::sync::OnceLock<std::collections::BTreeMap<String, f64>> = std::sync::OnceLock::new();
         match &self.source {

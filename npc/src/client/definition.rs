@@ -62,6 +62,10 @@ pub struct Definition {
     pub numbered: bool,
     pub name: String,
     pub action_profile: Vec<String>,
+    /// What it looks like: a look as the game writes it (`CharacterAppearance.encode`). Without it, one that
+    /// suits its name and role (`client::looks`).
+    #[serde(default)]
+    pub appearance: Option<String>,
     /// Without it, where the NPC appeared.
     #[serde(default)]
     pub home: Option<Spot>,
@@ -163,6 +167,13 @@ impl Definition {
             if !self.action_profile.contains(a) {
                 return bad(format!("action_timing names '{a}', absent from action_profile"));
             }
+        }
+        if self.appearance.as_ref().is_some_and(|a| {
+            a.is_empty()
+                || a.len() > crate::gateway::act::MAX_APPEARANCE
+                || !a.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        }) {
+            return bad("appearance: a look as the game writes it (base64url)".into());
         }
         match &self.schedule {
             Some(t) => t.validate(&self.action_profile).map_err(NpcError::BadRequest)?,
