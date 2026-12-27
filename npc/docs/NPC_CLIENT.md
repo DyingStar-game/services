@@ -233,8 +233,10 @@ ouvre le canal de gestion, lit la liste des PNJ de son jeton, puis :
 - les **citoyens à qui on parle souvent** (`client/settlers.rs`, `NPC_SETTLERS`, 4 par défaut, `0` : aucun) : un citoyen
   de la foule qui a répondu à au moins 10 phrases de joueurs reçoit un PNJ à lui (`citizen:<id>` dans le store), avec
   son nom, son visage et ses souvenirs. Le client le demande (`crowd_settle`), le serveur de jeu le met à la place du
-  citoyen, hors de la vue des joueurs. Il redevient un citoyen quand plus personne ne lui a parlé depuis la durée des
-  mesures. Les souvenirs sont au citoyen, pas au corps qu'on lui prête : il reconnaît un joueur dès la deuxième fois ;
+  citoyen, hors de la vue des joueurs. Leur nombre ne dépasse jamais `NPC_SETTLERS` : quand tout est pris, celui à qui
+  personne n'a parlé depuis le plus longtemps (un jour au moins) laisse sa place à un nouveau ; après sept jours sans un
+  mot il la quitte de toute façon. Il redevient alors un citoyen de la foule, même nom, même visage, mêmes souvenirs,
+  jamais à moins de 40 m d'un joueur. Les souvenirs sont au citoyen, pas au corps qu'on lui prête : il reconnaît un joueur dès la deuxième fois ;
 - l'**apparence** (`client/looks.rs`) : le champ `appearance` de la définition (un aspect tel que le créateur de
   personnage l'écrit) ; sinon un aspect préparé pour le rôle (`mayor`, `merchant` : âge et tenue) ; sinon, si le corps
   que le jeu tire de l'id ne va pas avec le prénom (`npc/sex.rs`), un aspect du bon sexe. Envoyée en début de session

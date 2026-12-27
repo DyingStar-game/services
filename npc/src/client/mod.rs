@@ -378,7 +378,8 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
                 playing.iter().filter(|(_, p)| !p.0.is_finished()).map(|(id, _)| *id).collect();
             all.extend(e.round(&mut m, &shared.store, &playing_now, mind).await);
         }
-        all.extend(settlers::round(&mut m, &shared.store, cfg.settlers).await);
+        let watched = shared.board.watched.lock().unwrap().clone();
+        all.extend(settlers::round(&mut m, &shared.store, &watched, cfg.settlers).await);
         let defs = Arc::new(all);
         *shared.board.defs.write().unwrap() = Arc::clone(&defs);
         if let Err(e) = keep_declared(&mut m, &shared, &defs, cfg.population).await {
@@ -447,6 +448,7 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
         playing.retain(|_, p| !p.0.is_finished());
         *shared.board.playing.lock().unwrap() = playing.keys().copied().collect();
         shared.board.lives.lock().unwrap().retain(|id, _| playing.contains_key(id));
+        shared.board.watched.lock().unwrap().retain(|id| playing.contains_key(id));
         shared.board.talks.lock().unwrap().retain(|id, _| playing.contains_key(id));
         tokio::select! {
             _ = time::sleep(ROSTER_EVERY) => {}
@@ -537,6 +539,8 @@ pub struct Board {
     pub lives: std::sync::Mutex<HashMap<Uuid, Arc<crate::npc::state::NpcState>>>,
     /// Their dialogues, which the studio updates while they play.
     pub talks: std::sync::Mutex<HashMap<Uuid, Arc<std::sync::Mutex<crate::dialogue::Dialogues>>>>,
+    /// The citizens for good (`settlers`) a player has before them: they do not leave now.
+    pub watched: std::sync::Mutex<HashSet<Uuid>>,
     /// Woken when something asks for a new round right away (a declaration…).
     pub wake: tokio::sync::Notify,
     /// The newest client the gateway announced (`NPC_CLIENT_LATEST`).

@@ -222,8 +222,19 @@ struct Running {
 
 /// A citizen for good asks for their place this often: refused while a player is near it.
 const ASK_PLACE_EVERY: Duration = Duration::from_secs(20);
+/// It does not leave for the crowd with a player this near (m).
+const WATCHED_M: f64 = 40.0;
 /// Its new position is told a moment after the place: its home is where it stands then.
 const STAND_FOR: Duration = Duration::from_secs(5);
+
+/// Whether a player (no NPC) is within `max` m, or somewhere unknown in view.
+fn player_within(world: &WorldView, max: f64) -> bool {
+    let me = world.my_global_position();
+    world.players.iter().filter(|p| !p.is_npc && p.uuid != world.my_uuid).any(|p| {
+        let at = world.resolve_global(p.position, p.parent_id.as_deref());
+        me.zip(at).is_none_or(|(a, b)| ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt() < max)
+    })
+}
 
 /// One game session as the brain lives it; dropping it stops what is in flight.
 struct Life {
@@ -1280,6 +1291,14 @@ impl Brain {
 
     /// Ask the game for the citizen's place until it is given (`lent`). True while it waits.
     async fn wait_for_place(&self, l: &mut Life, sender: &HorizonSender, c: &Lent, given: bool) -> bool {
+        {
+            let mut watched = self.shared.board.watched.lock().unwrap();
+            if given && player_within(&l.world, WATCHED_M) {
+                watched.insert(self.npc);
+            } else {
+                watched.remove(&self.npc);
+            }
+        }
         if given {
             let since = *l.placed.get_or_insert_with(Instant::now);
             return since.elapsed() < STAND_FOR;

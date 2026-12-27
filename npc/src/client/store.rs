@@ -793,10 +793,11 @@ impl Store {
         Ok(())
     }
 
-    /// The citizens spoken to within the measures kept, with the lines they answered, the most spoken to first.
-    pub async fn citizens(&self) -> Result<Vec<(Lent, i64)>> {
-        let rows: Vec<(String, i64)> = sqlx::query_as(
-            "SELECT c.lent, CAST(SUM(t.turns - t.fallbacks) AS BIGINT) FROM citizens c
+    /// The citizens spoken to within the measures kept, with the lines they answered and when the last one was (unix
+    /// seconds), the most spoken to first.
+    pub async fn citizens(&self) -> Result<Vec<(Lent, i64, i64)>> {
+        let rows: Vec<(String, i64, i64)> = sqlx::query_as(
+            "SELECT c.lent, CAST(SUM(t.turns - t.fallbacks) AS BIGINT), MAX(t.last_at) FROM citizens c
              JOIN conversations t ON t.npc_id = c.citizen
              GROUP BY c.citizen, c.lent ORDER BY 2 DESC, c.citizen",
         )
@@ -805,7 +806,7 @@ impl Store {
         .map_err(db_err)?;
         Ok(rows
             .into_iter()
-            .filter_map(|(l, turns)| Some((Lent::from_value(&serde_json::from_str(&l).ok()?)?, turns)))
+            .filter_map(|(l, turns, last)| Some((Lent::from_value(&serde_json::from_str(&l).ok()?)?, turns, last)))
             .collect())
     }
 
@@ -1138,7 +1139,8 @@ mod tests {
                 s.count_turn(citizen_id(&of(c)), "p", "v1", t == 0, 86_400 * (1000 + t)).await.unwrap();
             }
         }
-        assert_eq!(s.citizens().await.unwrap(), vec![(of(2), 4), (of(1), 1)], "met without a word: nobody");
+        let known = vec![(of(2), 4, 86_400 * 1004), (of(1), 1, 86_400 * 1001)];
+        assert_eq!(s.citizens().await.unwrap(), known, "met without a word: nobody");
         s.purge_conversations(86_400 * 5000).await.unwrap();
         assert!(s.citizens().await.unwrap().is_empty(), "long ago: forgotten");
     }

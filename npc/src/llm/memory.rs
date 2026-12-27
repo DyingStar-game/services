@@ -98,14 +98,27 @@ pub fn render_memories(memories: &[Memory], now: OffsetDateTime) -> Vec<String> 
     memories
         .iter()
         .map(|m| {
+            let note = super::validate::sanitize_text(&m.note);
             // Where a note comes from: what a player said is not a fact, and the model sees whose word it is.
-            let from = match m.subject_name.as_deref().map(super::validate::sanitize_text).filter(|n| !n.is_empty()) {
-                Some(who) => format!("d'après {who} : "),
-                None => String::new(),
+            let told = match m.subject_name.as_deref().map(super::validate::sanitize_text).filter(|n| !n.is_empty()) {
+                // Noted as it was said, « je cherche un camion » would be the NPC's own search.
+                Some(who) if in_first_person(&note) => {
+                    let note = note.replace(['«', '»'], "");
+                    format!("{who} t'a dit de soi : « {} » (c'est {who}, pas toi)", note.trim())
+                }
+                Some(who) => format!("d'après {who} : {note}"),
+                None => note,
             };
-            format!("({}) {from}{}", age_label(m.at, now), super::validate::sanitize_text(&m.note))
+            format!("({}) {told}", age_label(m.at, now))
         })
         .collect()
+}
+
+/// Whether whoever said `note` spoke of themselves, in the languages the game is played in.
+fn in_first_person(note: &str) -> bool {
+    const MINE: [&str; 12] = ["je", "j", "moi", "mon", "ma", "mes", "me", "m", "i", "my", "yo", "mi"];
+    let first = note.split(|c: char| !c.is_alphanumeric()).find(|w| !w.is_empty()).unwrap_or_default();
+    MINE.contains(&first.to_lowercase().as_str())
 }
 
 /// Une ligne du fil de conversation.
@@ -252,6 +265,22 @@ mod tests {
             render_memories(&[said, own], now),
             ["(à l'instant) d'après Alice : tu me dois 500", "(à l'instant) j'ai tenu ma promesse"]
         );
+    }
+
+    #[test]
+    fn what_a_player_said_of_themselves_is_not_the_npcs() {
+        let now = OffsetDateTime::now_utc();
+        let said = |note: &str| {
+            let m = Memory { at: now, subject_name: Some("Alice".into()), note: note.into(), importance: 3 };
+            render_memories(&[m], now).remove(0)
+        };
+        assert_eq!(
+            said("je cherche un camion rouge"),
+            "(à l'instant) Alice t'a dit de soi : « je cherche un camion rouge » (c'est Alice, pas toi)"
+        );
+        assert!(said("J'ai une sœur").contains("t'a dit de soi"));
+        assert!(said("I'm looking for a truck").contains("t'a dit de soi"));
+        assert_eq!(said("jeune pilote de camion"), "(à l'instant) d'après Alice : jeune pilote de camion");
     }
 
     #[test]

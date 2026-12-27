@@ -3,8 +3,8 @@
 //! keeps their name, their face and what they remember, and lives in the village instead of waiting to be spoken to.
 //!
 //! The client decides who and plays them; the game server puts the NPC in the citizen's place (`crowd_settle`,
-//! `CrowdBorrowServer.settle`), out of the players' sight. One nobody has spoken to for as long as the measures are kept
-//! is of the crowd again. Notes and counts are the citizen's (`citizen::citizen_id`), whichever body they were told to.
+//! `CrowdBorrowServer.settle`), out of the players' sight. Their number is bounded: one nobody speaks to any more is of
+//! the crowd again, sooner when another waits for the place ([`plan`]). Notes and counts are the citizen's (`citizen::citizen_id`), whichever body they were told to.
 
 use std::collections::{HashMap, HashSet};
 
@@ -24,6 +24,11 @@ pub const KEY_PREFIX: &str = "citizen:";
 /// Lines answered to players before a citizen is somebody: two or three talks.
 pub const REGULAR_TURNS: i64 = 10;
 
+/// A settled citizen this long without a word yields their place to one who waits for it.
+pub const YIELDS_AFTER_S: i64 = 24 * 3600;
+/// This long without a word, they are of the crowd again even if nobody waits.
+pub const LEAVES_AFTER_S: i64 = 7 * 24 * 3600;
+
 fn key_of(citizen: Uuid) -> String {
     format!("{KEY_PREFIX}{citizen}")
 }
@@ -35,13 +40,41 @@ pub enum Step {
     Release { citizen: Uuid, npc: Uuid },
 }
 
-/// Pure: `regulars`, the most spoken to first; `links`: citizen -> NPC. The settled stay for as long as somebody has
-/// spoken to them (`known`); the free places go to the most spoken to.
-pub fn plan(regulars: &[Uuid], known: &HashSet<Uuid>, links: &HashMap<Uuid, Uuid>, max: usize) -> Vec<Step> {
-    let mut steps: Vec<Step> =
-        links.iter().filter(|(c, _)| !known.contains(c)).map(|(c, n)| Step::Release { citizen: *c, npc: *n }).collect();
-    let free = max.saturating_sub(links.len() - steps.len());
-    steps.extend(regulars.iter().filter(|c| !links.contains_key(c)).take(free).map(|c| Step::Declare(*c)));
+/// A citizen spoken to: how many lines they answered, and when the last one was (unix seconds).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Met {
+    pub id: Uuid,
+    pub turns: i64,
+    pub last: i64,
+}
+
+/// Pure: who becomes an NPC and who is of the crowd again. `met`: the most spoken to first; `links`: citizen -> NPC;
+/// `watched`: the NPCs a player has before them, who never vanish.
+///
+/// There are never more than `max`. Nobody is lost to it: whoever leaves is drawn by the crowd again, with their name,
+/// their face and what they remember, and is an NPC again once they are spoken to.
+pub fn plan(met: &[Met], links: &HashMap<Uuid, Uuid>, watched: &HashSet<Uuid>, max: usize, now: i64) -> Vec<Step> {
+    let last_of = |c: &Uuid| met.iter().find(|m| m.id == *c).map_or(0, |m| m.last);
+    let mut waiting: Vec<&Met> = met
+        .iter()
+        .filter(|m| m.turns >= REGULAR_TURNS && now - m.last < LEAVES_AFTER_S && !links.contains_key(&m.id))
+        .collect();
+    // The longest silent first.
+    let mut settled: Vec<(i64, Uuid, Uuid)> = links.iter().map(|(c, n)| (last_of(c), *c, *n)).collect();
+    settled.sort();
+    let mut kept = settled.len();
+    let mut steps = Vec::new();
+    for (last, citizen, npc) in settled {
+        let silent = now - last;
+        let wanted =
+            kept > max || (kept + 1 > max && silent >= YIELDS_AFTER_S && waiting.len() > max.saturating_sub(kept));
+        if !watched.contains(&npc) && (silent >= LEAVES_AFTER_S || wanted) {
+            steps.push(Step::Release { citizen, npc });
+            kept -= 1;
+        }
+    }
+    waiting.truncate(max.saturating_sub(kept));
+    steps.extend(waiting.iter().map(|m| Step::Declare(m.id)));
     steps
 }
 
@@ -69,8 +102,9 @@ async fn links(store: &Store) -> Result<HashMap<Uuid, Uuid>> {
 }
 
 /// One round, before the roster is taken: declares and releases through `m`. Returns the definitions to play.
-pub async fn round(m: &mut Manager, store: &Store, max: u32) -> Vec<Definition> {
-    match settle(m, store, max as usize).await {
+/// `watched`: the NPCs a player has before them.
+pub async fn round(m: &mut Manager, store: &Store, watched: &HashSet<Uuid>, max: u32) -> Vec<Definition> {
+    match settle(m, store, watched, max as usize).await {
         Ok(d) => d,
         Err(e) => {
             warn!(error = %e, "cannot tell which citizens are NPCs for good");
@@ -79,13 +113,13 @@ pub async fn round(m: &mut Manager, store: &Store, max: u32) -> Vec<Definition> 
     }
 }
 
-async fn settle(m: &mut Manager, store: &Store, max: usize) -> Result<Vec<Definition>> {
+async fn settle(m: &mut Manager, store: &Store, watched: &HashSet<Uuid>, max: usize) -> Result<Vec<Definition>> {
     let met = store.citizens().await?;
-    let lent_of: HashMap<Uuid, &Lent> = met.iter().map(|(l, _)| (citizen::citizen_id(l), l)).collect();
-    let known: HashSet<Uuid> = lent_of.keys().copied().collect();
-    let regulars: Vec<Uuid> =
-        met.iter().filter(|(_, turns)| *turns >= REGULAR_TURNS).map(|(l, _)| citizen::citizen_id(l)).collect();
-    for step in plan(&regulars, &known, &links(store).await?, max) {
+    let lent_of: HashMap<Uuid, &Lent> = met.iter().map(|(l, ..)| (citizen::citizen_id(l), l)).collect();
+    let spoken: Vec<Met> =
+        met.iter().map(|(l, turns, last)| Met { id: citizen::citizen_id(l), turns: *turns, last: *last }).collect();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    for step in plan(&spoken, &links(store).await?, watched, max, now) {
         match step {
             Step::Declare(id) => {
                 if m.npcs.len() >= m.max as usize {
@@ -121,7 +155,7 @@ async fn settle(m: &mut Manager, store: &Store, max: usize) -> Result<Vec<Defini
     let links = links(store).await?;
     Ok(met
         .iter()
-        .filter_map(|(l, _)| {
+        .filter_map(|(l, ..)| {
             definition_of(l, *links.get(&citizen::citizen_id(l))?)
                 .map_err(|e| warn!(error = %e, "no definition for a citizen"))
                 .ok()
@@ -137,21 +171,58 @@ mod tests {
         Uuid::from_u128(n)
     }
 
-    #[test]
-    fn the_most_spoken_to_settle_within_the_places() {
-        let regulars = [id(1), id(2), id(3)];
-        let known = HashSet::from([id(1), id(2), id(3), id(9)]);
-        assert_eq!(plan(&regulars, &known, &HashMap::new(), 2), vec![Step::Declare(id(1)), Step::Declare(id(2))]);
-        let links = HashMap::from([(id(9), id(100))]);
-        assert_eq!(plan(&regulars, &known, &links, 2), vec![Step::Declare(id(1))], "the settled keep their place");
-        assert!(plan(&regulars, &known, &links, 0).is_empty(), "none more, none thrown out");
+    const NOW: i64 = 1_000 * 86_400;
+
+    /// Spoken to `hours` ago.
+    fn met(n: u128, turns: i64, hours: i64) -> Met {
+        Met { id: id(n), turns, last: NOW - hours * 3600 }
+    }
+
+    fn settled(ids: &[u128]) -> HashMap<Uuid, Uuid> {
+        ids.iter().map(|n| (id(*n), id(n + 100))).collect()
+    }
+
+    fn release(n: u128) -> Step {
+        Step::Release { citizen: id(n), npc: id(n + 100) }
     }
 
     #[test]
-    fn one_nobody_speaks_to_any_more_leaves_their_place() {
-        let links = HashMap::from([(id(9), id(100))]);
-        let steps = plan(&[id(1)], &HashSet::from([id(1)]), &links, 1);
-        assert_eq!(steps, vec![Step::Release { citizen: id(9), npc: id(100) }, Step::Declare(id(1))]);
+    fn the_most_spoken_to_settle_within_the_places() {
+        let all = [met(1, 40, 1), met(2, 30, 1), met(3, 20, 1), met(4, 9, 0)];
+        let nobody = HashSet::new();
+        let first = plan(&all, &HashMap::new(), &nobody, 2, NOW);
+        assert_eq!(first, vec![Step::Declare(id(1)), Step::Declare(id(2))]);
+        assert_eq!(plan(&all, &HashMap::new(), &nobody, 9, NOW).len(), 3, "a few words are not enough");
+        assert!(plan(&all, &settled(&[1, 2]), &nobody, 2, NOW).is_empty(), "spoken to lately: they keep their place");
+    }
+
+    #[test]
+    fn the_longest_silent_yields_to_one_who_waits() {
+        let all = [met(1, 40, 30), met(2, 30, 50), met(3, 20, 1)];
+        let nobody = HashSet::new();
+        assert_eq!(plan(&all, &settled(&[1, 2]), &nobody, 2, NOW), vec![release(2), Step::Declare(id(3))]);
+        assert!(plan(&all[..2], &settled(&[1, 2]), &nobody, 2, NOW).is_empty(), "nobody waits: nobody leaves");
+        assert_eq!(plan(&all, &settled(&[1, 2]), &nobody, 3, NOW), vec![Step::Declare(id(3))], "a place is free");
+    }
+
+    #[test]
+    fn nobody_leaves_before_a_players_eyes() {
+        let all = [met(1, 40, 24 * 30), met(3, 20, 1)];
+        assert!(plan(&all, &settled(&[1]), &HashSet::from([id(101)]), 1, NOW).is_empty(), "and none comes in excess");
+        assert_eq!(plan(&all, &settled(&[1]), &HashSet::new(), 1, NOW), vec![release(1), Step::Declare(id(3))]);
+    }
+
+    #[test]
+    fn those_nobody_speaks_to_any_more_leave_and_do_not_come_back_by_themselves() {
+        let all = [met(1, 40, 24 * 8)];
+        assert_eq!(plan(&all, &settled(&[1, 2]), &HashSet::new(), 4, NOW).len(), 2, "2: no measure left of them");
+        assert!(plan(&all, &HashMap::new(), &HashSet::new(), 4, NOW).is_empty());
+    }
+
+    #[test]
+    fn fewer_places_send_the_longest_silent_back() {
+        let all = [met(1, 40, 2), met(2, 30, 1)];
+        assert_eq!(plan(&all, &settled(&[1, 2]), &HashSet::new(), 1, NOW), vec![release(1)]);
     }
 
     #[test]
