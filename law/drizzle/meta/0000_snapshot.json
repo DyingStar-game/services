@@ -1,5 +1,5 @@
 {
-  "id": "619f21c1-6d22-4d2f-93b7-37c43bebd133",
+  "id": "bb5d3b10-bc49-4c23-a7e3-dcde24f33754",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -14,14 +14,20 @@
           "primaryKey": true,
           "notNull": true
         },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "authority_id": {
           "name": "authority_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
-        "name": {
-          "name": "name",
+        "authority_name": {
+          "name": "authority_name",
           "type": "text",
           "primaryKey": false,
           "notNull": true
@@ -34,7 +40,23 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "jurisdictions_authority_idx": {
+          "name": "jurisdictions_authority_idx",
+          "columns": [
+            {
+              "expression": "authority_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
@@ -72,15 +94,27 @@
           "primaryKey": false,
           "notNull": true
         },
-        "place_id": {
-          "name": "place_id",
-          "type": "uuid",
+        "scope": {
+          "name": "scope",
+          "type": "jsonb",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
-        "kind": {
-          "name": "kind",
+        "act": {
+          "name": "act",
           "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "conditions": {
+          "name": "conditions",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "exemptions": {
+          "name": "exemptions",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": true
         },
@@ -94,12 +128,23 @@
           "name": "grace_minutes",
           "type": "integer",
           "primaryKey": false,
-          "notNull": true,
-          "default": 0
+          "notNull": true
         },
-        "sanctions": {
-          "name": "sanctions",
+        "steps": {
+          "name": "steps",
           "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "memory_days": {
+          "name": "memory_days",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "enforced": {
+          "name": "enforced",
+          "type": "boolean",
           "primaryKey": false,
           "notNull": true
         },
@@ -154,8 +199,8 @@
         }
       },
       "indexes": {
-        "laws_authority_kind_idx": {
-          "name": "laws_authority_kind_idx",
+        "laws_authority_act_idx": {
+          "name": "laws_authority_act_idx",
           "columns": [
             {
               "expression": "authority_id",
@@ -164,7 +209,7 @@
               "nulls": "last"
             },
             {
-              "expression": "kind",
+              "expression": "act",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -203,12 +248,7 @@
         }
       },
       "policies": {},
-      "checkConstraints": {
-        "laws_grace_positive": {
-          "name": "laws_grace_positive",
-          "value": "\"laws\".\"grace_minutes\" >= 0"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.offences": {
@@ -234,6 +274,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "line_id": {
+          "name": "line_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
         "authority_id": {
           "name": "authority_id",
           "type": "uuid",
@@ -246,8 +292,14 @@
           "primaryKey": false,
           "notNull": true
         },
-        "kind": {
-          "name": "kind",
+        "place_name": {
+          "name": "place_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "act": {
+          "name": "act",
           "type": "text",
           "primaryKey": false,
           "notNull": true
@@ -270,25 +322,35 @@
           "primaryKey": false,
           "notNull": false
         },
+        "measures": {
+          "name": "measures",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "repeat": {
+          "name": "repeat",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "enforced": {
+          "name": "enforced",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
         "sanctions": {
           "name": "sanctions",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
         },
-        "cost": {
-          "name": "cost",
+        "fine_due": {
+          "name": "fine_due",
           "type": "bigint",
           "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "details": {
-          "name": "details",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::jsonb"
+          "notNull": true
         },
         "occurred_at": {
           "name": "occurred_at",
@@ -323,7 +385,7 @@
         },
         "standing_lost": {
           "name": "standing_lost",
-          "type": "integer",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },
@@ -336,6 +398,12 @@
         "closed_at": {
           "name": "closed_at",
           "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pardoned_by": {
+          "name": "pardoned_by",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": false
         },
@@ -353,6 +421,27 @@
           "columns": [
             {
               "expression": "player_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "occurred_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "offences_line_idx": {
+          "name": "offences_line_idx",
+          "columns": [
+            {
+              "expression": "line_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -419,11 +508,12 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "offences_key_unique": {
-          "name": "offences_key_unique",
+        "offences_key_line_unique": {
+          "name": "offences_key_line_unique",
           "nullsNotDistinct": false,
           "columns": [
-            "key"
+            "key",
+            "line_id"
           ]
         }
       },
@@ -431,9 +521,119 @@
       "checkConstraints": {
         "offences_status_valid": {
           "name": "offences_status_valid",
-          "value": "\"offences\".\"status\" in ('open','settled','dropped')"
+          "value": "\"offences\".\"status\" in ('open','settled','observed','dropped','pardoned')"
         }
       },
+      "isRLSEnabled": false
+    },
+    "public.permits": {
+      "name": "permits",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "authority_id": {
+          "name": "authority_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "code": {
+          "name": "code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "holder_type": {
+          "name": "holder_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "holder_id": {
+          "name": "holder_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "starts_at": {
+          "name": "starts_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ends_at": {
+          "name": "ends_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "revoked_by": {
+          "name": "revoked_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "permits_holder_idx": {
+          "name": "permits_holder_idx",
+          "columns": [
+            {
+              "expression": "holder_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "authority_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "code",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     }
   },

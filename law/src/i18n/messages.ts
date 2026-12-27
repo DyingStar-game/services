@@ -9,6 +9,10 @@ import { currentLang, type Lang } from './lang.js';
 /** English source templates. */
 export const en = {
   'not_found.law': 'Law {id} not found',
+  'not_found.permit': 'Permit {id} not found, or already revoked',
+  'not_found.offence': 'Offence {id} not found',
+  'offence.not_pardonable': 'Offence {id} is closed, or being settled right now',
+  'offence.treasury_short': 'The power cannot pay the fine back',
   'law.superseded': 'Law {id} was already amended or repealed: change its current version',
   'law.starts_in_past': 'A law cannot apply to the past: startsAt is before now',
   'law.ends_before_start': 'endsAt must be after startsAt',
@@ -32,6 +36,10 @@ export type MessageKey = keyof typeof en & string;
 /** French pairs: TypeScript enforces full coverage of `en`. */
 export const fr: Record<MessageKey, string> = {
   'not_found.law': 'Loi {id} introuvable',
+  'not_found.permit': 'Permis {id} introuvable, ou déjà retiré',
+  'not_found.offence': 'Infraction {id} introuvable',
+  'offence.not_pardonable': "L'infraction {id} est close, ou en cours de règlement",
+  'offence.treasury_short': "Le pouvoir ne peut pas rembourser l'amende",
   'law.superseded': 'La loi {id} a déjà été modifiée ou abrogée : changez sa version en vigueur',
   'law.starts_in_past': "Une loi ne s'applique pas au passé : startsAt est antérieur à maintenant",
   'law.ends_before_start': 'endsAt doit être après startsAt',

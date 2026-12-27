@@ -15,9 +15,15 @@ info:
     Errors are `{ "error": "CODE", "message": "...", "status": 4xx }`. `Accept-Language: fr|en` picks the language.
 
 
-    Players are told through Social: `law.warning` (`kind`, `title`, `place`, `minutes`, `fine`, `currency`) and
+    Players are told through Social, `title` being `{en, fr}`:
 
-    `law.fine` (`kind`, `title`, `place`, `amount`, `unpaid`, `standing`, `currency`); `title` is `{en, fr}`.
+
+    * `law.warning`: `act`, `title`, `place`, `minutes`, `fine`, `currency` (put it right in time);
+
+    * `law.reminder` (nothing taken) and `law.fine`: `act`, `title`, `place`, `amount`, `unpaid`, `standing`, `repeat`,
+    `currency`;
+
+    * `law.pardon`: `act`, `title`, `place`, `amount`, `currency`.
 
     '
 servers:
@@ -146,11 +152,132 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/me/permits:
+    get:
+      tags:
+      - player
+      summary: The permits the caller holds in person
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      responses:
+        '200':
+          description: Permits
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        authorityId:
+                          type: string
+                          format: uuid
+                        code:
+                          type: string
+                        startsAt:
+                          type: string
+                          format: date-time
+                        endsAt:
+                          type:
+                          - string
+                          - 'null'
+                          format: date-time
+                  total:
+                    type: integer
+                  limit:
+                    type: integer
+                  offset:
+                    type: integer
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/admin/catalogue:
+    get:
+      tags:
+      - admin
+      summary: What a law can be made of; a form is drawn from it
+      responses:
+        '200':
+          description: Catalogue
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Catalogue'
+        '401':
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'FORBIDDEN: missing role'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/admin/jurisdictions:
+    get:
+      tags:
+      - admin
+      summary: Every governed place and its power
+      responses:
+        '200':
+          description: Places
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Jurisdiction'
+        '401':
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'FORBIDDEN: missing role'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/admin/laws:
     get:
       tags:
       - admin
-      summary: Every version of the laws, the newest first
+      summary: The laws in their last version, the newest first; with `lineId`, every version of one
       parameters:
       - name: authorityId
         in: query
@@ -251,17 +378,174 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '422':
-          description: LAW_STARTS_IN_PAST, LAW_ENDS_BEFORE_START or LAW_FINE_TOO_HIGH
+          description: LAW_STARTS_IN_PAST, LAW_ENDS_BEFORE_START or LAW_INCOHERENT, LAW_FINE_TOO_HIGH
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/admin/laws/preview:
+    post:
+      tags:
+      - admin
+      summary: Try rules on an example; nothing is recorded
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                act:
+                  type: string
+                  enum:
+                  - damage
+                  - parking
+                  - driving
+                  - presence
+                conditions:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/Condition'
+                  maxItems: 10
+                  description: All of them must be met.
+                steps:
+                  type: array
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Sanction'
+                    minItems: 1
+                    maxItems: 5
+                  minItems: 1
+                  maxItems: 10
+                  description: What the first offence costs, then the second... the last stands for all that follow.
+                graceMinutes:
+                  type: integer
+                  minimum: 0
+                  maximum: 10080
+                measures:
+                  type: object
+                  additionalProperties:
+                    type:
+                    - number
+                    - string
+                  description: What the game measured, by attribute of the act (see /api/admin/catalogue).
+                repeat:
+                  type: integer
+                  minimum: 1
+                  default: 1
+              required:
+              - act
+              - steps
+              - measures
+      responses:
+        '200':
+          description: What they come to
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  applies:
+                    type: boolean
+                  sanctions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Sanction'
+                  fine:
+                    type: integer
+                  standing:
+                    type: object
+                    additionalProperties:
+                      type: integer
+                    description: Points by standing domain.
+                required:
+                - applies
+                - sanctions
+                - fine
+                - standing
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'FORBIDDEN: missing role'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: LAW_STARTS_IN_PAST, LAW_ENDS_BEFORE_START or LAW_INCOHERENT, LAW_FINE_TOO_HIGH
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
   /api/admin/laws/{id}:
+    get:
+      tags:
+      - admin
+      summary: A version of a law, and what the law has done over its versions
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Law and figures
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  law:
+                    $ref: '#/components/schemas/Law'
+                  figures:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Figures'
+                required:
+                - law
+                - figures
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'FORBIDDEN: missing role'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     patch:
       tags:
       - admin
       summary: Amend a law
-      description: Its current version ends when the new one starts. Offences already noted keep their sanctions.
+      description: Its current version ends when the new one starts. Offences already noted keep what they cost.
       parameters:
       - name: id
         in: path
@@ -307,13 +591,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: 'LAW_SUPERSEDED: not the current version'
+          description: LAW_SUPERSEDED, OFFENCE_NOT_PARDONABLE or TREASURY_SHORT
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '422':
-          description: LAW_STARTS_IN_PAST, LAW_ENDS_BEFORE_START or LAW_FINE_TOO_HIGH
+          description: LAW_STARTS_IN_PAST, LAW_ENDS_BEFORE_START or LAW_INCOHERENT, LAW_FINE_TOO_HIGH
           content:
             application/json:
               schema:
@@ -362,7 +646,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: 'LAW_SUPERSEDED: not the current version'
+          description: LAW_SUPERSEDED, OFFENCE_NOT_PARDONABLE or TREASURY_SHORT
           content:
             application/json:
               schema:
@@ -385,6 +669,18 @@ paths:
         schema:
           type: string
           format: uuid
+      - name: lineId
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: placeId
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
       - name: status
         in: query
         required: false
@@ -393,7 +689,10 @@ paths:
           enum:
           - open
           - settled
+          - observed
           - dropped
+          - pardoned
+          description: '`observed`: a law on trial would have punished it.'
       - name: limit
         in: query
         required: false
@@ -445,15 +744,248 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-  /api/internal/jurisdictions/{placeId}:
+  /api/admin/offences/{id}/pardon:
+    post:
+      tags:
+      - admin
+      summary: Forgive an offence, and give back what it took
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: The offence
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Offence'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'FORBIDDEN: missing role'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: LAW_SUPERSEDED, OFFENCE_NOT_PARDONABLE or TREASURY_SHORT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/admin/permits:
+    get:
+      tags:
+      - admin
+      summary: Permits, the newest first
+      parameters:
+      - name: authorityId
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: code
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: holderId
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      responses:
+        '200':
+          description: Permits
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Permit'
+                  total:
+                    type: integer
+                  limit:
+                    type: integer
+                  offset:
+                    type: integer
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'FORBIDDEN: missing role'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      tags:
+      - admin
+      summary: Give a permit
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                authorityId:
+                  type: string
+                  format: uuid
+                code:
+                  type: string
+                  maxLength: 64
+                holderType:
+                  type: string
+                  enum:
+                  - player
+                  - corporation
+                holderId:
+                  type: string
+                  format: uuid
+                note:
+                  type: string
+                  maxLength: 500
+                startsAt:
+                  type: string
+                  format: date-time
+                endsAt:
+                  type:
+                  - string
+                  - 'null'
+                  format: date-time
+              required:
+              - authorityId
+              - code
+              - holderType
+              - holderId
+      responses:
+        '201':
+          description: The permit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Permit'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'FORBIDDEN: missing role'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/admin/permits/{id}/revoke:
+    post:
+      tags:
+      - admin
+      summary: End a permit now
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: The permit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Permit'
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'FORBIDDEN: missing role'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/internal/authorities/{authorityId}/places:
     put:
       tags:
       - internal
-      summary: Say which power governs a place (`law:jurisdiction:write`)
+      summary: Say all the places a power governs (`law:jurisdiction:write`)
+      description: Those it no longer names are nobody's.
       security:
       - serviceAuth: []
       parameters:
-      - name: placeId
+      - name: authorityId
         in: path
         required: true
         schema:
@@ -466,22 +998,37 @@ paths:
             schema:
               type: object
               properties:
-                authorityId:
-                  type: string
-                  format: uuid
                 name:
                   type: string
                   maxLength: 120
+                places:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                      name:
+                        type: string
+                        maxLength: 120
+                    required:
+                    - id
+                    - name
+                  maxItems: 5000
               required:
-              - authorityId
               - name
+              - places
       responses:
         '200':
-          description: The jurisdiction
+          description: How many
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Jurisdiction'
+                type: object
+                properties:
+                  places:
+                    type: integer
         '400':
           description: VALIDATION_ERROR
           content:
@@ -504,28 +1051,58 @@ paths:
     get:
       tags:
       - internal
-      summary: The laws of a place, in force or announced (`law:read`)
+      summary: What the game must watch in these places (`law:read`)
       security:
       - serviceAuth: []
       parameters:
-      - name: placeId
+      - name: placeIds
         in: query
         required: true
         schema:
           type: string
-          format: uuid
+          description: Up to 200 ids, comma-separated.
       responses:
         '200':
-          description: Laws
+          description: Laws in force, by place
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  items:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/Law'
+                  places:
+                    type: object
+                    additionalProperties:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          lineId:
+                            type: string
+                            format: uuid
+                          act:
+                            type: string
+                            enum:
+                            - damage
+                            - parking
+                            - driving
+                            - presence
+                          detections:
+                            type: array
+                            items:
+                              type: string
+                              enum:
+                              - auto
+                              - guard
+                          conditions:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/Condition'
+                            maxItems: 10
+                            description: All of them must be met.
+                          graceMinutes:
+                            type: integer
+                required:
+                - places
         '400':
           description: VALIDATION_ERROR
           content:
@@ -548,8 +1125,8 @@ paths:
     post:
       tags:
       - internal
-      summary: Report a fact (`law:report`)
-      description: 'Idempotent by `key`: the same fact again answers the same offence.'
+      summary: Report a fact, judged under every law on it (`law:report`)
+      description: 'Idempotent by `key`: the same fact again answers the same offences.'
       security:
       - serviceAuth: []
       requestBody:
@@ -560,24 +1137,39 @@ paths:
               $ref: '#/components/schemas/Fact'
       responses:
         '200':
-          description: The offence, or why there is none
+          description: The offences, and the laws that let it go
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  offence:
-                    oneOf:
-                    - $ref: '#/components/schemas/Offence'
-                    - type: 'null'
-                  reason:
-                    type: string
-                    enum:
-                    - no_jurisdiction
-                    - no_law
-                    - tolerated
+                  offences:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Offence'
+                  spared:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        lawId:
+                          type: string
+                          format: uuid
+                        reason:
+                          type: string
+                          enum:
+                          - conditions
+                          - tolerated
+                          - exempt
                 required:
-                - offence
+                - offences
+                - spared
+        '502':
+          description: 'UPSTREAM_FAILED: try again'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '400':
           description: VALIDATION_ERROR
           content:
@@ -600,7 +1192,7 @@ paths:
     post:
       tags:
       - internal
-      summary: An object no longer offends (`law:report`)
+      summary: What lasted is over (`law:report`)
       security:
       - serviceAuth: []
       requestBody:
@@ -610,16 +1202,21 @@ paths:
             schema:
               type: object
               properties:
-                kind:
+                act:
                   type: string
                   enum:
                   - damage
                   - parking
+                  - driving
+                  - presence
                 objectId:
                   type: string
                   format: uuid
+                lineId:
+                  type: string
+                  format: uuid
               required:
-              - kind
+              - act
               - objectId
       responses:
         '200':
@@ -680,18 +1277,192 @@ components:
       required:
       - en
       - fr
+    Scope:
+      oneOf:
+      - type: object
+        properties:
+          type:
+            const: all
+        required:
+        - type
+      - type: object
+        properties:
+          type:
+            const: only
+          ids:
+            type: array
+            items:
+              type: string
+              format: uuid
+        required:
+        - type
+        - ids
+      - type: object
+        properties:
+          type:
+            const: except
+          ids:
+            type: array
+            items:
+              type: string
+              format: uuid
+        required:
+        - type
+        - ids
+    Condition:
+      oneOf:
+      - type: object
+        properties:
+          attribute:
+            type: string
+          op:
+            const: at_least
+          value:
+            type: number
+        required:
+        - attribute
+        - op
+        - value
+      - type: object
+        properties:
+          attribute:
+            type: string
+          op:
+            const: at_most
+          value:
+            type: number
+        required:
+        - attribute
+        - op
+        - value
+      - type: object
+        properties:
+          attribute:
+            type: string
+          op:
+            const: between
+          from:
+            type: number
+          to:
+            type: number
+        required:
+        - attribute
+        - op
+        - from
+        - to
+        description: '`to` excluded; crosses midnight when `from` > `to`.'
+      - type: object
+        properties:
+          attribute:
+            type: string
+          op:
+            const: one_of
+          values:
+            type: array
+            items:
+              type: string
+        required:
+        - attribute
+        - op
+        - values
+      - type: object
+        properties:
+          attribute:
+            type: string
+          op:
+            const: none_of
+          values:
+            type: array
+            items:
+              type: string
+        required:
+        - attribute
+        - op
+        - values
+    Exemption:
+      oneOf:
+      - type: object
+        properties:
+          type:
+            const: permit
+          code:
+            type: string
+        required:
+        - type
+        - code
+      - type: object
+        properties:
+          type:
+            const: member
+        required:
+        - type
+      - type: object
+        properties:
+          type:
+            const: corporation
+          id:
+            type: string
+            format: uuid
+        required:
+        - type
+        - id
+      - type: object
+        properties:
+          type:
+            const: player
+          id:
+            type: string
+            format: uuid
+        required:
+        - type
+        - id
+      - type: object
+        properties:
+          type:
+            const: standing
+          domain:
+            type: string
+            enum:
+            - delivery
+            - transport
+            - mining
+            - exploration
+            - divers
+          min:
+            type: integer
+        required:
+        - type
+        - domain
+        - min
     Sanction:
       oneOf:
       - type: object
         properties:
           type:
+            const: warning
+        required:
+        - type
+      - type: object
+        properties:
+          type:
             const: fine
           amount:
-            oneOf:
-            - type: integer
-              minimum: 1
-            - const: cost
-            description: '`cost`: what the act cost the power (a repair).'
+            type: integer
+            minimum: 0
+          per:
+            type: object
+            properties:
+              attribute:
+                type: string
+              rate:
+                type: number
+              above:
+                type: number
+            required:
+            - attribute
+            - rate
+            - above
+            description: '`rate` credits for each unit of the measure above `above`.'
         required:
         - type
         - amount
@@ -715,43 +1486,138 @@ components:
         - type
         - domain
         - points
+    Catalogue:
+      type: object
+      properties:
+        acts:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              label:
+                $ref: '#/components/schemas/LocalizedText'
+              lasts:
+                type: boolean
+              common:
+                type: boolean
+              attributes:
+                type: object
+                additionalProperties:
+                  type: object
+                  properties:
+                    type:
+                      type: string
+                      enum:
+                      - number
+                      - text
+                    label:
+                      $ref: '#/components/schemas/LocalizedText'
+                    unit:
+                      type: string
+                    choices:
+                      type: array
+                      items:
+                        type: string
+                  required:
+                  - type
+                  - label
+            required:
+            - label
+            - lasts
+            - common
+            - attributes
+        detections:
+          type: array
+          items:
+            type: object
+            properties:
+              code:
+                type: string
+                enum:
+                - auto
+                - guard
+              active:
+                type: boolean
+                description: Whether the game has such witnesses today.
+            required:
+            - code
+            - active
+        standingDomains:
+          type: array
+          items:
+            type: string
+            enum:
+            - delivery
+            - transport
+            - mining
+            - exploration
+            - divers
+        maxFine:
+          type: integer
+      required:
+      - acts
+      - detections
+      - standingDomains
+      - maxFine
     NewLaw:
       type: object
       properties:
         authorityId:
           type: string
           format: uuid
-        kind:
+        act:
           type: string
           enum:
           - damage
           - parking
-        placeId:
-          type:
-          - string
-          - 'null'
-          format: uuid
-          description: 'One place of the power; null: everywhere it governs.'
+          - driving
+          - presence
+        scope:
+          $ref: '#/components/schemas/Scope'
+        conditions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Condition'
+          maxItems: 10
+          description: All of them must be met.
+        exemptions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Exemption'
+          maxItems: 20
+          description: One is enough to be spared.
         detections:
           type: array
-          minItems: 1
           items:
             type: string
             enum:
             - auto
             - guard
+          minItems: 1
           description: Who may note an offence; what is seen otherwise is tolerated.
         graceMinutes:
           type: integer
           minimum: 0
           maximum: 10080
-          default: 0
-        sanctions:
+        steps:
           type: array
-          minItems: 1
-          maxItems: 5
           items:
-            $ref: '#/components/schemas/Sanction'
+            type: array
+            items:
+              $ref: '#/components/schemas/Sanction'
+            minItems: 1
+            maxItems: 5
+          minItems: 1
+          maxItems: 10
+          description: What the first offence costs, then the second... the last stands for all that follow.
+        memoryDays:
+          type: integer
+          minimum: 1
+          maximum: 365
+          description: How long an offence is remembered to count the next ones.
+        enforced:
+          type: boolean
+          description: 'False: a trial. Offences are recorded, nobody is told and nothing is taken.'
         title:
           $ref: '#/components/schemas/LocalizedText'
         description:
@@ -768,40 +1634,59 @@ components:
           description: 'Null: until repealed.'
       required:
       - authorityId
-      - kind
-      - detections
-      - sanctions
+      - act
+      - steps
       - title
       - description
     LawAmendment:
       type: object
       properties:
-        placeId:
-          type:
-          - string
-          - 'null'
-          format: uuid
-          description: 'One place of the power; null: everywhere it governs.'
+        scope:
+          $ref: '#/components/schemas/Scope'
+        conditions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Condition'
+          maxItems: 10
+          description: All of them must be met.
+        exemptions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Exemption'
+          maxItems: 20
+          description: One is enough to be spared.
         detections:
           type: array
-          minItems: 1
           items:
             type: string
             enum:
             - auto
             - guard
+          minItems: 1
           description: Who may note an offence; what is seen otherwise is tolerated.
         graceMinutes:
           type: integer
           minimum: 0
           maximum: 10080
-          default: 0
-        sanctions:
+        steps:
           type: array
-          minItems: 1
-          maxItems: 5
           items:
-            $ref: '#/components/schemas/Sanction'
+            type: array
+            items:
+              $ref: '#/components/schemas/Sanction'
+            minItems: 1
+            maxItems: 5
+          minItems: 1
+          maxItems: 10
+          description: What the first offence costs, then the second... the last stands for all that follow.
+        memoryDays:
+          type: integer
+          minimum: 1
+          maximum: 365
+          description: How long an offence is remembered to count the next ones.
+        enforced:
+          type: boolean
+          description: 'False: a trial. Offences are recorded, nobody is told and nothing is taken.'
         title:
           $ref: '#/components/schemas/LocalizedText'
         description:
@@ -832,37 +1717,59 @@ components:
         authorityId:
           type: string
           format: uuid
-        kind:
+        act:
           type: string
           enum:
           - damage
           - parking
-        placeId:
-          type:
-          - string
-          - 'null'
-          format: uuid
-          description: 'One place of the power; null: everywhere it governs.'
+          - driving
+          - presence
+        scope:
+          $ref: '#/components/schemas/Scope'
+        conditions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Condition'
+          maxItems: 10
+          description: All of them must be met.
+        exemptions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Exemption'
+          maxItems: 20
+          description: One is enough to be spared.
         detections:
           type: array
-          minItems: 1
           items:
             type: string
             enum:
             - auto
             - guard
+          minItems: 1
           description: Who may note an offence; what is seen otherwise is tolerated.
         graceMinutes:
           type: integer
           minimum: 0
           maximum: 10080
-          default: 0
-        sanctions:
+        steps:
           type: array
-          minItems: 1
-          maxItems: 5
           items:
-            $ref: '#/components/schemas/Sanction'
+            type: array
+            items:
+              $ref: '#/components/schemas/Sanction'
+            minItems: 1
+            maxItems: 5
+          minItems: 1
+          maxItems: 10
+          description: What the first offence costs, then the second... the last stands for all that follow.
+        memoryDays:
+          type: integer
+          minimum: 1
+          maximum: 365
+          description: How long an offence is remembered to count the next ones.
+        enforced:
+          type: boolean
+          description: 'False: a trial. Offences are recorded, nobody is told and nothing is taken.'
         title:
           $ref: '#/components/schemas/LocalizedText'
         description:
@@ -893,46 +1800,65 @@ components:
           - string
           - 'null'
           format: uuid
+    Figures:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+          - open
+          - settled
+          - observed
+          - dropped
+          - pardoned
+          description: '`observed`: a law on trial would have punished it.'
+        enforced:
+          type: boolean
+        offences:
+          type: integer
+        players:
+          type: integer
+        fineDue:
+          type: integer
+        fineDebited:
+          type: integer
     PlayerLaw:
       type: object
       properties:
         id:
           type: string
           format: uuid
-        authorityId:
-          type: string
-          format: uuid
-        kind:
+        act:
           type: string
           enum:
           - damage
           - parking
-        placeId:
-          type:
-          - string
-          - 'null'
-          format: uuid
-          description: 'One place of the power; null: everywhere it governs.'
-        detections:
+          - driving
+          - presence
+        conditions:
           type: array
-          minItems: 1
           items:
-            type: string
-            enum:
-            - auto
-            - guard
-          description: Who may note an offence; what is seen otherwise is tolerated.
+            $ref: '#/components/schemas/Condition'
+          maxItems: 10
+          description: All of them must be met.
         graceMinutes:
           type: integer
-          minimum: 0
-          maximum: 10080
-          default: 0
-        sanctions:
+        steps:
           type: array
-          minItems: 1
-          maxItems: 5
           items:
-            $ref: '#/components/schemas/Sanction'
+            type: array
+            items:
+              $ref: '#/components/schemas/Sanction'
+            minItems: 1
+            maxItems: 5
+          minItems: 1
+          maxItems: 10
+          description: What the first offence costs, then the second... the last stands for all that follow.
+        permits:
+          type: array
+          items:
+            type: string
+          description: Permits that spare their holder.
         title:
           type: string
         description:
@@ -940,7 +1866,6 @@ components:
         startsAt:
           type: string
           format: date-time
-          description: 'Default: now. Never in the past.'
         endsAt:
           type:
           - string
@@ -956,11 +1881,13 @@ components:
         lawId:
           type: string
           format: uuid
-        kind:
+        act:
           type: string
           enum:
           - damage
           - parking
+          - driving
+          - presence
         placeId:
           type: string
           format: uuid
@@ -976,16 +1903,28 @@ components:
           enum:
           - open
           - settled
+          - observed
           - dropped
+          - pardoned
+          description: '`observed`: a law on trial would have punished it.'
+        repeat:
+          type: integer
+        fineDue:
+          type: integer
         fineDebited:
           type:
           - integer
           - 'null'
         standingLost:
-          type:
-          - integer
-          - 'null'
+          oneOf:
+          - type: object
+            additionalProperties:
+              type: integer
+            description: Points by standing domain.
+          - type: 'null'
         title:
+          type: string
+        place:
           type: string
     Offence:
       type: object
@@ -996,11 +1935,13 @@ components:
         lawId:
           type: string
           format: uuid
-        kind:
+        act:
           type: string
           enum:
           - damage
           - parking
+          - driving
+          - presence
         placeId:
           type: string
           format: uuid
@@ -1016,20 +1957,35 @@ components:
           enum:
           - open
           - settled
+          - observed
           - dropped
+          - pardoned
+          description: '`observed`: a law on trial would have punished it.'
+        repeat:
+          type: integer
+        fineDue:
+          type: integer
         fineDebited:
           type:
           - integer
           - 'null'
         standingLost:
-          type:
-          - integer
-          - 'null'
+          oneOf:
+          - type: object
+            additionalProperties:
+              type: integer
+            description: Points by standing domain.
+          - type: 'null'
         key:
           type: string
+        lineId:
+          type: string
+          format: uuid
         authorityId:
           type: string
           format: uuid
+        placeName:
+          type: string
         playerId:
           type: string
           format: uuid
@@ -1043,14 +1999,19 @@ components:
           - string
           - 'null'
           format: uuid
+        measures:
+          type: object
+          additionalProperties:
+            type:
+            - number
+            - string
+          description: What the game measured, by attribute of the act (see /api/admin/catalogue).
+        enforced:
+          type: boolean
         sanctions:
           type: array
           items:
             $ref: '#/components/schemas/Sanction'
-        cost:
-          type: integer
-        details:
-          type: object
         finePlanned:
           type:
           - integer
@@ -1065,22 +2026,69 @@ components:
           - string
           - 'null'
           format: date-time
+        pardonedBy:
+          type:
+          - string
+          - 'null'
+          format: uuid
         createdAt:
           type: string
           format: date-time
         lawTitle:
           $ref: '#/components/schemas/LocalizedText'
           description: Only in the admin list.
+    Permit:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        authorityId:
+          type: string
+          format: uuid
+        code:
+          type: string
+        holderType:
+          type: string
+          enum:
+          - player
+          - corporation
+        holderId:
+          type: string
+          format: uuid
+        note:
+          type: string
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        createdBy:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        revokedBy:
+          type:
+          - string
+          - 'null'
+          format: uuid
     Jurisdiction:
       type: object
       properties:
         placeId:
           type: string
           format: uuid
+        name:
+          type: string
         authorityId:
           type: string
           format: uuid
-        name:
+        authorityName:
           type: string
         updatedAt:
           type: string
@@ -1092,11 +2100,13 @@ components:
           type: string
           maxLength: 128
           description: The reporter's key of this fact.
-        kind:
+        act:
           type: string
           enum:
           - damage
           - parking
+          - driving
+          - presence
         placeId:
           type: string
           format: uuid
@@ -1114,14 +2124,21 @@ components:
         objectId:
           type: string
           format: uuid
-        cost:
-          type: integer
-          minimum: 0
-        details:
+          description: The thing concerned, for /offences/cleared.
+        measures:
           type: object
+          additionalProperties:
+            type:
+            - number
+            - string
+          description: What the game measured, by attribute of the act (see /api/admin/catalogue).
+        lineId:
+          type: string
+          format: uuid
+          description: The law it is reported for; without it, every law on the act.
       required:
       - key
-      - kind
+      - act
       - placeId
       - playerId
       - detection

@@ -1,13 +1,14 @@
 /**
- * The laws of the powers, the places they govern, and the offences.
+ * The places the powers govern, their laws and permits, and the offences.
  *
  * Nothing here knows a power by name: a power is an opaque id (a political entity of Social), a place
  * an opaque id too (a village of the game).
  */
 import { sql } from 'drizzle-orm';
-import { bigint, check, index, integer, jsonb, pgTable, text, timestamp, unique, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, index, integer, jsonb, pgTable, text, timestamp, unique, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
 
-import type { Detection, LawKind, Sanction } from '../../kinds.js';
+import type { ActCode, Detection } from '../../catalogue.js';
+import type { Condition, Exemption, Measures, Sanction, Scope } from '../../rules.js';
 
 /** A text in the languages of the game. */
 export interface LocalizedText {
@@ -18,12 +19,17 @@ export interface LocalizedText {
 const at = (name: string) => timestamp(name, { withTimezone: true });
 
 /** Which power governs a place. A place nobody governs has no law. */
-export const jurisdictions = pgTable('jurisdictions', {
-  placeId: uuid('place_id').primaryKey(),
-  authorityId: uuid('authority_id').notNull(),
-  name: text('name').notNull(),
-  updatedAt: at('updated_at').notNull().defaultNow(),
-});
+export const jurisdictions = pgTable(
+  'jurisdictions',
+  {
+    placeId: uuid('place_id').primaryKey(),
+    name: text('name').notNull(),
+    authorityId: uuid('authority_id').notNull(),
+    authorityName: text('authority_name').notNull(),
+    updatedAt: at('updated_at').notNull().defaultNow(),
+  },
+  (t) => [index('jurisdictions_authority_idx').on(t.authorityId)],
+);
 
 /**
  * One version of a law. Its rules never change once written: an amendment ends this version and starts
@@ -37,14 +43,22 @@ export const laws = pgTable(
     lineId: uuid('line_id').notNull(),
     version: integer('version').notNull().default(1),
     authorityId: uuid('authority_id').notNull(),
-    /** One place of the power, or null: everywhere it governs. */
-    placeId: uuid('place_id'),
-    kind: text('kind').$type<LawKind>().notNull(),
+    scope: jsonb('scope').$type<Scope>().notNull(),
+    act: text('act').$type<ActCode>().notNull(),
+    /** All of them must be met for the act to be an offence. */
+    conditions: jsonb('conditions').$type<Condition[]>().notNull(),
+    /** One is enough to be spared. */
+    exemptions: jsonb('exemptions').$type<Exemption[]>().notNull(),
     /** Who may note an offence; what is seen otherwise is tolerated. */
     detections: jsonb('detections').$type<Detection[]>().notNull(),
     /** How long (minutes) one has to put things right before the offence counts. */
-    graceMinutes: integer('grace_minutes').notNull().default(0),
-    sanctions: jsonb('sanctions').$type<Sanction[]>().notNull(),
+    graceMinutes: integer('grace_minutes').notNull(),
+    /** What the first offence costs, then the second... the last stands for all that follow. */
+    steps: jsonb('steps').$type<Sanction[][]>().notNull(),
+    /** How long (days) an offence is remembered to tell a second one from a first. */
+    memoryDays: integer('memory_days').notNull(),
+    /** Off: a trial. Offences are recorded, nobody is told and nothing is taken. */
+    enforced: boolean('enforced').notNull(),
     title: jsonb('title').$type<LocalizedText>().notNull(),
     description: jsonb('description').$type<LocalizedText>().notNull(),
     startsAt: at('starts_at').notNull(),
@@ -57,35 +71,61 @@ export const laws = pgTable(
   },
   (t) => [
     unique('laws_line_version_unique').on(t.lineId, t.version),
-    index('laws_authority_kind_idx').on(t.authorityId, t.kind),
-    check('laws_grace_positive', sql`${t.graceMinutes} >= 0`),
+    index('laws_authority_act_idx').on(t.authorityId, t.act),
   ],
 );
 
 export type Law = typeof laws.$inferSelect;
 
-export const OFFENCE_STATUSES = ['open', 'settled', 'dropped'] as const;
+/** An authorisation a power gives to a player, or to a whole corporation. */
+export const permits = pgTable(
+  'permits',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    authorityId: uuid('authority_id').notNull(),
+    /** What the laws call it. */
+    code: text('code').notNull(),
+    holderType: text('holder_type').$type<'player' | 'corporation'>().notNull(),
+    holderId: uuid('holder_id').notNull(),
+    note: text('note').notNull().default(''),
+    startsAt: at('starts_at').notNull(),
+    endsAt: at('ends_at'),
+    createdBy: uuid('created_by').notNull(),
+    createdAt: at('created_at').notNull().defaultNow(),
+    revokedBy: uuid('revoked_by'),
+  },
+  (t) => [index('permits_holder_idx').on(t.holderId, t.authorityId, t.code)],
+);
+
+export type Permit = typeof permits.$inferSelect;
+
+/** `observed`: what a law on trial would have punished. */
+export const OFFENCE_STATUSES = ['open', 'settled', 'observed', 'dropped', 'pardoned'] as const;
 export type OffenceStatus = (typeof OFFENCE_STATUSES)[number];
 
-/** What a player did against a law. `sanctions` is a copy: a later amendment changes nothing here. */
+/** What a player did against a law. What it costs is written here: a later amendment changes nothing. */
 export const offences = pgTable(
   'offences',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    /** The reporter's key: the same fact reported twice is one offence. */
-    key: text('key').notNull().unique(),
+    /** The reporter's key of the fact: reported twice, it is one offence to a law. */
+    key: text('key').notNull(),
     lawId: uuid('law_id').notNull().references(() => laws.id),
+    lineId: uuid('line_id').notNull(),
     authorityId: uuid('authority_id').notNull(),
     placeId: uuid('place_id').notNull(),
-    kind: text('kind').$type<LawKind>().notNull(),
+    placeName: text('place_name').notNull(),
+    act: text('act').$type<ActCode>().notNull(),
     playerId: uuid('player_id').notNull(),
     detection: text('detection').$type<Detection>().notNull(),
-    /** The thing concerned (a vehicle, a damaged object). */
+    /** The thing concerned: a vehicle, a damaged object, the player themself. */
     objectId: uuid('object_id'),
+    measures: jsonb('measures').$type<Measures>().notNull(),
+    /** Which one it is for this player and this law, from 1, within the law's memory. */
+    repeat: integer('repeat').notNull(),
+    enforced: boolean('enforced').notNull(),
     sanctions: jsonb('sanctions').$type<Sanction[]>().notNull(),
-    /** What the act cost the power, for a fine of `cost`. */
-    cost: bigint('cost', { mode: 'number' }).notNull().default(0),
-    details: jsonb('details').$type<Record<string, unknown>>().notNull().default({}),
+    fineDue: bigint('fine_due', { mode: 'number' }).notNull(),
     occurredAt: at('occurred_at').notNull(),
     /** When it counts: until then it can be put right. */
     dueAt: at('due_at').notNull(),
@@ -93,17 +133,21 @@ export const offences = pgTable(
     /** What will be debited, written before the money moves so that a retry asks the same. */
     finePlanned: bigint('fine_planned', { mode: 'number' }),
     fineDebited: bigint('fine_debited', { mode: 'number' }),
-    standingLost: integer('standing_lost'),
+    /** Points lost, by domain. */
+    standingLost: jsonb('standing_lost').$type<Record<string, number>>(),
     /** A settlement holds the row until then; after it, another may try again. */
     claimedUntil: at('claimed_until'),
     closedAt: at('closed_at'),
+    pardonedBy: uuid('pardoned_by'),
     createdAt: at('created_at').notNull().defaultNow(),
   },
   (t) => [
+    unique('offences_key_line_unique').on(t.key, t.lineId),
     index('offences_player_idx').on(t.playerId, t.occurredAt.desc()),
+    index('offences_line_idx').on(t.lineId, t.occurredAt.desc()),
     index('offences_due_idx').on(t.dueAt).where(sql`${t.status} = 'open'`),
     index('offences_object_idx').on(t.objectId).where(sql`${t.status} = 'open'`),
-    check('offences_status_valid', sql`${t.status} in ('open','settled','dropped')`),
+    check('offences_status_valid', sql`${t.status} in ('open','settled','observed','dropped','pardoned')`),
   ],
 );
 

@@ -4,6 +4,7 @@
 interface Call {
   method: string;
   path: string;
+  query: URLSearchParams;
   body: Record<string, unknown>;
 }
 
@@ -16,6 +17,9 @@ export class Upstreams {
   broken: string[] = [];
   /** Paths whose movement is made, but whose answer is lost. */
   lostAnswers: string[] = [];
+  /** Who belongs to what: player -> ids of corporations and powers. */
+  belongs = new Map<string, string[]>();
+  trust = new Map<string, Record<string, number>>();
   private keys = new Set<string>();
   private real = globalThis.fetch;
 
@@ -26,7 +30,7 @@ export class Upstreams {
       const path = url.pathname.replace('/api/internal', '');
       if (this.broken.some((p) => path.includes(p))) return Response.json({ error: 'INTERNAL_ERROR' }, { status: 500 });
       const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
-      const answer = this.answer({ method: init?.method ?? 'GET', path, body });
+      const answer = this.answer({ method: init?.method ?? 'GET', path, query: url.searchParams, body });
       if (this.lostAnswers.some((p) => path.includes(p))) throw new TypeError('fetch failed');
       return answer;
     }) as typeof fetch;
@@ -36,7 +40,7 @@ export class Upstreams {
     globalThis.fetch = this.real;
   }
 
-  private answer({ method, path, body }: Call): Response {
+  private answer({ method, path, query, body }: Call): Response {
     const [, segment, id, ...rest] = path.split('/');
     const action = rest.join('/');
     if (action === 'wallet' && method === 'GET') {
@@ -52,6 +56,12 @@ export class Upstreams {
       accounts.set(id, next);
       return Response.json({}, { status: 201 });
     }
+    if (action === 'corporation') return Response.json({ items: (this.belongs.get(id) ?? []).map((c) => ({ id: c })) });
+    if (action === 'politics') {
+      const entity = query.get('entityId') ?? '';
+      return Response.json(this.belongs.get(id)?.includes(entity) ? { id: entity } : null);
+    }
+    if (action === 'standing' && method === 'GET') return Response.json({ standing: this.trust.get(id) ?? {} });
     if (action === 'standing' && method === 'PATCH') {
       this.standing.push({ playerId: id, domain: String(body.domain), amount: Number(body.amount) });
       return Response.json({});

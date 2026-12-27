@@ -1,32 +1,37 @@
 /**
- * The laws: written, amended, repealed, and the one that applies to a fact.
+ * The laws and who governs where: written, amended, repealed, and those that apply in a place.
  */
 import { randomUUID } from 'node:crypto';
-import { and, asc, count, desc, eq, gt, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, inArray, isNull, lte, notInArray, or, sql } from 'drizzle-orm';
 
+import type { ActCode, Detection } from '../catalogue.js';
 import { env } from '../config/env.js';
 import { db } from '../db/connection.js';
 import { jurisdictions, laws, type Law, type LocalizedText } from '../db/schema/index.js';
 import { t } from '../i18n/index.js';
-import type { Detection, LawKind, Sanction } from '../kinds.js';
 import { HttpError, notFound } from '../lib/httpError.js';
 import { page, type Page, type PageParams } from '../lib/pagination.js';
+import { appliesIn, problemsOf, type Condition, type Exemption, type Sanction, type Scope } from '../rules.js';
 
 /** What a law says; the rest of its row is its history. */
 export interface LawContent {
   authorityId: string;
-  placeId: string | null;
-  kind: LawKind;
+  act: ActCode;
+  scope: Scope;
+  conditions: Condition[];
+  exemptions: Exemption[];
   detections: Detection[];
   graceMinutes: number;
-  sanctions: Sanction[];
+  steps: Sanction[][];
+  memoryDays: number;
+  enforced: boolean;
   title: LocalizedText;
   description: LocalizedText;
   endsAt: Date | null;
 }
 
 /** What an amendment may change: neither the power nor the act, which would make it another law. */
-export type LawAmendment = Partial<Omit<LawContent, 'authorityId' | 'kind'>> & { startsAt?: Date };
+export type LawAmendment = Partial<Omit<LawContent, 'authorityId' | 'act'>> & { startsAt?: Date };
 
 /** When a version starts: now, or later. A law never applies to the past. */
 function startOf(asked: Date | undefined, now: Date): Date {
@@ -35,13 +40,22 @@ function startOf(asked: Date | undefined, now: Date): Date {
   return asked;
 }
 
+/** Refuses rules that do not hold together: a law nobody could break, or that costs too much. */
+export function checkRules(content: Pick<LawContent, 'act' | 'conditions' | 'steps' | 'graceMinutes'>): void {
+  const problems = problemsOf(content.act, content);
+  if (problems.length > 0) throw new HttpError(422, 'LAW_INCOHERENT', problems.join('; '));
+  for (const step of content.steps) {
+    const fixed = step.reduce((sum, s) => (s.type === 'fine' ? sum + s.amount : sum), 0);
+    if (fixed > env.law.maxFine) {
+      throw new HttpError(422, 'LAW_FINE_TOO_HIGH', t('law.fine_too_high', { max: env.law.maxFine }));
+    }
+  }
+}
+
 function check(content: LawContent, startsAt: Date): void {
+  checkRules(content);
   if (content.endsAt && content.endsAt <= startsAt) {
     throw new HttpError(422, 'LAW_ENDS_BEFORE_START', t('law.ends_before_start'));
-  }
-  const fixed = content.sanctions.reduce((sum, s) => (s.type === 'fine' && s.amount !== 'cost' ? sum + s.amount : sum), 0);
-  if (fixed > env.law.maxFine) {
-    throw new HttpError(422, 'LAW_FINE_TOO_HIGH', t('law.fine_too_high', { max: env.law.maxFine }));
   }
 }
 
@@ -72,9 +86,6 @@ const endedAt = (law: Law, end: Date): Date => (end < law.startsAt ? law.startsA
 
 /**
  * Amends a law: its version ends when the new one starts.
- * @param id - Its current version.
- * @param change - What changes; the rest is kept.
- * @param author - Who amends it.
  * @returns The new version.
  */
 export async function amendLaw(id: string, change: LawAmendment, author: string): Promise<Law> {
@@ -84,11 +95,15 @@ export async function amendLaw(id: string, change: LawAmendment, author: string)
     const old = await lockCurrent(tx, id, now);
     const content: LawContent = {
       authorityId: old.authorityId,
-      placeId: old.placeId,
-      kind: old.kind,
+      act: old.act,
+      scope: old.scope,
+      conditions: old.conditions,
+      exemptions: old.exemptions,
       detections: old.detections,
       graceMinutes: old.graceMinutes,
-      sanctions: old.sanctions,
+      steps: old.steps,
+      memoryDays: old.memoryDays,
+      enforced: old.enforced,
       title: old.title,
       description: old.description,
       endsAt: old.endsAt,
@@ -120,11 +135,11 @@ export async function repealLaw(id: string, author: string): Promise<Law> {
   });
 }
 
-/** Every version of every law, the newest first; of one power, or one law, when asked. */
+/** The laws, the newest first: the last version of each, or every version of one (`lineId`). */
 export async function listLaws(filter: { authorityId?: string; lineId?: string }, p: PageParams): Promise<Page<Law>> {
   const where = and(
     filter.authorityId ? eq(laws.authorityId, filter.authorityId) : undefined,
-    filter.lineId ? eq(laws.lineId, filter.lineId) : undefined,
+    filter.lineId ? eq(laws.lineId, filter.lineId) : isNull(laws.supersededBy),
   );
   const [[{ total }], items] = await Promise.all([
     db.select({ total: count() }).from(laws).where(where),
@@ -133,8 +148,11 @@ export async function listLaws(filter: { authorityId?: string; lineId?: string }
   return page(items, total, p.limit, p.offset);
 }
 
-const governs = (authorityId: string, placeId: string) =>
-  and(eq(laws.authorityId, authorityId), or(isNull(laws.placeId), eq(laws.placeId, placeId)));
+export async function getLaw(id: string): Promise<Law> {
+  const [law] = await db.select().from(laws).where(eq(laws.id, id));
+  if (!law) throw notFound(t('not_found.law', { id }));
+  return law;
+}
 
 const notEndedAt = (at: Date) => or(isNull(laws.endsAt), gt(laws.endsAt, at));
 
@@ -142,22 +160,39 @@ const notEndedAt = (at: Date) => or(isNull(laws.endsAt), gt(laws.endsAt, at));
 export async function lawsOfPlace(placeId: string): Promise<Law[]> {
   const place = await jurisdictionOf(placeId);
   if (!place) return [];
-  return db
+  const rows = await db
     .select()
     .from(laws)
-    .where(and(governs(place.authorityId, placeId), notEndedAt(new Date()), sql`${laws.endsAt} is distinct from ${laws.startsAt}`))
+    .where(
+      and(
+        eq(laws.authorityId, place.authorityId),
+        notEndedAt(new Date()),
+        sql`${laws.endsAt} is distinct from ${laws.startsAt}`,
+      ),
+    )
     .orderBy(asc(laws.startsAt), asc(laws.id));
+  return rows.filter((law) => appliesIn(law.scope, placeId));
 }
 
-/** The law on `kind` that applied in a place at `at`: the place's own first, then the newest. */
-export async function lawFor(authorityId: string, placeId: string, kind: LawKind, at: Date): Promise<Law | null> {
-  const [law] = await db
+/** The laws of each of these places that are in force at `at`, on one act when asked. */
+export async function lawsInForce(placeIds: string[], at: Date, act?: ActCode): Promise<Map<string, Law[]>> {
+  const places = await db.select().from(jurisdictions).where(inArray(jurisdictions.placeId, placeIds));
+  if (places.length === 0) return new Map();
+  const rows = await db
     .select()
     .from(laws)
-    .where(and(governs(authorityId, placeId), eq(laws.kind, kind), lte(laws.startsAt, at), notEndedAt(at)))
-    .orderBy(sql`${laws.placeId} is null`, desc(laws.startsAt), desc(laws.id))
-    .limit(1);
-  return law ?? null;
+    .where(
+      and(
+        inArray(laws.authorityId, [...new Set(places.map((p) => p.authorityId))]),
+        act ? eq(laws.act, act) : undefined,
+        lte(laws.startsAt, at),
+        notEndedAt(at),
+      ),
+    )
+    .orderBy(asc(laws.startsAt), asc(laws.id));
+  return new Map(
+    places.map((p) => [p.placeId, rows.filter((l) => l.authorityId === p.authorityId && appliesIn(l.scope, p.placeId))]),
+  );
 }
 
 export async function jurisdictionOf(placeId: string) {
@@ -165,12 +200,25 @@ export async function jurisdictionOf(placeId: string) {
   return row ?? null;
 }
 
-export async function setJurisdiction(placeId: string, authorityId: string, name: string) {
-  const values = { authorityId, name, updatedAt: new Date() };
-  const [row] = await db
-    .insert(jurisdictions)
-    .values({ placeId, ...values })
-    .onConflictDoUpdate({ target: jurisdictions.placeId, set: values })
-    .returning();
-  return row;
+/** Every governed place, by power then name. */
+export function listJurisdictions() {
+  return db.select().from(jurisdictions).orderBy(asc(jurisdictions.authorityName), asc(jurisdictions.name));
+}
+
+/** Says all the places a power governs: those it no longer names are nobody's. */
+export async function setPlaces(authorityId: string, authorityName: string, places: { id: string; name: string }[]): Promise<void> {
+  const ids = places.map((p) => p.id);
+  await db.transaction(async (tx) => {
+    await tx
+      .delete(jurisdictions)
+      .where(and(eq(jurisdictions.authorityId, authorityId), ids.length > 0 ? notInArray(jurisdictions.placeId, ids) : undefined));
+    if (places.length === 0) return;
+    await tx
+      .insert(jurisdictions)
+      .values(places.map((p) => ({ placeId: p.id, name: p.name, authorityId, authorityName })))
+      .onConflictDoUpdate({
+        target: jurisdictions.placeId,
+        set: { name: sql`excluded.name`, authorityId, authorityName, updatedAt: new Date() },
+      });
+  });
 }

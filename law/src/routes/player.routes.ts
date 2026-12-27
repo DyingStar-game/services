@@ -1,5 +1,5 @@
 /**
- * Player API, behind `playerAuth`: the laws of a place, and one's own offences.
+ * Player API, behind `playerAuth`: the laws of a place, and one's own offences and permits.
  */
 import { Router, type IRouter } from 'express';
 
@@ -10,43 +10,47 @@ import { requirePlayer } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { lawsOfPlace } from '../services/laws.service.js';
 import { listOffences } from '../services/offences.service.js';
+import { listPermits } from '../services/permits.service.js';
 import { placeQuery } from './schemas.js';
 
 export const lawsRoutes: IRouter = Router();
 export const meRoutes: IRouter = Router();
 
-/** GET /laws?placeId= — The laws of a place, in the player's language. Who wrote them is not said. */
+/**
+ * GET /laws?placeId= — The laws of a place, in the player's language. Who wrote them is not said, and
+ * laws on trial are left out: they cost nothing.
+ */
 lawsRoutes.get(
   '/',
   validate(placeQuery, 'query'),
   asyncHandler(async (req, res) => {
     const lang = currentLang();
-    const items = (await lawsOfPlace(String(req.query.placeId))).map((law) => ({
-      id: law.id,
-      authorityId: law.authorityId,
-      placeId: law.placeId,
-      kind: law.kind,
-      detections: law.detections,
-      graceMinutes: law.graceMinutes,
-      sanctions: law.sanctions,
-      title: law.title[lang],
-      description: law.description[lang],
-      startsAt: law.startsAt,
-      endsAt: law.endsAt,
-    }));
-    res.json({ items });
+    const found = (await lawsOfPlace(String(req.query.placeId))).filter((law) => law.enforced);
+    res.json({
+      items: found.map((law) => ({
+        id: law.id,
+        act: law.act,
+        conditions: law.conditions,
+        graceMinutes: law.graceMinutes,
+        steps: law.steps,
+        permits: law.exemptions.flatMap((e) => (e.type === 'permit' ? [e.code] : [])),
+        title: law.title[lang],
+        description: law.description[lang],
+        startsAt: law.startsAt,
+        endsAt: law.endsAt,
+      })),
+    });
   }),
 );
+
+const pageOf = (query: Record<string, unknown>) => ({ limit: Number(query.limit), offset: Number(query.offset) });
 
 /** GET /me/offences — The caller's offences, the newest first. */
 meRoutes.get(
   '/offences',
   validate(pageQuery, 'query'),
   asyncHandler(async (req, res) => {
-    const found = await listOffences(
-      { playerId: requirePlayer(req).id },
-      { limit: Number(req.query.limit), offset: Number(req.query.offset) },
-    );
+    const found = await listOffences({ playerId: requirePlayer(req).id, enforced: true }, pageOf(req.query));
     const lang = currentLang();
     res.json({
       ...found,
@@ -54,14 +58,30 @@ meRoutes.get(
         id: o.id,
         lawId: o.lawId,
         title: o.lawTitle[lang],
-        kind: o.kind,
+        act: o.act,
         placeId: o.placeId,
+        place: o.placeName,
         occurredAt: o.occurredAt,
         dueAt: o.dueAt,
         status: o.status,
+        repeat: o.repeat,
+        fineDue: o.fineDue,
         fineDebited: o.fineDebited,
         standingLost: o.standingLost,
       })),
+    });
+  }),
+);
+
+/** GET /me/permits — The permits the caller holds in person. */
+meRoutes.get(
+  '/permits',
+  validate(pageQuery, 'query'),
+  asyncHandler(async (req, res) => {
+    const found = await listPermits({ holderIds: [requirePlayer(req).id], current: true }, pageOf(req.query));
+    res.json({
+      ...found,
+      items: found.items.map((p) => ({ id: p.id, authorityId: p.authorityId, code: p.code, startsAt: p.startsAt, endsAt: p.endsAt })),
     });
   }),
 );

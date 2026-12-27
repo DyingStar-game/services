@@ -38,6 +38,14 @@ export function creditTreasury(authorityId: string, m: Movement): Promise<void> 
   return once(`/politics/${authorityId}/wallet/credit`, m, 'fee');
 }
 
+export function creditPlayer(playerId: string, m: Movement): Promise<void> {
+  return once(`/players/${playerId}/wallet/credit`, m, 'fee');
+}
+
+export function debitTreasury(authorityId: string, m: Movement): Promise<void> {
+  return once(`/politics/${authorityId}/wallet/debit`, m, 'fee');
+}
+
 export async function playerBalance(playerId: string, currency: string): Promise<number> {
   const { accounts } = await call<{ accounts: { currency: string; balance: number }[] }>(
     'economy',

@@ -7,31 +7,50 @@ nom : ARES n'est qu'un identifiant, comme le sera un pouvoir tenu par des joueur
 
 Même pile et mêmes conventions que [`mission`](../mission/). Contrat HTTP : [`openapi.yaml`](./openapi.yaml).
 
+## De quoi une loi est faite
+
+| Partie | Ce qu'elle permet |
+|---|---|
+| **Acte** | `damage`, `parking`, `driving`, `presence` : ce que le jeu voit vraiment |
+| **Conditions** | sur les mesures de l'acte : vitesse, phares, charge, heure locale, zone, alarme de tempête, type de véhicule, coût |
+| **Lieux** | tous ceux du pouvoir, certains seulement, ou tous sauf certains |
+| **Témoins** | `auto` (caméra), `guard` (garde) ; ce qu'un autre témoin voit est toléré |
+| **Exemptions** | titulaire d'un permis, membre du pouvoir, corporation, joueur, réputation suffisante |
+| **Délai** | le temps laissé pour réparer (partir, ralentir) |
+| **Paliers** | ce que coûte la 1re infraction, la 2e, etc. : avertissement, amende (fixe et/ou selon une mesure), réputation |
+| **Essai** | `enforced: false` : tout est enregistré, rien n'est prélevé ni dit ; pour régler une loi avant de l'appliquer |
+
+Exemples, sans une ligne de code : limite de vitesse à 10 crédits par km/h de trop, phares obligatoires la
+nuit, couvre-feu sauf à la taverne, zone interdite sauf permis, abri obligatoire pendant l'alarme.
+
+Un nouvel acte ou une nouvelle mesure s'ajoute dans `src/catalogue.ts` (et le jeu doit la signaler) ; une
+nouvelle sanction ou exemption (la prison, par exemple), dans `src/rules.ts`. Le panneau d'administration
+construit son formulaire à partir du catalogue.
+
 ## Comment ça marche
 
-1. Le simulateur dit quel pouvoir gouverne quel lieu (`PUT /api/internal/jurisdictions/{placeId}`).
-2. Un narrateur écrit une loi (`POST /api/admin/laws`) : l'acte visé, qui peut le constater, le délai
-   laissé pour réparer, les sanctions, le texte en français et en anglais.
-3. Le jeu signale un **fait** (`POST /api/internal/offences`). C'est le service qui dit si c'est une
-   infraction. Sinon il répond pourquoi : `no_jurisdiction`, `no_law`, ou `tolerated` (la loi existe, mais
-   ce témoin ne peut pas la constater).
-4. S'il y a un délai, le joueur est averti. Le jeu signale qu'il est parti
-   (`POST /api/internal/offences/cleared`) : l'infraction est abandonnée.
+1. Le simulateur donne la liste des lieux de chaque pouvoir (`PUT /api/internal/authorities/{id}/places`).
+2. Un narrateur écrit une loi (`POST /api/admin/laws`), après l'avoir essayée sur un exemple
+   (`/laws/preview`).
+3. Le jeu lit ce qu'il doit surveiller (`GET /api/internal/laws`) et signale un **fait**
+   (`POST /api/internal/offences`). C'est le service qui juge, loi par loi.
+4. S'il y a un délai, le joueur est averti. Quand la situation cesse (`/offences/cleared`), l'infraction est
+   abandonnée.
 5. Le délai passé, l'amende est prélevée et versée au pouvoir. Ce qui ne peut pas être payé est perdu en
    réputation (domaine `divers`).
+6. Un narrateur peut gracier : l'argent et la réputation sont rendus.
 
 ## Règles tenues par le code
 
 - **Jamais rétroactif** : une loi ne commence pas dans le passé, et un fait est jugé par la loi en vigueur
-  quand il a eu lieu. L'infraction garde une copie des sanctions.
+  quand il a eu lieu. L'infraction garde ce qu'elle coûte.
 - **Rien ne s'efface** : modifier une loi crée une version, l'abroger la termine.
-- **Une loi propre à un lieu passe avant** celle de tout le pouvoir.
+- **Une loi ne peut pas rendre tout le monde coupable** : `driving` et `presence` exigent une condition.
 - **Jamais payé deux fois** : chaque mouvement porte une clé, et le montant est écrit avant le débit.
 - **Réputation** : `social` n'a pas de clé contre les doublons. L'infraction est donc close *avant* le
   retrait : une panne à cet instant fait perdre la sanction, jamais la doubler.
+- **Jamais jugé à l'aveugle** : si `social` ne répond pas pour une exemption, le jeu doit resignaler.
 - **Plafond** par infraction (`LAW_MAX_FINE`) et arrêt général (`LAW_SETTLE_INTERVAL_SECONDS=0`).
-
-Ajouter un acte ou une sanction (la prison, par exemple) : `src/kinds.ts`.
 
 ## Lancer et tester
 
@@ -49,4 +68,4 @@ TEST_DATABASE_URL=postgres://… pnpm test                         # vraie base 
 | Le jeu | `law:report` (signaler), `law:read` |
 | Le simulateur | `law:jurisdiction:write`, `law:report` |
 | Les narrateurs | `law-editor` (les `admin` et `supervisor` l'ont d'office) |
-| `svc-law`, ce service | `economie:wallet:read`, `economie:wallet:debit`, `economie:politics:manage`, `social:standing:write`, `social:notify:write` |
+| `svc-law`, ce service | `economie:wallet:read`, `economie:wallet:debit`, `economie:politics:manage`, `social:standing:write`, `social:notify:write`, `social:profile:read`, `social:corporation:read`, `social:politics:read` |

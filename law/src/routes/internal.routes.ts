@@ -7,34 +7,42 @@ import { Router, type IRouter } from 'express';
 import { asyncHandler } from '../lib/asyncHandler.js';
 import { requireServiceRole, SERVICE_ROLES } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
-import { lawsOfPlace, setJurisdiction } from '../services/laws.service.js';
+import { lawsInForce, setPlaces } from '../services/laws.service.js';
 import { cleared, report } from '../services/offences.service.js';
-import { clearedBody, factBody, jurisdictionBody, placeParams, placeQuery } from './schemas.js';
+import { authorityParams, clearedBody, factBody, placesBody, placesQuery } from './schemas.js';
 
 export const internalRoutes: IRouter = Router();
 
-/** PUT /jurisdictions/:placeId — The power that governs a place. */
+/** PUT /authorities/:authorityId/places — All the places a power governs. */
 internalRoutes.put(
-  '/jurisdictions/:placeId',
+  '/authorities/:authorityId/places',
   requireServiceRole(SERVICE_ROLES.jurisdictionWrite),
-  validate(placeParams, 'params'),
-  validate(jurisdictionBody),
+  validate(authorityParams, 'params'),
+  validate(placesBody),
   asyncHandler(async (req, res) => {
-    res.json(await setJurisdiction(req.params.placeId, req.body.authorityId, req.body.name));
+    await setPlaces(req.params.authorityId, req.body.name, req.body.places);
+    res.json({ places: req.body.places.length });
   }),
 );
 
-/** GET /laws?placeId= — The laws of a place, in force or announced. */
+/** GET /laws?placeIds=a,b — What the game must watch in these places: `{places: {id: [law]}}`. */
 internalRoutes.get(
   '/laws',
   requireServiceRole(SERVICE_ROLES.read),
-  validate(placeQuery, 'query'),
+  validate(placesQuery, 'query'),
   asyncHandler(async (req, res) => {
-    res.json({ items: await lawsOfPlace(String(req.query.placeId)) });
+    const inForce = await lawsInForce(req.query.placeIds as unknown as string[], new Date());
+    const places = Object.fromEntries(
+      [...inForce].map(([placeId, found]) => [
+        placeId,
+        found.map((l) => ({ lineId: l.lineId, act: l.act, detections: l.detections, conditions: l.conditions, graceMinutes: l.graceMinutes })),
+      ]),
+    );
+    res.json({ places });
   }),
 );
 
-/** POST /offences — A fact. Answers `{offence}`, or `{offence: null, reason}` when no law is broken. */
+/** POST /offences — A fact, judged under every law on it: `{offences, spared}`. */
 internalRoutes.post(
   '/offences',
   requireServiceRole(SERVICE_ROLES.report),
@@ -44,12 +52,12 @@ internalRoutes.post(
   }),
 );
 
-/** POST /offences/cleared — An object no longer offends: its offences in their grace are dropped. */
+/** POST /offences/cleared — What lasted is over: the offences in their grace are dropped. */
 internalRoutes.post(
   '/offences/cleared',
   requireServiceRole(SERVICE_ROLES.report),
   validate(clearedBody),
   asyncHandler(async (req, res) => {
-    res.json({ dropped: await cleared(req.body.kind, req.body.objectId) });
+    res.json({ dropped: await cleared(req.body.act, req.body.objectId, req.body.lineId) });
   }),
 );
