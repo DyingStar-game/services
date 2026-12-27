@@ -74,6 +74,8 @@ pub struct Perception {
 /// A line said near him to someone else.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Overheard {
+    /// Uuid of who it was said to.
+    pub to: Option<String>,
     pub from: String,
     pub from_name: Option<String>,
     pub to_name: Option<String>,
@@ -130,6 +132,7 @@ pub fn perceive(world: &WorldView, now: Instant) -> Perception {
         if let Some((text, at)) = aside {
             overheard.push(Overheard {
                 from: p.uuid.clone(),
+                to: p.conversation_to.clone(),
                 from_name: p.name.clone(),
                 to_name: p.conversation_to.as_deref().and_then(|to| world.players.get(to)?.name.clone()),
                 text: text.clone(),

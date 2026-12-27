@@ -64,6 +64,24 @@ pub fn looks_french(text: &str) -> bool {
     two_of(&WORDS, text)
 }
 
+/// French elisions left before a consonant (« d'particulier »: Qwen elides, then changes its mind) written in full.
+/// Short words are left alone: « d'la » is how some speak.
+pub fn mend_elision(text: &str) -> String {
+    // « rien d'特别 »: the one word Qwen leaves in Chinese again and again, in this very place.
+    let text = ["d'特别", "d’特别", "d特别"].iter().fold(text.to_string(), |t, w| t.replace(w, "de particulier"));
+    const VOWELS: &str = "aeiouyhàâäæéèêëîïôöœùûü";
+    let mend = |word: &str| -> Option<String> {
+        let (head, rest) = word.split_once(['\'', '’'])?;
+        if !["d", "l", "qu"].contains(&head.to_lowercase().as_str()) {
+            return None;
+        }
+        let first = rest.chars().next()?.to_lowercase().next()?;
+        let consonant = first.is_alphabetic() && !VOWELS.contains(first);
+        (consonant && rest.chars().filter(|c| c.is_alphabetic()).count() > 3).then(|| format!("{head}e {rest}"))
+    };
+    text.split(' ').map(|w| mend(w).unwrap_or_else(|| w.to_string())).collect::<Vec<_>>().join(" ")
+}
+
 /// The Chinese, Japanese or Korean word that slipped into a reply to somebody who plays in another language (Qwen drops
 /// one in a French sentence).
 pub fn foreign_word(text: &str, lang: Option<&str>) -> Option<String> {
@@ -126,6 +144,28 @@ mod tests {
         assert!(!player_speaks_english(Some("es"), "Where is the port?"), "a Spanish game is not answered in English");
         assert!(!player_speaks_english(None, "Je cherche le port, tu sais ?"));
         assert!(player_speaks_english(None, "Where is the port?"));
+    }
+
+    #[test]
+    fn an_elision_before_a_consonant_is_written_in_full_and_the_others_are_left() {
+        assert_eq!(
+            mend_elision("Il n'y a rien d'particulier, juste l'village."),
+            "Il n'y a rien de particulier, juste le village."
+        );
+        assert_eq!(mend_elision("Qu'personne n'entre !"), "Que personne n'entre !");
+        assert_eq!(
+            mend_elision("Il n'y a rien d特别, juste le garage."),
+            "Il n'y a rien de particulier, juste le garage."
+        );
+        for fine in [
+            "L'eau d'hier, qu'elle aime.",
+            "J'suis d'la mine, t'sais.",
+            "D'où ? D'yeux.",
+            "It's what I'd like, don't",
+            "l'",
+        ] {
+            assert_eq!(mend_elision(fine), fine);
+        }
     }
 
     #[test]

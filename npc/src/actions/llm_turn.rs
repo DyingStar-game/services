@@ -44,6 +44,8 @@ use crate::{
     npc::{lines, spec::NpcSpec, state::NpcStatus},
 };
 
+/// Characters side by side greet who arrives within this long of each other, so that the second hears the first.
+const GREET_SPREAD: Duration = Duration::from_millis(1_500);
 /// Un joueur qui vient d'arriver n'est abordé qu'une fois par ce délai.
 const NEWCOMER_COOLDOWN: Duration = Duration::from_secs(600);
 /// Une même phrase n'est pas redite au même joueur avant ce délai.
@@ -271,6 +273,10 @@ impl LlmTurn {
         kept.retain(|o| o.at.elapsed() < OVERHEARD_FOR);
         for o in &p.overheard {
             if !kept.iter().any(|k| k.from == o.from && k.at == o.at) {
+                // Greeted by a neighbour: one welcome is enough.
+                if let Some(to) = &o.to {
+                    self.approached.lock().unwrap().insert(to.clone(), o.at);
+                }
                 kept.push_back(o.clone());
             }
         }
@@ -279,12 +285,29 @@ impl LlmTurn {
         }
     }
 
+    /// Whether another spoke to `who`, who just came, while this one was about to: characters side by side greet one
+    /// after the other, each after a moment of its own, and the first one is enough.
+    async fn greeted_meanwhile(&self, ctx: &ActionContext, who: &str) -> bool {
+        if !perceive(&ctx.world, Instant::now()).nearby.iter().any(|n| n.is_npc) {
+            return false;
+        }
+        let own = crate::hash::stable_hash(&["greet", &self.spec.uuid]) >> 32;
+        tokio::time::sleep(GREET_SPREAD.mul_f64((own % 1000) as f64 / 1000.0)).await;
+        self.listen(&perceive(&ctx.world, Instant::now()));
+        self.overheard
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|o| o.to.as_deref() == Some(who) && o.at.elapsed() < CONVERSATION_HOLD)
+    }
+
     /// What he overheard since he last spoke with `who`, as lines for the prompt.
     fn overheard_since(&self, who: &str) -> Vec<HistoryLine> {
         let since = self.replied.lock().unwrap().get(who).copied();
         let someone = |n: &Option<String>| n.clone().unwrap_or_else(|| "quelqu'un".into());
         let kept = self.overheard.lock().unwrap();
-        kept.iter()
+        let mut lines: Vec<HistoryLine> = kept
+            .iter()
             .filter(|o| o.at.elapsed() < OVERHEARD_FOR && since.is_none_or(|t| o.at > t))
             .map(|o| {
                 HistoryLine::Event(format!(
@@ -294,7 +317,12 @@ impl LlmTurn {
                     o.text
                 ))
             })
-            .collect()
+            .collect();
+        if !lines.is_empty() {
+            // A bare « yes, I heard » told the player nothing.
+            lines.push(HistoryLine::Event("si on te demande ce que tu as entendu, dis de quoi il s'agissait".into()));
+        }
+        lines
     }
 
     async fn speak(&self, ctx: &ActionContext, to: &str, text: String) -> Result<()> {
@@ -333,10 +361,18 @@ impl LlmTurn {
         let npc_chat = self.npc_chat.lock().unwrap();
         // In talk with a person, he leaves the chat of the NPCs aside.
         let with_person = self.last_person.lock().unwrap().is_some_and(|t| now.duration_since(t) < CONVERSATION_HOLD);
+        let overheard = self.overheard.lock().unwrap();
+        // A neighbour somebody else is talking with is left to them: his chat with this one can wait.
+        let taken = |who: &str| {
+            overheard
+                .iter()
+                .any(|o| o.to.as_deref() == Some(who) && now.saturating_duration_since(o.at) < CONVERSATION_HOLD)
+        };
         let to_answer = |h: &&Heard| {
             // Un PNJ qui parle à un PNJ : tant que le budget de réponses n'est pas épuisé.
             (!h.is_npc
                 || !with_person
+                    && !taken(&h.uuid)
                     && npc_chat
                         .get(&h.uuid)
                         .is_none_or(|(n, last)| *n < NPC_REPLY_BUDGET || last.elapsed() >= NPC_COOLOFF))
@@ -349,7 +385,6 @@ impl LlmTurn {
             return Some(Trigger::Heard(h.clone()));
         }
         let approached = self.approached.lock().unwrap();
-        let overheard = self.overheard.lock().unwrap();
         p.nearby
             .iter()
             // Busy talking with someone else: he does not cut in to greet.
@@ -1814,6 +1849,9 @@ impl LlmTurn {
         };
         self.count_turn(rt, cfg, npc_id, &trigger, &interlocutor, false);
         rt.stats.record_ok(&decision);
+        if matches!(trigger, Trigger::Newcomer(_)) && self.greeted_meanwhile(ctx, &interlocutor).await {
+            return Ok(TurnResult::default());
+        }
         if let Some(id) = npc_id {
             rt.stats.charge_ok(id, &decision);
         }
@@ -2677,6 +2715,56 @@ mod tests {
         let user = seen.last().unwrap().messages[1].content.clone();
         assert!(user.contains("dire à Elvis : Où est le garage ?"), "{user}");
         assert!(user.contains("Et toi, tu en penses quoi ?"), "{user}");
+    }
+
+    #[tokio::test]
+    async fn the_chat_with_a_neighbour_stops_while_somebody_talks_to_him() {
+        let (rt, _fake) = runtime(&[], true);
+        let a = action(Some(json!({})), Some(rt));
+        let w = world_with_alice(1002.0);
+        at(&w, "elvis", 1003.0);
+        let says = |who: &str, text: &str, to: &str| {
+            w.apply(&frame(GorcKind::UpdateProperty, who, json!({ "conversation": text, "conversation_to": to })));
+        };
+        w.apply(&frame(GorcKind::UpdateProperty, "elvis", json!({ "name": "Elvis", "is_npc": true })));
+        says("elvis", "Ça va, et toi ?", "me");
+        let trigger = || {
+            let p = perceive(&w, Instant::now());
+            a.listen(&p);
+            a.trigger(&p, Instant::now())
+        };
+        assert!(matches!(trigger(), Some(Trigger::Heard(h)) if h.uuid == "elvis"));
+        says(ALICE, "Elvis, où est le garage ?", "elvis");
+        assert!(!matches!(trigger(), Some(Trigger::Heard(_))), "Alice has him now");
+        says(ALICE, "Et toi ?", "me");
+        assert!(matches!(trigger(), Some(Trigger::Heard(h)) if h.uuid == ALICE), "a person is always answered");
+    }
+
+    #[tokio::test]
+    async fn who_a_neighbour_has_greeted_is_not_greeted_again() {
+        let greets = |neighbour_first: bool| async move {
+            let (rt, _fake) = runtime(&[r#"{"tool":"say","text":"Bonjour."}"#], true);
+            let a = action(Some(json!({})), Some(rt));
+            let w = world_with_alice(1002.0);
+            at(&w, "elvis", 1003.0);
+            let elvis = |data: Value| w.apply(&frame(GorcKind::UpdateProperty, "elvis", data));
+            elvis(json!({ "name": "Elvis", "is_npc": true }));
+            a.approached.lock().unwrap().insert("elvis".into(), Instant::now());
+            let (mut c, mut out) = ctx(Arc::clone(&w));
+            let greeting = json!({ "conversation": "Salut Alice.", "conversation_to": ALICE });
+            if neighbour_first {
+                elvis(greeting);
+                assert!(!a.can_run(&c), "nothing left to say to her");
+                return out.try_recv().is_ok();
+            }
+            // Elvis speaks while this one is still thinking of what to say.
+            let turn = a.turn(&mut c, Trigger::Newcomer(ALICE.into()), false, false);
+            elvis(greeting);
+            turn.await.unwrap();
+            out.try_recv().is_ok()
+        };
+        assert!(!greets(true).await);
+        assert!(!greets(false).await);
     }
 
     #[tokio::test]

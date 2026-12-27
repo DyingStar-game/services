@@ -171,6 +171,11 @@ pub fn sanitize_text(text: &str) -> String {
     text.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
+/// What the model has the character say, clean and well elided.
+fn spoken(text: &str) -> String {
+    super::language::mend_elision(&sanitize_text(text))
+}
+
 /// Valide une sortie brute contre l'état courant.
 pub fn validate(turn: &RawTurn, ctx: &ValidationContext) -> Result<Intent, Rejection> {
     let tool = ToolKind::parse(turn.tool.trim()).ok_or_else(|| Rejection::UnknownTool(truncate(&turn.tool, 40)))?;
@@ -300,8 +305,8 @@ pub fn validate(turn: &RawTurn, ctx: &ValidationContext) -> Result<Intent, Rejec
                 return Err(Rejection::NoPlayerNearby);
             }
             // Qwen writes the greeting in two words.
-            let text = sanitize_text(turn.text.as_deref().ok_or(Rejection::MissingField("text"))?)
-                .replace("Bon jour", "Bonjour");
+            let text =
+                spoken(turn.text.as_deref().ok_or(Rejection::MissingField("text"))?).replace("Bon jour", "Bonjour");
             if text.is_empty() {
                 return Err(Rejection::EmptyText);
             }
@@ -348,8 +353,9 @@ pub fn validate(turn: &RawTurn, ctx: &ValidationContext) -> Result<Intent, Rejec
 }
 
 /// UUID d'un joueur proche désigné par son UUID, ou à défaut par son nom
-/// (insensible à la casse, sans ambiguïté).
+/// (insensible à la casse, sans ambiguïté). The model also copies the whole line of the list: « Alice [uuid] ».
 fn resolve_player(ctx: &ValidationContext, to: &str) -> Option<String> {
+    let to = to.split_once('[').map_or(to, |(name, _)| name).trim();
     if let Some(p) = ctx.nearby_players.iter().find(|p| p.eq_ignore_ascii_case(to)) {
         return Some(p.clone());
     }
@@ -366,7 +372,7 @@ fn resolve_player(ctx: &ValidationContext, to: &str) -> Option<String> {
 fn companion_say(turn: &RawTurn, ctx: &ValidationContext) -> Option<String> {
     turn.text
         .as_deref()
-        .map(sanitize_text)
+        .map(spoken)
         .filter(|t| !t.is_empty() && t.chars().count() <= ctx.max_text_chars)
         .filter(|_| !ctx.nearby_players.is_empty())
 }
@@ -463,6 +469,14 @@ mod tests {
         assert_eq!(validate(&say("Salut", None), &ctx()), Err(Rejection::MissingField("to")));
         let one = ValidationContext { nearby_players: vec![BOB.into()], ..ctx() };
         assert_eq!(validate(&say("Salut", None), &one), Ok(Intent::Say { to: BOB.into(), text: "Salut".into() }));
+    }
+
+    #[test]
+    fn a_target_copied_with_its_brackets_is_understood() {
+        let named = ValidationContext { player_names: vec![(BOB.into(), "Bob".into())], ..ctx() };
+        let said = validate(&say("Salut", Some("Bob [3f1c0000-0000-40")), &named);
+        assert_eq!(said, Ok(Intent::Say { to: BOB.into(), text: "Salut".into() }));
+        assert!(validate(&say("Salut", Some("Carl [x]")), &named).is_err());
     }
 
     #[test]
@@ -719,5 +733,4 @@ mod repeat_tests {
         assert!(repeats("la basilique, c'est loin mais viens", &said));
         assert!(!repeats("Le port est plus proche.", &said));
     }
-
 }

@@ -341,7 +341,7 @@ pub async fn decide(
                     if attempt == 1 && stays && super::validate::offers_to_lead(text) {
                         Err(Rejection::CannotLead)
                     } else if let Some(w) =
-                        super::language::foreign_word(text, turn.heard_lang.as_deref()).filter(|_| attempt == 1)
+                        super::language::foreign_word(text, turn.heard_lang.as_deref()).filter(|_| !turn.fixed_language)
                     {
                         Err(Rejection::ForeignWord(w))
                     } else if attempt == 1 && super::validate::repeats(text, &recent) {
@@ -511,6 +511,18 @@ mod tests {
         t.fixed_language = false;
         t.heard = Some(("Alice".into(), "Where is the port, do you know the way?".into()));
         let b = FakeBackend::replying(&[english]);
+        assert_eq!(decide(&b, &settings(), &LlmConfig::default(), &t, &ctx()).await.unwrap().attempts, 1);
+    }
+
+    #[tokio::test]
+    async fn a_chinese_word_is_never_shown_but_by_a_character_who_speaks_it() {
+        let chinese = r#"{"tool":"say","text":"Je vends des 苹果."}"#;
+        let mut t = turn();
+        let b = FakeBackend::replying(&[chinese, chinese]);
+        let r = decide(&b, &settings(), &LlmConfig::default(), &t, &ctx()).await;
+        assert!(r.is_err(), "refused twice: a ready-made line is said instead");
+        t.fixed_language = true;
+        let b = FakeBackend::replying(&[chinese]);
         assert_eq!(decide(&b, &settings(), &LlmConfig::default(), &t, &ctx()).await.unwrap().attempts, 1);
     }
 
