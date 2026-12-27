@@ -260,6 +260,21 @@ pub fn knowledge_of(lent: &Lent) -> Vec<String> {
     ["tarsis_3", "village", work, rank].into_iter().filter(|t| !t.is_empty()).map(String::from).collect()
 }
 
+/// What a character (`client::settlers::characters`) is besides: known in the village, and hoping for more, within what
+/// ARES lets their status hope for.
+pub fn standing_of(lent: &Lent) -> String {
+    let hope = match lent.status {
+        Some(Status::Itinerant) => "ta mutation a été repoussée, et tu fais tout pour obtenir un poste fixe",
+        Some(Status::Refugee) => "tu veux sortir de ton contrat et avoir enfin une vraie place ici",
+        Some(Status::Worker) => "tu vises une place de contremaître",
+        Some(Status::Foreman) => "tu voudrais que les gens de tes brigades te respectent, pas seulement les chefs",
+        Some(Status::Guard) => "tu voudrais commander le poste un jour",
+        Some(Status::Executive) => "tu voudrais qu'on te confie un site plus important",
+        None => "tu voudrais une vie meilleure",
+    };
+    format!(" Beaucoup de gens te connaissent et viennent te parler. En ce moment, {hope}.")
+}
+
 /// Who the lent citizen is: a name, a temper, a job, and what they know and do not.
 pub fn citizen(lent: &Lent) -> Citizen {
     let name = citizen_name(lent);

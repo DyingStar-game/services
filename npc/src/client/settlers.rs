@@ -24,6 +24,13 @@ pub const KEY_PREFIX: &str = "citizen:";
 /// Lines answered to players before a citizen is somebody: two or three talks.
 pub const REGULAR_TURNS: i64 = 10;
 
+/// Players who spoke to a citizen, and days they did, before the citizen is somebody in the village's story: a
+/// character, who may take up a trade of their own.
+pub const CHARACTER_PLAYERS: i64 = 3;
+pub const CHARACTER_DAYS: i64 = 3;
+/// Characters in one village at most: a village has one or two people everybody knows.
+pub const CHARACTERS_A_VILLAGE: usize = 2;
+
 /// A settled citizen this long without a word yields their place to one who waits for it.
 pub const YIELDS_AFTER_S: i64 = 24 * 3600;
 /// This long without a word, they are of the crowd again even if nobody waits.
@@ -78,6 +85,21 @@ pub fn plan(met: &[Met], links: &HashMap<Uuid, Uuid>, watched: &HashSet<Uuid>, m
     steps
 }
 
+/// Pure: the characters among the settled citizens. `prominent`: who counts for the players, the most first.
+pub fn characters(prominent: &[Uuid], village_of: &HashMap<Uuid, String>, settled: &HashSet<Uuid>) -> HashSet<Uuid> {
+    let mut in_village: HashMap<&str, usize> = HashMap::new();
+    let mut out = HashSet::new();
+    for id in prominent.iter().filter(|id| settled.contains(id)) {
+        let Some(village) = village_of.get(id) else { continue };
+        let n = in_village.entry(village).or_default();
+        if *n < CHARACTERS_A_VILLAGE {
+            *n += 1;
+            out.insert(*id);
+        }
+    }
+    out
+}
+
 /// What they do at that time of their day; talking comes with all of it.
 pub fn actions_of(phase: Phase) -> &'static [&'static str] {
     match phase {
@@ -87,8 +109,9 @@ pub fn actions_of(phase: Phase) -> &'static [&'static str] {
     }
 }
 
-/// What the citizen is played on: their persona, and a quiet life around where the game puts them.
-pub fn definition_of(lent: &Lent, npc: Uuid) -> Result<Definition> {
+/// What the citizen is played on: their persona, and a quiet life around where the game puts them. A `character` of the
+/// village has a standing, too.
+pub fn definition_of(lent: &Lent, npc: Uuid, character: bool) -> Result<Definition> {
     let who = citizen::citizen(lent);
     let yaml = format!(
         "format_version: 1\nnpc: \"{npc}\"\nname: \"{}\"\naction_profile: [llm_turn, detect_player_and_greet, take_a_walk]\n\
@@ -97,8 +120,8 @@ pub fn definition_of(lent: &Lent, npc: Uuid) -> Result<Definition> {
     );
     let mut d = Definition::parse_as(&yaml, &key_of(citizen::citizen_id(lent)))?;
     if let Some(llm) = d.llm.as_mut() {
-        llm.persona = Some(who.persona);
-        llm.knowledge = citizen::knowledge_of(&lent);
+        llm.persona = Some(who.persona + &if character { citizen::standing_of(lent) } else { String::new() });
+        llm.knowledge = citizen::knowledge_of(lent);
         llm.remembers_as = Some(citizen::citizen_id(lent));
     }
     if let Some(day) = &lent.day {
@@ -169,10 +192,14 @@ async fn settle(m: &mut Manager, store: &Store, watched: &HashSet<Uuid>, max: us
         }
     }
     let links = links(store).await?;
+    let village_of = lent_of.iter().map(|(id, l)| (*id, l.village.clone())).collect();
+    let prominent = store.prominent(CHARACTER_PLAYERS, CHARACTER_DAYS).await?;
+    let characters = characters(&prominent, &village_of, &links.keys().copied().collect());
     Ok(met
         .iter()
         .filter_map(|(l, ..)| {
-            definition_of(l, *links.get(&citizen::citizen_id(l))?)
+            let id = citizen::citizen_id(l);
+            definition_of(l, *links.get(&id)?, characters.contains(&id))
                 .map_err(|e| warn!(error = %e, "no definition for a citizen"))
                 .ok()
         })
@@ -210,6 +237,14 @@ mod tests {
         assert_eq!(first, vec![Step::Declare(id(1)), Step::Declare(id(2))]);
         assert_eq!(plan(&all, &HashMap::new(), &nobody, 9, NOW).len(), 3, "a few words are not enough");
         assert!(plan(&all, &settled(&[1, 2]), &nobody, 2, NOW).is_empty(), "spoken to lately: they keep their place");
+    }
+
+    #[test]
+    fn a_village_has_a_few_characters_among_those_who_settled() {
+        let village_of = HashMap::from([1, 2, 3, 4, 5].map(|n| (id(n), if n == 5 { "w" } else { "v" }.to_string())));
+        let settled = HashSet::from([2, 3, 4, 5].map(id));
+        let who = characters(&[1, 2, 3, 4, 5].map(id), &village_of, &settled);
+        assert_eq!(who, HashSet::from([2, 3, 5].map(id)), "1 is of the crowd, 4 one too many in the village");
     }
 
     #[test]
@@ -252,14 +287,16 @@ mod tests {
             status: None,
             day: None,
         };
-        let d = definition_of(&lent, id(100)).unwrap();
+        let d = definition_of(&lent, id(100), false).unwrap();
         assert_eq!(d.name, "Sofia Moreno");
         assert_eq!(d.citizen.as_ref(), Some(&lent));
         assert!(d.action_profile.iter().any(|a| a == "take_a_walk"), "a life, not only talk");
         assert!(d.work_place.is_none(), "a game that does not tell their day: they stroll");
         let place = |x| crate::horizon::messages::Vec3 { x, y: 0.0, z: 0.0 };
         let day = citizen::Day { home: place(1.0), work: place(9.0), wake: 6.0, end: 17.0, sleep: 22.0, lag: 0.0 };
-        let worker = definition_of(&Lent { day: Some(day), ..lent.clone() }, id(100)).unwrap();
+        let worker = definition_of(&Lent { day: Some(day), ..lent.clone() }, id(100), true).unwrap();
+        let persona = |d: &Definition| d.llm.as_ref().unwrap().persona.clone().unwrap();
+        assert!(persona(&worker).contains("te connaissent") && !persona(&d).contains("te connaissent"));
         let spec = worker.to_spec("me", false).unwrap();
         assert_eq!(spec.place_where_work.map(|p| (p.uuid, p.position.x)), Some(("v".into(), 9.0)));
         for phase in [Phase::Work, Phase::Evening, Phase::Night] {

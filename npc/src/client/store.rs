@@ -851,6 +851,23 @@ impl Store {
             .collect())
     }
 
+    /// Who among the citizens counts for the players: spoken to by at least `players` of them, on at least `days` days,
+    /// within the measures kept. The most players first.
+    pub async fn prominent(&self, players: i64, days: i64) -> Result<Vec<Uuid>> {
+        let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT c.citizen FROM citizens c JOIN conversations t ON t.npc_id = c.citizen
+             WHERE t.turns > t.fallbacks GROUP BY c.citizen
+             HAVING COUNT(DISTINCT t.player) >= $1 AND COUNT(DISTINCT t.day) >= $2
+             ORDER BY COUNT(DISTINCT t.player) DESC, COUNT(DISTINCT t.day) DESC, c.citizen",
+        )
+        .bind(players)
+        .bind(days)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_err)?;
+        Ok(rows.iter().filter_map(|id| id.parse().ok()).collect())
+    }
+
     /// What an NPC's conversations show.
     pub async fn measures(&self, npc: Uuid) -> Result<Measures> {
         let rows: Vec<(String, i64, String, i64, i64, i64, i64)> = sqlx::query_as(
@@ -1215,6 +1232,30 @@ mod tests {
         assert_eq!(s.citizens().await.unwrap(), known, "met without a word: nobody");
         s.purge_conversations(86_400 * 5000).await.unwrap();
         assert!(s.citizens().await.unwrap().is_empty(), "long ago: forgotten");
+    }
+
+    #[tokio::test]
+    async fn who_counts_is_spoken_to_by_several_players_over_several_days() {
+        let s = Store::in_memory().await.unwrap();
+        let of = |citizen| Lent {
+            citizen,
+            village: "v".into(),
+            seed: 1,
+            female: false,
+            workplace: None,
+            status: None,
+            day: None,
+        };
+        // 1: three players, three days. 2: one player, every day. 3: three players, one day.
+        for (c, player, day) in [(1, "a", 1), (1, "b", 2), (1, "c", 3), (2, "a", 1), (2, "a", 2), (2, "a", 3)]
+            .into_iter()
+            .chain([(3, "a", 1), (3, "b", 1), (3, "c", 1)])
+        {
+            s.meet_citizen(&of(c)).await.unwrap();
+            s.count_turn(citizen_id(&of(c)), player, "v1", false, 86_400 * (1000 + day)).await.unwrap();
+        }
+        assert_eq!(s.prominent(3, 3).await.unwrap(), vec![citizen_id(&of(1))]);
+        assert_eq!(s.prominent(1, 3).await.unwrap().len(), 2);
     }
 
     #[tokio::test]
