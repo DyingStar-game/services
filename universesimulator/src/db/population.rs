@@ -223,6 +223,7 @@ pub async fn history(pool: &PgPool, village: Option<Uuid>, limit: i64) -> Result
 
 // ── Notables, funds, posts ───────────────────────────────────────────────────
 
+use crate::population::economy::Purse;
 use crate::population::roster::{Person, Post, Roster};
 
 pub async fn load_rosters(pool: &PgPool) -> Result<HashMap<Uuid, Roster>> {
@@ -308,6 +309,76 @@ pub async fn save_roster(db: &mut sqlx::PgConnection, village: Uuid, r: &Roster)
         &posts.iter().map(|p| (p.name.as_str(), p.holder.map(Uuid::from_u128), p.vacant_since_years)).collect::<Vec<_>>(),
     )
     .await
+}
+
+/// The ledger of a village's crowd (`population::economy`), with its fund.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct EconomyRow {
+    pub village_id: Uuid,
+    pub fund: i64,
+    pub coupons: i64,
+    pub wages_paid: i64,
+    pub spent: i64,
+    pub imported: i64,
+    pub coupons_issued: i64,
+    pub coupons_spent: i64,
+    pub activity: f64,
+    pub hardship: f64,
+}
+
+pub async fn list_economy(pool: &PgPool, village: Option<Uuid>) -> Result<Vec<EconomyRow>> {
+    Ok(sqlx::query_as(
+        "SELECT village_id, anonymous_share AS fund, coupons, wages_paid, spent, imported, coupons_issued, coupons_spent, activity, hardship
+         FROM village_funds WHERE ($1::UUID IS NULL OR village_id = $1) ORDER BY village_id",
+    )
+    .bind(village)
+    .fetch_all(pool)
+    .await?)
+}
+
+pub async fn load_purses(pool: &PgPool) -> Result<HashMap<Uuid, Purse>> {
+    Ok(list_economy(pool, None)
+        .await?
+        .into_iter()
+        .map(|r| {
+            let purse = Purse {
+                coupons: r.coupons,
+                wages: r.wages_paid,
+                spent: r.spent,
+                imported: r.imported,
+                coupons_issued: r.coupons_issued,
+                coupons_spent: r.coupons_spent,
+                activity: r.activity,
+                hardship: r.hardship,
+            };
+            (r.village_id, purse)
+        })
+        .collect())
+}
+
+/// One statement whatever the number of villages. The fund itself is saved with the roster.
+pub async fn save_purses(db: &mut sqlx::PgConnection, purses: &HashMap<Uuid, Purse>) -> Result<()> {
+    let (ids, p): (Vec<Uuid>, Vec<&Purse>) = purses.iter().map(|(id, p)| (*id, p)).unzip();
+    sqlx::query(
+        "UPDATE village_funds f SET coupons = t.coupons, wages_paid = t.wages, spent = t.spent, imported = t.imported,
+            coupons_issued = t.issued, coupons_spent = t.used, activity = t.activity, hardship = t.hardship
+         FROM UNNEST($1::UUID[], $2::BIGINT[], $3::BIGINT[], $4::BIGINT[], $5::BIGINT[], $6::BIGINT[], $7::BIGINT[], $8::DOUBLE PRECISION[], $9::DOUBLE PRECISION[])
+              AS t(id, coupons, wages, spent, imported, issued, used, activity, hardship)
+         WHERE f.village_id = t.id",
+    )
+    .bind(ids)
+    .bind(p.iter().map(|p| p.coupons).collect::<Vec<_>>())
+    .bind(p.iter().map(|p| p.wages).collect::<Vec<_>>())
+    .bind(p.iter().map(|p| p.spent).collect::<Vec<_>>())
+    .bind(p.iter().map(|p| p.imported).collect::<Vec<_>>())
+    .bind(p.iter().map(|p| p.coupons_issued).collect::<Vec<_>>())
+    .bind(p.iter().map(|p| p.coupons_spent).collect::<Vec<_>>())
+    .bind(p.iter().map(|p| p.activity).collect::<Vec<_>>())
+    .bind(p.iter().map(|p| p.hardship).collect::<Vec<_>>())
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]

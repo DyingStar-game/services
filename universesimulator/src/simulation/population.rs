@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::TickReport;
+use super::{crowd_economy::Ledgers, TickReport};
 use crate::db::{catalog::Federation, population as db, world};
 use crate::error::Result;
 use crate::population::{clock, migration, rng::Rng, roster::{Post, Roster}, vital, Cohorts, Settings};
@@ -72,6 +72,9 @@ pub async fn run(st: &crate::state::AppState, federations: &[Federation], now: O
     let day_of = |step: u64| (state.years + (step - first_step + 1) as f64 * plan.years_per_step).floor() as i64;
     let mut last_day = day_of(first_step);
 
+    let step_game_hours = global.get("step_hours") * st.cfg.sim_time_scale;
+    let mut ledgers = Ledgers::load(&st.pool, federations, &villages, &settings, step_game_hours, plan.steps).await?;
+
     // Everything this tick writes is one transaction: a reader sees the cohorts and the clock of the same step.
     let mut tx = st.pool.begin().await?;
     for n in 0..plan.steps {
@@ -81,6 +84,7 @@ pub async fn run(st: &crate::state::AppState, federations: &[Federation], now: O
             let out = vital::step(&mut current[i], &settings[i], vital::Factors::default(), plan.years_per_step, &mut rng);
             let mut roster_rng = Rng::for_step(state.seed ^ 0x5ca1_ab1e, v.id.as_u128(), step);
             rosters[i].step(&out, current[i].adult, state.years + (n + 1) as f64 * plan.years_per_step, &settings[i], &mut roster_rng);
+            ledgers.step(v.id, &current[i], &mut rosters[i].anonymous_share, &settings[i]);
             flows[i].births += out.births;
             flows[i].deaths += out.deaths;
             flows[i].arrivals += out.arrivals;
@@ -110,6 +114,7 @@ pub async fn run(st: &crate::state::AppState, federations: &[Federation], now: O
         db::save_cohorts(&mut tx, v.id, &current[i]).await?;
         db::save_roster(&mut tx, v.id, &rosters[i]).await?;
     }
+    ledgers.save(&mut tx).await?;
     db::save_clock(&mut tx, state.years + plan.steps as f64 * plan.years_per_step, plan.new_last_step_at).await?;
     tx.commit().await?;
     report.population_steps += plan.steps as usize;

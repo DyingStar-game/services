@@ -4,6 +4,7 @@
 
 pub mod flows;
 pub mod breakdowns;
+pub mod crowd_economy;
 pub mod damages;
 pub mod inspections;
 pub mod planner;

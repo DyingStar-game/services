@@ -84,6 +84,16 @@ pub async fn history(State(st): State<AppState>, Query(q): Query<HistoryQuery>) 
 }
 
 #[derive(Debug, Deserialize)]
+pub struct EconomyQuery {
+    pub village: Option<Uuid>,
+}
+
+/// What the crowd of each village earned and spent (`crowd_economy`): totals, and how its last step went.
+pub async fn economy(State(st): State<AppState>, Query(q): Query<EconomyQuery>) -> Result<Json<Value>> {
+    Ok(Json(json!({ "items": db::list_economy(&st.pool, q.village).await? })))
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotablesQuery {
     pub village: Option<Uuid>,

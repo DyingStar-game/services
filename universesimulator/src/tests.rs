@@ -1548,3 +1548,31 @@ async fn post_holders_are_asked_for_in_a_body_and_the_move_is_followed(pool: PgP
     let dead = res["items"].as_array().unwrap().iter().find(|e| e["notableId"] == json!(notable)).unwrap();
     assert_eq!(dead["state"], "released");
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn the_crowd_earns_and_spends_only_when_switched_on(pool: PgPool) {
+    use crate::db::population as db;
+    let (st, _fake) = setup(pool, 1_000_000).await;
+    let st = AppState { cfg: Arc::new(Config { sim_time_scale: 1.0, ..config() }), ..st }; // pay follows the game's hours
+    db::set_enabled(&st.pool, true).await.unwrap();
+    simulation::tick(&st, true).await.unwrap();
+    let three_hours_later = || async {
+        sqlx::query("UPDATE population_state SET last_step_at = now() - interval '3 hours 5 minutes'").execute(&st.pool).await.unwrap();
+        let r = simulation::tick(&st, true).await.unwrap();
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        db::list_economy(&st.pool, Some(id(V1))).await.unwrap().remove(0)
+    };
+    for (key, value) in [("pay_worker_hour", 12.0), ("pay_itinerant_day", 60.0), ("crowd_spend_share_day", 0.25)] {
+        db::put_setting(&st.pool, "default", "", key, value).await.unwrap();
+    }
+    let off = three_hours_later().await;
+    assert_eq!((off.fund, off.wages_paid, off.spent), (0, 0, 0), "amounts without the switch move nothing");
+    db::put_setting(&st.pool, "village", &id(V1).to_string(), "crowd_economy", 1.0).await.unwrap();
+    let on = three_hours_later().await;
+    assert!(on.wages_paid > 0 && on.spent > 0, "{on:?}");
+    assert_eq!(on.fund + on.spent + on.imported, on.wages_paid, "money is moved, never made");
+    let other = db::list_economy(&st.pool, Some(id(V2))).await.unwrap().remove(0);
+    assert_eq!(other.wages_paid, 0, "one village at a time");
+    let later = three_hours_later().await;
+    assert!(later.wages_paid > on.wages_paid, "the ledger is read back: {later:?}");
+}

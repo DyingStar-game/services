@@ -1460,6 +1460,31 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/PopulationDay'
+  /api/admin/population/economy:
+    get:
+      tags:
+      - Admin
+      operationId: getPopulationEconomy
+      summary: What the crowd of each village earned and spent (setting crowd_economy; in observation, no economie account)
+      parameters:
+      - name: village
+        in: query
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: One row per village that has a fund
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/VillageEconomy'
   /api/admin/simulation:
     get:
       tags:
@@ -3136,6 +3161,43 @@ components:
           type: string
         value:
           type: number
+    VillageEconomy:
+      type: object
+      description: fund + spent + imported - wagesPaid only moves with the estates of notables. Totals since the switch was turned on.
+      required: [villageId, fund, coupons, wagesPaid, spent, imported, couponsIssued, couponsSpent, activity, hardship]
+      properties:
+        villageId:
+          $ref: '#/components/schemas/Uuid'
+        fund:
+          type: integer
+          format: int64
+          description: What everybody but the notables holds together
+        coupons:
+          type: integer
+          format: int64
+        wagesPaid:
+          type: integer
+          format: int64
+        spent:
+          type: integer
+          format: int64
+          description: Went back to the sovereign power (lodging, shops)
+        imported:
+          type: integer
+          format: int64
+          description: Left the planet (goods executives import)
+        couponsIssued:
+          type: integer
+          format: int64
+        couponsSpent:
+          type: integer
+          format: int64
+        activity:
+          type: number
+          description: Share of its work the village could do at the last step (0 to 1)
+        hardship:
+          type: number
+          description: Share of their lodging that those paid by the task could not pay at the last step (0 to 1)
     PopulationDay:
       type: object
       required:

@@ -75,6 +75,36 @@ const DEFAULTS: &[(&str, f64)] = &[
     ("event_convoy_fade_days", 4.0),
     // Couplage: the population acts on the economy (0 = no)
     ("couple_economy", 0.0),
+    // What the crowd earns and spends (`population::economy`, reflexions 2026-12-27), in observation: 0 = no, 1 = yes.
+    // Every amount is 0 until the designers give it.
+    ("crowd_economy", 0.0),
+    // Who holds the posts of the services, as shares of those who work: the sums of the game's `CrowdStatus.POSTS`
+    // (guards; workers of the canteen, the shop...; executives of the town hall, the mine's administration...)
+    ("service_guard_share", 0.02),
+    ("service_worker_share", 0.04),
+    ("service_executive_share", 0.017),
+    // Nobody retires at ARES's
+    ("crowd_elder_work_share", 1.0),
+    ("work_hours_per_day", 10.0),
+    // The share of its work a village always has, supplied by the power itself: 0 = only what players deliver
+    ("crowd_activity_floor", 0.0),
+    // Pay: by the task (a full day's quota) or by the hour; a refugee's share paid in coupons
+    ("pay_itinerant_day", 0.0),
+    ("pay_refugee_day", 0.0),
+    ("pay_refugee_coupon_share", 0.0),
+    ("pay_worker_hour", 0.0),
+    ("pay_foreman_hour", 0.0),
+    ("pay_executive_day", 0.0),
+    // The share of an executive's pay that leaves the planet (imported goods)
+    ("executive_import_share", 0.0),
+    // Lodging: a bunk by the night, a lease and a loan by the month of 30 days
+    ("lodging_itinerant_night", 0.0),
+    ("lodging_refugee_month", 0.0),
+    ("lodging_resident_month", 0.0),
+    // The share of what is left that goes to the power's shops in a day
+    ("crowd_spend_share_day", 0.0),
+    // The most a village's fund grows to, in days of its full wages
+    ("crowd_fund_days", 30.0),
 ];
 
 #[derive(Debug, Clone, PartialEq)]
