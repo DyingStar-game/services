@@ -3305,6 +3305,53 @@ paths:
         '403': { $ref: '#/components/responses/ServiceForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /api/internal/politics/{entityId}/offices:
+    put:
+      tags: [internal]
+      operationId: internalAdoptPoliticalOffices
+      summary: Give an entity the offices of a power that has its own titles (social:politics:write)
+      description: >
+        Only while its offices are still the usual ones of its level: once somebody has changed them nothing is
+        touched (`adopted: false`). Members keep their place. Exactly one head office (it gets every permission) and one default office, unique names.
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/politicalEntityId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [offices]
+              properties:
+                offices:
+                  type: array
+                  minItems: 2
+                  maxItems: 20
+                  items:
+                    type: object
+                    required: [name]
+                    properties:
+                      name: { type: string, maxLength: 48 }
+                      priority: { type: integer, minimum: 0, maximum: 100, default: 0 }
+                      permissions: { type: array, items: { type: string } }
+                      isHead: { type: boolean, default: false }
+                      isDefault: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Whether the offices were replaced
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [adopted]
+                properties:
+                  adopted: { type: boolean }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ServiceForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /api/internal/politics/{entityId}/parent:
     put:
       tags: [internal]

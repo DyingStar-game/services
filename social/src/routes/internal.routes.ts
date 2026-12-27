@@ -30,7 +30,9 @@ import { findRelation } from '../services/friends.service.js';
 import { getGroupMembership, getGroupSummary, getPlayerGroup } from '../services/groups.service.js';
 import {
   addNpcPoliticalMember,
+  adoptOffices,
   createPoliticalEntity,
+  headTitle,
   disbandPoliticalEntity,
   findPoliticalEntities,
   getPoliticalMembership,
@@ -84,6 +86,7 @@ import {
   notificationBody,
   playerIdParams,
   politicalEntityIdParams,
+  politicalOfficesBody,
   politicalEntityPatchBody,
   politicalParentBody,
   politicalQueryOptional,
@@ -357,6 +360,17 @@ internalRoutes.post(
   }),
 );
 
+/** PUT /politics/:entityId/offices — Titles of its own for an entity whose offices nobody has changed: `{ adopted }`. */
+internalRoutes.put(
+  '/politics/:entityId/offices',
+  requireServiceRole(SERVICE_ROLES.politicsWrite),
+  validate(politicalEntityIdParams, 'params'),
+  validate(politicalOfficesBody),
+  asyncHandler(async (req, res) => {
+    res.json({ adopted: await adoptOffices(req.params.entityId, req.body.offices) });
+  }),
+);
+
 /**
  * GET /politics?type=&parentId=&name=&limit=&offset= — Exact-match lookup (`name` is exact,
  * for idempotent bootstrap), `{ items, total, limit, offset }` ordered by name.
@@ -386,7 +400,8 @@ internalRoutes.get(
   requireServiceRole(SERVICE_ROLES.politicsRead),
   validate(politicalEntityIdParams, 'params'),
   asyncHandler(async (req, res) => {
-    res.json(await requirePoliticalEntity(req.params.entityId));
+    const entity = await requirePoliticalEntity(req.params.entityId);
+    res.json({ ...entity, headTitle: await headTitle(entity.id) });
   }),
 );
 

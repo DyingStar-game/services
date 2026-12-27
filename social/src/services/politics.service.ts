@@ -88,7 +88,7 @@ export interface PoliticalMembership {
 }
 
 /** Office seed applied when a political entity is created. */
-interface OfficeTemplate {
+export interface OfficeTemplate {
   name: string;
   priority: number;
   permissions: PoliticalPermission[];
@@ -366,6 +366,69 @@ export async function createPoliticalEntity(
   } catch (err) {
     rethrowUnique(err, data);
   }
+}
+
+/**
+ * Give an existing entity the offices of a power that has its own titles.
+ * Only while its offices are still the usual ones of its level: once somebody has changed them they are theirs, and
+ * nothing is touched. Members keep their place: the head's office and the default one are renamed, the others in order
+ * of priority; a usual office with no counterpart goes, unless somebody holds it.
+ * @returns Whether the offices were replaced.
+ */
+export async function adoptOffices(entityId: string, template: OfficeTemplate[]): Promise<boolean> {
+  const entity = await requirePoliticalEntity(entityId);
+  return db.transaction(async (tx) => {
+    const current = await tx.select().from(politicalOffices).where(eq(politicalOffices.entityId, entityId)).for('update');
+    const usual = defaultOfficesFor(entity.type);
+    const untouched =
+      current.length === usual.length &&
+      usual.every((u) =>
+        current.some(
+          (o) =>
+            o.name === u.name &&
+            o.priority === u.priority &&
+            o.permissions.length === u.permissions.length &&
+            u.permissions.every((p) => o.permissions.includes(p)),
+        ),
+      );
+    if (!untouched) return false;
+    const middle = <T extends { isHead?: boolean; isDefault?: boolean; priority: number }>(list: T[]): T[] =>
+      list.filter((o) => !o.isHead && !o.isDefault).sort((a, b) => b.priority - a.priority);
+    const pairs: [PoliticalOffice | undefined, OfficeTemplate | undefined][] = [
+      [current.find((o) => o.isHead), template.find((o) => o.isHead)],
+      [current.find((o) => o.isDefault), template.find((o) => o.isDefault)],
+    ];
+    const [had, wanted] = [middle(current), middle(template)];
+    for (let i = 0; i < Math.max(had.length, wanted.length); i++) pairs.push([had[i], wanted[i]]);
+    // Out of the way first: a new title may be another office's present one (unique by entity).
+    for (const [old] of pairs) {
+      if (old) await tx.update(politicalOffices).set({ name: `~${old.id}` }).where(eq(politicalOffices.id, old.id));
+    }
+    for (const [old, now] of pairs) {
+      if (old && now) {
+        const { name, priority, permissions } = now;
+        await tx.update(politicalOffices).set({ name, priority, permissions }).where(eq(politicalOffices.id, old.id));
+      } else if (now) {
+        await tx.insert(politicalOffices).values({ entityId, ...now });
+      } else if (old) {
+        const [holder] = await tx.select().from(politicalMembers).where(eq(politicalMembers.officeId, old.id)).limit(1);
+        if (holder) await tx.update(politicalOffices).set({ name: old.name }).where(eq(politicalOffices.id, old.id));
+        else await tx.delete(politicalOffices).where(eq(politicalOffices.id, old.id));
+      }
+    }
+    await recordPoliticalActivity(entityId, null, 'offices_adopted', { head: template.find((o) => o.isHead)?.name }, tx);
+    return true;
+  });
+}
+
+/** The title of an entity's head office (« Mayor », or what the power it belongs to calls it). */
+export async function headTitle(entityId: string): Promise<string | null> {
+  const [office] = await db
+    .select({ name: politicalOffices.name })
+    .from(politicalOffices)
+    .where(and(eq(politicalOffices.entityId, entityId), eq(politicalOffices.isHead, true)))
+    .limit(1);
+  return office?.name ?? null;
 }
 
 /** Exact-match filters of the internal political entity lookup. */

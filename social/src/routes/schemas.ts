@@ -11,6 +11,7 @@ import {
   GROUP_MAX_MEMBERS,
   GROUP_MIN_MEMBERS,
   POLITICAL_ENTITY_TYPES,
+  POLITICAL_PERMISSIONS,
   PRESENCE_STATUSES,
   REPORT_REASONS,
   REPORT_STATUSES,
@@ -365,6 +366,26 @@ export const politicalOfficePatchBody = z
   })
   .refine((v) => Object.keys(v).length > 0, { message: 'At least one field is required' });
 
+/** The offices of a power that has its own titles: one head (every permission), one default office, unique names. */
+export const politicalOfficesTemplate = z
+  .array(
+    z.object({
+      name: z.string().trim().min(1).max(48),
+      priority: z.number().int().min(0).max(100).default(0),
+      permissions: z.array(z.enum(POLITICAL_PERMISSIONS)).default([]),
+      isHead: z.boolean().default(false),
+      isDefault: z.boolean().default(false),
+    }),
+  )
+  .min(2)
+  .max(20)
+  .refine((l) => l.filter((o) => o.isHead).length === 1, { message: 'Exactly one head office' })
+  .refine((l) => l.filter((o) => o.isDefault).length === 1, { message: 'Exactly one default office' })
+  .refine((l) => l.every((o) => !(o.isHead && o.isDefault)), { message: 'The head office cannot be the default one' })
+  .refine((l) => l.every((o) => o.isHead || o.priority < 100), { message: 'Only the head office has priority 100' })
+  .refine((l) => new Set(l.map((o) => o.name)).size === l.length, { message: 'Office names must be unique' })
+  .transform((l) => l.map((o) => (o.isHead ? { ...o, priority: 100, permissions: [...POLITICAL_PERMISSIONS] } : o)));
+
 /**
  * Internal: create a political entity with an explicit head (player or NPC), or without one
  * (system/NPC-governed entity, head office left vacant) when `headId` is omitted or null.
@@ -372,6 +393,9 @@ export const politicalOfficePatchBody = z
 export const internalCreatePoliticalEntityBody = createPoliticalEntityBody.extend({
   headId: uuidSchema.nullable().optional(),
 });
+
+/** Internal: give an entity those offices. */
+export const politicalOfficesBody = z.object({ offices: politicalOfficesTemplate });
 
 /** Internal: exact-match political entity lookup (level, direct parent, exact name). */
 export const internalPoliticsListQuery = limitQuery.extend({
