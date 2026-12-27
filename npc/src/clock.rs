@@ -11,12 +11,17 @@
 //! planetary_hour = (unix_seconds / 3600) mod rotation_h
 //! ```
 //!
+//! That hour starts at no particular time of the day. Where the planet's orbit is known, the clock is moved on to the
+//! sun of the colony ([`crate::solar`]): noon is when the star is at its highest, for the NPCs as for the game's crowds.
+//!
 //! No state is stored — every instance and every restart agrees.
 
 use std::{
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
+
+use crate::solar::Orbit;
 
 /// Where we are in the rotating rota: `day` in `0..rota_days`, `hour` in
 /// `0..rotation_h`.
@@ -74,11 +79,18 @@ impl ClockParams {
 pub struct PlanetClock {
     params: Arc<ClockParams>,
     rotation_h: f64,
+    /// The planet's orbit, and the longitude (degrees) whose sun it keeps.
+    sun: Option<(Orbit, f64)>,
 }
 
 impl PlanetClock {
     pub fn new(params: Arc<ClockParams>, rotation_h: f64) -> Self {
-        Self { params, rotation_h: if rotation_h > 0.0 { rotation_h } else { 25.0 } }
+        Self { params, rotation_h: if rotation_h > 0.0 { rotation_h } else { 25.0 }, sun: None }
+    }
+
+    /// Keeps the hour of the sun at `longitude`.
+    pub fn with_sun(self, sun: Option<Orbit>, longitude: f64) -> Self {
+        Self { sun: sun.map(|o| (o, longitude)), ..self }
     }
 
     pub fn rotation_h(&self) -> f64 {
@@ -106,8 +118,9 @@ impl PlanetClock {
     /// Planetary time for a given real Unix second — pure, so it is unit-testable
     /// without touching the system clock.
     pub fn time_at(&self, real_unix: f64) -> PlanetTime {
-        let eff = self.params.effective_unix(real_unix);
         let period_s = self.rotation_h * 3600.0;
+        let turns = self.params.effective_unix(real_unix);
+        let eff = turns + self.sun.map_or(0.0, |(o, longitude)| o.solar_shift(longitude, turns) * period_s);
         let total_days = (eff / period_s).floor();
         let hour_f = (eff - total_days * period_s) / 3600.0;
         let day =
@@ -150,6 +163,16 @@ mod tests {
         let t = clk.time_at(26.0 * 3600.0);
         assert_eq!(t.hour, 1);
         assert_eq!(t.day, 1);
+    }
+
+    /// 27 December 2026: the villages slept through a sunny afternoon.
+    #[test]
+    fn with_an_orbit_it_is_the_hour_of_the_sun() {
+        let clk = PlanetClock::new(params(), 25.0);
+        let turns = clk.time_at(1_798_382_109.0).hour_f;
+        assert!((turns / 25.0 * 24.0 - 0.5624).abs() < 1e-3);
+        let sun = clk.with_sun(Some(crate::solar::SANDBOX), 39.56).time_at(1_798_382_109.0).hour_f;
+        assert!((sun / 25.0 * 24.0 - 15.9413).abs() < 1e-3, "{sun}");
     }
 
     #[test]

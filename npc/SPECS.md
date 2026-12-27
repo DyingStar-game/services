@@ -135,7 +135,8 @@ At startup (and on a periodic refresh) the service fetches
 `GET {RESOURCES_DYNAMIC_HTTP}/api/planets` and builds a `name/internal_name →
 {uuid, rotation_h}` map. Each NPC's planet comes from `place_where_work.planet`
 (default `PLANET_INTERNAL_NAME`). If resourcesDynamic is unreachable, NPCs fall
-back to `ROTATION_H_FALLBACK` (25.0) and keep running.
+back to `ROTATION_H_FALLBACK` (25.0) and keep running. With the planet's orbit and its star's mass (same service),
+the clock keeps the hour of the sun at `COLONY_LONGITUDE_DEG` (`src/solar.rs`), as the game's crowds do.
 
 ### Schedules (`src/schedule.rs`, database `schedule_patterns` / `activity_actions`)
 

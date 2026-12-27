@@ -27,6 +27,7 @@ pub mod roles;
 pub mod scene_layouts;
 pub mod schedule;
 pub mod slot_layouts;
+pub mod solar;
 pub mod state;
 pub mod world;
 pub mod world_data;

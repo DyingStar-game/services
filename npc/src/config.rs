@@ -71,6 +71,8 @@ pub struct Config {
     /// Rotation period (hours) used when resourcesDynamic is unreachable or the
     /// planet is unknown.
     pub rotation_h_fallback: f64,
+    /// Longitude (degrees, `atan2(z, x)` in the planet's frame) whose sun the NPCs' clock keeps: the villages'.
+    pub colony_longitude_deg: f64,
     /// How often (seconds) to refresh the planet catalogue from resourcesDynamic.
     pub clock_refresh_secs: u64,
 
@@ -184,6 +186,8 @@ impl Config {
 
         let rotation_h_fallback = env::var("ROTATION_H_FALLBACK").ok().and_then(|v| v.parse().ok()).unwrap_or(25.0);
 
+        let colony_longitude_deg = env::var("COLONY_LONGITUDE_DEG").ok().and_then(|v| v.parse().ok()).unwrap_or(40.4);
+
         let clock_refresh_secs = env::var("CLOCK_REFRESH_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(3_600);
 
         let rota_days = env::var("ROTA_DAYS").ok().and_then(|v| v.parse().ok()).unwrap_or(5);
@@ -227,6 +231,7 @@ impl Config {
             resources_dynamic_http,
             planet_internal_name,
             rotation_h_fallback,
+            colony_longitude_deg,
             clock_refresh_secs,
             rota_days,
             rota_epoch_offset_days,
