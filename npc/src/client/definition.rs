@@ -97,6 +97,9 @@ pub struct Definition {
     /// What its declared NPCs are kept under; not written in it.
     #[serde(skip)]
     pub file: String,
+    /// The citizen of the crowd it is for good (`client::settlers`); not written in it.
+    #[serde(skip)]
+    pub citizen: Option<super::citizen::Lent>,
 }
 
 impl Definition {

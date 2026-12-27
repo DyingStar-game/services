@@ -220,6 +220,11 @@ struct Running {
     name: &'static str,
 }
 
+/// A citizen for good asks for their place this often: refused while a player is near it.
+const ASK_PLACE_EVERY: Duration = Duration::from_secs(20);
+/// Its new position is told a moment after the place: its home is where it stands then.
+const STAND_FOR: Duration = Duration::from_secs(5);
+
 /// One game session as the brain lives it; dropping it stops what is in flight.
 struct Life {
     id: Option<Uuid>,
@@ -247,6 +252,9 @@ struct Life {
     /// model settings it had before, put back when it is handed back.
     lent: Option<Lent>,
     saved_llm: Option<Option<crate::llm::LlmConfig>>,
+    /// A citizen for good: when the game gave it their place, and when it was last asked for.
+    placed: Option<Instant>,
+    place_asked: Option<Instant>,
     /// The look to give it (`client::looks`).
     look: Option<String>,
     /// How many times it was given ([`DRESS_AT`]).
@@ -598,13 +606,19 @@ impl Brain {
                     }
                     self.hear_alarm(l);
                     // Lent to a citizen of the crowd: only talks, in their name, until handed back.
-                    if self.lent_tick(l) {
+                    let lent = self.lent_tick(l);
+                    if lent && citizen::is_parleur(&self.name) {
                         self.warn_of_storm(l, &sender).await;
                         let talk = citizen::LENT_ACTIONS.map(String::from).into_iter().collect();
                         self.think(l, &sender, Some(talk), DepotRole::Uncoordinated);
                         continue;
                     }
-                    if DRESS_AT.get(l.dressed).is_some_and(|t| l.since.elapsed() > *t) {
+                    // A citizen for good: nothing before the game put it in their place, then a moment to stand there.
+                    if let Some(c) = self.settler() {
+                        if self.wait_for_place(l, &sender, c, lent).await {
+                            continue;
+                        }
+                    } else if DRESS_AT.get(l.dressed).is_some_and(|t| l.since.elapsed() > *t) {
                         l.dressed += 1;
                         if let Some(appearance) = l.look.clone() {
                             debug!("given its look");
@@ -836,6 +850,8 @@ impl Brain {
             task: None,
             lent: None,
             saved_llm: None,
+            placed: None,
+            place_asked: None,
             look: self.look_for(player_id),
             dressed: 0,
             alarm: None,
@@ -1228,8 +1244,18 @@ impl Brain {
                 let mut cfg = l.saved_llm.clone().flatten().unwrap_or_default();
                 cfg.enabled = true;
                 cfg.persona = Some(who.persona);
-                // Its notes are the body's: what one citizen was told is not for the next one to know.
-                cfg.tools.retain(|t| t != crate::llm::ToolKind::Remember.name());
+                // The notes are the citizen's, not the body's: they know who came back, the next one it stands for does not.
+                cfg.remembers_as = Some(citizen::citizen_id(lent));
+                let remember = crate::llm::ToolKind::Remember.name();
+                if !cfg.tools.iter().any(|t| t == remember) {
+                    cfg.tools.push(remember.into());
+                }
+                let (store, met) = (Arc::clone(&self.shared.store), lent.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = store.meet_citizen(&met).await {
+                        warn!(error = %e, "a citizen met is not kept");
+                    }
+                });
                 l.spec.llm = Some(cfg);
             }
             None => {
@@ -1242,6 +1268,31 @@ impl Brain {
         l.lent = wanted;
         l.registry = Arc::new(ActionRegistry::from_spec(&l.spec, self.llm.as_ref()));
         l.lent.is_some()
+    }
+
+    /// The citizen of the crowd it is for good (`client::settlers`).
+    fn settler(&self) -> Option<&Lent> {
+        match &self.source {
+            Source::Defined(d) => d.citizen.as_ref(),
+            Source::Assigned => None,
+        }
+    }
+
+    /// Ask the game for the citizen's place until it is given (`lent`). True while it waits.
+    async fn wait_for_place(&self, l: &mut Life, sender: &HorizonSender, c: &Lent, given: bool) -> bool {
+        if given {
+            let since = *l.placed.get_or_insert_with(Instant::now);
+            return since.elapsed() < STAND_FOR;
+        }
+        l.placed = None;
+        if l.since.elapsed() > SETTLE && l.place_asked.is_none_or(|t| t.elapsed() > ASK_PLACE_EVERY) {
+            l.place_asked = Some(Instant::now());
+            let act = Act::CrowdSettle { village: c.village.clone(), citizen: c.citizen };
+            if let Err(e) = sender.act(&act, &l.me).await {
+                debug!(error = %e, "the citizen's place is not asked for");
+            }
+        }
+        true
     }
 
     /// Read the village's alarm, and keep it among the NPC's facts.

@@ -21,6 +21,7 @@ pub mod overrides;
 pub mod politics;
 pub mod routine;
 pub mod service_http;
+pub mod settlers;
 pub mod shelter;
 pub mod store;
 pub mod tasks;
@@ -91,6 +92,8 @@ pub struct ClientConfig {
     /// With role templates: how many NPCs it keeps for the roles (storekeepers,
     /// villagers), besides those of its definitions (`NPC_POPULATION`).
     pub population: u32,
+    /// How many citizens of the crowds, the most spoken to, get an NPC for good (`NPC_SETTLERS`, `client::settlers`).
+    pub settlers: u32,
     /// Its own API, for its owner (`client::api`); `None` = none.
     pub api: Option<api::ApiConfig>,
     /// universesimulator, to embody the notables it asks for (`NPC_USIM_*`); `None` = no notable.
@@ -116,6 +119,7 @@ impl ClientConfig {
             definitions: PathBuf::new(),
             models: PathBuf::new(),
             population: 0,
+            settlers: 0,
             api: None,
             usim: None,
         }
@@ -374,6 +378,7 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
                 playing.iter().filter(|(_, p)| !p.0.is_finished()).map(|(id, _)| *id).collect();
             all.extend(e.round(&mut m, &shared.store, &playing_now, mind).await);
         }
+        all.extend(settlers::round(&mut m, &shared.store, cfg.settlers).await);
         let defs = Arc::new(all);
         *shared.board.defs.write().unwrap() = Arc::clone(&defs);
         if let Err(e) = keep_declared(&mut m, &shared, &defs, cfg.population).await {

@@ -67,6 +67,7 @@ fn config(paths: &[String]) -> anyhow::Result<ClientConfig> {
         definitions: var("NPC_DEFINITIONS").map(PathBuf::from).unwrap_or_else(|| "config/client".into()),
         models: var("NPC_MODELS").map(PathBuf::from).unwrap_or_else(|| "config/models.yaml".into()),
         population: var("NPC_POPULATION").map(|v| v.parse()).transpose().context("NPC_POPULATION")?.unwrap_or(0),
+        settlers: var("NPC_SETTLERS").map(|v| v.parse()).transpose().context("NPC_SETTLERS")?.unwrap_or(4),
         // Its owner's API, on this machine unless told otherwise; `off`: none.
         api: api_config()?,
         usim: usim_config(),

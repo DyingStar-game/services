@@ -506,6 +506,10 @@ pub struct LlmConfig {
     #[serde(default)]
     pub lore_translate: bool,
 
+    /// Whose notes and talks these are, when not the body's: a citizen of the crowd (`client::citizen`).
+    #[serde(skip)]
+    pub remembers_as: Option<uuid::Uuid>,
+
     /// Fiche de personnage complétant celle du rôle (3–5 traits, ton, savoirs).
     #[serde(default)]
     pub persona: Option<String>,
@@ -597,6 +601,7 @@ impl Default for LlmConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            remembers_as: None,
             model: None,
             provider: None,
             max_tokens: default_max_tokens(),

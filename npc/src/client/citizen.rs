@@ -5,7 +5,8 @@
 //! `{ "c": number, "v": village id, "s": the village's integer seed, "g": "f"|"m", "k": scene of their workplace }`.
 //! Nothing here is stored: the persona is a pure function of those few facts.
 
-use serde_json::Value;
+use serde_json::{json, Value};
+use uuid::Uuid;
 
 use crate::hash::stable_hash;
 
@@ -40,6 +41,12 @@ impl Lent {
             female: o.get("g").and_then(Value::as_str) == Some("f"),
             workplace: o.get("k").and_then(Value::as_str).filter(|k| !k.is_empty()).map(str::to_string),
         })
+    }
+
+    /// As [`from_value`](Self::from_value) reads it.
+    pub fn to_value(&self) -> Value {
+        let sex = if self.female { "f" } else { "m" };
+        json!({ "c": self.citizen, "v": self.village, "s": self.seed, "g": sex, "k": self.workplace })
     }
 }
 
@@ -79,6 +86,12 @@ fn job_of(workplace: Option<&str>) -> &'static str {
 /// bits: FNV-1a's low bits barely move between close inputs (citizens 17 and 18).
 fn pick(lent: &Lent, salt: &str, n: usize) -> usize {
     ((stable_hash(&["citizen", &lent.seed.to_string(), &lent.citizen.to_string(), salt]) >> 32) % n as u64) as usize
+}
+
+/// The citizen's own id, whichever body stands for them: their notes and their talks are kept under it.
+pub fn citizen_id(lent: &Lent) -> Uuid {
+    let part = |salt| stable_hash(&["citizen-id", &lent.village, &lent.citizen.to_string(), salt]);
+    Uuid::from_u64_pair(part("high"), part("low"))
 }
 
 const TEMPERS: [(&str, &str); 6] = [
@@ -137,6 +150,16 @@ mod tests {
         assert_eq!(name(4242, 17, true), "Sofia Moreno");
         assert_eq!(name(-7, 1976, true), "Anya Haddad");
         assert_eq!(name(918273645, 14799, false), "Idris Volkov");
+    }
+
+    #[test]
+    fn a_citizen_has_an_id_of_their_own_and_reads_back_as_written() {
+        assert_eq!(citizen_id(&lent(17)), citizen_id(&Lent { workplace: None, ..lent(17) }));
+        assert_ne!(citizen_id(&lent(17)), citizen_id(&lent(18)));
+        assert_ne!(citizen_id(&lent(17)), citizen_id(&Lent { village: "w".into(), ..lent(17) }));
+        assert_eq!(Lent::from_value(&lent(17).to_value()), Some(lent(17)));
+        let idle = Lent { workplace: None, female: true, ..lent(3) };
+        assert_eq!(Lent::from_value(&idle.to_value()), Some(idle));
     }
 
     #[test]

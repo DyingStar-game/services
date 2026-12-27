@@ -17,6 +17,7 @@ use tokio::sync::Mutex;
 use tracing::{info, warn};
 use uuid::Uuid;
 
+use super::citizen::{citizen_id, Lent};
 use crate::{
     error::{NpcError, Result},
     llm::{
@@ -67,6 +68,10 @@ CREATE TABLE IF NOT EXISTS conversations (
     first_at   INTEGER NOT NULL,
     last_at    INTEGER NOT NULL,
     PRIMARY KEY (npc_id, player, day, version)
+);
+CREATE TABLE IF NOT EXISTS citizens (
+    citizen  TEXT PRIMARY KEY,
+    lent     TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS affinity (
     npc_id  TEXT PRIMARY KEY,
@@ -774,6 +779,36 @@ impl Store {
         Ok(())
     }
 
+    /// A citizen of the crowd was lent a body: who they are, to know them again.
+    pub async fn meet_citizen(&self, lent: &Lent) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO citizens (citizen, lent) VALUES ($1, $2)
+             ON CONFLICT (citizen) DO UPDATE SET lent = excluded.lent",
+        )
+        .bind(citizen_id(lent).to_string())
+        .bind(lent.to_value().to_string())
+        .execute(&self.pool)
+        .await
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// The citizens spoken to within the measures kept, with the lines they answered, the most spoken to first.
+    pub async fn citizens(&self) -> Result<Vec<(Lent, i64)>> {
+        let rows: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT c.lent, CAST(SUM(t.turns - t.fallbacks) AS BIGINT) FROM citizens c
+             JOIN conversations t ON t.npc_id = c.citizen
+             GROUP BY c.citizen, c.lent ORDER BY 2 DESC, c.citizen",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_err)?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(l, turns)| Some((Lent::from_value(&serde_json::from_str(&l).ok()?)?, turns)))
+            .collect())
+    }
+
     /// What an NPC's conversations show.
     pub async fn measures(&self, npc: Uuid) -> Result<Measures> {
         let rows: Vec<(String, i64, String, i64, i64, i64, i64)> = sqlx::query_as(
@@ -1088,6 +1123,24 @@ mod tests {
         assert_eq!(m.measures(npc).await.unwrap().conversations, 1, "only alice's day 101 is left");
         m.forget_player("alice").await.unwrap();
         assert_eq!(m.measures(npc).await.unwrap().conversations, 0);
+    }
+
+    #[tokio::test]
+    async fn citizens_are_known_by_how_much_they_were_spoken_to() {
+        let s = Store::in_memory().await.unwrap();
+        let of = |citizen| Lent { citizen, village: "v".into(), seed: 1, female: false, workplace: None };
+        for c in [1, 2, 3] {
+            s.meet_citizen(&of(c)).await.unwrap();
+            s.meet_citizen(&of(c)).await.unwrap();
+        }
+        for (c, times) in [(1, 2), (2, 5)] {
+            for t in 0..times {
+                s.count_turn(citizen_id(&of(c)), "p", "v1", t == 0, 86_400 * (1000 + t)).await.unwrap();
+            }
+        }
+        assert_eq!(s.citizens().await.unwrap(), vec![(of(2), 4), (of(1), 1)], "met without a word: nobody");
+        s.purge_conversations(86_400 * 5000).await.unwrap();
+        assert!(s.citizens().await.unwrap().is_empty(), "long ago: forgotten");
     }
 
     #[tokio::test]

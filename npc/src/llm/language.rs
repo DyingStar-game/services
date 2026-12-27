@@ -79,6 +79,21 @@ pub fn says_vous(text: &str) -> Option<bool> {
     }
 }
 
+/// `name`, the speaker's own, as it is written: after their first name, a small model garbles the family name
+/// (« Camila Volk_not » for « Camila Volkov »).
+pub fn mend_own_name(text: &str, name: &str) -> String {
+    let Some((first, family)) = name.split_once(' ') else { return text.to_string() };
+    let start: String = family.chars().take(3).collect();
+    let mut words: Vec<String> = text.split(' ').map(str::to_string).collect();
+    for i in 1..words.len() {
+        let word = words[i].trim_end_matches(|c: char| !c.is_alphanumeric());
+        if words[i - 1] == first && word != family && word.starts_with(&start) {
+            words[i] = format!("{family}{}", &words[i][word.len()..]);
+        }
+    }
+    words.join(" ")
+}
+
 /// French elisions left before a consonant (« d'particulier »: Qwen elides, then changes its mind) written in full.
 /// Short words are left alone: « d'la » is how some speak.
 pub fn mend_elision(text: &str) -> String {
@@ -124,6 +139,15 @@ pub fn player_speaks_english(lang: Option<&str>, heard: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_garbled_family_name_is_mended_after_the_first_name_only() {
+        let mend = |t| mend_own_name(t, "Camila Volkov");
+        assert_eq!(mend("Je m’appelle Camila Volk_not. Je travaille."), "Je m’appelle Camila Volkov. Je travaille.");
+        assert_eq!(mend("Moi, c'est Camila Volkov !"), "Moi, c'est Camila Volkov !");
+        assert_eq!(mend("Camila vole. Un Volkan ?"), "Camila vole. Un Volkan ?");
+        assert_eq!(mend_own_name("Je suis Parleur", "Parleur"), "Je suis Parleur");
+    }
 
     #[test]
     fn a_chinese_word_is_foreign_except_to_who_plays_in_it() {

@@ -332,6 +332,7 @@ impl LlmTurn {
 
     async fn speak(&self, ctx: &ActionContext, to: &str, text: String) -> Result<()> {
         ctx.state.talk_for(CONVERSATION_HOLD);
+        let text = crate::llm::language::mend_own_name(&text, &ctx.npc_name);
         // Le modèle redit volontiers la même phrase (« Suivez-moi ! ») à chaque tour.
         {
             let mut said = self.last_said.lock().unwrap();
@@ -857,7 +858,7 @@ impl LlmTurn {
         if !matches!(trigger, Trigger::Heard(h) if !h.is_npc) {
             return;
         }
-        let (Some(store), Some(id)) = (rt.memory.clone(), npc_id) else { return };
+        let (Some(store), Some(id)) = (rt.memory.clone(), cfg.remembers_as.or(npc_id)) else { return };
         let version = format!("{}/{}", crate::llm::harness::PROMPT_VERSION, cfg.effective_model(&rt.settings));
         let player = player.to_string();
         tokio::spawn(async move { store.note_turn(id, &player, &version, fallback).await });
@@ -1603,7 +1604,7 @@ impl LlmTurn {
             _ => Vec::new(),
         };
         let npc_id = uuid::Uuid::parse_str(&self.spec.uuid).ok();
-        let store = rt.memory.as_ref().zip(npc_id);
+        let store = rt.memory.as_ref().zip(cfg.remembers_as.or(npc_id));
         let mut allowed_tools = Self::tools_for(
             cfg,
             &perception,

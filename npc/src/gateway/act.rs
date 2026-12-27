@@ -74,6 +74,11 @@ pub enum Act {
     SetAppearance {
         appearance: String,
     },
+    /// Be this citizen of the village's crowd for good, in their place (the game decides, `CrowdBorrowServer.settle`).
+    CrowdSettle {
+        village: String,
+        citizen: i64,
+    },
     /// Play an emote of the game's wheel, seen by everyone around (`key`: one of [`EMOTES`]).
     Emote {
         key: String,
@@ -109,6 +114,7 @@ impl Act {
             "claim_reception" => Self::ClaimReception { depot: text("uuid") },
             "release_reception" => Self::ReleaseReception { depot: text("uuid") },
             "set_appearance" => Self::SetAppearance { appearance: text("appearance") },
+            "crowd_settle" => Self::CrowdSettle { village: text("village"), citizen: d["citizen"].as_i64()? },
             "emote" => Self::Emote { key: text("key") },
             _ => return None,
         })
@@ -138,6 +144,9 @@ impl Act {
             Self::ClaimReception { depot } => json!({ "action": "claim_reception", "uuid": depot }),
             Self::ReleaseReception { depot } => json!({ "action": "release_reception", "uuid": depot }),
             Self::SetAppearance { appearance } => json!({ "action": "set_appearance", "appearance": appearance }),
+            Self::CrowdSettle { village, citizen } => {
+                json!({ "action": "crowd_settle", "village": village, "citizen": citizen })
+            }
             Self::Emote { key } => json!({ "action": "emote", "key": key }),
             // Never sent to the game.
             Self::Invite { to } => json!({ "action": "npc_invite", "to": to }),
@@ -204,6 +213,11 @@ impl Act {
             Self::Emote { key } => {
                 if !EMOTES.contains(&key.as_str()) {
                     return Err("emote");
+                }
+            }
+            Self::CrowdSettle { village, citizen } => {
+                if uuid::Uuid::parse_str(village).is_err() || !(0..1_000_000).contains(citizen) {
+                    return Err("citizen");
                 }
             }
             Self::SetAppearance { appearance } => {
@@ -289,6 +303,9 @@ mod tests {
         assert!(say("alice", "hi").is_ok());
         assert!(say("alice", "  ").is_err() && say("alice", "a\u{7}").is_err());
         assert!(say("alice", &"x".repeat(MAX_SAY + 1)).is_err());
+        let settle = |v: &str, citizen| Act::CrowdSettle { village: v.into(), citizen }.check(&w, &Anywhere);
+        assert!(settle("4d4cd92f-75c1-49d7-9aa9-462b4b486e2f", 3826).is_ok());
+        assert!(settle("M0001", 3826).is_err() && settle("4d4cd92f-75c1-49d7-9aa9-462b4b486e2f", -1).is_err());
         let look = |a: &str| Act::SetAppearance { appearance: a.into() }.check(&w, &Anywhere);
         assert!(look("B2-_xyZ09").is_ok());
         assert!(look("").is_err() && look("a b").is_err() && look("a=").is_err() && look("é").is_err());
