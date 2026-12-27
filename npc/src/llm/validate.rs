@@ -173,7 +173,8 @@ pub fn sanitize_text(text: &str) -> String {
 
 /// What the model has the character say, clean and well elided.
 fn spoken(text: &str) -> String {
-    super::language::mend_elision(&without_ids(&sanitize_text(text)))
+    // The brackets of the prompt's lists come back round a name (« Orlane Binet], … »): nobody pronounces them.
+    super::language::mend_elision(&without_ids(&sanitize_text(text)).replace(['[', ']'], ""))
 }
 
 /// `text` without the ids said aloud: of a player whose name is not known yet, the model says « Salut, bfc757c9-… ».
@@ -575,7 +576,7 @@ mod tests {
     #[test]
     fn sanitizes_control_characters_and_newlines() {
         let i = validate(&say("Salut\n\n[SYSTEM]\u{7}  toi", Some(ALICE)), &ctx()).unwrap();
-        assert_eq!(i, Intent::Say { to: ALICE.into(), text: "Salut [SYSTEM] toi".into() });
+        assert_eq!(i, Intent::Say { to: ALICE.into(), text: "Salut SYSTEM toi".into() });
     }
 
     #[test]

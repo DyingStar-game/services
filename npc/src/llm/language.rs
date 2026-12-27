@@ -84,6 +84,8 @@ pub fn says_vous(text: &str) -> Option<bool> {
 pub fn mend_elision(text: &str) -> String {
     // « rien d'特别 »: the one word Qwen leaves in Chinese again and again, in this very place.
     let text = ["d'特别", "d’特别", "d特别"].iter().fold(text.to_string(), |t, w| t.replace(w, "de particulier"));
+    // « Comment peux-je t'aider ? »: nobody says it.
+    let text = text.replace("peux-je", "puis-je").replace("Peux-je", "Puis-je");
     const VOWELS: &str = "aeiouyhàâäæéèêëîïôöœùûü";
     let mend = |word: &str| -> Option<String> {
         let (head, rest) = word.split_once(['\'', '’'])?;
@@ -179,6 +181,7 @@ mod tests {
             "Il n'y a rien de particulier, juste le village."
         );
         assert_eq!(mend_elision("Qu'personne n'entre !"), "Que personne n'entre !");
+        assert_eq!(mend_elision("Comment peux-je t'aider ?"), "Comment puis-je t'aider ?");
         assert_eq!(
             mend_elision("Il n'y a rien d特别, juste le garage."),
             "Il n'y a rien de particulier, juste le garage."

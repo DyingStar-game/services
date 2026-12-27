@@ -318,7 +318,7 @@ fn someone_to_meet(world: &WorldView, state: &crate::npc::state::NpcState) -> Op
     world
         .players
         .iter()
-        .filter(|p| p.is_npc && p.uuid != world.my_uuid)
+        .filter(|p| p.is_npc && p.uuid != world.my_uuid && !p.is_parleur())
         .filter_map(|p| {
             let d = dist(world.resolve_global(p.position, p.parent_id.as_deref())?, me);
             let bonus = if super::knowledge::is_friend(state, &p.uuid) { FRIEND_BONUS_M } else { 0.0 };

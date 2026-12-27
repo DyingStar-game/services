@@ -1332,8 +1332,10 @@ impl Brain {
             }
         }
         l.state.set_status(NpcStatus::Sheltering);
-        // Still answers aloud.
-        self.chat_aside(l, sender, None);
+        // Still answers aloud; a parleur nobody borrows has nothing to say.
+        if !citizen::is_parleur(&self.name) {
+            self.chat_aside(l, sender, None);
+        }
         true
     }
 

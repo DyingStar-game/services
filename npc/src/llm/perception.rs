@@ -119,7 +119,7 @@ pub fn perceive(world: &WorldView, now: Instant) -> Perception {
     let mut heard = Vec::new();
     let around = language_around(world);
     let mut overheard = Vec::new();
-    for p in world.players.iter() {
+    for p in world.players.iter().filter(|p| !p.is_parleur()) {
         let Some(there) = world.resolve_global(p.position, p.parent_id.as_deref()) else {
             continue;
         };
@@ -441,6 +441,16 @@ mod tests {
         let far = perceive(&w, Instant::now());
         assert!(far.heard.is_empty(), "everyone 25 m around does not answer a shout");
         assert_eq!(far.overheard.len(), 1, "but they know of it");
+    }
+
+    #[test]
+    fn a_parleur_is_nobody_for_the_other_npcs() {
+        let w = world();
+        at(&w, "a", 1001.0);
+        let mut p = w.players.get_mut("a").unwrap();
+        (p.is_npc, p.name) = (true, Some("Parleur A".into()));
+        drop(p);
+        assert!(perceive(&w, Instant::now()).nearby.is_empty(), "« Bonjour, Parleur A »");
     }
 
     #[test]

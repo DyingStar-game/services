@@ -61,6 +61,11 @@ impl PlayerState {
         }
     }
 
+    /// A body that only stands for citizens of the crowd ([`crate::client::citizen::is_parleur`]): nobody for the other NPCs.
+    pub fn is_parleur(&self) -> bool {
+        self.is_npc && self.name.as_deref().is_some_and(crate::client::citizen::is_parleur)
+    }
+
     /// The line it says is for `who`: said to them, or to nobody in particular.
     pub fn speaks_to(&self, who: &str) -> bool {
         self.conversation_to.as_deref().is_none_or(|to| to == who)
