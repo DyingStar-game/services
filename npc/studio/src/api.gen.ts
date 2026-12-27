@@ -1388,6 +1388,17 @@ export interface components {
             /** @description The words that bring it up */
             about: string[];
         };
+        /** @description Something that really happened in a village, or is about to; its NPCs tell it as news */
+        JournalEntry: {
+            village: string;
+            /** @enum {string} */
+            kind: "convoy" | "inspection" | "storm" | "office";
+            /** @description Unix seconds; in the future for what is announced */
+            at: number;
+            /** @description What they say of it */
+            fr: string;
+            en: string;
+        };
         LorePage: {
             id: string;
             /** @enum {string} */
@@ -3085,6 +3096,7 @@ export interface operations {
                     "application/json": {
                         secrets: components["schemas"]["Secret"][];
                         world: components["schemas"]["WorldFact"][];
+                        journal: components["schemas"]["JournalEntry"][];
                     };
                 };
             };

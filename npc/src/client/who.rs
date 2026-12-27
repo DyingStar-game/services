@@ -65,7 +65,7 @@ fn place(workplace: Option<&str>) -> (&'static str, &'static str) {
 }
 
 /// `asked` before `what`, with each way French joins them (« parler au », « nom du », « où est l' »).
-fn french(what: &str) -> Vec<String> {
+pub(super) fn french(what: &str) -> Vec<String> {
     let mut out = Vec::new();
     for asked in ASKED_FR {
         for article in ["", "le ", "la ", "l "] {
@@ -76,12 +76,12 @@ fn french(what: &str) -> Vec<String> {
     out
 }
 
-fn english(what: &str) -> Vec<String> {
+pub(super) fn english(what: &str) -> Vec<String> {
     ASKED_EN.iter().flat_map(|a| [format!("{a} {what}"), format!("{a} the {what}")]).collect()
 }
 
 /// One line said to one question, in French and in English.
-fn answer(id: String, fr: (Vec<String>, String), en: (Vec<String>, String)) -> Option<Dialogue> {
+pub(super) fn answer(id: String, fr: (Vec<String>, String), en: (Vec<String>, String)) -> Option<Dialogue> {
     let of = |(words, say): (Vec<String>, String)| {
         let file = json!({
             "format_version": 1,
@@ -106,6 +106,14 @@ impl Village {
 
     fn name_of(&self, n: &Notable) -> String {
         citizen::name_of(self.seed, n.citizen, n.female)
+    }
+
+    /// Who holds what: each title and name, but titles several have.
+    pub fn holders(&self) -> Vec<(String, String)> {
+        let head = self.head.iter().map(|(t, n)| (titled(t).to_string(), n.clone()));
+        let all: Vec<_> = head.chain(self.notables.iter().map(|n| (office(n).0, self.name_of(n)))).collect();
+        let once = |t: &str| all.iter().filter(|(x, _)| x == t).count() == 1;
+        all.iter().filter(|(t, _)| once(t)).cloned().collect()
     }
 
     /// Those they know, for the model; empty when there is nobody but them.

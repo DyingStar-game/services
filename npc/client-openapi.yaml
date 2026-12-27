@@ -859,10 +859,11 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [secrets, world]
+                required: [secrets, world, journal]
                 properties:
                   secrets: { type: array, items: { $ref: '#/components/schemas/Secret' } }
                   world: { type: array, items: { $ref: '#/components/schemas/WorldFact' } }
+                  journal: { type: array, items: { $ref: '#/components/schemas/JournalEntry' } }
         '403': { $ref: '#/components/responses/Error' }
   /api/story/world/{id}:
     parameters:
@@ -1768,6 +1769,16 @@ components:
         id: { type: string }
         text: { type: string, description: What anybody says of it }
         about: { type: array, items: { type: string }, description: The words that bring it up }
+    JournalEntry:
+      type: object
+      description: Something that really happened in a village, or is about to; its NPCs tell it as news
+      required: [village, kind, at, fr, en]
+      properties:
+        village: { type: string }
+        kind: { type: string, enum: [convoy, inspection, storm, office] }
+        at: { type: integer, description: Unix seconds; in the future for what is announced }
+        fr: { type: string, description: What they say of it }
+        en: { type: string }
     LorePage:
       type: object
       required: [id, level, tags, roles, text]

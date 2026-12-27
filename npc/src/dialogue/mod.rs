@@ -817,6 +817,17 @@ impl Dialogues {
                 ended: true,
             };
         }
+        // What is new in its village.
+        if let Some(n) = self.story.news_about(&said) {
+            return Outcome::Reply {
+                dialogue: "news".into(),
+                node: n.id.clone(),
+                line: Line::Exact(n.told(self.langs.get(player).map(String::as_str)).to_string()),
+                effects: Vec::new(),
+                emote: None,
+                ended: true,
+            };
+        }
         let with_intent: Vec<usize> =
             open.into_iter().filter(|d| self.view(*d, player).start_intent.is_some()).collect();
         if with_intent.is_empty() {
@@ -876,7 +887,7 @@ impl Dialogues {
 
     /// It has nothing written to say, whatever it hears.
     pub fn is_mute(&self) -> bool {
-        self.list.is_empty() && self.story.world.facts.is_empty()
+        self.list.is_empty() && self.story.world.facts.is_empty() && self.story.news.is_empty()
     }
 
     fn otherwise(&mut self, player: &str, t: Talk, now: Instant) -> Outcome {

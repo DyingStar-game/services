@@ -35,6 +35,12 @@ export function checkDodges(dodges: Dodge[] | undefined): Issue[] {
 }
 
 /** What a step lacks: the client refuses it. */
+export type Tie = { who: string; bond: 'kin' | 'friend' | 'rival'; say?: string };
+
+export function checkTies(ties: Tie[] | undefined): Issue[] {
+  return (ties ?? []).some((x) => !x.who.trim()) ? [{ text: t('ties.incomplete'), blocking: true }] : [];
+}
+
 export function checkArc(arc: Stage[] | undefined): Issue[] {
   return (arc ?? []).some((s) => !s.title.trim() || (s.when ?? []).some(unfinished)) ? [{ text: t('arc.incomplete'), blocking: true }] : [];
 }
@@ -55,6 +61,7 @@ export type DefinitionForm = {
   dodges?: Dodge[];
   backstage?: Backstage;
   arc?: Stage[];
+  ties?: Tie[];
   [k: string]: unknown;
 };
 
@@ -91,7 +98,7 @@ export type Issue = { text: string; blocking: boolean };
 export type Around = { modelOn?: boolean; dialogues?: string[] };
 
 export function checkDefinition(d: DefinitionForm, around: Around = {}): Issue[] {
-  const out: Issue[] = [...checkDodges(d.dodges), ...checkArc(d.arc)];
+  const out: Issue[] = [...checkDodges(d.dodges), ...checkArc(d.arc), ...checkTies(d.ties)];
   if (!d.name.trim() || d.name.length > 64) out.push({ text: t('definition.name164Characters'), blocking: true });
   if (!d.npc && d.count !== undefined && (d.count < 1 || d.count > 500)) out.push({ text: t('definition.countHint'), blocking: true });
   if (!d.action_profile.length && !d.mind) out.push({ text: t('definition.withoutMindSkillsNpc'), blocking: false });

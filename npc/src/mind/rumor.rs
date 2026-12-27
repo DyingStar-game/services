@@ -16,6 +16,8 @@ use uuid::Uuid;
 
 /// A rumor starts to spread this long after the event: news takes time to cross a village.
 pub const DELAY: Duration = Duration::from_secs(120);
+/// To those who are close to nobody who knows it (`client::ties`), it comes this long after.
+pub const FAR_DELAY: Duration = Duration::from_secs(20 * 60);
 /// A rumor is forgotten after this.
 pub const LIFE: Duration = Duration::from_secs(6 * 3600);
 /// Rumors kept in all.
@@ -82,6 +84,8 @@ pub struct Heard {
     pub about: String,
     pub name: String,
     pub words: String,
+    /// Who told it, as the hearer calls them (« ta sœur Mei »): one they are close to.
+    pub from: Option<String>,
 }
 
 impl Heard {
@@ -91,13 +95,20 @@ impl Heard {
         if self.kind == Kind::Word {
             // « elle »: a small model tells it of somebody else otherwise (« on dit qu'un inconnu a perdu son badge »).
             return format!(
-                "Tu as entendu parler de la personne qui te parle. Un voisin t'a dit : {}.",
+                "Tu as entendu parler de la personne qui te parle. {} t'a dit : {}.",
+                self.from.as_deref().map_or("Un voisin".into(), |f| capital(&clean(f))),
                 crate::llm::memory::said_of_her(&clean(&self.words))
             );
         }
         let rumor = self.kind.line(&clean(&self.name));
-        format!("Ouï-dire : {rumor} (une rumeur, pas un fait : ne l'affirme pas).")
+        let from = self.from.as_deref().map(|f| format!(", et c'est {} qui te l'a dit", clean(f))).unwrap_or_default();
+        format!("Ouï-dire : {rumor}{from} (une rumeur, pas un fait : ne l'affirme pas).")
     }
+}
+
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
 #[derive(Default)]
@@ -142,12 +153,20 @@ impl Rumors {
     }
 
     /// What `listener`, in `village`, hears now about `player` (and only him): the rumors old enough, of its
-    /// village, told by someone else, not heard yet. Each is heard once.
-    pub fn hear(&self, listener: Uuid, village: &str, player: &str) -> Vec<Heard> {
-        self.hear_at(listener, village, player, Instant::now())
+    /// village, told by someone else, not heard yet. Each is heard once. `close`: whom the listener is close to, and how
+    /// they call them; what one of them knows comes sooner ([`DELAY`]) than what anybody else does ([`FAR_DELAY`]).
+    pub fn hear(&self, listener: Uuid, village: &str, player: &str, close: &[(Uuid, String)]) -> Vec<Heard> {
+        self.hear_at(listener, village, player, close, Instant::now())
     }
 
-    pub fn hear_at(&self, listener: Uuid, village: &str, player: &str, now: Instant) -> Vec<Heard> {
+    pub fn hear_at(
+        &self,
+        listener: Uuid,
+        village: &str,
+        player: &str,
+        close: &[(Uuid, String)],
+        now: Instant,
+    ) -> Vec<Heard> {
         if village.is_empty() {
             return Vec::new();
         }
@@ -158,12 +177,20 @@ impl Rumors {
             if out.len() >= PER_TURN {
                 break;
             }
+            let from = close.iter().find(|(id, _)| *id != listener && r.heard_by.contains(id)).map(|(_, n)| n.clone());
+            let delay = if from.is_some() { DELAY } else { FAR_DELAY };
             if r.village == village
                 && r.about == player
-                && now.saturating_duration_since(r.at) >= DELAY
+                && now.saturating_duration_since(r.at) >= delay
                 && r.heard_by.insert(listener)
             {
-                out.push(Heard { kind: r.kind, about: r.about.clone(), name: r.name.clone(), words: r.words.clone() });
+                out.push(Heard {
+                    kind: r.kind,
+                    about: r.about.clone(),
+                    name: r.name.clone(),
+                    words: r.words.clone(),
+                    from,
+                });
             }
         }
         out
@@ -187,11 +214,11 @@ mod tests {
         let (r, t0) = (Rumors::default(), Instant::now());
         let (karl, mei) = (Uuid::from_u128(1), Uuid::from_u128(2));
         r.add(karl, "H", "alice", "", Kind::Word, "cherche un camion rouge", t0);
-        let later = t0 + DELAY;
-        assert!(r.hear_at(mei, "H", "bob", later).is_empty(), "nobody else is told of it");
-        let heard = r.hear_at(mei, "H", "alice", later);
+        let later = t0 + FAR_DELAY;
+        assert!(r.hear_at(mei, "H", "bob", &[], later).is_empty(), "nobody else is told of it");
+        let heard = r.hear_at(mei, "H", "alice", &[], later);
         assert!(heard[0].line().contains("cherche un camion rouge"), "{}", heard[0].line());
-        assert!(r.hear_at(mei, "H", "alice", later).is_empty(), "once");
+        assert!(r.hear_at(mei, "H", "alice", &[], later).is_empty(), "once");
     }
 
     fn ids() -> (Uuid, Uuid, Uuid) {
@@ -204,14 +231,36 @@ mod tests {
         let r = Rumors::default();
         let t0 = Instant::now();
         r.spread_at(karl, "Halcyon", "alice", "Alice", Kind::Kind, t0);
-        assert!(r.hear_at(ana, "Halcyon", "alice", t0 + Duration::from_secs(10)).is_empty(), "news takes time");
-        let heard = r.hear_at(ana, "Halcyon", "alice", t0 + DELAY);
+        assert!(r.hear_at(ana, "Halcyon", "alice", &[], t0 + Duration::from_secs(10)).is_empty(), "news takes time");
+        let heard = r.hear_at(ana, "Halcyon", "alice", &[], t0 + FAR_DELAY);
         assert_eq!(
             heard,
-            vec![Heard { kind: Kind::Kind, about: "alice".into(), name: "Alice".into(), words: String::new() }]
+            vec![Heard {
+                kind: Kind::Kind,
+                about: "alice".into(),
+                name: "Alice".into(),
+                words: String::new(),
+                from: None
+            }]
         );
-        assert!(r.hear_at(ana, "Halcyon", "alice", t0 + DELAY * 2).is_empty(), "once each");
-        assert_eq!(r.hear_at(bob, "Halcyon", "alice", t0 + DELAY).len(), 1, "another character hears it too");
+        assert!(r.hear_at(ana, "Halcyon", "alice", &[], t0 + FAR_DELAY * 2).is_empty(), "once each");
+        assert_eq!(r.hear_at(bob, "Halcyon", "alice", &[], t0 + FAR_DELAY).len(), 1, "another character hears it too");
+    }
+
+    #[test]
+    fn it_goes_by_those_who_are_close_first_and_they_are_named() {
+        let (karl, ana, bob) = ids();
+        let r = Rumors::default();
+        let t0 = Instant::now();
+        r.add(karl, "H", "alice", "", Kind::Word, "cherche un camion rouge", t0);
+        assert!(
+            r.hear_at(bob, "H", "alice", &[(ana, "ton amie Ana".into())], t0 + DELAY).is_empty(),
+            "she knows nothing"
+        );
+        let heard = r.hear_at(ana, "H", "alice", &[(karl, "ton frère Karl".into())], t0 + DELAY);
+        assert!(heard[0].line().contains("Ton frère Karl t'a dit : "), "{}", heard[0].line());
+        let heard = r.hear_at(bob, "H", "alice", &[(ana, "ton amie Ana".into())], t0 + DELAY);
+        assert_eq!(heard[0].from.as_deref(), Some("ton amie Ana"), "from one to the next");
     }
 
     #[test]
@@ -220,11 +269,11 @@ mod tests {
         let r = Rumors::default();
         let t0 = Instant::now();
         r.spread_at(karl, "Halcyon", "alice", "Alice", Kind::Rude, t0);
-        let later = t0 + DELAY;
-        assert!(r.hear_at(ana, "Tarsis", "alice", later).is_empty(), "another village");
-        assert!(r.hear_at(ana, "Halcyon", "bob", later).is_empty(), "another player");
-        assert!(r.hear_at(karl, "Halcyon", "alice", later).is_empty(), "he saw it himself");
-        assert!(r.hear_at(ana, "", "alice", later).is_empty(), "no known village: no gossip");
+        let later = t0 + FAR_DELAY;
+        assert!(r.hear_at(ana, "Tarsis", "alice", &[], later).is_empty(), "another village");
+        assert!(r.hear_at(ana, "Halcyon", "bob", &[], later).is_empty(), "another player");
+        assert!(r.hear_at(karl, "Halcyon", "alice", &[], later).is_empty(), "he saw it himself");
+        assert!(r.hear_at(ana, "", "alice", &[], later).is_empty(), "no known village: no gossip");
     }
 
     #[test]
@@ -235,7 +284,7 @@ mod tests {
         r.spread_at(karl, "H", "alice", "Alice", Kind::Kind, t0);
         r.spread_at(karl, "H", "alice", "Alice", Kind::Kind, t0 + Duration::from_secs(5));
         assert_eq!(r.len(), 1, "the newer sight of the same replaces the older");
-        assert!(r.hear_at(ana, "H", "alice", t0 + LIFE + DELAY).is_empty(), "forgotten after its life");
+        assert!(r.hear_at(ana, "H", "alice", &[], t0 + LIFE + FAR_DELAY).is_empty(), "forgotten after its life");
         for i in 0..300 {
             r.spread_at(karl, "H", &format!("p{i}"), "x", Kind::Gift, t0);
         }
@@ -250,8 +299,8 @@ mod tests {
         for k in [Kind::Kind, Kind::Rude, Kind::Friend, Kind::Gift] {
             r.spread_at(karl, "H", "alice", "Alice", k, t0);
         }
-        assert_eq!(r.hear_at(ana, "H", "alice", t0 + DELAY).len(), PER_TURN);
-        assert_eq!(r.hear_at(ana, "H", "alice", t0 + DELAY).len(), 2, "the rest the next time");
+        assert_eq!(r.hear_at(ana, "H", "alice", &[], t0 + FAR_DELAY).len(), PER_TURN);
+        assert_eq!(r.hear_at(ana, "H", "alice", &[], t0 + FAR_DELAY).len(), 2, "the rest the next time");
     }
 
     #[test]

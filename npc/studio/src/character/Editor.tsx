@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, download, type ContentItem, type DefinitionCatalog, type MindCatalog, type Npc } from '../api';
 import { checkDefinition, type DefinitionForm } from '../definition/model';
 import { Actions, FixedTraits, Places, Schedule, Personality, Who } from '../definition/Sections';
-import { Arc, Backstage, Dodges } from '../definition/Narration';
+import { Arc, Backstage, Dodges, Ties } from '../definition/Narration';
 import { Knowledge } from '../definition/Knowledge';
 import { useRights } from '../rights';
 import DialogueEditor from '../dialogue/Editor';
@@ -450,6 +450,7 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
             <ItsNpcs name={name} />
             <Personality d={d} set={set} catalog={catalog} />
             {d.llm && <Knowledge value={(d.llm.knowledge as string[] | undefined) ?? []} onChange={(knowledge) => set({ llm: { ...d.llm, knowledge } })} />}
+            <Ties value={d.ties ?? []} onChange={(ties) => set({ ties })} />
             <Dodges value={d.dodges ?? []} dialogues={allDialogues} onChange={(dodges) => set({ dodges })} />
             <Arc value={d.arc ?? []} dialogues={allDialogues} secrets={d.dodges?.flatMap((x) => (x.reveal ? [x.reveal.id] : []))} onChange={(arc) => set({ arc })} />
             <Backstage value={d.backstage} onChange={(backstage) => set({ backstage })} />

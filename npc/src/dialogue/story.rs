@@ -107,6 +107,30 @@ impl WorldFact {
     }
 }
 
+/// What is new in a village (`client::journal`): anybody there says it, word for word.
+#[derive(Debug, Clone, PartialEq)]
+pub struct News {
+    /// `world.<id>` holds while it is news.
+    pub id: String,
+    pub fr: String,
+    pub en: String,
+    words: Vec<Vec<String>>,
+}
+
+impl News {
+    /// `about`: the words that bring it up.
+    pub fn new(id: String, about: Vec<String>, fr: String, en: String) -> Self {
+        Self { id, fr, en, words: words(&about) }
+    }
+
+    pub fn told(&self, lang: Option<&str>) -> &str {
+        match lang {
+            Some(l) if l != "fr" => &self.en,
+            _ => &self.fr,
+        }
+    }
+}
+
 /// What the whole world knows by now.
 #[derive(Debug, Default)]
 pub struct World {
@@ -144,6 +168,8 @@ pub struct Story {
     read: HashSet<String>,
     learnt: Vec<Learnt>,
     pub world: Arc<World>,
+    /// What is new where it lives.
+    pub news: Arc<Vec<News>>,
 }
 
 impl Story {
@@ -213,9 +239,14 @@ impl Story {
     /// `name` for this player; none: not a fact of theirs, or nothing known of it.
     pub fn fact(&self, player: &str, name: &str) -> Option<f64> {
         if let Some(id) = name.strip_prefix(WORLD) {
-            return self.world.knows(id).then_some(1.0);
+            return (self.world.knows(id) || self.news.iter().any(|n| n.id == id)).then_some(1.0);
         }
         self.players.get(player)?.get(name).copied()
+    }
+
+    /// The news a sentence brings up.
+    pub(super) fn news_about(&self, said: &[&str]) -> Option<&News> {
+        self.news.iter().find(|n| matches(said, &n.words))
     }
 
     /// All that is known of this player.
@@ -254,6 +285,12 @@ impl Story {
             if self.fact(player, &format!("{KNOWS}{id}")).is_some_and(|v| v > 0.0) {
                 out.push_str(&format!("\nTu lui as déjà confié, et n'en dis pas plus : « {say} »"));
             }
+        }
+        if let Some(n) = self.news.iter().find(|n| n.id == "news") {
+            out.push_str(&format!(
+                "\nCe qui se dit au village ces jours-ci, à n'évoquer que si on t'en parle : {}",
+                n.fr
+            ));
         }
         out
     }

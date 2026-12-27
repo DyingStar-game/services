@@ -140,12 +140,13 @@ describe('the story and the lore', () => {
     resetRouter('#/story');
     const answersOf = (r: object) => ({
       ...signedIn(rights(r)),
-      'GET /api/story': { secrets: [secret], world: [] },
+      'GET /api/story': { secrets: [secret], world: [], journal: [{ village: 'M0001', kind: 'storm', at: 1800000000, fr: 'On a pris une tempête hier.', en: 'A storm hit us yesterday.' }] },
       'PUT /api/story/world/puits_7': { id: 'puits_7', text: 'x', about: [] },
     });
     mockApi(answersOf({}));
     const { unmount } = render(<App />);
     await screen.findByText('connu de 2 joueur(s)');
+    screen.getByRole('listitem', { name: 'On a pris une tempête hier.' });
     expect(screen.queryByRole('button', { name: /connaître à tous|nouvelle/ })).toBeNull();
     unmount();
     const { writes } = mockApi(answersOf({ publishes: true }));
@@ -190,6 +191,9 @@ describe('the story and the lore', () => {
     fireEvent.change(screen.getByLabelText("Ce qu'il dit alors, mot pour mot"), { target: { value: "C'était moi." } });
     fireEvent.click(screen.getByRole('button', { name: '+ Une étape' }));
     fireEvent.change(screen.getByLabelText('Son nom, pour vous'), { target: { value: 'Se méfie' } });
+    fireEvent.click(screen.getByRole('button', { name: '+ Un lien' }));
+    expect(propose().disabled).toBe(true); // with whom
+    fireEvent.change(screen.getByLabelText('Avec'), { target: { value: 'Karl' } });
     fireEvent.click(propose());
     await screen.findByText(/un responsable de la narration le relira/);
     const form = (writes().find((w) => w.call.startsWith('PUT'))!.body as { form: object }).form;
@@ -197,6 +201,7 @@ describe('the story and the lore', () => {
       llm: { knowledge: ['mine'] },
       dodges: [{ reveal: { id: 'puits_7', when: ['trust >= 40'], say: "C'était moi." } }],
       arc: [{ title: 'Se méfie' }],
+      ties: [{ who: 'Karl', bond: 'friend' }],
     });
   });
 

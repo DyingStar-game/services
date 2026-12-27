@@ -238,14 +238,25 @@ servent qu'à la première impression. Les échanges comptés pour `befriend_min
 `src/mind/rumor.rs`, sans modèle, dans un même client (rien ne voyage entre clients). Quand un PNJ voit un joueur
 être aimable (`kind`), agressif (`rude`), se faire un ami ou recevoir un don, il le raconte au village : les
 autres PNJ **du même village** (celui qui contient le PNJ, d'après les données du monde ; sans village connu, pas
-de rumeur) l'apprennent **120 s plus tard**, une fois chacun, deux au plus par tour, et l'oublient après 6 h. Un
+de rumeur) l'apprennent **120 s plus tard** par un proche (`client::ties`, dit : « ta sœur Mei t'a dit »), 20 min plus tard par n'importe qui, une fois chacun, deux au plus par tour, et l'oublient après 6 h. Un
 ouï-dire déplace l'affinité de moins d'un tiers de ce que ferait le fait vu (+1 aimable, -2 agressif, +2 ami ou
 don, sous le plafond quotidien) et arrive au modèle comme « Ouï-dire : on raconte au village que… (une rumeur, pas
 un fait : ne l'affirme pas) ». Le PNJ qui a vu la scène ne la réentend pas ; une rumeur plus récente du même
 fait par le même PNJ remplace la précédente ; 100 rumeurs au plus.
 
-Pas fait : la déformation d'une rumeur de bouche en bouche, les rumeurs sur des faits du monde (pas seulement des
-joueurs), et le graphe de relations entre personnages (famille, rival), qui demande les fiches canon.
+Pas fait : la déformation d'une rumeur de bouche en bouche.
+
+## 4 quater. Liens et journal du village (27 décembre 2026)
+
+- **Liens** (`src/client/ties.rs`) : famille, ami, rival. Pour un citoyen de la foule, le jeu les tire de la graine du
+  village (`crowd_ties.gd`), réciproques, et les dit dans `lent.b` ; pour un personnage, la narration les écrit (`ties`
+  de sa fiche, « Ses liens » au studio). Ils entrent dans sa personnalité, répondent sans modèle (« tu as de la
+  famille ? », « tu connais Mei ? ») et portent les rumeurs.
+- **Journal** (`src/client/journal.rs`, table `journal`) : ce qui est vraiment arrivé au village depuis 5 jours. Convoi de
+  réfugiés et inspection viennent d'universesimulator (lus toutes les 5 min), la tempête de la sirène, un nouveau
+  titulaire de « qui est qui ». « Quoi de neuf ? » et les mots de chaque nouvelle ont une réponse écrite, en français ou
+  en anglais. Conditions des dialogues : `world.news_convoy`, `world.news_storm`, `world.news_inspection`,
+  `world.news_office`. Le studio le montre page « Histoire ».
 
 ## 5. Suite
 

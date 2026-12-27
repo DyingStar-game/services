@@ -11,6 +11,7 @@
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use reqwest::Method;
@@ -20,8 +21,10 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use super::{
+    brain::Shared,
     companies::Holders,
     definition::Definition,
+    journal::{self, VillageTime},
     manage::Manager,
     politics::{plain, Entities, MayorOffice, Office, SocialPolitics, MAYOR},
     service_http::ServiceHttp,
@@ -196,6 +199,16 @@ impl UsimApi {
             .map(|_| ())
     }
 
+    /// The facts of a village, as the game reads them for its crowd.
+    pub async fn facts(&self, village: &str) -> Result<Value> {
+        self.0.get_json(&format!("/api/internal/villages/{village}/population")).await
+    }
+
+    pub async fn name_of(&self, village: &str) -> Result<String> {
+        let v: Value = self.0.get_json(&format!("/api/internal/villages/{village}")).await?;
+        Ok(plain(v.pointer("/village/name").and_then(Value::as_str).unwrap_or_default()))
+    }
+
     /// The political entity of a village (its commune in social) and its federation's (ARES, which names
     /// its mayors). Without the federation's, the mayor is still named, only the journal does not say by whom.
     pub async fn political_entities(&self, village: Uuid) -> Result<Entities> {
@@ -242,9 +255,37 @@ pub struct Embodiments {
     officers: Option<Holders<VillageOffice>>,
     /// Whom the transfers spare, as last told to universesimulator.
     kept: Option<HashMap<Uuid, Vec<i64>>>,
+    events_read: Option<Instant>,
 }
 
+/// How often the villages' events are read.
+const EVENTS_EVERY: Duration = Duration::from_secs(300);
+
 impl Embodiments {
+    /// What goes on in the villages its NPCs live in, for their journal. `times`: what time it is there.
+    pub async fn follow_events(&mut self, shared: &Shared, times: &HashMap<String, VillageTime>) {
+        if self.events_read.is_some_and(|t| t.elapsed() < EVENTS_EVERY) {
+            return;
+        }
+        self.events_read = Some(Instant::now());
+        for village in times.keys() {
+            let now = crate::clock::unix_s() as i64;
+            match self.api.facts(village).await {
+                Ok(facts) => {
+                    for e in journal::of_facts(village, &facts, now, times.get(village).copied()) {
+                        shared.happened(e, now).await;
+                    }
+                }
+                Err(e) => warn!(error = %e, %village, "what goes on there is not known"),
+            }
+        }
+        for village in shared.board.journal.unnamed(times.keys()) {
+            if let Ok(name) = self.api.name_of(&village).await {
+                shared.board.journal.names.write().unwrap().insert(village, name);
+            }
+        }
+    }
+
     pub fn new(cfg: &UsimConfig) -> Self {
         let http = reqwest::Client::new();
         let token = Arc::new(ServiceToken::new(
@@ -265,6 +306,7 @@ impl Embodiments {
             heads: social.clone().map(Holders::new),
             officers: social.map(Holders::new),
             kept: None,
+            events_read: None,
         }
     }
 

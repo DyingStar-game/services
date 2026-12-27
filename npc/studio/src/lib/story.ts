@@ -11,6 +11,22 @@ export const secretName = (s: string): string =>
     .replace(/[^a-z0-9]+/g, '_')
     .slice(0, 64);
 
+/** The names in the game of the NPCs it plays, to choose from. */
+export function usePeople(): string[] {
+  const [names, setNames] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    api.npcs().then(
+      (all) => live && setNames([...new Set(all.items.map((n) => n.name))].sort()),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  return names;
+}
+
 /** The names of the secrets in use and of what everybody knows, to choose from; none for who may not read them. */
 export function useSecrets(): string[] {
   const [names, setNames] = useState<string[]>([]);

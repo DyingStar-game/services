@@ -33,6 +33,7 @@ export type TryStep = Schemas['TryStep'];
 export type TalkPast = { history: [string, string][]; choices: (number | null)[]; lang: string; proposalsOf?: string; story?: Record<string, number> };
 export type Secret = Schemas['Secret'];
 export type WorldFact = Schemas['WorldFact'];
+export type JournalEntry = Schemas['JournalEntry'];
 export type LorePage = Reply<'lore'>['items'][number];
 export type TalkAnswer = Reply<'talkToCharacter'>;
 export type CharacterPrompt = Reply<'characterPrompt'>;

@@ -90,6 +90,9 @@ pub struct Definition {
     /// How its story goes with a player, step by step.
     #[serde(default)]
     pub arc: Vec<crate::dialogue::story::StageDef>,
+    /// Its family, friends and rivals in its village.
+    #[serde(default)]
+    pub ties: Vec<super::ties::Written>,
     /// Its personality, 0..1, over what its mind would draw (`sociable: 0.9`).
     #[serde(default)]
     pub traits: std::collections::BTreeMap<String, f64>,
@@ -177,6 +180,7 @@ impl Definition {
             return bad("numbered: for declared NPCs, under a name of one word".into());
         }
         super::portrait::check_dodges(&self.dodges)?;
+        super::ties::check(&self.ties)?;
         crate::dialogue::story::check(&self.arc)?;
         for a in &self.action_profile {
             if !ACTIONS.contains(&a.as_str()) {

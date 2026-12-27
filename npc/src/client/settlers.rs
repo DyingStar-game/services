@@ -16,6 +16,7 @@ use super::{
     definition::{Definition, Spot},
     manage::{self, Manager},
     store::Store,
+    ties,
 };
 use crate::{error::Result, npc::spec::PlaceWhereWork};
 
@@ -126,6 +127,7 @@ pub fn definition_of(lent: &Lent, npc: Uuid, character: bool) -> Result<Definiti
         llm.persona = Some(who.persona + &if character { citizen::standing_of(lent) } else { String::new() });
         llm.knowledge = citizen::knowledge_of(lent);
         llm.remembers_as = Some(citizen::citizen_id(lent));
+        llm.close = ties::close_to(lent);
     }
     if let Some(day) = &lent.day {
         let at = |position| Some(Spot::Fixed(PlaceWhereWork { uuid: lent.village.clone(), planet: None, position }));
@@ -378,6 +380,7 @@ mod tests {
             day: None,
             head: None,
             notables: Vec::new(),
+            ties: Vec::new(),
             around: Default::default(),
         };
         let d = definition_of(&lent, id(100), false).unwrap();

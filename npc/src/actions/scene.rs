@@ -225,6 +225,7 @@ async fn live_scene() {
         day: None,
         head: None,
         notables: Vec::new(),
+        ties: Vec::new(),
         around: Default::default(),
     };
     let who = citizen::citizen(&lent);

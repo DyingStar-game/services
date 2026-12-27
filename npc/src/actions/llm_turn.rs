@@ -946,7 +946,7 @@ impl LlmTurn {
     /// What this character saw `interlocutor` do, told to the village (`mind::regard`).
     fn gossip(&self, ctx: &ActionContext, rt: &LlmRuntime, interlocutor: &str, kind: crate::mind::rumor::Kind) {
         let (Some(me), Some(village)) = (self.one(ctx), self.village_of(ctx)) else { return };
-        Village { me, name: &village, rumors: &rt.rumors }.tell(interlocutor, &self.name_of(ctx, interlocutor), kind);
+        Village { me, name: &village, rumors: &rt.rumors, close: &[] }.tell(interlocutor, &self.name_of(ctx, interlocutor), kind);
     }
 
     /// Sa persona, sa façon de parler tirée de ses dialogues (ton, exemples), et où en est son histoire avec `player`.
@@ -1625,7 +1625,7 @@ impl LlmTurn {
         let rumor_lines = if matches!(&trigger, Trigger::Heard(h) if !h.is_npc) {
             let village = self.village_of(ctx);
             let village =
-                village.as_deref().zip(self.one(ctx)).map(|(name, me)| Village { me, name, rumors: &rt.rumors });
+                village.as_deref().zip(self.one(ctx)).map(|(name, me)| Village { me, name, rumors: &rt.rumors, close: &cfg.close });
             let tone = Tone { kind: asked.kind, rude: asked.rude };
             let name = self.name_of(ctx, &interlocutor);
             crate::mind::regard::on_line(&ctx.state, ctx.send.desk(), &interlocutor, &name, tone, village.as_ref())

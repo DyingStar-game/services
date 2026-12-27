@@ -2,10 +2,10 @@
 // character and for a notable's portrait.
 import { t } from '../i18n';
 import { useRights } from '../rights';
-import { secretName, useSecrets } from '../lib/story';
+import { secretName, usePeople, useSecrets } from '../lib/story';
 import { Conditions } from '../ui/Conditions';
 import { WordsInput } from '../ui/WordsInput';
-import type { Backstage as BackstageForm, Dodge, Reveal, Stage } from './model';
+import type { Backstage as BackstageForm, Dodge, Reveal, Stage, Tie } from './model';
 
 /** The subjects it does not talk about, and what it says instead: works with no model. */
 export function Dodges({ value, onChange, dialogues = [] }: { value: Dodge[]; onChange: (v: Dodge[] | undefined) => void; dialogues?: string[] }) {
@@ -49,6 +49,57 @@ export function Dodges({ value, onChange, dialogues = [] }: { value: Dodge[]; on
           {t('narration.addDodge')}
         </button>
       </div>
+    </section>
+  );
+}
+
+/** Its family, friends and rivals: it speaks of them with no model, and hears the rumours from them first. */
+export function Ties({ value, onChange }: { value: Tie[]; onChange: (v: Tie[] | undefined) => void }) {
+  const people = usePeople();
+  const put = (all: Tie[]) => onChange(all.length ? all : undefined);
+  const change = (k: number, patch: Partial<Tie>) => put(value.map((x, i) => (i === k ? { ...x, ...patch } : x)));
+  return (
+    <section className="card-edit" aria-labelledby="ties-title">
+      <h2 id="ties-title">{t('ties.title')}</h2>
+      <p className="muted small">{t('ties.hint')}</p>
+      <datalist id="ties-people">
+        {people.map((p) => (
+          <option key={p} value={p} />
+        ))}
+      </datalist>
+      {value.map((x, k) => (
+        <fieldset key={k} className="dodge">
+          <legend className="sr-only">{t('ties.one', { n: k + 1 })}</legend>
+          <div className="row">
+            <label>
+              {t('ties.who')}
+              <input value={x.who} maxLength={64} list="ties-people" onChange={(e) => change(k, { who: e.target.value })} />
+            </label>
+            <label>
+              {t('ties.bond')}
+              <select value={x.bond} onChange={(e) => change(k, { bond: e.target.value as Tie['bond'] })}>
+                <option value="kin">{t('ties.kin')}</option>
+                <option value="friend">{t('ties.friend')}</option>
+                <option value="rival">{t('ties.rival')}</option>
+              </select>
+            </label>
+            <label>
+              {t('ties.say')}
+              <input value={x.say ?? ''} maxLength={300} placeholder={t('ties.sayExample')} onChange={(e) => change(k, { say: e.target.value || undefined })} />
+            </label>
+            <button type="button" className="danger small" aria-label={t('ties.drop', { n: k + 1 })} onClick={() => put(value.filter((_, i) => i !== k))}>
+              ×
+            </button>
+          </div>
+        </fieldset>
+      ))}
+      {value.length < 6 && (
+        <div>
+          <button type="button" className="small" onClick={() => put([...value, { who: '', bond: 'friend' }])}>
+            {t('ties.add')}
+          </button>
+        </div>
+      )}
     </section>
   );
 }

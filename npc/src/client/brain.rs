@@ -27,12 +27,12 @@ use uuid::Uuid;
 use super::{
     citizen::{self, Lent, Phase},
     definition::Definition,
-    looks, portrait,
+    journal, looks, portrait,
     routine::{Clock, Routine},
     settlers,
     shelter::{self, Shelter},
     store::{Assignment, Store},
-    who,
+    ties, who,
 };
 use crate::{
     actions::{
@@ -134,6 +134,15 @@ pub struct Shared {
 }
 
 impl Shared {
+    /// Something happened in a village: news from now on, kept when it was not known.
+    pub async fn happened(&self, e: journal::Entry, now: i64) {
+        let Some(e) = self.board.journal.add(e, now) else { return };
+        info!(village = %e.village, kind = e.kind.name(), id = %e.id, "in the village's journal");
+        if let Err(e) = self.store.keep_entry(&e).await {
+            warn!(error = %e, "an entry of the journal is not kept");
+        }
+    }
+
     /// The shift patterns in force.
     pub fn schedule(&self) -> Arc<Schedule> {
         Arc::clone(&self.schedule.read().unwrap())
@@ -283,6 +292,8 @@ struct Life {
     /// The village's storm alarm, since when, and whether it warned the player it talked with of it.
     alarm: Option<(Alarm, Instant)>,
     alarm_read: Instant,
+    /// The village it is in, when the alarm was last read.
+    village: Option<String>,
     warned: bool,
     /// Sheltering from it (`client::shelter`).
     shelter: Option<Shelter>,
@@ -870,6 +881,11 @@ impl Brain {
             if let Some((village, me)) = place_of(d) {
                 self.tell_who(llm, village, me);
             }
+            if !d.ties.is_empty() {
+                llm.persona.get_or_insert_with(String::new).push_str(&ties::told_written(&d.ties));
+                let roster = self.shared.board.roster.lock().unwrap();
+                llm.close = ties::close_written(&d.ties, |who| Some(roster.0.iter().find(|n| n.name == who)?.id));
+            }
         }
         self.shared.models.apply(player_id, &self.name, spec.llm.as_mut());
         if let (Some(p), Some(told)) = (spec.llm.as_mut().and_then(|l| l.persona.as_mut()), looks::told(&self.name)) {
@@ -906,6 +922,7 @@ impl Brain {
             dressed: 0,
             alarm: None,
             alarm_read: Instant::now(),
+            village: None,
             warned: false,
             shelter: None,
         };
@@ -988,7 +1005,11 @@ impl Brain {
             Source::Defined(d) => place_of(d),
             Source::Assigned => None,
         };
-        let known = place.map(|(village, me)| self.who_answers(village, me)).unwrap_or_default();
+        let mut known = place.map(|(village, me)| self.who_answers(village, me)).unwrap_or_default();
+        if let Source::Defined(d) = &self.source {
+            known.extend(ties::answers_written(&d.ties));
+            known.extend(d.citizen.as_ref().map(ties::answers_of).unwrap_or_default());
+        }
         let list = portrait::dodging(dodges, "own").into_iter().chain(written).chain(known).collect();
         let talks = portrait::talks(&self.portraits(post, &self.name), list, (dodges, arc), |id| all.get(id).cloned());
         drop(all);
@@ -1336,7 +1357,8 @@ impl Brain {
                 portrait::tell(&mut cfg, &portraits);
                 let me = who::Me::Citizen(lent.citizen);
                 self.tell_who(&mut cfg, &lent.village, me);
-                let known = self.who_answers(&lent.village, me);
+                let mut known = self.who_answers(&lent.village, me);
+                known.extend(ties::answers_of(lent));
                 if let Some(own) = l.saved_talks.take() {
                     *l.spec.dialogues.lock().unwrap() = own;
                 }
@@ -1351,6 +1373,7 @@ impl Brain {
                     l.saved_talks = Some(std::mem::replace(&mut *l.spec.dialogues.lock().unwrap(), theirs));
                 }
                 cfg.knowledge = citizen::knowledge_of(lent);
+                cfg.close = ties::close_to(lent);
                 // The notes are the citizen's, not the body's: they know who came back, the next one it stands for does not.
                 cfg.remembers_as = Some(citizen::citizen_id(lent));
                 cfg.workplace = lent.workplace.clone();
@@ -1416,6 +1439,7 @@ impl Brain {
             let learnt = d.story.take_learnt();
             d.story.plays(Some(me));
             d.story.world = world;
+            d.story.news = l.village.as_deref().map(|v| self.shared.board.journal.news(v)).unwrap_or_default();
             d.story.keep_only(|p| here.iter().any(|h| h == p));
             for p in &here {
                 d.story.note(p, story::TRUST, crate::mind::affinity::of(&l.state, p) as f64);
@@ -1480,7 +1504,17 @@ impl Brain {
             return;
         }
         l.alarm_read = Instant::now();
-        let heard = alarm::here(&l.world);
+        let (village, heard) = alarm::village_here(&l.world).unzip();
+        let heard = heard.flatten();
+        if let (Some(v), Some(Alarm::During)) = (&village, heard) {
+            if l.alarm.map(|(a, _)| a) != heard {
+                let now = crate::clock::unix_s() as i64;
+                let shared = Arc::clone(&self.shared);
+                let storm = journal::Entry::storm(v, now);
+                tokio::spawn(async move { shared.happened(storm, now).await });
+            }
+        }
+        l.village = village;
         if heard == l.alarm.map(|(a, _)| a) {
             return;
         }

@@ -59,7 +59,18 @@ pub(super) async fn read(State(api): State<Api>) -> Result<Json<Value>> {
             })
         })
         .collect();
-    Ok(Json(json!({ "secrets": secrets, "world": world })))
+    let (journal, now) = (&api.shared.board.journal, crate::clock::unix_s() as i64);
+    let names = journal.names.read().unwrap().clone();
+    let happened: Vec<Value> = journal
+        .recent(now)
+        .iter()
+        .map(|e| {
+            let (fr, en) = e.told(now);
+            let village = names.get(&e.village).filter(|n| !n.is_empty()).unwrap_or(&e.village);
+            json!({ "village": village, "kind": e.kind, "at": e.at, "fr": fr, "en": en })
+        })
+        .collect();
+    Ok(Json(json!({ "secrets": secrets, "world": world, "journal": happened })))
 }
 
 #[derive(Debug, Deserialize)]

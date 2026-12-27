@@ -1,9 +1,9 @@
 // The story as it goes (`#/story`): the characters' secrets, how many players were told each, and what everybody knows.
 // A lead makes a secret found out, or an event, known to all.
 import { useCallback, useEffect, useState } from 'react';
-import { api, type Secret, type WorldFact } from '../api';
+import { api, type JournalEntry, type Secret, type WorldFact } from '../api';
 import { free } from '../character/model';
-import { t } from '../i18n';
+import { getLang, t } from '../i18n';
 import { explain } from '../labels';
 import { secretName } from '../lib/story';
 import { useRights } from '../rights';
@@ -13,7 +13,7 @@ import { Notice, type Message } from '../ui/Notice';
 import { WordsInput } from '../ui/WordsInput';
 
 export default function Story() {
-  const [story, setStory] = useState<{ secrets: Secret[]; world: WorldFact[] } | null>(null);
+  const [story, setStory] = useState<{ secrets: Secret[]; world: WorldFact[]; journal: JournalEntry[] } | null>(null);
   const [message, setMessage] = useState<Message>(null);
   /** What a lead is about to tell the world. */
   const [draft, setDraft] = useState<WorldFact | null>(null);
@@ -23,7 +23,7 @@ export default function Story() {
     try {
       setStory(await api.story());
     } catch (e) {
-      setStory({ secrets: [], world: [] });
+      setStory({ secrets: [], world: [], journal: [] });
       setMessage({ text: explain(e), bad: true });
     }
   }, []);
@@ -128,6 +128,20 @@ export default function Story() {
                 </button>
               </footer>
             )}
+          </li>
+        ))}
+      </ul>
+      <h2>{t('story.journal')}</h2>
+      <p className="muted small">{t('story.journalHint')}</p>
+      {story.journal.length === 0 && <p className="muted">{t('story.noNews')}</p>}
+      <ul className="cards">
+        {story.journal.map((e) => (
+          <li key={`${e.village}/${e.kind}/${e.at}`} className="card" aria-label={getLang() === 'fr' ? e.fr : e.en}>
+            <div className="tags">
+              <span className="tag">{e.village}</span>
+            </div>
+            <p>« {getLang() === 'fr' ? e.fr : e.en} »</p>
+            <p className="muted small">{new Date(e.at * 1000).toLocaleString(getLang())}</p>
           </li>
         ))}
       </ul>

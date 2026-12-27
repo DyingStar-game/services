@@ -55,20 +55,25 @@ pub fn reach_m(village: &ObjectState) -> f64 {
 
 /// The alarm where the NPC stands: that of the nearest village it is in.
 pub fn here(world: &WorldView) -> Option<Alarm> {
+    village_here(world)?.1
+}
+
+/// The nearest village the NPC is in, and its alarm.
+pub fn village_here(world: &WorldView) -> Option<(String, Option<Alarm>)> {
     let me = world.my_global_position()?;
     let distance = |p: Vec3| ((p.x - me.x).powi(2) + (p.y - me.y).powi(2) + (p.z - me.z).powi(2)).sqrt();
-    let mut nearest: Option<(f64, Option<Alarm>)> = None;
+    let mut nearest: Option<(f64, String, Option<Alarm>)> = None;
     // Copied out first: placing one reads the same map again.
     let villages: Vec<ObjectState> =
         world.objects.iter().filter(|o| o.object_type == VILLAGE).map(|o| o.value().clone()).collect();
     for v in villages {
         let Some(at) = world.resolve_global(v.position, v.parent_id.as_deref()) else { continue };
         let d = distance(at);
-        if d <= reach_m(&v) && nearest.is_none_or(|(best, _)| d < best) {
-            nearest = Some((d, Alarm::read(&v)));
+        if d <= reach_m(&v) && nearest.as_ref().is_none_or(|(best, ..)| d < *best) {
+            nearest = Some((d, v.uuid.clone(), Alarm::read(&v)));
         }
     }
-    nearest?.1
+    nearest.map(|(_, id, alarm)| (id, alarm))
 }
 
 /// Keep `alarm` among the NPC's facts (`fact:alarm.*`), where its mind and its dialogues' conditions read it.

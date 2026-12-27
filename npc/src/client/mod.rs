@@ -12,6 +12,7 @@ pub mod connect;
 pub mod content;
 pub mod definition;
 pub mod embodiment;
+pub mod journal;
 pub mod legacy;
 pub mod llm_settings;
 pub mod looks;
@@ -27,6 +28,7 @@ pub mod settlers;
 pub mod shelter;
 pub mod store;
 pub mod tasks;
+pub mod ties;
 pub mod unheard;
 pub mod who;
 
@@ -324,6 +326,8 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
     if !models.is_empty() {
         info!(npcs = models.len(), "models of their own");
     }
+    let now = crate::clock::unix_s() as i64;
+    let journal = journal::Journal::new(store.journal(now - journal::NEWS_S).await?, now);
     let shared = Arc::new(brain::Shared {
         store: Arc::clone(&store),
         roles,
@@ -333,7 +337,7 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
         dialogues: std::sync::RwLock::new(dialogues),
         social: Default::default(),
         models,
-        board: Default::default(),
+        board: Board { journal, ..Default::default() },
         overrides: std::sync::RwLock::new(store.overrides().await?),
     });
     *shared.board.portraits.write().unwrap() = content::portraits(&store).await?;
@@ -403,6 +407,19 @@ pub async fn run(cfg: ClientConfig, defs: Vec<Definition>) -> Result<()> {
             }
         }
         all.extend(settled);
+        {
+            let now = crate::clock::unix_s() as i64;
+            shared.board.journal.refresh(now);
+            if let Some(e) = embodiments.as_mut() {
+                e.follow_events(&shared, &village_times(&all, &m.npcs)).await;
+            }
+            let who = shared.board.who.read().unwrap().clone();
+            for (village, v) in &who {
+                for (title, name) in v.holders() {
+                    shared.happened(journal::Entry::office(village, &title, &name, now), now).await;
+                }
+            }
+        }
         if let (Some(e), Some(told)) = (embodiments.as_mut(), told) {
             e.tell(told).await;
         }
@@ -557,6 +574,18 @@ pub async fn import_package(
 
 /// What the client's API shows and asks for (`client::api`), shared with its
 /// main loop.
+/// What time it is in the villages where somebody it plays lives.
+fn village_times(defs: &[Definition], npcs: &[RosterNpc]) -> HashMap<String, journal::VillageTime> {
+    let of = |d: &Definition| {
+        let citizen = d.citizen.as_ref().map(|c| c.village.clone());
+        let village = citizen.or_else(|| d.post.as_ref()?.heads.clone())?;
+        let id = d.npc.as_ref()?;
+        let clock = routine::Clock::new(npcs.iter().find(|n| n.id.to_string() == *id)?.clock);
+        Some((village, journal::VillageTime { hour: clock.now().hour_f, rotation_h: clock.rotation_h() }))
+    };
+    defs.iter().filter_map(of).collect()
+}
+
 #[derive(Default)]
 pub struct Board {
     /// The language model in force: the environment's, with the studio's over it.
@@ -588,6 +617,8 @@ pub struct Board {
     pub portraits: std::sync::RwLock<HashMap<String, Arc<portrait::Portrait>>>,
     /// What the whole world knows by now (`dialogue::story`).
     pub world: std::sync::RwLock<Arc<crate::dialogue::story::World>>,
+    /// What happened in the villages lately (`journal`).
+    pub journal: journal::Journal,
     /// Who is who in the villages, as everybody there knows (`who`).
     pub who: std::sync::RwLock<who::Directory>,
     /// The NPCs with an open manual task (`tasks`): their brains look for it.

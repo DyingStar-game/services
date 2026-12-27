@@ -17,7 +17,10 @@ use tokio::sync::Mutex;
 use tracing::{info, warn};
 use uuid::Uuid;
 
-use super::citizen::{citizen_id, Lent};
+use super::{
+    citizen::{citizen_id, Lent},
+    journal::{self, Entry},
+};
 use crate::{
     error::{NpcError, Result},
     llm::{
@@ -159,6 +162,15 @@ CREATE TABLE IF NOT EXISTS world_facts (
     about   TEXT NOT NULL,
     author  TEXT,
     at      TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS journal (
+    village  TEXT    NOT NULL,
+    kind     TEXT    NOT NULL,
+    id       TEXT    NOT NULL,
+    from_s   INTEGER NOT NULL,
+    to_s     INTEGER NOT NULL,
+    name     TEXT    NOT NULL,
+    PRIMARY KEY (village, kind, id)
 );
 CREATE TABLE IF NOT EXISTS workplaces (
     village         TEXT PRIMARY KEY,
@@ -1069,6 +1081,42 @@ impl Store {
         Ok(q.execute(&self.pool).await.map_err(db_err)?.rows_affected() > 0)
     }
 
+    /// The journal of the villages (`client::journal`), but what is too old to matter: an office is always kept.
+    pub async fn journal(&self, since: i64) -> Result<Vec<Entry>> {
+        sqlx::query("DELETE FROM journal WHERE to_s < $1 AND kind <> 'office'")
+            .bind(since)
+            .execute(&self.pool)
+            .await
+            .map_err(db_err)?;
+        let rows: Vec<(String, String, String, i64, i64, String)> =
+            sqlx::query_as("SELECT village, kind, id, from_s, to_s, name FROM journal ORDER BY from_s")
+                .fetch_all(&self.pool)
+                .await
+                .map_err(db_err)?;
+        let of = |(village, kind, id, at, to, name): (String, String, String, i64, i64, String)| {
+            Some(Entry { village, kind: journal::Kind::from_name(&kind)?, id, at, to, name })
+        };
+        Ok(rows.into_iter().filter_map(of).collect())
+    }
+
+    pub async fn keep_entry(&self, e: &Entry) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO journal (village, kind, id, from_s, to_s, name) VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT (village, kind, id) DO UPDATE SET from_s = excluded.from_s, to_s = excluded.to_s,
+             name = excluded.name",
+        )
+        .bind(&e.village)
+        .bind(e.kind.name())
+        .bind(&e.id)
+        .bind(e.at)
+        .bind(e.to)
+        .bind(&e.name)
+        .execute(&self.pool)
+        .await
+        .map_err(db_err)?;
+        Ok(())
+    }
+
     /// A citizen of the crowd was lent a body: who they are, to know them again.
     pub async fn meet_citizen(&self, lent: &Lent) -> Result<()> {
         sqlx::query(
@@ -1511,6 +1559,7 @@ mod tests {
             day: None,
             head: None,
             notables: Vec::new(),
+            ties: Vec::new(),
             around: Default::default(),
         };
         for c in [1, 2, 3] {
@@ -1541,6 +1590,7 @@ mod tests {
             day: None,
             head: None,
             notables: Vec::new(),
+            ties: Vec::new(),
             around: Default::default(),
         };
         // 1: three players, three days. 2: one player, every day. 3: three players, one day.
@@ -1582,6 +1632,12 @@ mod tests {
         f.text = "B".into();
         m.keep_world_fact(&f, None).await.unwrap();
         assert_eq!(m.world_facts().await.unwrap(), vec![f]);
+        let (old, second) = (Entry::storm("v", 100), Entry::office("v", "Second", "Mei Sato", 100));
+        for e in [&old, &second, &Entry::office("v", "Second", "Mei Berg", 200)] {
+            m.keep_entry(e).await.unwrap();
+        }
+        assert_eq!(m.journal(50).await.unwrap().len(), 2);
+        assert_eq!(m.journal(150).await.unwrap(), [Entry::office("v", "Second", "Mei Berg", 200)]);
         assert!(m.drop_world_fact("x").await.unwrap() && !m.drop_world_fact("x").await.unwrap());
     }
 

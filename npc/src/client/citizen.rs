@@ -3,12 +3,13 @@
 //!
 //! The game server tells the NPC it is lent by setting its `lent` property (relayed by the gateway as `Me.lent`):
 //! `{ "c": number, "v": village id, "s": the village's integer seed, "g": "f"|"m", "k": scene of their workplace, "r": their
-//! status }`.
+//! status, "b": their ties (`client::ties`) }`.
 //! Nothing here is stored: the persona is a pure function of those few facts.
 
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use super::ties::{self, Tie};
 use crate::{hash::stable_hash, horizon::messages::Vec3};
 
 /// What a lent NPC still does: talk, once spoken to. Nothing that would walk it away from the spot: only NPCs of their
@@ -38,6 +39,8 @@ pub struct Lent {
     pub head: Option<Head>,
     /// Who holds an office of the village or heads a company there, as everybody in it knows.
     pub notables: Vec<Notable>,
+    /// Their family, friends and rivals in the village.
+    pub ties: Vec<Tie>,
     /// What is going on around them as they are lent; not a part of who they are ([`Lent::to_value`] leaves it out).
     pub around: Around,
 }
@@ -105,6 +108,10 @@ pub struct Around {
     pub inspection: bool,
     /// Refugees came by convoy these last days.
     pub convoy: bool,
+    /// They came with it.
+    pub newcomer: bool,
+    /// The next one takes them away.
+    pub leaving: bool,
     /// The village's work lacks goods.
     pub short: bool,
 }
@@ -128,10 +135,14 @@ impl Around {
                  avancé et tout le monde est nerveux."
             };
         }
-        if self.convoy && status != Some(Status::Refugee) {
-            out += " Un convoi de réfugiés d'Icare est arrivé au village ces derniers jours, et on en parle beaucoup.";
+        if self.newcomer {
+            out +=
+                " Tu es arrivé ces derniers jours, par le dernier convoi : tu découvres le village et tu n'y connais \
+                    presque personne.";
+        } else if self.leaving {
+            out += " On t'a dit que tu repars avec le prochain convoi, d'ici un jour ou deux : tu ne sais pas où.";
         } else if self.convoy {
-            out += " Tu es arrivé ces derniers jours, par le dernier convoi.";
+            out += " Un convoi de réfugiés d'Icare est arrivé au village ces derniers jours, et on en parle beaucoup.";
         }
         if self.short {
             out += match status {
@@ -284,11 +295,18 @@ impl Lent {
                 .and_then(Value::as_array)
                 .map(|all| all.iter().take(MAX_NOTABLES).filter_map(Notable::from_value).collect())
                 .unwrap_or_default(),
+            ties: o
+                .get("b")
+                .and_then(Value::as_array)
+                .map(|all| all.iter().take(ties::MAX_TIES).filter_map(Tie::from_value).collect())
+                .unwrap_or_default(),
             around: Around {
                 guard: o.get("q").and_then(Value::as_bool).unwrap_or(false),
                 guard_is: o.get("u").and_then(|u| Some((u.get("c")?.as_i64()?, u.get("g")?.as_str()? == "f"))),
                 inspection: o.get("i").and_then(Value::as_bool).unwrap_or(false),
                 convoy: o.get("y").and_then(Value::as_bool).unwrap_or(false),
+                newcomer: o.get("a").and_then(Value::as_bool).unwrap_or(false),
+                leaving: o.get("z").and_then(Value::as_bool).unwrap_or(false),
                 short: o.get("l").and_then(Value::as_bool).unwrap_or(false),
             },
         })
@@ -314,6 +332,9 @@ impl Lent {
         }
         if !self.notables.is_empty() {
             v["p"] = self.notables.iter().map(Notable::to_value).collect();
+        }
+        if !self.ties.is_empty() {
+            v["b"] = self.ties.iter().map(Tie::to_value).collect();
         }
         v
     }
@@ -397,7 +418,12 @@ fn draw(seed: i64, citizen: i64, salt: &str, n: usize) -> usize {
 
 /// The citizen's own id, whichever body stands for them: their notes and their talks are kept under it.
 pub fn citizen_id(lent: &Lent) -> Uuid {
-    let part = |salt| stable_hash(&["citizen-id", &lent.village, &lent.citizen.to_string(), salt]);
+    id_of(&lent.village, lent.citizen)
+}
+
+/// The same for any citizen of a village.
+pub fn id_of(village: &str, citizen: i64) -> Uuid {
+    let part = |salt| stable_hash(&["citizen-id", village, &citizen.to_string(), salt]);
     Uuid::from_u64_pair(part("high"), part("low"))
 }
 
@@ -469,7 +495,7 @@ pub fn citizen(lent: &Lent) -> Citizen {
         ),
     };
     let persona = format!(
-        "Tu es {name}, {} du village. Tu es {temper}. {line} {gender} {does}{around} Tu ne sais rien de ce qui se passe loin du village et tu ne promets rien que tu ne \
+        "Tu es {name}, {} du village. Tu es {temper}. {line} {gender} {does}{tied}{around} Tu ne sais rien de ce qui se passe loin du village et tu ne promets rien que tu ne \
          puisses tenir. Tu réponds en une ou deux phrases courtes.",
         match (&lent.head, lent.female) {
             (Some(h), _) if !h.officer => "de passage loin de la capitale, dans une maison",
@@ -481,6 +507,7 @@ pub fn citizen(lent: &Lent) -> Citizen {
         } else {
             "Tu es un homme : tu parles de toi au masculin."
         },
+        tied = ties::told_of(lent),
         around = lent.around.told(lent.status, lent.seed),
     );
     Citizen { name, persona }
@@ -502,6 +529,7 @@ mod tests {
             day: None,
             head: None,
             notables: Vec::new(),
+            ties: Vec::new(),
             around: Around::default(),
         }
     }

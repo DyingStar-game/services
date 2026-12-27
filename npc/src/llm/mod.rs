@@ -509,6 +509,9 @@ pub struct LlmConfig {
     /// Whose notes and talks these are, when not the body's: a citizen of the crowd (`client::citizen`).
     #[serde(skip)]
     pub remembers_as: Option<uuid::Uuid>,
+    /// Whom they are close to in their village, and how they call them (`client::ties`): their rumours come first.
+    #[serde(skip)]
+    pub close: Vec<(uuid::Uuid, String)>,
     /// Somebody came to talk to them: they turn and wave, and let them speak first.
     #[serde(skip)]
     pub lets_speak_first: bool,
@@ -608,6 +611,7 @@ impl Default for LlmConfig {
         Self {
             enabled: true,
             remembers_as: None,
+            close: Vec::new(),
             lets_speak_first: false,
             workplace: None,
             model: None,

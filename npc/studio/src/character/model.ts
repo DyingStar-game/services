@@ -130,6 +130,7 @@ export function toTemplate(
   // One character's story is not the next one's.
   delete def.backstage;
   delete def.arc;
+  delete def.ties;
   for (const d of def.dodges ?? []) delete d.reveal;
   const out: TemplateForm = { format_version: 1, title, definition: def, dialogues: dialogues.map((d) => structuredClone(d)) };
   if (definition.llm?.persona) out.description = definition.llm.persona;

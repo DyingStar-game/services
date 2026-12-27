@@ -18,6 +18,8 @@ pub struct Village<'a> {
     pub me: Uuid,
     pub name: &'a str,
     pub rumors: &'a Rumors,
+    /// Whom it is close to there, and how it calls them (`client::ties`).
+    pub close: &'a [(Uuid, String)],
 }
 
 impl Village<'_> {
@@ -68,7 +70,7 @@ fn felt(state: &NpcState, who: &str, name: &str, tone: Tone, village: Option<&Vi
     }
     let Some(v) = village else { return Vec::new() };
     v.rumors
-        .hear(v.me, v.name, who)
+        .hear(v.me, v.name, who, v.close)
         .into_iter()
         .map(|h| {
             affinity::add(state, who, h.kind.weight());
@@ -84,7 +86,7 @@ mod tests {
     #[tokio::test]
     async fn a_kind_word_is_felt_and_told_an_insult_costs_more_and_nothing_is_told_outside_a_village() {
         let (st, rumors) = (NpcState::new(), Rumors::default());
-        let village = Village { me: Uuid::new_v4(), name: "Halcyon", rumors: &rumors };
+        let village = Village { me: Uuid::new_v4(), name: "Halcyon", rumors: &rumors, close: &[] };
         let heard = on_line(&st, None, "alice", "Alice", Tone { kind: true, rude: false }, Some(&village)).await;
         assert!(heard.is_empty(), "nobody else spoke of her yet");
         assert_eq!(affinity::of(&st, "alice"), affinity::TALK + affinity::KIND);
