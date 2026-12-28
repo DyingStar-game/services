@@ -1,7 +1,7 @@
 /**
  * The offences: noted, put right in time, settled (the fine, then the standing), or pardoned.
  */
-import { and, asc, count, countDistinct, desc, eq, gt, inArray, isNull, lt, lte, ne, notInArray, or, sum } from 'drizzle-orm';
+import { and, asc, count, countDistinct, desc, eq, gt, inArray, isNull, lt, lte, ne, notInArray, or, sql, sum } from 'drizzle-orm';
 
 import { GOOD_ACTS, isGood, SUBJECTS, type ActCode, type Detection } from '../catalogue.js';
 import { env } from '../config/env.js';
@@ -34,6 +34,8 @@ const CLAIM_MS = 120_000;
 /** How many offences one sweep settles. */
 const SWEEP_SIZE = 50;
 const DAY_MS = 86_400_000;
+/** The game waits up to a minute to be sure that what lasted is over: a grace is settled once it had the time to say so. */
+const LAST_WORD_MS = 90_000;
 
 /** A fact the game saw. */
 export interface Fact {
@@ -161,10 +163,12 @@ async function note(law: Law, fact: Fact, placeName: string, occurredAt: Date, n
 
 /**
  * What lasted is over (a vehicle left, a driver slowed down): the offences still in their grace are dropped.
+ * @param endedAt When it was over, if the game only says so later.
  * @returns How many.
  */
-export async function cleared(act: ActCode, objectId: string, lineId?: string): Promise<number> {
+export async function cleared(act: ActCode, objectId: string, lineId?: string, endedAt?: Date): Promise<number> {
   const now = new Date();
+  const ended = endedAt && endedAt < now ? endedAt : now;
   const rows = await db
     .update(offences)
     .set({ status: 'dropped', closedAt: now })
@@ -174,7 +178,9 @@ export async function cleared(act: ActCode, objectId: string, lineId?: string): 
         eq(offences.objectId, objectId),
         lineId ? eq(offences.lineId, lineId) : undefined,
         eq(offences.status, 'open'),
-        gt(offences.dueAt, now),
+        gt(offences.dueAt, ended),
+        isNull(offences.finePlanned),
+        unclaimed(now),
       ),
     )
     .returning({ id: offences.id });
@@ -200,19 +206,22 @@ const unclaimed = (now: Date) => or(isNull(offences.claimedUntil), lt(offences.c
 /** Takes the offences that are due, so that no other sweep settles them meanwhile. */
 async function claimDue(): Promise<Offence[]> {
   const now = new Date();
+  const told = new Date(now.getTime() - LAST_WORD_MS);
+  // Without a grace, it is due when it is noted: nothing can be put right, nothing is waited for.
+  const due = or(lte(offences.dueAt, told), and(lte(offences.dueAt, now), lte(offences.dueAt, sql`${offences.createdAt} + interval '30 seconds'`)));
   return db.transaction(async (tx) => {
-    const due = await tx
+    const taken = await tx
       .select({ id: offences.id })
       .from(offences)
-      .where(and(eq(offences.status, 'open'), lte(offences.dueAt, now), unclaimed(now)))
+      .where(and(eq(offences.status, 'open'), due, unclaimed(now)))
       .orderBy(asc(offences.dueAt))
       .limit(SWEEP_SIZE)
       .for('update', { skipLocked: true });
-    if (due.length === 0) return [];
+    if (taken.length === 0) return [];
     return tx
       .update(offences)
       .set({ claimedUntil: new Date(now.getTime() + CLAIM_MS) })
-      .where(inArray(offences.id, due.map((d) => d.id)))
+      .where(inArray(offences.id, taken.map((d) => d.id)))
       .returning();
   });
 }

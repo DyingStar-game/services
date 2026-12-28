@@ -65,6 +65,6 @@ internalRoutes.post(
   requireServiceRole(SERVICE_ROLES.report),
   validate(clearedBody),
   asyncHandler(async (req, res) => {
-    res.json({ dropped: await cleared(req.body.act, req.body.objectId, req.body.lineId) });
+    res.json({ dropped: await cleared(req.body.act, req.body.objectId, req.body.lineId, req.body.endedAt) });
   }),
 );

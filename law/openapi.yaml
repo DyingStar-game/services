@@ -1652,6 +1652,10 @@ paths:
                   $ref: '#/components/schemas/Id'
                 lineId:
                   $ref: '#/components/schemas/Id'
+                endedAt:
+                  type: string
+                  format: date-time
+                  description: When it was over, if it is only said later. Over before the end of the delay, it is dropped.
               required:
               - act
               - objectId

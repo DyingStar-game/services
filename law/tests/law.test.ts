@@ -107,7 +107,7 @@ const letGo = async (over: object = {}) => {
 };
 const stored = async (offenceId: string) => (await db.select().from(offences).where(eq(offences.id, offenceId)))[0];
 /** The grace is over, and no other sweep holds the offences. */
-const later = () => db.update(offences).set({ dueAt: new Date(Date.now() - 1000), claimedUntil: null });
+const later = () => db.update(offences).set({ dueAt: new Date(Date.now() - 100_000), claimedUntil: null });
 
 beforeAll(async () => {
   server = await new Promise<Server>((resolve) => {
@@ -1060,4 +1060,20 @@ test('the message, the tablet and the panel tell the same fine', async () => {
   const [noted] = (await narrator('GET', `/offences?playerId=${PLAYER}`)).body.items;
   expect([told.amount, told.unpaid]).toEqual([120, 380]);
   for (const seen of [own, noted]) expect(seen).toMatchObject({ status: 'settled', fineDue: 500, fineDebited: 120 });
+});
+
+test('over in time but said late: dropped; the fine waits for the last word of the game', async () => {
+  await write(parking());
+  const over = async (secondsAgo: number) =>
+    (await game('POST', '/offences/cleared', { act: 'parking', objectId: TRUCK, endedAt: new Date(Date.now() - secondsAgo * 1000).toISOString() })).body.dropped;
+  const dueAgo = (seconds: number) => db.update(offences).set({ dueAt: new Date(Date.now() - seconds * 1000), createdAt: new Date(Date.now() - 600_000) });
+  await see();
+  await dueAgo(30);
+  expect(await settleDue()).toEqual({ settled: 0, failed: 0 });
+  expect(await over(10), 'left after the delay').toBe(0);
+  expect(await over(50), 'left before').toBe(1);
+  await see();
+  await dueAgo(100);
+  expect(await settleDue()).toEqual({ settled: 1, failed: 0 });
+  expect(await over(200), 'too late to say so').toBe(0);
 });

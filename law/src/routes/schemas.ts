@@ -153,4 +153,4 @@ export const factBody = z.strictObject({
   lineId: uuid.optional(),
 });
 
-export const clearedBody = z.strictObject({ act, objectId: uuid, lineId: uuid.optional() });
+export const clearedBody = z.strictObject({ act, objectId: uuid, lineId: uuid.optional(), endedAt: date.optional() });
