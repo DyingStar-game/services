@@ -6,6 +6,7 @@ import { Router, type IRouter } from 'express';
 import { asyncHandler } from '../lib/asyncHandler.js';
 import { requirePlayer } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
+import { listAcquaintances, rememberAcquaintance } from '../services/acquaintances.service.js';
 import { listActivity } from '../services/activity.service.js';
 import { permissionCatalog } from '../services/authorize.service.js';
 import { listPlayerRequests, resolvePlayerRequest } from '../services/corporationRequests.service.js';
@@ -13,12 +14,14 @@ import { getCorporationRefMap, listCorporationMemberships } from '../services/co
 import { getPlayerGroup, listPlayerGroupInvitations, resolveGroupInvitation } from '../services/groups.service.js';
 import { getPoliticalRefMap, listPoliticalMemberships } from '../services/politics.service.js';
 import { getPresence } from '../services/presence.service.js';
-import { ensureProfile, updateProfile } from '../services/profiles.service.js';
+import { ensureProfile, entityTypeOf, updateProfile } from '../services/profiles.service.js';
 import { withLivePlaytime } from '../services/playtime.service.js';
 import { getRadioChannels } from '../services/radio.service.js';
 import { listReputationEvents } from '../services/reputation.service.js';
 import { listActiveSanctions } from '../services/sanctions.service.js';
-import { limitQuery, profilePatchBody, radioQuery, requestIdParams } from './schemas.js';
+import {
+  acquaintanceBody, acquaintanceParams, limitQuery, profilePatchBody, radioQuery, requestIdParams,
+} from './schemas.js';
 
 /** Router for the current player's profile and history. */
 export const meRoutes: IRouter = Router();
@@ -28,7 +31,7 @@ meRoutes.get(
   '/',
   asyncHandler(async (req, res) => {
     const player = requirePlayer(req);
-    const profile = await withLivePlaytime(await ensureProfile(player.id, player.username));
+    const profile = await withLivePlaytime(await ensureProfile(player.id, player.username, entityTypeOf(player.roles)));
     const [presence, corporationRefs, politicsRefs, groupMembership] = await Promise.all([
       getPresence(player.id),
       getCorporationRefMap([player.id]),
@@ -51,7 +54,7 @@ meRoutes.patch(
   validate(profilePatchBody),
   asyncHandler(async (req, res) => {
     const player = requirePlayer(req);
-    await ensureProfile(player.id, player.username);
+    await ensureProfile(player.id, player.username, entityTypeOf(player.roles));
     res.json(await updateProfile(player.id, req.body));
   }),
 );
@@ -63,6 +66,27 @@ meRoutes.get(
   asyncHandler(async (req, res) => {
     const player = requirePlayer(req);
     res.json(await listActivity(player.id, Number(req.query.limit), Number(req.query.offset)));
+  }),
+);
+
+/** GET /acquaintances — Whose name the player knows (players, NPCs, citizens of a crowd). */
+meRoutes.get(
+  '/acquaintances',
+  asyncHandler(async (req, res) => {
+    res.json({ items: await listAcquaintances(requirePlayer(req).id) });
+  }),
+);
+
+/** PUT /acquaintances/:person — `person` gave the player their name. */
+meRoutes.put(
+  '/acquaintances/:person',
+  validate(acquaintanceParams, 'params'),
+  validate(acquaintanceBody),
+  asyncHandler(async (req, res) => {
+    const player = requirePlayer(req);
+    await ensureProfile(player.id, player.username, entityTypeOf(player.roles));
+    await rememberAcquaintance(player.id, req.params.person as string, req.body.name);
+    res.status(204).send();
   }),
 );
 
@@ -190,7 +214,7 @@ meRoutes.get(
   validate(limitQuery, 'query'),
   asyncHandler(async (req, res) => {
     const player = requirePlayer(req);
-    const profile = await ensureProfile(player.id, player.username);
+    const profile = await ensureProfile(player.id, player.username, entityTypeOf(player.roles));
     const [events, activeSanctions] = await Promise.all([
       listReputationEvents(player.id, Number(req.query.limit), Number(req.query.offset)),
       listActiveSanctions(player.id),

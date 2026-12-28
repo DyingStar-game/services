@@ -1,5 +1,5 @@
 {
-  "id": "f0c65028-0499-4c6e-a1e9-a89b6ac894d4",
+  "id": "309a63a7-8ee5-4c90-8487-f236eda0bbbb",
   "prevId": "f4253524-54ea-4461-99ed-0d9f41a3a911",
   "version": "7",
   "dialect": "postgresql",
@@ -399,6 +399,66 @@
           "columns": [
             "player_id",
             "other_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.player_acquaintances": {
+      "name": "player_acquaintances",
+      "schema": "",
+      "columns": {
+        "player_id": {
+          "name": "player_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "person": {
+          "name": "person",
+          "type": "varchar(80)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "met_at": {
+          "name": "met_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "player_acquaintances_player_id_player_profiles_player_id_fk": {
+          "name": "player_acquaintances_player_id_player_profiles_player_id_fk",
+          "tableFrom": "player_acquaintances",
+          "tableTo": "player_profiles",
+          "columnsFrom": [
+            "player_id"
+          ],
+          "columnsTo": [
+            "player_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "player_acquaintances_player_id_person_pk": {
+          "name": "player_acquaintances_player_id_person_pk",
+          "columns": [
+            "player_id",
+            "person"
           ]
         }
       },
@@ -822,135 +882,6 @@
         }
       },
       "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.corporation_radio_channel_ranks": {
-      "name": "corporation_radio_channel_ranks",
-      "schema": "",
-      "columns": {
-        "channel_id": {
-          "name": "channel_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "rank_id": {
-          "name": "rank_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "can_speak": {
-          "name": "can_speak",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "corporation_radio_channel_ranks_channel_id_corporation_radio_channels_id_fk": {
-          "name": "corporation_radio_channel_ranks_channel_id_corporation_radio_channels_id_fk",
-          "tableFrom": "corporation_radio_channel_ranks",
-          "tableTo": "corporation_radio_channels",
-          "columnsFrom": [
-            "channel_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "corporation_radio_channel_ranks_rank_id_corporation_ranks_id_fk": {
-          "name": "corporation_radio_channel_ranks_rank_id_corporation_ranks_id_fk",
-          "tableFrom": "corporation_radio_channel_ranks",
-          "tableTo": "corporation_ranks",
-          "columnsFrom": [
-            "rank_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "corporation_radio_channel_ranks_channel_id_rank_id_pk": {
-          "name": "corporation_radio_channel_ranks_channel_id_rank_id_pk",
-          "columns": [
-            "channel_id",
-            "rank_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.corporation_radio_channels": {
-      "name": "corporation_radio_channels",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "corporation_id": {
-          "name": "corporation_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "corporation_radio_channels_corporation_id_corporations_id_fk": {
-          "name": "corporation_radio_channels_corporation_id_corporations_id_fk",
-          "tableFrom": "corporation_radio_channels",
-          "tableTo": "corporations",
-          "columnsFrom": [
-            "corporation_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "corporation_radio_channels_name_unique": {
-          "name": "corporation_radio_channels_name_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "corporation_id",
-            "name"
-          ]
-        }
-      },
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
