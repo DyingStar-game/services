@@ -15,6 +15,7 @@ import { getPoliticalRefMap, listPoliticalMemberships } from '../services/politi
 import { getPresence } from '../services/presence.service.js';
 import { ensureProfile, updateProfile } from '../services/profiles.service.js';
 import { withLivePlaytime } from '../services/playtime.service.js';
+import { getRadioChannels } from '../services/radio.service.js';
 import { listReputationEvents } from '../services/reputation.service.js';
 import { listActiveSanctions } from '../services/sanctions.service.js';
 import { limitQuery, profilePatchBody, requestIdParams } from './schemas.js';
@@ -85,6 +86,14 @@ meRoutes.get(
       ...memberships,
       items: memberships.items.map((m) => ({ ...m.corporation, joinedAt: m.member.joinedAt, rank: m.rank })),
     });
+  }),
+);
+
+/** GET /radio — Radio channels of the player: their squad's, and the command's for its leaders. */
+meRoutes.get(
+  '/radio',
+  asyncHandler(async (req, res) => {
+    res.json(await getRadioChannels(requirePlayer(req).id));
   }),
 );
 

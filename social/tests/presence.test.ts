@@ -104,15 +104,15 @@ describe('PUT /api/internal/players/presence/batch — local-body frame', () => 
     expect(body.unknown).toEqual(['11111111-1111-4111-8111-111111111111']);
   });
 
-  it('says who may not speak, for as long as the sanction runs', async () => {
+  it('says who may not speak or play, for as long as the sanction runs', async () => {
     const batch = async () =>
       (
         await call('/api/internal/players/presence/batch', 'PUT', {
           players: [{ playerId: PLAYER, status: 'online' }],
         })
-      ).body.silenced;
+      ).body;
     const hour = 3_600_000;
-    expect(await batch()).toEqual([]);
+    expect(await batch()).toMatchObject({ silenced: [], barred: [] });
 
     const base = { playerId: PLAYER, reason: 'insults' };
     await db.insert(sanctions).values([
@@ -120,12 +120,18 @@ describe('PUT /api/internal/players/presence/batch — local-body frame', () => 
       { ...base, type: 'mute', expiresAt: new Date(Date.now() - hour) },
       { ...base, type: 'mute', revokedAt: new Date() },
     ]);
-    expect(await batch()).toEqual([]);
+    expect(await batch()).toMatchObject({ silenced: [], barred: [] });
+
+    await db.insert(sanctions).values({ ...base, type: 'mute', expiresAt: new Date(Date.now() + hour) });
+    expect(await batch()).toMatchObject({ silenced: [PLAYER], barred: [] });
 
     await db.insert(sanctions).values([
-      { ...base, type: 'mute', expiresAt: new Date(Date.now() + hour) },
-      { ...base, type: 'ban' },
+      { ...base, type: 'ban', reason: 'cheating' },
+      { ...base, type: 'suspension', expiresAt: new Date(Date.now() + hour) },
     ]);
-    expect(await batch()).toEqual([PLAYER]);
+    expect(await batch()).toMatchObject({
+      silenced: [PLAYER],
+      barred: [{ playerId: PLAYER, type: 'ban', reason: 'cheating', expiresAt: null }],
+    });
   });
 });

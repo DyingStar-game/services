@@ -203,6 +203,28 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Sanctioned' }
 
+  /api/me/radio:
+    get:
+      tags: [me]
+      operationId: getMyRadioChannels
+      summary: Who is on my radio channels
+      description: >
+        Two channels, as a chain of command. `squad`: every member of the caller's squad. `command`:
+        the CEO, the ranks holding `manage_members` and the squad leaders of the caller's (first)
+        corporation; null for whoever is not one of them.
+      responses:
+        '200':
+          description: Each channel, or null when the caller is not on it
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [squad, command]
+                properties:
+                  squad: { oneOf: [{ $ref: '#/components/schemas/RadioChannel' }, { type: 'null' }] }
+                  command: { oneOf: [{ $ref: '#/components/schemas/RadioChannel' }, { type: 'null' }] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
   /api/me/corporation/requests:
     get:
       tags: [me]
@@ -2194,7 +2216,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [refreshed, unknown, silenced]
+                required: [refreshed, unknown, silenced, barred]
                 properties:
                   refreshed: { type: integer, minimum: 0 }
                   unknown:
@@ -2207,6 +2229,21 @@ paths:
                       Players of the call under an active mute, suspension or ban: the game
                       server has their voice taken away until they are no longer listed.
                     items: { type: string, format: uuid }
+                  barred:
+                    type: array
+                    description: >
+                      Players of the call under an active suspension or ban, with the sanction that
+                      ends last: the game server has them put out of the game.
+                    items:
+                      type: object
+                      required: [playerId, type, reason, expiresAt]
+                      properties:
+                        playerId: { type: string, format: uuid }
+                        type: { type: string, enum: [suspension, ban] }
+                        reason: { type: string }
+                        expiresAt:
+                          description: Null when it has no end
+                          oneOf: [{ type: string, format: date-time }, { type: 'null' }]
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/ServiceForbidden' }
@@ -3504,6 +3541,17 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
 
   schemas:
+    RadioChannel:
+      type: object
+      required: [id, name, members]
+      properties:
+        id: { type: string, format: uuid, description: The squad's id, or the corporation's }
+        name: { type: string }
+        members:
+          type: array
+          description: Players on the channel, the caller included
+          items: { type: string, format: uuid }
+
     Error:
       type: object
       required: [error, message, status]
