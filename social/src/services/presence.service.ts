@@ -24,6 +24,7 @@ import {
   type PresenceStatus,
 } from '../db/schema/index.js';
 import { requireProfile } from './profiles.service.js';
+import { listSilenced } from './sanctions.service.js';
 
 /** JSON shape stored under `presence:{playerId}`. */
 interface CachedPresence {
@@ -39,10 +40,12 @@ export interface PresenceBatchEntry {
   location?: PlayerLocation | null;
 }
 
-/** Result of a batch heartbeat: players refreshed and ids without a profile. */
+/** Result of a batch heartbeat: players refreshed, ids without a profile, and who may not speak. */
 export interface PresenceBatchResult {
   refreshed: number;
   unknown: string[];
+  /** Players under a mute, a suspension or a ban: the game takes their voice away. */
+  silenced: string[];
 }
 
 function presenceKey(playerId: string): string {
@@ -140,7 +143,7 @@ export async function setPresence(
  * unreachable), so a full server of stable players costs zero writes per minute.
  * Omitted `status` keeps the player's current non-offline status (default `online`).
  * @param entries - Active players of one game server (last entry per id wins).
- * @returns Refreshed count and ids without a profile.
+ * @returns Refreshed count, ids without a profile, players who may not speak.
  */
 export async function setPresenceBatch(entries: PresenceBatchEntry[]): Promise<PresenceBatchResult> {
   const byId = new Map<string, PresenceBatchEntry>();
@@ -193,7 +196,7 @@ export async function setPresenceBatch(entries: PresenceBatchEntry[]): Promise<P
     () => Promise.resolve(false),
   );
   await upsertPresenceRows(cached ? changed : rows);
-  return { refreshed: rows.length, unknown };
+  return { refreshed: rows.length, unknown, silenced: await listSilenced(rows.map((row) => row.playerId)) };
 }
 
 /**

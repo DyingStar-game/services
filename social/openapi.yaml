@@ -2194,12 +2194,18 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [refreshed, unknown]
+                required: [refreshed, unknown, silenced]
                 properties:
                   refreshed: { type: integer, minimum: 0 }
                   unknown:
                     type: array
                     description: Player ids without a profile (not refreshed)
+                    items: { type: string, format: uuid }
+                  silenced:
+                    type: array
+                    description: >
+                      Players of the call under an active mute, suspension or ban: the game
+                      server has their voice taken away until they are no longer listed.
                     items: { type: string, format: uuid }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }

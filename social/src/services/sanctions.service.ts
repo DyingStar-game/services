@@ -1,7 +1,7 @@
 /**
  * Sanctions: issue (manual or automatic), revoke, and query active ones.
  */
-import { and, count, desc, eq, gt, isNull, or } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNull, or } from 'drizzle-orm';
 import { t } from '../i18n/index.js';
 
 import { db } from '../db/connection.js';
@@ -15,12 +15,36 @@ import { requireNotNpc, requireProfile } from './profiles.service.js';
 /** Sanction types that close the social API for the player. */
 const BLOCKING: SanctionType[] = ['suspension', 'ban'];
 
+/** Sanction types that take the player's voice away: a mute, and all that closes more than it. */
+const SILENCING: SanctionType[] = ['mute', ...BLOCKING];
+
 function activeCondition(playerId: string) {
   return and(
     eq(sanctions.playerId, playerId),
     isNull(sanctions.revokedAt),
     or(isNull(sanctions.expiresAt), gt(sanctions.expiresAt, new Date())),
   );
+}
+
+/**
+ * Which of these players may not speak now (an active mute, suspension or ban), in one query.
+ * @param playerIds - Players to look at.
+ * @returns Their ids, sorted.
+ */
+export async function listSilenced(playerIds: string[]): Promise<string[]> {
+  if (playerIds.length === 0) return [];
+  const rows = await db
+    .selectDistinct({ playerId: sanctions.playerId })
+    .from(sanctions)
+    .where(
+      and(
+        inArray(sanctions.playerId, playerIds),
+        inArray(sanctions.type, SILENCING),
+        isNull(sanctions.revokedAt),
+        or(isNull(sanctions.expiresAt), gt(sanctions.expiresAt, new Date())),
+      ),
+    );
+  return rows.map((row) => row.playerId).sort();
 }
 
 /**
