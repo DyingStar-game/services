@@ -1,7 +1,7 @@
 # Studio de PNJ : essai par un narrateur
 
 Essai du 27 décembre 2026 dans un vrai navigateur (Chromium sans fenêtre, 1280×720), sur le studio du cluster de développement
-(`http://npc-studio.dyingstar.local`), connecté par Keycloak avec le compte de développement (droits d'administrateur). Un agent
+(`http://admin.dyingstar.local/studio-pnj/`), connecté par Keycloak avec le compte de développement (droits d'administrateur). Un agent
 jouait le narrateur : ce n'est pas l'avis d'une vraie équipe. Il complète `STUDIO_NARRATION.md` (« l'analyse »), faite en lisant le code.
 
 **Limite voulue.** Aucun personnage d'essai n'est entré en jeu. Pour cela, l'outil d'essai ajoutait à chaque fiche enregistrée un

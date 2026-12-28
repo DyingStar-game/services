@@ -519,7 +519,7 @@ rôle de modération, modification avec `admin` / `supervisor` ; l'auteur des ch
 celui qui s'est connecté (`X-Npc-Actor` réécrit). Le jeton technique reste pour le BFF du
 panneau. `GET /api/auth` dit comment se connecter ; le studio fait code + PKCE sur le client
 public `npc-studio` (créé par le job de bootstrap Keycloak, section 5b), garde ses jetons pour
-l'onglet et les renouvelle. En dev, le studio du cluster est à http://npc-studio.dyingstar.local.
+l'onglet et les renouvelle. En dev, le studio du cluster est à http://admin.dyingstar.local/studio-pnj/.
 Côté joueur : l'exemple d'adresse du premier lancement est en `https://…`, et Réglages ›
 Connexion au jeu garde après coup une connexion non mémorisée (`POST /api/settings/connection`).
 

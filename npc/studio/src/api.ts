@@ -85,6 +85,12 @@ export function setToken(t: string | null) {
   }
 }
 
+/**
+ * An address of the API, beside the page: at the root of a player's client, under a path in
+ * the cluster (`/studio-pnj/`), whose prefix the gateway takes off.
+ */
+const beside = (path: string) => location.pathname.replace(/[^/]*$/, '') + path.slice(1);
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = {};
   const t = token();
@@ -92,7 +98,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   let res: Response;
   try {
-    res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    res = await fetch(beside(path), { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   } catch (e) {
     throw new ApiError(0, e instanceof Error ? e.message : String(e));
   }
@@ -216,7 +222,7 @@ export function live(onNpcs: (npcs: Npc[]) => void, onLost: () => void): () => v
       }
     }
     if (stopped) return;
-    source = new EventSource(`/api/live${query}`);
+    source = new EventSource(beside(`/api/live${query}`));
     source.addEventListener('npcs', (e) => {
       const data = JSON.parse((e as MessageEvent).data);
       if (Array.isArray(data.items)) onNpcs(data.items);
