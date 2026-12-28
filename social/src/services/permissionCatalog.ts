@@ -77,6 +77,12 @@ export const PERMISSION_CATALOG: readonly PermissionDescriptor[] = [
     legacy: true,
     description: { en: 'Accept applications and recruit players', fr: "Accepter les candidatures et recruter des joueurs" },
   },
+  {
+    action: 'manage_radio',
+    holder: 'corporation',
+    legacy: true,
+    description: { en: "Create, edit and delete the corporation's radio channels", fr: 'Créer, modifier et supprimer les canaux radio de la corporation' },
+  },
 
   // ── Corporation (cross-service) ───────────────────────────────────────────
   {

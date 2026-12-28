@@ -255,6 +255,15 @@ export const rankPatchBody = z
   })
   .refine((v) => Object.keys(v).length > 0, { message: 'At least one field is required' });
 
+const radioChannelName = z.string().trim().min(1).max(32);
+const radioChannelRanks = z.array(z.object({ rankId: z.number().int().positive(), canSpeak: z.boolean().default(true) })).max(100);
+
+export const radioChannelParams = corporationIdParams.extend({ channelId: uuidSchema });
+export const radioChannelBody = z.object({ name: radioChannelName, ranks: radioChannelRanks.default([]) });
+export const radioChannelPatchBody = z
+  .object({ name: radioChannelName.optional(), ranks: radioChannelRanks.optional() })
+  .refine((v) => Object.keys(v).length > 0, { message: 'At least one field is required' });
+
 export const memberRankBody = z.object({ rankId: z.number().int().positive() });
 
 export const joinCorporationBody = z.object({ message: z.string().trim().max(500).optional() });

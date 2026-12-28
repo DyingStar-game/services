@@ -1,6 +1,7 @@
 /**
- * Radio channels as a chain of command: the squad's, and the one of a corporation's leaders.
+ * Radio channels: the squad's, the command's, and those a corporation makes for itself.
  */
+import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/db/connection.js', async () => (await import('./helpers/testDb.js')).createTestDb());
@@ -8,6 +9,9 @@ vi.mock('../src/db/connection.js', async () => (await import('./helpers/testDb.j
 const { db } = await import('../src/db/connection.js');
 const { corporationMembers, corporationRanks, corporations, groupMembers, groups, playerProfiles } = await import(
   '../src/db/schema/index.js'
+);
+const { createRadioChannel, deleteRadioChannel, listRadioChannels, RADIO_CHANNELS_MAX, updateRadioChannel } = await import(
+  '../src/services/corporationRadio.service.js'
 );
 const { getRadioChannels } = await import('../src/services/radio.service.js');
 
@@ -17,6 +21,14 @@ const LEADER = '33333333-3333-4333-8333-333333333333';
 const MEMBER = '44444444-4444-4444-8444-444444444444';
 const STRANGER = '55555555-5555-4555-8555-555555555555';
 
+let corporationId = '';
+let memberRank = 0;
+let officerRank = 0;
+
+/** What a player hears: each channel's name, and whether they may speak on it. */
+const heard = async (playerId: string, of?: string) =>
+  (await getRadioChannels(playerId, of)).map((c) => `${c.kind} ${c.name}${c.speakers.includes(playerId) ? '' : ' (hears)'}`);
+
 beforeEach(async () => {
   for (const table of [groupMembers, groups, corporationMembers, corporationRanks, corporations, playerProfiles]) {
     await db.delete(table);
@@ -24,7 +36,8 @@ beforeEach(async () => {
   await db
     .insert(playerProfiles)
     .values([CEO, OFFICER, LEADER, MEMBER, STRANGER].map((playerId, i) => ({ playerId, displayName: `Player ${i}` })));
-  const [{ id: corporationId }] = await db.insert(corporations).values({ name: 'Exil', ticker: 'EXIL', ceoId: CEO }).returning();
+  const [corporation] = await db.insert(corporations).values({ name: 'Exil', ticker: 'EXIL', ceoId: CEO }).returning();
+  corporationId = corporation.id;
   const [ceo, officer, member] = await db
     .insert(corporationRanks)
     .values([
@@ -33,6 +46,8 @@ beforeEach(async () => {
       { corporationId, name: 'Member', priority: 0, isDefault: true },
     ])
     .returning();
+  memberRank = member.id;
+  officerRank = officer.id;
   await db.insert(corporationMembers).values([
     { corporationId, playerId: CEO, rankId: ceo.id },
     { corporationId, playerId: OFFICER, rankId: officer.id },
@@ -54,30 +69,69 @@ beforeEach(async () => {
 });
 
 describe('radio channels', () => {
-  it('puts a squad leader on both', async () => {
-    const { squad, command } = await getRadioChannels(LEADER);
-    expect(squad).toMatchObject({ name: 'Alpha', members: [LEADER, MEMBER] });
-    expect(command).toMatchObject({ name: 'Exil', members: [CEO, OFFICER, LEADER] });
+  it('follow the chain of command', async () => {
+    expect(await heard(LEADER)).toEqual(['squad Alpha', 'command Exil']);
+    expect(await heard(MEMBER)).toEqual(['squad Alpha']);
+    expect(await heard(OFFICER)).toEqual(['command Exil']);
+    expect(await heard(STRANGER)).toEqual(['squad Outsiders']);
+    const [squad, command] = await getRadioChannels(LEADER);
+    expect(squad.members).toEqual([LEADER, MEMBER]);
+    expect(command.members).toEqual([CEO, OFFICER, LEADER]);
   });
 
-  it('keeps a plain member to the squad', async () => {
-    expect(await getRadioChannels(MEMBER)).toMatchObject({ squad: { name: 'Alpha' }, command: null });
-  });
-
-  it('gives an officer without a squad the command only', async () => {
-    expect(await getRadioChannels(OFFICER)).toMatchObject({ squad: null, command: { name: 'Exil' } });
-  });
-
-  it('leaves a squad leader of no corporation out of the command', async () => {
-    expect(await getRadioChannels(STRANGER)).toMatchObject({ squad: { members: [STRANGER] }, command: null });
-  });
-
-  it('follows the chosen corporation, and only one the player belongs to', async () => {
+  it('follow the chosen corporation, and only one the player belongs to', async () => {
     const [{ id }] = await db.insert(corporations).values({ name: 'Zenith', ticker: 'ZEN', ceoId: CEO }).returning();
     const [rank] = await db.insert(corporationRanks).values({ corporationId: id, name: 'CEO', isCeo: true }).returning();
     await db.insert(corporationMembers).values({ corporationId: id, playerId: CEO, rankId: rank.id });
-    expect((await getRadioChannels(CEO)).command?.name).toBe('Exil');
-    expect(await getRadioChannels(CEO, id)).toMatchObject({ command: { name: 'Zenith', members: [CEO] } });
-    expect((await getRadioChannels(LEADER, id)).command?.name).toBe('Exil');
+    expect(await heard(CEO)).toEqual(['command Exil']);
+    expect(await heard(CEO, id)).toEqual(['command Zenith']);
+    expect(await heard(LEADER, id)).toEqual(['squad Alpha', 'command Exil']);
+  });
+
+  it('of the corporation go to their ranks, some only to hear, and to the CEO', async () => {
+    await createRadioChannel(corporationId, CEO, { name: 'Security', ranks: [{ rankId: officerRank, canSpeak: true }, { rankId: memberRank, canSpeak: false }] });
+    await createRadioChannel(corporationId, CEO, { name: 'Board', ranks: [] });
+    expect(await heard(CEO)).toEqual(['command Exil', 'corporation Board', 'corporation Security']);
+    expect(await heard(OFFICER)).toEqual(['command Exil', 'corporation Security']);
+    expect(await heard(MEMBER)).toEqual(['squad Alpha', 'corporation Security (hears)']);
+    expect(await heard(STRANGER)).toEqual(['squad Outsiders']);
+  });
+});
+
+describe('making a corporation channel', () => {
+  const input = { name: 'Mining', ranks: [] };
+
+  it('is for the CEO and the ranks given the right', async () => {
+    await expect(createRadioChannel(corporationId, OFFICER, input)).rejects.toMatchObject({ status: 403 });
+    expect((await listRadioChannels(corporationId, OFFICER)).canManage).toBe(false);
+    await db.update(corporationRanks).set({ permissions: ['manage_radio'] }).where(eq(corporationRanks.id, officerRank));
+    const { id } = await createRadioChannel(corporationId, OFFICER, input);
+    expect(await listRadioChannels(corporationId, OFFICER)).toEqual({ items: [{ id, ...input }], canManage: true });
+    await expect(listRadioChannels(corporationId, STRANGER)).rejects.toMatchObject({ status: 403 });
+    for (const change of [
+      () => updateRadioChannel(corporationId, MEMBER, id, { name: 'Mine' }),
+      () => deleteRadioChannel(corporationId, MEMBER, id),
+    ]) await expect(change()).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('can be changed, each part without the other, and deleted', async () => {
+    const ranks = [{ rankId: memberRank, canSpeak: true }];
+    const { id } = await createRadioChannel(corporationId, CEO, { name: 'Mining', ranks });
+    await updateRadioChannel(corporationId, CEO, id, { name: 'Miners' });
+    expect((await listRadioChannels(corporationId, CEO)).items).toEqual([{ id, name: 'Miners', ranks }]);
+    await updateRadioChannel(corporationId, CEO, id, { ranks: [] });
+    expect((await listRadioChannels(corporationId, CEO)).items).toEqual([{ id, name: 'Miners', ranks: [] }]);
+    await deleteRadioChannel(corporationId, CEO, id);
+    expect((await listRadioChannels(corporationId, CEO)).items).toEqual([]);
+    await expect(deleteRadioChannel(corporationId, CEO, id)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('refuses a name taken, a rank from elsewhere and one channel too many', async () => {
+    await createRadioChannel(corporationId, CEO, input);
+    await expect(createRadioChannel(corporationId, CEO, input)).rejects.toMatchObject({ status: 409 });
+    await expect(createRadioChannel(corporationId, CEO, { name: 'X', ranks: [{ rankId: 999999, canSpeak: true }] })).rejects.toMatchObject({ status: 404 });
+    expect((await listRadioChannels(corporationId, CEO)).items).toHaveLength(1);
+    for (let i = 1; i < RADIO_CHANNELS_MAX; i++) await createRadioChannel(corporationId, CEO, { name: `C${i}`, ranks: [] });
+    await expect(createRadioChannel(corporationId, CEO, { name: 'Last', ranks: [] })).rejects.toMatchObject({ status: 409 });
   });
 });

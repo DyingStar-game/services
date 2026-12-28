@@ -89,12 +89,12 @@ meRoutes.get(
   }),
 );
 
-/** GET /radio — Radio channels of the player: their squad's, and the command's for its leaders. */
+/** GET /radio — Radio channels the player is on: their squad's, the command's, the corporation's own. */
 meRoutes.get(
   '/radio',
   validate(radioQuery, 'query'),
   asyncHandler(async (req, res) => {
-    res.json(await getRadioChannels(requirePlayer(req).id, req.query.corporationId as string | undefined));
+    res.json({ channels: await getRadioChannels(requirePlayer(req).id, req.query.corporationId as string | undefined) });
   }),
 );
 
