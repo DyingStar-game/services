@@ -947,3 +947,117 @@ test('a game server that starts is told what is under way, and may say it is ove
   expect((await game('POST', '/offences/cleared', underWay[0] && { act: 'parking', objectId: TRUCK, lineId: written.lineId })).body.dropped).toBe(1);
   expect((await game('GET', `/laws?placeIds=${VILLAGE}`)).body.underWay).toEqual([]);
 });
+
+// ── Everything together ──────────────────────────────────────────────────────
+
+/** Every credit of the players and of the powers. */
+const money = () => [...up.balances.values(), ...up.treasuries.values()].reduce((a, b) => a + b, 0);
+
+test('what the game sends fits: real ids, the longest acts', async () => {
+  const at = Math.floor(Date.now() / 1000);
+  const { lineId } = await write(parking());
+  await see({ key: `${lineId}:${TRUCK}:${PLAYER}:${at}`, lineId });
+  await write(law('intrusion'));
+  await see({ key: `intrusion:${TRUCK}:${PLAYER}:${at}`, act: 'intrusion', measures: { object: 'drawer' } });
+});
+
+test('through breakdowns, no credit is made nor lost, and the books say who paid what', async () => {
+  const fines = await write(parking({ graceMinutes: 0, steps: [[fine(300)]] }));
+  await write(law('return', { steps: [[{ type: 'reward', amount: 120 }]] }));
+  const people = [PLAYER, NARRATOR, CORPORATION, TRUCK];
+  people.forEach((p, i) => up.balances.set(p, [2000, 700, 40, 0][i]));
+  up.treasuries.set(POWER, 500);
+  const start = money();
+
+  // Always the same draw, so that a failure can be played again.
+  let seed = 7;
+  const draw = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+  const legs = ['/wallet/debit', '/wallet/credit', '/politics', '/players'];
+  for (let round = 0; round < 25; round++) {
+    const good = draw(3) === 0;
+    await see({ playerId: people[draw(4)], ...(good && { act: 'return', measures: { kg: 1, state: 'stolen' } }) });
+    up.broken = draw(3) === 0 ? [legs[draw(4)]] : [];
+    up.lostAnswers = draw(3) === 0 ? [legs[draw(2)]] : [];
+    await db.update(offences).set({ claimedUntil: null });
+    await settleDue();
+  }
+  up.broken = up.lostAnswers = [];
+  await db.update(offences).set({ claimedUntil: null });
+  await settleDue();
+
+  const rows = await db.select().from(offences);
+  expect(rows.map((o) => o.status)).toEqual(rows.map(() => 'settled'));
+  expect(money()).toBe(start);
+  const paid = rows.reduce((n, o) => n + (o.fineDebited ?? 0) - (o.rewardPaid ?? 0), 0);
+  expect(up.treasuries.get(POWER)).toBe(500 + paid);
+  expect(Math.min(...up.balances.values()), 'nobody is overdrawn').toBeGreaterThanOrEqual(0);
+  const [figures] = (await narrator('GET', `/laws/${fines.id}`)).body.figures;
+  expect(figures.fineDebited).toBe(rows.reduce((n, o) => n + (o.fineDebited ?? 0), 0));
+});
+
+test('a fine half taken when it is pardoned is given back whole', async () => {
+  await write(parking({ graceMinutes: 0 }));
+  const offence = await see();
+  up.broken = ['/wallet/credit'];
+  await settleDue();
+  expect(up.balances.get(PLAYER), 'taken, not given to the power yet').toBe(1500);
+  up.broken = [];
+  await later();
+  const pardon = async () => (await narrator('POST', `/offences/${offence.id}/pardon`)).status;
+  expect(await pardon(), 'not in the middle').toBe(409);
+  await settleDue();
+  expect(await pardon()).toBe(200);
+  expect(money()).toBe(2000);
+  expect(up.balances.get(PLAYER)).toBe(2000);
+});
+
+test('a law repealed or put back on trial still judges what was done under it, as it was', async () => {
+  const written = await write(parking());
+  const first = await see();
+  await narrator('PATCH', `/laws/${written.id}`, { enforced: false });
+  const second = await see();
+  const [current] = (await narrator('GET', '/laws')).body.items;
+  await narrator('POST', `/laws/${current.id}/repeal`);
+  await letGo();
+  expect((await game('POST', '/offences/cleared', { act: 'parking', objectId: TRUCK, lineId: written.lineId })).body.dropped, 'can still be put right').toBe(2);
+  await db.update(offences).set({ status: 'open' });
+  await later();
+  await settleDue();
+  expect([(await stored(first.id)).status, (await stored(second.id)).status]).toEqual(['settled', 'observed']);
+  expect(up.balances.get(PLAYER)).toBe(1500);
+});
+
+test('a player too poor for every level pays what they hold, and no more', async () => {
+  await levels();
+  up.balances.set(PLAYER, 150);
+  for (const authorityId of [FEDERATION, COUNTRY, COMMUNE]) await write(parking({ authorityId, graceMinutes: 0, steps: [[fine(100)]] }));
+  await judge();
+  await settleDue();
+  expect(up.balances.get(PLAYER)).toBe(0);
+  expect(money()).toBe(150);
+  expect(up.standing.length, 'the unpaid parts are lost as standing').toBe(2);
+});
+
+test('an authorisation taken back in the middle: only what follows is an offence', async () => {
+  await write(parking({ exemptions: [{ type: 'authorization', code: 'depot' }] }));
+  up.belongs.set(PLAYER, [POWER, CORPORATION]);
+  up.offices.set(PLAYER, 'Greffier');
+  for (const holder of [{ holderType: 'corporation', holderId: CORPORATION }, { holderType: 'office', holderName: 'Greffier' }]) {
+    const given = await authorize(holder);
+    expect(await letGo()).toEqual(['exempt']);
+    await narrator('POST', `/authorizations/${given.id}/revoke`);
+    await see();
+  }
+});
+
+test('the message, the tablet and the panel tell the same fine', async () => {
+  up.balances.set(PLAYER, 120);
+  await write(parking({ graceMinutes: 0 }));
+  await see();
+  await settleDue();
+  const told = up.notifications.at(-1)!.data;
+  const [own] = (await player('GET', '/me/offences')).body.items;
+  const [noted] = (await narrator('GET', `/offences?playerId=${PLAYER}`)).body.items;
+  expect([told.amount, told.unpaid]).toEqual([120, 380]);
+  for (const seen of [own, noted]) expect(seen).toMatchObject({ status: 'settled', fineDue: 500, fineDebited: 120 });
+});

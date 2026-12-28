@@ -361,7 +361,8 @@ export async function pardon(id: string, author: string): Promise<Offence> {
     }
     await creditPlayer(offence.playerId, movement('credit'));
   }
-  const pardonable = or(eq(offences.status, 'settled'), and(eq(offences.status, 'open'), unclaimed(now)));
+  // A fine begun may have been taken already: its settlement ends first, then there is something to give back.
+  const pardonable = or(eq(offences.status, 'settled'), and(eq(offences.status, 'open'), isNull(offences.finePlanned), unclaimed(now)));
   const [row] = await db
     .update(offences)
     .set({ status: 'pardoned', pardonedBy: author, closedAt: now })
