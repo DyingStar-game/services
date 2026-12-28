@@ -18,7 +18,7 @@ import { withLivePlaytime } from '../services/playtime.service.js';
 import { getRadioChannels } from '../services/radio.service.js';
 import { listReputationEvents } from '../services/reputation.service.js';
 import { listActiveSanctions } from '../services/sanctions.service.js';
-import { limitQuery, profilePatchBody, requestIdParams } from './schemas.js';
+import { limitQuery, profilePatchBody, radioQuery, requestIdParams } from './schemas.js';
 
 /** Router for the current player's profile and history. */
 export const meRoutes: IRouter = Router();
@@ -92,8 +92,9 @@ meRoutes.get(
 /** GET /radio — Radio channels of the player: their squad's, and the command's for its leaders. */
 meRoutes.get(
   '/radio',
+  validate(radioQuery, 'query'),
   asyncHandler(async (req, res) => {
-    res.json(await getRadioChannels(requirePlayer(req).id));
+    res.json(await getRadioChannels(requirePlayer(req).id, req.query.corporationId as string | undefined));
   }),
 );
 

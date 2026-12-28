@@ -210,8 +210,13 @@ paths:
       summary: Who is on my radio channels
       description: >
         Two channels, as a chain of command. `squad`: every member of the caller's squad. `command`:
-        the CEO, the ranks holding `manage_members` and the squad leaders of the caller's (first)
+        the CEO, the ranks holding `manage_members` and the squad leaders of the chosen
         corporation; null for whoever is not one of them.
+      parameters:
+        - name: corporationId
+          in: query
+          description: Whose command; the caller's first corporation by name when absent or not theirs
+          schema: { type: string, format: uuid }
       responses:
         '200':
           description: Each channel, or null when the caller is not on it

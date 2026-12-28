@@ -7,7 +7,7 @@ import { and, eq, or, sql } from 'drizzle-orm';
 
 import { db } from '../db/connection.js';
 import { corporationMembers, corporationRanks, groupMembers, groups } from '../db/schema/index.js';
-import { listCorporationMemberships } from './corporations.service.js';
+import { getCorporationMembership, listCorporationMemberships } from './corporations.service.js';
 import { getPlayerGroup } from './groups.service.js';
 
 /** One channel: what it belongs to, and the players on it (the caller included). */
@@ -43,14 +43,16 @@ async function commandOf(corporationId: string): Promise<string[]> {
 }
 
 /**
- * The radio channels of a player. With several corporations, the first by name, as in the chat.
+ * The radio channels of a player.
  * @param playerId - Player id.
+ * @param corporationId - Whose command, for a player of several corporations; the first by name when not given or
+ *   when they do not belong to it.
  * @returns Each channel, or null when the player is not on it.
  */
-export async function getRadioChannels(playerId: string): Promise<RadioChannels> {
-  const [membership, corporations] = await Promise.all([
+export async function getRadioChannels(playerId: string, corporationId?: string): Promise<RadioChannels> {
+  const [membership, chosen] = await Promise.all([
     getPlayerGroup(playerId),
-    listCorporationMemberships(playerId, 1, 0),
+    corporationId ? getCorporationMembership(corporationId, playerId) : null,
   ]);
   let squad: RadioChannel | null = null;
   if (membership) {
@@ -59,7 +61,7 @@ export async function getRadioChannels(playerId: string): Promise<RadioChannels>
     squad = { id, name, members: rows.map((row) => row.playerId).sort() };
   }
   let command: RadioChannel | null = null;
-  const corporation = corporations.items[0]?.corporation;
+  const corporation = (chosen ?? (await listCorporationMemberships(playerId, 1, 0)).items[0])?.corporation;
   if (corporation) {
     const members = await commandOf(corporation.id);
     if (members.includes(playerId)) command = { id: corporation.id, name: corporation.name, members };

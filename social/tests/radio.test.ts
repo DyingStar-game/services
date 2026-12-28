@@ -71,4 +71,13 @@ describe('radio channels', () => {
   it('leaves a squad leader of no corporation out of the command', async () => {
     expect(await getRadioChannels(STRANGER)).toMatchObject({ squad: { members: [STRANGER] }, command: null });
   });
+
+  it('follows the chosen corporation, and only one the player belongs to', async () => {
+    const [{ id }] = await db.insert(corporations).values({ name: 'Zenith', ticker: 'ZEN', ceoId: CEO }).returning();
+    const [rank] = await db.insert(corporationRanks).values({ corporationId: id, name: 'CEO', isCeo: true }).returning();
+    await db.insert(corporationMembers).values({ corporationId: id, playerId: CEO, rankId: rank.id });
+    expect((await getRadioChannels(CEO)).command?.name).toBe('Exil');
+    expect(await getRadioChannels(CEO, id)).toMatchObject({ command: { name: 'Zenith', members: [CEO] } });
+    expect((await getRadioChannels(LEADER, id)).command?.name).toBe('Exil');
+  });
 });

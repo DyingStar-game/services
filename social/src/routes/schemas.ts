@@ -195,6 +195,8 @@ export const npcCorporationBody = z.object({
 export const corporationQueryRequired = z.object({ corporationId: uuidSchema });
 /** With `corporationId`: one membership; without: a page of them (`limit`/`offset`). */
 export const corporationQueryOptional = limitQuery.extend({ corporationId: uuidSchema.optional() });
+/** Whose command channel, for a player of several corporations. */
+export const radioQuery = z.object({ corporationId: uuidSchema.optional() });
 
 // ── Corporations ────────────────────────────────────────────────────────────
 
