@@ -640,6 +640,33 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Roads'
+  /api/admin/events:
+    get:
+      tags:
+      - Admin views
+      operationId: getEvents
+      summary: What the villages live through now and in the days to come (ADR 0027)
+      parameters:
+      - $ref: '#/components/parameters/federation'
+      - name: village
+        in: query
+        description: That one only
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      - name: days
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 30
+          default: 7
+      responses:
+        '200':
+          description: Events
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Events'
   /api/admin/past:
     get:
       tags:
@@ -2349,6 +2376,73 @@ components:
           description: lat, lon, lat, lon… in degrees, from the route's first village to its second
           items:
             type: number
+    Events:
+      type: object
+      description: A kind of event is known by what is said of it here; one more needs nothing of who shows them
+      required: [kinds, events]
+      properties:
+        kinds:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventKind'
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/VillageEvent'
+    EventText:
+      type: object
+      required: [en, fr]
+      properties:
+        en:
+          type: string
+        fr:
+          type: string
+    EventKind:
+      type: object
+      required: [id, family, name, foreseen]
+      properties:
+        id:
+          type: string
+        family:
+          type: string
+          description: 'What it is about, among a few: `security`, `people`, `technical`; more may come'
+        name:
+          $ref: '#/components/schemas/EventText'
+        foreseen:
+          type: boolean
+          description: Its events are known days ahead
+    VillageEvent:
+      type: object
+      required: [id, kind, villageId, from, to, villageHour, subject]
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+        villageId:
+          $ref: '#/components/schemas/Uuid'
+        from:
+          type: integer
+          description: Unix seconds; with a `villageHour`, a moment of the village's day it happens on
+        to:
+          type: [integer, 'null']
+          description: Null until someone puts an end to it
+        villageHour:
+          oneOf:
+          - type: object
+            required: [at, lasts]
+            description: It happens at that hour (0 to 24) of the village's own day, for so many of its hours
+            properties:
+              at:
+                type: number
+              lasts:
+                type: number
+          - type: 'null'
+        subject:
+          oneOf:
+          - $ref: '#/components/schemas/EventText'
+          - type: 'null'
+          description: What it bears on (a machine), when its kind does not say it all
     Past:
       type: object
       required:

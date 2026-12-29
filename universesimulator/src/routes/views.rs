@@ -96,6 +96,23 @@ pub async fn roads(State(st): State<AppState>, Query(q): Query<FederationQuery>)
 }
 
 #[derive(Debug, Deserialize)]
+pub struct EventsQuery {
+    pub federation: Option<Uuid>,
+    pub village: Option<Uuid>,
+    pub days: Option<i64>,
+}
+
+/// No further ahead than this many days.
+const EVENTS_MOST_DAYS: i64 = 30;
+
+/// What the villages live through now and in the days to come, whatever its kind (ADR 0027).
+pub async fn events(State(st): State<AppState>, Query(q): Query<EventsQuery>) -> Result<Json<crate::events::Told>> {
+    let fed = federation(&st, q.federation).await?;
+    let days = q.days.unwrap_or(7).clamp(1, EVENTS_MOST_DAYS);
+    Ok(Json(crate::events::tell(&st, &fed, q.village, OffsetDateTime::now_utc().unix_timestamp(), days).await?))
+}
+
+#[derive(Debug, Deserialize)]
 pub struct PastQuery {
     pub federation: Option<Uuid>,
     pub village: Option<Uuid>,

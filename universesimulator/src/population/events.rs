@@ -30,9 +30,20 @@ pub const AHEAD_H: f64 = 2.0;
 /// The same for a convoy: more than a day of any village, whose people live that whole day otherwise.
 pub const CONVOY_AHEAD_H: f64 = 48.0;
 
-/// When the last event of this kind began, `ahead_h` hours from now at the latest. There is one in each window of `every_h`
+/// When the inspection of a window of `every_h` hours begins.
+fn inspection_from(seed: i64, village: u128, window: f64, every_h: f64) -> f64 {
+    (window + Rng::for_step(seed, village ^ 0x0ca9_0000, window as u64).unit()) * every_h
+}
+
+/// The moment of the convoy of a window: in its first half, so that two never come so close that one would be told
+/// before the other has passed.
+fn convoy_at(seed: i64, village: u128, window: f64, every_h: f64) -> f64 {
+    (window + Rng::for_step(seed, village ^ 0x0c04_0000, window as u64).unit() / 2.0) * every_h
+}
+
+/// When the last inspection began, `ahead_h` hours from now at the latest. There is one in each window of `every_h`
 /// hours, at a moment of its own.
-fn last(seed: i64, village: u128, salt: u128, now_h: f64, every_h: f64, ahead_h: f64) -> Option<f64> {
+fn last(seed: i64, village: u128, now_h: f64, every_h: f64, ahead_h: f64) -> Option<f64> {
     if every_h <= 0.0 {
         return None;
     }
@@ -40,12 +51,11 @@ fn last(seed: i64, village: u128, salt: u128, now_h: f64, every_h: f64, ahead_h:
     [window, window - 1.0]
         .into_iter()
         .filter(|w| *w >= 0.0)
-        .map(|w| (w + Rng::for_step(seed, village ^ salt, w as u64).unit()) * every_h)
+        .map(|w| inspection_from(seed, village, w, every_h))
         .find(|from| *from <= now_h + ahead_h)
 }
 
-/// The last convoy, or the one about to come. Each is in the first half of its window: two never come so close that one
-/// would be told before the other has passed.
+/// The last convoy, or the one about to come.
 fn convoy(seed: i64, village: u128, now_h: f64, s: &Settings) -> Option<Convoy> {
     let every_h = s.get("event_convoy_every_days") * 24.0;
     if every_h <= 0.0 {
@@ -53,7 +63,7 @@ fn convoy(seed: i64, village: u128, now_h: f64, s: &Settings) -> Option<Convoy> 
     }
     let ahead_h = CONVOY_AHEAD_H.min(every_h / 4.0);
     let window = ((now_h + ahead_h) / every_h).floor();
-    let moment = |w: f64| (w + Rng::for_step(seed, village ^ 0x0c04_0000, w as u64).unit() / 2.0) * every_h;
+    let moment = |w: f64| convoy_at(seed, village, w, every_h);
     let w = [window, window - 1.0].into_iter().filter(|w| *w >= 0.0).find(|w| moment(*w) <= now_h + ahead_h)?;
     let at = moment(w);
     Some(Convoy { at, number: w as u64, until: at + s.get("event_convoy_fade_days").max(0.0) * 24.0 })
@@ -61,11 +71,34 @@ fn convoy(seed: i64, village: u128, now_h: f64, s: &Settings) -> Option<Convoy> 
 
 /// `now_h`: hours since the epoch.
 pub fn at(seed: i64, village: u128, now_h: f64, s: &Settings) -> Events {
-    let inspection = last(seed, village, 0x0ca9_0000, now_h, s.get("event_inspection_every_days") * 24.0, AHEAD_H);
+    let inspection = last(seed, village, now_h, s.get("event_inspection_every_days") * 24.0, AHEAD_H);
     Events {
         inspection: inspection.map(|from| (from, from + s.get("event_inspection_hours"))).filter(|(_, to)| now_h < *to),
         convoy: convoy(seed, village, now_h, s),
     }
+}
+
+/// The windows of `every_h` hours met between two moments, from `before_h` hours earlier.
+fn windows(from_h: f64, to_h: f64, every_h: f64, before_h: f64) -> impl Iterator<Item = f64> {
+    let first = ((from_h - before_h) / every_h).floor().max(0.0) as u64;
+    let end = if every_h > 0.0 && to_h >= from_h { (to_h / every_h).floor() as u64 + 1 } else { first };
+    (first..end).map(|w| w as f64)
+}
+
+/// The inspections under way between two moments (hours since the epoch), from and to, with the settings of today.
+pub fn inspections(seed: i64, village: u128, from_h: f64, to_h: f64, s: &Settings) -> Vec<(f64, f64)> {
+    let (every, lasts) = (s.get("event_inspection_every_days") * 24.0, s.get("event_inspection_hours"));
+    windows(from_h, to_h, every, lasts)
+        .map(|w| inspection_from(seed, village, w, every))
+        .map(|from| (from, from + lasts))
+        .filter(|(from, to)| *from <= to_h && *to > from_h)
+        .collect()
+}
+
+/// The moments of the convoys between two others, likewise.
+pub fn convoys(seed: i64, village: u128, from_h: f64, to_h: f64, s: &Settings) -> Vec<f64> {
+    let every = s.get("event_convoy_every_days") * 24.0;
+    windows(from_h, to_h, every, 0.0).map(|w| convoy_at(seed, village, w, every)).filter(|at| (from_h..=to_h).contains(at)).collect()
 }
 
 #[cfg(test)]
@@ -101,6 +134,27 @@ mod tests {
         }
         assert!(all.last().unwrap().1.number - all[0].1.number >= 36, "none is left out");
         assert_ne!(at(1, 3, 5000.0, &s).convoy, at(1, 4, 5000.0, &s).convoy, "not everywhere at once");
+    }
+
+    #[test]
+    fn what_is_foreseen_is_what_comes() {
+        let s = settings(&[("event_inspection_every_days", 7.0), ("event_inspection_hours", 12.0), ("event_convoy_every_days", 10.0)]);
+        let (from, to) = (5000.0, 5000.0 + 24.0 * 60.0);
+        let (inspections, convoys) = (inspections(1, 3, from, to, &s), convoys(1, 3, from, to, &s));
+        assert!((8..=10).contains(&inspections.len()) && (5..=7).contains(&convoys.len()), "{inspections:?} {convoys:?}");
+        let mut met = (vec![], vec![]);
+        for h in 5000..5000 + 24 * 60 {
+            let e = at(1, 3, h as f64, &s);
+            if let Some(i) = e.inspection.filter(|(from, _)| *from <= h as f64 && !met.0.contains(&(*from, from + 12.0))) {
+                met.0.push(i);
+            }
+            if let Some(c) = e.convoy.filter(|c| c.at >= from && c.at <= h as f64 && !met.1.contains(&c.at)) {
+                met.1.push(c.at);
+            }
+        }
+        assert_eq!((inspections, convoys), met);
+        let off = settings(&[("event_inspection_every_days", 0.0), ("event_convoy_every_days", 0.0)]);
+        assert!(super::inspections(1, 3, from, to, &off).is_empty() && super::convoys(1, 3, from, to, &off).is_empty());
     }
 
     #[test]

@@ -67,6 +67,7 @@ pub fn build(st: AppState) -> Router {
         .route("/network", get(views::network))
         .route("/roads", get(views::roads))
         .route("/past", get(views::past))
+        .route("/events", get(views::events))
         .route("/stock-history", get(views::stock_history))
         .route("/price-history", get(views::price_history))
         .route("/local-prices", get(views::local_prices))

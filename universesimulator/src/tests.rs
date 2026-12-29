@@ -1147,6 +1147,27 @@ async fn http_villages_and_auth(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!body["points"].as_array().unwrap().is_empty());
 
+    // The events: what is out of order now, and what is drawn for the days to come.
+    let fed_id: Uuid = sqlx::query_scalar("SELECT federation_id FROM villages WHERE id = $1").bind(id(V1)).fetch_one(&st.pool).await.unwrap();
+    crate::db::machines::upsert(&st.pool, id(0xE1), fed_id, id(V1), "refinery").await.unwrap();
+    crate::db::machines::break_machine(&st.pool, id(0xE1)).await.unwrap();
+    let (status, body) = call(&st, "GET", "/api/admin/events?days=30", &admin, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let of = |body: &Value, kind: &str| body["events"].as_array().unwrap().iter().filter(|e| e["kind"] == kind).cloned().collect::<Vec<_>>();
+    let broken = of(&body, "breakdown");
+    assert_eq!(broken[0]["subject"], json!({ "en": "refinery", "fr": "raffinerie" }));
+    assert_eq!((&broken[0]["villageId"], &broken[0]["to"]), (&json!(id(V1)), &Value::Null));
+    assert!((9..=18).contains(&of(&body, "inspection").len()), "one a week for three villages");
+    let convoys = of(&body, "convoy");
+    assert!((4..=12).contains(&convoys.len()), "one every two weeks: {}", convoys.len());
+    assert_eq!(convoys[0]["villageHour"]["at"], 10.0);
+    // Whatever happens is of a kind that is told.
+    let kinds: Vec<&Value> = body["kinds"].as_array().unwrap().iter().map(|k| &k["id"]).collect();
+    assert!(body["events"].as_array().unwrap().iter().all(|e| kinds.contains(&&e["kind"])));
+    let (_, body) = call(&st, "GET", &format!("/api/admin/events?days=30&village={}", id(V2)), &admin, None).await;
+    assert!(!body["events"].as_array().unwrap().is_empty());
+    assert!(body["events"].as_array().unwrap().iter().all(|e| e["villageId"] == json!(id(V2))));
+
     // The past: the same stock two hours ago, and nothing before it was first written down.
     let water = catalog::find_resource(&st.pool, Some("water"), None).await.unwrap().unwrap().id;
     sqlx::query("INSERT INTO stock_history (warehouse_id, resource_id, quantity, held, tick_at) SELECT s.warehouse_id, s.resource_id, 70, 20, date_trunc('hour', now()) - interval '3 hours' FROM stock_levels s JOIN warehouses w ON w.id = s.warehouse_id WHERE w.village_id = $1 AND s.resource_id = $2").bind(id(V3)).bind(water).execute(&st.pool).await.unwrap();

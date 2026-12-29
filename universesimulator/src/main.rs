@@ -3,6 +3,7 @@ mod clients;
 mod config;
 mod db;
 mod error;
+mod events;
 mod graph;
 mod import;
 mod metrics;
