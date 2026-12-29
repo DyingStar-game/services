@@ -65,6 +65,7 @@ pub fn build(st: AppState) -> Router {
         // Supervision views (adminpanel)
         .route("/dashboard", get(views::dashboard))
         .route("/network", get(views::network))
+        .route("/roads", get(views::roads))
         .route("/stock-history", get(views::stock_history))
         .route("/price-history", get(views::price_history))
         .route("/local-prices", get(views::local_prices))

@@ -34,6 +34,7 @@ pub fn build(cfg: &Config) -> Clients {
         economie: Arc::new(HttpEconomie(api("economie", &cfg.economie_api_url))),
         persistence: Arc::new(HttpPersistence(Upstream::new("persistence", &cfg.persistence_api_url, http.clone(), None))),
         law: Arc::new(HttpLaw(api("law", cfg.law_api_url.as_deref().unwrap_or_default()))),
+        terrain: Arc::new(terrain::HttpTerrain::new(cfg.terrain_url.as_deref(), &cfg.terrain_channel, http.clone())),
     }
 }
 

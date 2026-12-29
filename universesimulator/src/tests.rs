@@ -72,6 +72,8 @@ fn config() -> Config {
         economie_api_url: String::new(),
         persistence_api_url: String::new(),
         law_api_url: None,
+        terrain_url: None,
+        terrain_channel: "dev".into(),
         persistence_validate: true,
         http_timeout_ms: 1000,
     }
@@ -297,6 +299,87 @@ async fn a_world_that_answers_no_village_keeps_its_routes_and_says_so(pool: PgPo
     assert_eq!(world::list_routes(&st.pool, None).await.unwrap().len(), routes, "the routes are kept");
     assert!(world::get_village(&st.pool, id(V1)).await.unwrap().unwrap().active, "and the villages on");
     assert!(report.errors.iter().any(|e| e.contains("WORLD_EMPTY") || e.contains("no village")), "{:?}", report.errors);
+}
+
+/// Villages on the ground, 20 km apart on the equator; V4, between V1 and V2, is not simulated.
+fn populate_ground(fake: &FakeWorld) {
+    let p = id(PLANET);
+    for (village, depot, name, km) in [(V1, Some(D1), "M0001", 0.0), (V4, None, "M0004", 10.0), (V2, Some(D2), "F0002", 20.0), (V3, Some(D3A), "C0003", 40.0)] {
+        let [x, y, z] = on_ground(km, 0.0).map(|n| n * GROUND);
+        let at = json!({ "x": x, "y": y, "z": z });
+        fake.add_item(id(village), "poi_village", p, json!({ "name": name, "type": "mining", "population": 100, "position": at }));
+        if let Some(depot) = depot {
+            fake.add_item(id(depot), "cargo_depot", p, json!({ "name": "cargo_depot", "poi_uuid": id(village).to_string(), "position": at }));
+        }
+    }
+}
+
+const GROUND: f64 = 6_000_000.0;
+
+fn on_ground(east_km: f64, north_km: f64) -> [f64; 3] {
+    crate::roads::direction((north_km * 1000.0 / GROUND).to_degrees(), (east_km * 1000.0 / GROUND).to_degrees())
+}
+
+async fn route_m(st: &AppState, a: u128, b: u128) -> f64 {
+    let routes = world::list_routes(&st.pool, None).await.unwrap();
+    let route = routes.iter().find(|r| [r.from_village_id, r.to_village_id] == [id(a), id(b)] || [r.from_village_id, r.to_village_id] == [id(b), id(a)]).unwrap();
+    assert!(!route.auto || (route.cost - route.distance_m / 1000.0).abs() < 1e-9, "its cost follows");
+    route.distance_m
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn routes_are_as_long_as_the_roads_of_the_game(pool: PgPool) {
+    let fake = Arc::new(FakeWorld::new());
+    populate_ground(&fake);
+    let st = state(pool, fake.clone(), config());
+    let import = || async { import::import(&st, world_file(1_000_000)).await.unwrap() };
+    let ways = || async {
+        let (status, body) = call(&st, "GET", "/api/admin/roads", &[("x-player-id", &id(0xAD).to_string()), ("x-player-roles", "admin")], None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body["ways"].clone()
+    };
+
+    // Nothing is known of the roads: straight lines.
+    import().await;
+    assert!((route_m(&st, V1, V2).await - 20_000.0).abs() < 1.0);
+    assert_eq!(ways().await, Value::Null);
+
+    // From V1 to V2 through a village that is not simulated; none to V3.
+    let bend = |from: f64, to: f64| vec![on_ground(from + 0.5, 0.0), on_ground((from + to) / 2.0, 5.0), on_ground(to - 0.5, 0.0)];
+    fake.with(|s| s.roads = Some(("v1".into(), vec![bend(0.0, 10.0), bend(10.0, 20.0)])));
+    assert_eq!(import().await.roads, 1);
+    let by_road = route_m(&st, V1, V2).await;
+    assert!((26_000.0..30_000.0).contains(&by_road), "{by_road}");
+    assert!((route_m(&st, V2, V3).await - 20_000.0).abs() < 1.0);
+    let found = ways().await;
+    assert_eq!(found.as_array().unwrap().len(), 1);
+    assert_eq!(found[0]["metres"], json!(by_road));
+    let route = world::list_routes(&st.pool, None).await.unwrap().into_iter().find(|r| json!(r.id) == found[0]["routeId"]).unwrap();
+    let start = if route.from_village_id == id(V1) { 0.0 } else { (20_000.0 / GROUND).to_degrees() };
+    assert!((found[0]["line"][1].as_f64().unwrap() - start).abs() < 1e-4, "from the route's own first village");
+
+    // Nothing changed: not read again, and kept. The terrain away: kept too.
+    import().await;
+    assert_eq!(fake.with(|s| s.roads_read), 1);
+    fake.with(|s| s.terrain_down = true);
+    import().await;
+    assert_eq!(route_m(&st, V1, V2).await, by_road);
+
+    // An admin's own length stays, and the road is still known. The roads are published anew: read again.
+    world::upsert_route(&st.pool, &world::TravelRouteInput { from_village_id: route.from_village_id, to_village_id: route.to_village_id, distance_m: 7.0, cost: None, bidirectional: true, active: true }).await.unwrap();
+    fake.with(|s| {
+        s.terrain_down = false;
+        s.roads.as_mut().unwrap().0 = "v2".into();
+    });
+    import().await;
+    assert_eq!(fake.with(|s| s.roads_read), 2);
+    assert_eq!(route_m(&st, V1, V2).await, 7.0);
+    assert_eq!(ways().await[0]["metres"], json!(by_road));
+
+    // Roads taken away: straight again.
+    fake.with(|s| s.roads = Some(("v3".into(), vec![])));
+    assert_eq!(import().await.roads, 0);
+    assert_eq!(ways().await, json!([]));
 }
 
 /// Each environment gives its planet its own uuid: the import finds the planet by its name in the

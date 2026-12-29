@@ -5,6 +5,7 @@
 pub mod fake;
 pub mod http;
 pub mod live;
+pub mod terrain;
 pub mod token;
 
 use std::sync::Arc;
@@ -15,6 +16,7 @@ use uuid::Uuid;
 
 use crate::config::{Config, ExternalMode};
 use crate::error::Result;
+use crate::roads::Direction;
 
 // ── Social ───────────────────────────────────────────────────────────────────
 
@@ -384,6 +386,17 @@ pub fn scene_name(scenename: &str) -> &str {
     file.strip_suffix(".tscn").unwrap_or(file)
 }
 
+// ── Terrain ──────────────────────────────────────────────────────────────────
+
+/// The ground the game publishes; `ground` is a body's internal name (`tarsis_3`).
+#[async_trait]
+pub trait TerrainClient: Send + Sync {
+    /// Version of the roads of a body; None when none are published, or without a terrain service.
+    async fn roads_version(&self, ground: &str) -> Result<Option<String>>;
+    /// The pieces of road around some places; no railway.
+    async fn roads_near(&self, ground: &str, places: &[Direction]) -> Result<Vec<Vec<Direction>>>;
+}
+
 // ── Bundle ───────────────────────────────────────────────────────────────────
 
 #[derive(Clone)]
@@ -394,6 +407,7 @@ pub struct Clients {
     pub economie: Arc<dyn EconomieClient>,
     pub persistence: Arc<dyn PersistenceClient>,
     pub law: Arc<dyn LawClient>,
+    pub terrain: Arc<dyn TerrainClient>,
 }
 
 impl Clients {
@@ -411,7 +425,8 @@ impl Clients {
             mission: world.clone(),
             economie: world.clone(),
             persistence: world.clone(),
-            law: world,
+            law: world.clone(),
+            terrain: world,
         }
     }
 }

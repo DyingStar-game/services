@@ -625,6 +625,21 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Network'
+  /api/admin/roads:
+    get:
+      tags:
+      - Admin views
+      operationId: getRoads
+      summary: The road of the game each active route follows (ADR 0025)
+      parameters:
+      - $ref: '#/components/parameters/federation'
+      responses:
+        '200':
+          description: Roads
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Roads'
   /api/admin/stock-history:
     get:
       tags:
@@ -2270,6 +2285,7 @@ components:
           $ref: '#/components/schemas/Uuid'
         distanceM:
           type: number
+          description: By the road of the game, or in a straight line where it has none; as written for an admin route
         cost:
           type: number
         bidirectional:
@@ -2280,6 +2296,32 @@ components:
           type: boolean
           description: Created by the import and recomputed by it (nearest neighbours); false for an admin route, never removed
             by the import
+    Roads:
+      type: object
+      required:
+      - ways
+      properties:
+        ways:
+          type: [array, 'null']
+          description: Null when nothing is known of the roads; a route missing from the list has none
+          items:
+            $ref: '#/components/schemas/Road'
+    Road:
+      type: object
+      required:
+      - routeId
+      - metres
+      - line
+      properties:
+        routeId:
+          $ref: '#/components/schemas/Uuid'
+        metres:
+          type: number
+        line:
+          type: array
+          description: lat, lon, lat, lon… in degrees, from the route's first village to its second
+          items:
+            type: number
     TravelRouteInput:
       type: object
       additionalProperties: false
@@ -3644,6 +3686,9 @@ components:
           type: integer
         routesCreated:
           type: integer
+        roads:
+          type: integer
+          description: Automatic routes that follow a road of the game (ADR 0025); the others are straight lines
         initialStocksApplied:
           type: integer
         minted:

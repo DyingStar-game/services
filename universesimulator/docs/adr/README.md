@@ -41,3 +41,4 @@ with the same conventions as the admin panel (`adminpanel/docs/adr`).
 | [0022](./0022-infra-repairs.md) | Infra repairs: ARES Infra has what players damaged repaired, and the culprit pays | Proposed | 2026-12-08 |
 | [0023](./0023-laws-judge-the-damage.md) | The laws of the village judge the damage | Proposed | 2026-12-27 |
 | [0024](./0024-forecasts.md) | Forecasts: the engine played ahead, in memory | Proposed | 2026-12-30 |
+| [0025](./0025-distances-by-road.md) | Distances by the roads of the game | Proposed | 2026-12-30 |

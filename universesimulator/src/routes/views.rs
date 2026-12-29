@@ -89,6 +89,12 @@ pub async fn network(State(st): State<AppState>, Query(q): Query<FederationQuery
     })))
 }
 
+/// The road of the game each active route follows; `ways: null` when nothing is known of the roads.
+pub async fn roads(State(st): State<AppState>, Query(q): Query<FederationQuery>) -> Result<Json<Value>> {
+    let fed = federation(&st, q.federation).await?;
+    Ok(Json(json!({ "ways": crate::db::roads::list(&st.pool, fed.id).await? })))
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StockHistoryQuery {

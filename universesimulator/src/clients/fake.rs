@@ -61,6 +61,11 @@ pub struct FakeState {
     pub pois: HashMap<Uuid, NewPoi>,
     /// The places each power governs.
     pub places: HashMap<Uuid, Vec<GovernedPlace>>,
+    /// The roads of the ground and their version, when it has some.
+    pub roads: Option<(String, Vec<Vec<Direction>>)>,
+    /// Times the roads were read.
+    pub roads_read: usize,
+    pub terrain_down: bool,
     /// What the laws were asked to judge, once per key.
     pub facts: Vec<DamageFact>,
     pub law_down: bool,
@@ -519,4 +524,18 @@ impl PersistenceClient for FakeWorld {
 /// An error as the economy answers it.
 fn upstream(status: u16, code: &str) -> crate::error::AppError {
     crate::error::AppError::Upstream { service: "economie", status, code: code.into(), message: String::new() }
+}
+
+#[async_trait]
+impl TerrainClient for FakeWorld {
+    async fn roads_version(&self, _ground: &str) -> Result<Option<String>> {
+        self.with(|s| if s.terrain_down { Err(err("terrain", 502, "UPSTREAM_FAILED")) } else { Ok(s.roads.as_ref().map(|(version, _)| version.clone())) })
+    }
+
+    async fn roads_near(&self, _ground: &str, _places: &[Direction]) -> Result<Vec<Vec<Direction>>> {
+        self.with(|s| {
+            s.roads_read += 1;
+            Ok(s.roads.as_ref().map(|(_, roads)| roads.clone()).unwrap_or_default())
+        })
+    }
 }
