@@ -8,5 +8,6 @@ pub mod inspections;
 pub mod machines;
 pub mod orders;
 pub mod population;
+pub mod past;
 pub mod roads;
 pub mod world;

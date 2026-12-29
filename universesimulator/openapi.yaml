@@ -640,6 +640,33 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Roads'
+  /api/admin/past:
+    get:
+      tags:
+      - Admin views
+      operationId: getPast
+      summary: The villages over the last days, at round instants (ADR 0026)
+      parameters:
+      - $ref: '#/components/parameters/federation'
+      - name: village
+        in: query
+        description: That one only
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      - name: days
+        in: query
+        description: No further than the history kept (`SIM_HISTORY_DAYS`)
+        schema:
+          type: integer
+          minimum: 1
+          default: 7
+      responses:
+        '200':
+          description: The past
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Past'
   /api/admin/stock-history:
     get:
       tags:
@@ -2322,6 +2349,55 @@ components:
           description: lat, lon, lat, lon… in degrees, from the route's first village to its second
           items:
             type: number
+    Past:
+      type: object
+      required:
+      - stepMinutes
+      - times
+      - villages
+      properties:
+        stepMinutes:
+          type: integer
+        times:
+          type: array
+          description: Oldest first, from the first thing written down; empty when there is none
+          items:
+            type: string
+            format: date-time
+        villages:
+          type: array
+          items:
+            $ref: '#/components/schemas/PastVillage'
+    PastVillage:
+      type: object
+      description: One value for each instant; null when nothing was written down around it
+      required:
+      - villageId
+      - population
+      - stocks
+      properties:
+        villageId:
+          $ref: '#/components/schemas/Uuid'
+        population:
+          type: array
+          description: The count of the instant's day
+          items:
+            type: [integer, 'null']
+        stocks:
+          type: array
+          items:
+            type: object
+            required:
+            - resourceId
+            - available
+            properties:
+              resourceId:
+                $ref: '#/components/schemas/Uuid'
+              available:
+                type: array
+                description: Quantity less what was held for deliveries, over its active warehouses
+                items:
+                  type: [integer, 'null']
     TravelRouteInput:
       type: object
       additionalProperties: false

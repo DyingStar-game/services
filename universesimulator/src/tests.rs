@@ -1147,6 +1147,23 @@ async fn http_villages_and_auth(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!body["points"].as_array().unwrap().is_empty());
 
+    // The past: the same stock two hours ago, and nothing before it was first written down.
+    let water = catalog::find_resource(&st.pool, Some("water"), None).await.unwrap().unwrap().id;
+    sqlx::query("INSERT INTO stock_history (warehouse_id, resource_id, quantity, held, tick_at) SELECT s.warehouse_id, s.resource_id, 70, 20, date_trunc('hour', now()) - interval '3 hours' FROM stock_levels s JOIN warehouses w ON w.id = s.warehouse_id WHERE w.village_id = $1 AND s.resource_id = $2").bind(id(V3)).bind(water).execute(&st.pool).await.unwrap();
+    let (status, body) = call(&st, "GET", &format!("/api/admin/past?days=1&village={}", id(V3)), &admin, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["stepMinutes"], 15);
+    let frames = body["times"].as_array().unwrap().len();
+    assert!((13..=16).contains(&frames), "from the first thing written down: {frames}");
+    assert_eq!(body["villages"].as_array().unwrap().len(), 1);
+    assert_eq!(body["villages"][0]["population"].as_array().unwrap().len(), frames);
+    let past = body["villages"][0]["stocks"].as_array().unwrap().iter().find(|s| s["resourceId"] == json!(water)).unwrap();
+    assert_eq!(past["available"][0], 100, "both warehouses, less what was held");
+    assert_eq!(past["available"][1], Value::Null, "nothing written down then");
+    let (_, body) = call(&st, "GET", "/api/admin/past?days=9999", &admin, None).await;
+    assert_eq!(body["villages"].as_array().unwrap().len(), 3);
+    assert_eq!(body["stepMinutes"], 240, "no further than the history kept");
+
     // Policy edition: coherence checked.
     let water_id = catalog::find_resource(&st.pool, Some("water"), None).await.unwrap().unwrap().id;
     let (status, _) = call(&st, "PUT", "/api/admin/village-policies", &admin, Some(json!({ "villageId": id(V2), "resourceId": water_id, "minThreshold": 50, "targetLevel": 10 }))).await;

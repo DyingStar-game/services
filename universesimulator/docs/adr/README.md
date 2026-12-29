@@ -42,3 +42,4 @@ with the same conventions as the admin panel (`adminpanel/docs/adr`).
 | [0023](./0023-laws-judge-the-damage.md) | The laws of the village judge the damage | Proposed | 2026-12-27 |
 | [0024](./0024-forecasts.md) | Forecasts: the engine played ahead, in memory | Proposed | 2026-12-30 |
 | [0025](./0025-distances-by-road.md) | Distances by the roads of the game | Proposed | 2026-12-30 |
+| [0026](./0026-the-past.md) | The past, read at round instants | Proposed | 2026-12-29 |

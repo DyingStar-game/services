@@ -96,6 +96,20 @@ pub async fn roads(State(st): State<AppState>, Query(q): Query<FederationQuery>)
 }
 
 #[derive(Debug, Deserialize)]
+pub struct PastQuery {
+    pub federation: Option<Uuid>,
+    pub village: Option<Uuid>,
+    pub days: Option<i64>,
+}
+
+/// The villages over the last days, at round instants (ADR 0026); no further than the history kept.
+pub async fn past(State(st): State<AppState>, Query(q): Query<PastQuery>) -> Result<Json<crate::db::past::Past>> {
+    let fed = federation(&st, q.federation).await?;
+    let days = q.days.unwrap_or(7).clamp(1, st.cfg.sim_history_days.max(1));
+    Ok(Json(crate::db::past::read(&st.pool, fed.id, q.village, OffsetDateTime::now_utc(), days).await?))
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StockHistoryQuery {
     pub village: Option<Uuid>,
