@@ -107,6 +107,21 @@ pub async fn next_to_break(pool: &PgPool, federation: Uuid) -> Result<Option<Uui
     .await?)
 }
 
+/// The machine a planned breakdown breaks: as `next_to_break`, in that village.
+pub async fn to_break_in(pool: &PgPool, village: Uuid) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "SELECT m.id FROM machines m
+         WHERE m.village_id = $1 AND m.seen_at > now() - INTERVAL '1 day'
+           AND NOT EXISTS (
+               SELECT 1 FROM machine_breakdowns b JOIN machines o ON o.id = b.machine_id
+               WHERE o.village_id = m.village_id AND b.repaired_at IS NULL)
+         ORDER BY m.last_repaired_at NULLS FIRST, md5(m.id::text) LIMIT 1",
+    )
+    .bind(village)
+    .fetch_optional(pool)
+    .await?)
+}
+
 /// The active villages with a machine the game server listed in the last day: those players go to.
 pub async fn villages_with_machines(pool: &PgPool, federation: Uuid) -> Result<usize> {
     let n: i64 = sqlx::query_scalar(

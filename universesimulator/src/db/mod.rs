@@ -7,6 +7,7 @@ pub mod history;
 pub mod inspections;
 pub mod machines;
 pub mod orders;
+pub mod planned;
 pub mod population;
 pub mod past;
 pub mod roads;

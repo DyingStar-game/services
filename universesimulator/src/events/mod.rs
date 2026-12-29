@@ -1,15 +1,17 @@
-//! What the villages live through, whatever its kind (ADR 0027). A kind is a [`Source`]: it names itself and gives its
+//! What the villages live through, whatever its kind (ADR 0027), and what people plan for them (`plan`, ADR 0028). A kind is a [`Source`]: it names itself and gives its
 //! events; who shows them needs to know nothing more. A new kind is one more source in [`SOURCES`].
 
-mod breakdowns;
-mod convoys;
-mod inspections;
+pub mod breakdowns;
+pub mod convoys;
+pub mod inspections;
+pub mod plan;
 
 use async_trait::async_trait;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::db::{catalog::Federation, population, world::{self, Village}};
+use crate::auth::Right;
+use crate::db::{catalog::Federation, planned::{self, PlannedEvent}, population, world::{self, Village}};
 use crate::error::Result;
 use crate::state::AppState;
 
@@ -29,13 +31,29 @@ pub enum Family {
     Technical,
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy)]
 pub struct Kind {
     pub id: &'static str,
     pub family: Family,
     pub name: Text,
     /// Its events are known days ahead.
     pub foreseen: bool,
+    /// How people may plan one; None: they may not.
+    pub plan: Option<Plan>,
+}
+
+/// How an event of a kind is planned.
+#[derive(Debug, Clone, Copy)]
+pub struct Plan {
+    pub right: Right,
+    /// Hours it is told to the game before it comes: no sooner than that.
+    pub ahead_h: f64,
+    /// Hours between two of them in a village.
+    pub apart_h: f64,
+    /// The hour of the village's day it comes at, when it has one.
+    pub village_hour: Option<f64>,
+    /// What it does, told before it is planned.
+    pub effect: Text,
 }
 
 /// It happens at an hour of the village's own day, which only who knows its sun can tell.
@@ -59,6 +77,8 @@ pub struct Event {
     pub village_hour: Option<VillageHour>,
     /// What it bears on, when its kind does not say it all.
     pub subject: Option<Text>,
+    /// The plan it comes from, when people wanted it; None: drawn, or it just happened.
+    pub planned: Option<Uuid>,
 }
 
 /// What sources are asked about: the villages, from now to some days ahead.
@@ -68,6 +88,7 @@ pub struct Span<'a> {
     pub villages: Vec<Village>,
     seed: i64,
     layers: population::SettingLayers,
+    planned: Vec<PlannedEvent>,
     /// Hours since the epoch.
     pub from_h: f64,
     pub to_h: f64,
@@ -78,42 +99,59 @@ impl Span<'_> {
     fn draw(&self, of: impl Fn(&Village, i64, &crate::population::Settings) -> Vec<Event>) -> Vec<Event> {
         self.villages.iter().flat_map(|v| of(v, self.seed, &self.layers.for_village(v.id, v.village_type.as_deref()))).collect()
     }
+
+    /// What people planned of a kind, from [before_h] hours before the span to its end.
+    fn planned<'s>(&'s self, kind: &'s str, before_h: f64) -> impl Iterator<Item = (&'s PlannedEvent, crate::population::Settings)> + 's {
+        let (from, to) = (unix_s(self.from_h - before_h), unix_s(self.to_h));
+        self.planned
+            .iter()
+            .filter(move |p| p.kind == kind && (from..=to).contains(&p.starts_at.unix_timestamp()))
+            .filter_map(|p| self.villages.iter().find(|v| v.id == p.village_id).map(|v| (p, self.layers.for_village(v.id, v.village_type.as_deref()))))
+    }
 }
 
 #[async_trait]
 pub trait Source: Sync {
     fn kind(&self) -> Kind;
     async fn events(&self, span: &Span<'_>) -> Result<Vec<Event>>;
+    /// Why a village cannot have one, whatever the moment.
+    async fn refusal(&self, _st: &AppState, _village: &Village) -> Result<Option<&'static str>> {
+        Ok(None)
+    }
 }
 
 /// Every kind there is.
 pub const SOURCES: &[&dyn Source] = &[&inspections::Inspections, &convoys::Convoys, &breakdowns::Breakdowns];
 
-/// The kinds, and their events from now to [days] ahead; of one village only when it is given.
-#[derive(Debug, Serialize)]
-pub struct Told {
-    pub kinds: Vec<Kind>,
-    pub events: Vec<Event>,
-}
+/// How far back a planned event may have begun and still go on.
+const LONGEST_H: f64 = 24.0 * 31.0;
 
-pub async fn tell(st: &AppState, federation: &Federation, village: Option<Uuid>, now: i64, days: i64) -> Result<Told> {
+/// The villages of a federation, or one of them, over some hours.
+async fn span<'a>(st: &'a AppState, federation: &'a Federation, village: Option<Uuid>, from_h: f64, to_h: f64) -> Result<Span<'a>> {
     let mut villages = world::active_villages(&st.pool, federation.id).await?;
     villages.retain(|v| village.is_none_or(|id| id == v.id));
-    let from_h = now as f64 / 3600.0;
-    let span = Span {
+    let since = time::OffsetDateTime::from_unix_timestamp(unix_s(from_h - LONGEST_H)).unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
+    Ok(Span {
         st,
         federation,
         villages,
         seed: population::state(&st.pool).await?.seed,
         layers: population::load_settings(&st.pool).await?,
+        planned: planned::since(&st.pool, federation.id, since).await?,
         from_h,
-        to_h: from_h + (days * 24) as f64,
-    };
+        to_h,
+    })
+}
+
+/// All that happens to them from now to [days] ahead; to one village only when it is given.
+pub async fn tell(st: &AppState, federation: &Federation, village: Option<Uuid>, now: i64, days: i64) -> Result<Vec<Event>> {
+    let from_h = now as f64 / 3600.0;
+    let span = span(st, federation, village, from_h, from_h + (days * 24) as f64).await?;
     let mut events = vec![];
     for source in SOURCES {
         events.extend(source.events(&span).await?);
     }
-    Ok(Told { kinds: SOURCES.iter().map(|s| s.kind()).collect(), events })
+    Ok(events)
 }
 
 fn unix_s(hours: f64) -> i64 {
@@ -129,6 +167,7 @@ mod tests {
         for (i, a) in SOURCES.iter().enumerate() {
             let a = a.kind();
             assert!(!a.name.en.is_empty() && !a.name.fr.is_empty(), "{}", a.id);
+            assert!(a.plan.is_none_or(|p| !p.effect.en.is_empty() && !p.effect.fr.is_empty() && p.ahead_h >= 0.0), "{}", a.id);
             assert!(SOURCES[i + 1..].iter().all(|b| b.kind().id != a.id), "{} twice", a.id);
         }
     }

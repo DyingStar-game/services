@@ -4,6 +4,7 @@ pub mod admin;
 pub mod damages;
 pub mod deliveries;
 pub mod sales;
+pub mod events;
 pub mod forecast;
 pub mod health;
 pub mod inspections;
@@ -67,7 +68,6 @@ pub fn build(st: AppState) -> Router {
         .route("/network", get(views::network))
         .route("/roads", get(views::roads))
         .route("/past", get(views::past))
-        .route("/events", get(views::events))
         .route("/stock-history", get(views::stock_history))
         .route("/price-history", get(views::price_history))
         .route("/local-prices", get(views::local_prices))
@@ -112,11 +112,17 @@ pub fn build(st: AppState) -> Router {
         .route("/import", post(admin::import))
         .layer(middleware::from_fn_with_state(st.clone(), auth::admin_layer));
 
+    // The narration teams have these alone (ADR 0028).
+    let events = Router::new()
+        .route("/events", get(events::list).post(events::plan))
+        .route("/events/{id}", delete(events::cancel))
+        .layer(middleware::from_fn_with_state(st.clone(), auth::events_layer));
+
     Router::new()
         .route("/healthz", get(health::healthz))
         .route("/openapi.yaml", get(health::openapi))
         .nest("/api/internal", internal)
-        .nest("/api/admin", admin)
+        .nest("/api/admin", admin.merge(events))
         .nest("/api", player)
         .with_state(st)
 }

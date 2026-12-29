@@ -44,3 +44,4 @@ with the same conventions as the admin panel (`adminpanel/docs/adr`).
 | [0025](./0025-distances-by-road.md) | Distances by the roads of the game | Proposed | 2026-12-30 |
 | [0026](./0026-the-past.md) | The past, read at round instants | Proposed | 2026-12-29 |
 | [0027](./0027-events-of-the-villages.md) | The events of the villages: one shape, a source for each kind | Proposed | 2026-12-29 |
+| [0028](./0028-planned-events.md) | Events people plan, beside those drawn | Proposed | 2026-12-29 |

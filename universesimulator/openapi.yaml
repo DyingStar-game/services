@@ -667,6 +667,49 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Events'
+    post:
+      tags:
+      - Admin views
+      operationId: planEvent
+      summary: Plans an event in a village (ADR 0028); what each kind asks for is in its `plan`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewEvent'
+      responses:
+        '201':
+          description: Planned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VillageEvent'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/admin/events/{id}:
+    delete:
+      tags:
+      - Admin views
+      operationId: cancelEvent
+      summary: Calls off a planned event that has not begun (ADR 0028)
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '204':
+          description: Called off
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
   /api/admin/past:
     get:
       tags:
@@ -2399,7 +2442,7 @@ components:
           type: string
     EventKind:
       type: object
-      required: [id, family, name, foreseen]
+      required: [id, family, name, foreseen, plan]
       properties:
         id:
           type: string
@@ -2411,9 +2454,47 @@ components:
         foreseen:
           type: boolean
           description: Its events are known days ahead
+        plan:
+          oneOf:
+          - $ref: '#/components/schemas/EventPlan'
+          - type: 'null'
+          description: How people may plan one; null when they may not
+    EventPlan:
+      type: object
+      required: [allowed, ahead, apart, farthest, villageHour, effect]
+      properties:
+        allowed:
+          type: boolean
+          description: Whether the caller may
+        ahead:
+          type: integer
+          description: Seconds from now it may come at the soonest
+        apart:
+          type: integer
+          description: Seconds between two of them in a village; one without an end leaves no room for another
+        farthest:
+          type: integer
+          description: Seconds from now it may come at the latest
+        villageHour:
+          type: [number, 'null']
+          description: The hour (0 to 24) of the village's own day it comes at, when it has one
+        effect:
+          $ref: '#/components/schemas/EventText'
+    NewEvent:
+      type: object
+      additionalProperties: false
+      required: [villageId, kind]
+      properties:
+        villageId:
+          $ref: '#/components/schemas/Uuid'
+        kind:
+          type: string
+        from:
+          type: integer
+          description: Unix seconds; as soon as it may be when absent. Of a kind that comes at an hour of the village's day, the moment that hour comes
     VillageEvent:
       type: object
-      required: [id, kind, villageId, from, to, villageHour, subject]
+      required: [id, kind, villageId, from, to, villageHour, subject, planned]
       properties:
         id:
           type: string
@@ -2443,6 +2524,11 @@ components:
           - $ref: '#/components/schemas/EventText'
           - type: 'null'
           description: What it bears on (a machine), when its kind does not say it all
+        planned:
+          oneOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+          description: The plan it comes from, to call it off by; null when nobody planned it
     Past:
       type: object
       required:

@@ -580,6 +580,13 @@ pub struct Convoy {
     pub until: i64,
 }
 
+/// What people planned for a village, as its crowd lives it.
+fn planned_for(events: &[super::planned::PlannedEvent]) -> crate::population::events::Planned {
+    use crate::events::{convoys, inspections};
+    let of = |kind: &str| events.iter().filter(|e| e.kind == kind).map(|e| e.starts_at.unix_timestamp() as f64 / 3600.0).collect();
+    crate::population::events::Planned { inspections: of(inspections::ID), convoys: of(convoys::ID) }
+}
+
 fn unix_s(hours: f64) -> i64 {
     (hours * 3600.0).round() as i64
 }
@@ -619,6 +626,7 @@ pub async fn village_facts(pool: &PgPool, village: &crate::db::world::Village) -
     let kept: Vec<i64> = sqlx::query_scalar("SELECT citizen FROM village_kept WHERE village_id = $1 ORDER BY citizen").bind(village.id).fetch_all(&mut *tx).await?;
     let offices: Vec<String> = sqlx::query_scalar::<_, Vec<String>>("SELECT citizen_offices FROM federations WHERE id = $1").bind(village.federation_id).fetch_one(&mut *tx).await?;
     let activity: Option<f64> = sqlx::query_scalar("SELECT activity FROM village_funds WHERE village_id = $1").bind(village.id).fetch_optional(&mut *tx).await?;
+    let planned = planned_for(&super::planned::of_village(&mut *tx, village.id).await?);
     tx.commit().await?;
     let (live, c) = if rows.is_empty() {
         (false, Cohorts::initial(village.population, &crate::population::Settings::default()))
@@ -638,7 +646,7 @@ pub async fn village_facts(pool: &PgPool, village: &crate::db::world::Village) -
     let revision = if live { (state.years * 1_000_000.0).round() as i64 } else { 0 };
     let settings = load_settings(pool).await?.for_village(village.id, village.village_type.as_deref());
     let now_h = time::OffsetDateTime::now_utc().unix_timestamp() as f64 / 3600.0;
-    let events = crate::population::events::at(state.seed, village.id.as_u128(), now_h, &settings);
+    let events = crate::population::events::at(state.seed, village.id.as_u128(), now_h, &settings, &planned);
     Ok(VillageFacts {
         village_id: village.id,
         children: c.child,

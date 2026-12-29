@@ -1168,6 +1168,66 @@ async fn http_villages_and_auth(pool: PgPool) {
     assert!(!body["events"].as_array().unwrap().is_empty());
     assert!(body["events"].as_array().unwrap().iter().all(|e| e["villageId"] == json!(id(V2))));
 
+    // Events people plan. A narrator has those that move no money, and nothing else of the simulator.
+    let narrator = [("x-player-id", player.as_str()), ("x-player-roles", "narrator")];
+    let nobody = [("x-player-id", player.as_str()), ("x-player-roles", "player")];
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let events = "/api/admin/events";
+    let plan = |kind: &str, village: Uuid, from: Option<i64>| Some(match from {
+        Some(from) => json!({ "villageId": village, "kind": kind, "from": from }),
+        None => json!({ "villageId": village, "kind": kind }),
+    });
+    assert_eq!(call(&st, "GET", events, &nobody, None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&st, "GET", "/api/admin/network", &narrator, None).await.0, StatusCode::FORBIDDEN);
+    let (_, body) = call(&st, "GET", events, &narrator, None).await;
+    let allowed: Vec<bool> = body["kinds"].as_array().unwrap().iter().map(|k| k["plan"]["allowed"].as_bool().unwrap()).collect();
+    assert_eq!(allowed, [true, true, false], "an inspection, a convoy, not a breakdown");
+    assert_eq!(body["kinds"][1]["plan"]["villageHour"], 10.0);
+    assert_eq!(call(&st, "POST", events, &narrator, plan("breakdown", id(V2), None)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&st, "POST", events, &narrator, plan("riot", id(V2), None)).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(call(&st, "POST", events, &narrator, plan("inspection", id(V2), Some(now + 60))).await.0, StatusCode::BAD_REQUEST, "told two hours ahead");
+    // Without drawn ones there is room.
+    for (key, value) in [("event_inspection_every_days", 0.0), ("event_convoy_every_days", 9000.0)] {
+        sqlx::query("INSERT INTO population_settings (scope, key, value) VALUES ('default', $1, $2) ON CONFLICT (scope, scope_key, key) DO UPDATE SET value = excluded.value").bind(key).bind(value).execute(&st.pool).await.unwrap();
+    }
+    let (status, visit) = call(&st, "POST", events, &narrator, plan("inspection", id(V2), None)).await;
+    assert_eq!(status, StatusCode::CREATED, "{visit}");
+    assert!((now + 7200..now + 7260).contains(&visit["from"].as_i64().unwrap()));
+    let (status, body) = call(&st, "POST", events, &admin, plan("inspection", id(V2), Some(now + 8 * 3600))).await;
+    assert_eq!((status, &body["error"]), (StatusCode::CONFLICT, &json!("EVENT_TOO_CLOSE")));
+    let (status, convoy) = call(&st, "POST", events, &narrator, plan("convoy", id(V2), None)).await;
+    assert_eq!(status, StatusCode::CREATED, "{convoy}");
+    let (_, body) = call(&st, "GET", &format!("{events}?village={}", id(V2)), &admin, None).await;
+    for made in [&visit, &convoy] {
+        assert!(body["events"].as_array().unwrap().contains(made), "{made} in {body}");
+    }
+    // The game reads them as any other.
+    let facts = |st: AppState| async move { call(&st, "GET", &format!("/api/internal/villages/{}/population", id(V2)), &[SERVICE], None).await.1 };
+    let told = facts(st.clone()).await;
+    assert_eq!(told["events"]["inspection"][0], visit["from"], "{told}");
+    assert_eq!(told["events"]["convoy"]["at"], convoy["from"]);
+    let off = format!("{events}/{}", visit["planned"].as_str().unwrap());
+    assert_eq!(call(&st, "DELETE", &off, &narrator, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(call(&st, "DELETE", &off, &narrator, None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(facts(st.clone()).await["events"]["inspection"], Value::Null);
+    // What has begun is not called off.
+    sqlx::query("UPDATE planned_events SET starts_at = now() - interval '1 minute' WHERE kind = 'convoy'").execute(&st.pool).await.unwrap();
+    let (status, body) = call(&st, "DELETE", &format!("{events}/{}", convoy["planned"].as_str().unwrap()), &admin, None).await;
+    assert_eq!((status, &body["error"]), (StatusCode::CONFLICT, &json!("EVENT_BEGUN")));
+    // A breakdown: only where there is a machine, and one at a time; the tick breaks it.
+    assert_eq!(call(&st, "POST", events, &admin, plan("breakdown", id(V2), None)).await.1["error"], "EVENT_IMPOSSIBLE");
+    assert_eq!(call(&st, "POST", events, &admin, plan("breakdown", id(V1), None)).await.1["error"], "EVENT_IMPOSSIBLE", "one is broken");
+    crate::db::machines::upsert(&st.pool, id(0xE2), fed_id, id(V2), "crusher").await.unwrap();
+    let (status, body) = call(&st, "POST", events, &admin, plan("breakdown", id(V2), None)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(call(&st, "POST", events, &admin, plan("breakdown", id(V2), None)).await.1["error"], "EVENT_TOO_CLOSE");
+    let fed = crate::db::catalog::get_federation(&st.pool, fed_id).await.unwrap().unwrap();
+    assert!(crate::simulation::breakdowns::begin_planned(&st, &fed).await.unwrap());
+    assert!(!crate::simulation::breakdowns::begin_planned(&st, &fed).await.unwrap(), "once");
+    let (_, body) = call(&st, "GET", &format!("{events}?village={}", id(V2)), &admin, None).await;
+    let broken = of(&body, "breakdown");
+    assert_eq!((broken.len(), &broken[0]["subject"]["en"], &broken[0]["planned"]), (1, &json!("crusher"), &Value::Null));
+
     // The past: the same stock two hours ago, and nothing before it was first written down.
     let water = catalog::find_resource(&st.pool, Some("water"), None).await.unwrap().unwrap().id;
     sqlx::query("INSERT INTO stock_history (warehouse_id, resource_id, quantity, held, tick_at) SELECT s.warehouse_id, s.resource_id, 70, 20, date_trunc('hour', now()) - interval '3 hours' FROM stock_levels s JOIN warehouses w ON w.id = s.warehouse_id WHERE w.village_id = $1 AND s.resource_id = $2").bind(id(V3)).bind(water).execute(&st.pool).await.unwrap();

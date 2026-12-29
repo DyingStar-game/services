@@ -30,6 +30,18 @@ pub const ROLE_DELIVER: &str = "usim:deliver";
 /// Moderation roles, lowest first.
 const MODERATION: [&str; 3] = ["moderator", "admin", "supervisor"];
 
+/// Roles of the narration teams, the same as `law`'s.
+const NARRATION: [&str; 2] = ["narrator", "narration_lead"];
+
+/// What planning an event asks for (ADR 0028).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Right {
+    /// What tells a story and moves no money: the narration teams, and admins.
+    Narrate,
+    /// What costs the treasury: admins.
+    Administer,
+}
+
 /// The authenticated caller, inserted in the request extensions by the auth middlewares.
 #[derive(Debug, Clone)]
 pub enum Caller {
@@ -57,6 +69,18 @@ impl Caller {
             Self::Player { roles, .. } => MODERATION.iter().rposition(|r| roles.contains(*r)),
             Self::Service { .. } => None,
         }
+    }
+
+    fn narrates(&self) -> bool {
+        matches!(self, Self::Player { roles, .. } if NARRATION.iter().any(|r| roles.contains(*r)))
+    }
+
+    pub fn has(&self, right: Right) -> bool {
+        self.require_admin().is_ok() || (right == Right::Narrate && self.narrates())
+    }
+
+    pub fn require(&self, right: Right) -> Result<()> {
+        if self.has(right) { Ok(()) } else { Err(AppError::Forbidden("this account may not do that".into())) }
     }
 
     /// `admin` or `supervisor`: required for every admin write.
@@ -199,12 +223,21 @@ pub async fn player_layer(State(st): State<AppState>, mut req: Request, next: Ne
 }
 
 /// `/api/admin/*`: a player with a moderation role. Writes also call [`Caller::require_admin`].
-pub async fn admin_layer(State(st): State<AppState>, mut req: Request, next: Next) -> Response {
+pub async fn admin_layer(st: State<AppState>, req: Request, next: Next) -> Response {
+    staff_layer(st, req, next, |c| c.moderation_level().is_some()).await
+}
+
+/// `/api/admin/events`: the narration teams as well. Writes also call [`Caller::require`].
+pub async fn events_layer(st: State<AppState>, req: Request, next: Next) -> Response {
+    staff_layer(st, req, next, |c| c.moderation_level().is_some() || c.narrates()).await
+}
+
+async fn staff_layer(State(st): State<AppState>, mut req: Request, next: Next, allowed: fn(&Caller) -> bool) -> Response {
     let caller = match st.auth.player(req.headers()).await {
         Ok(c) => c,
         Err(e) => return e.into_response(),
     };
-    if caller.moderation_level().is_none() {
+    if !allowed(&caller) {
         return AppError::Forbidden("moderation role required".into()).into_response();
     }
     req.extensions_mut().insert(caller);
@@ -240,6 +273,15 @@ mod tests {
         assert!(player(&["admin"]).require_admin().is_ok());
         assert!(player(&["supervisor"]).require_admin().is_ok());
         assert!(player(&[]).moderation_level().is_none());
+    }
+
+    #[test]
+    fn narrators_plan_what_moves_no_money() {
+        let may = |roles: &[&str]| (player(roles).has(Right::Narrate), player(roles).has(Right::Administer));
+        assert_eq!(may(&["narrator"]), (true, false));
+        assert_eq!(may(&["narration_lead"]), (true, false));
+        assert_eq!(may(&["moderator"]), (false, false));
+        assert_eq!(may(&["admin"]), (true, true));
     }
 
     #[test]
