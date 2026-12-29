@@ -221,7 +221,27 @@ export async function acceptMission(
   if (active >= mission.maxAssignees) {
     throw new HttpError(409, 'MISSION_FULL', 'Mission has no free slot');
   }
-  return openAssignment(mission, playerId, holderType, existing);
+  const opened = await openAssignment(mission, playerId, holderType, existing);
+  const creator = playerCreatorOf(mission);
+  if (creator && creator !== playerId) {
+    await notifyMissionEvent(creator, {
+      type: 'mission.accepted',
+      data: { missionId, title: mission.title, playerId, holderType },
+    });
+  }
+  return opened;
+}
+
+/** A player id: what `createdBy` holds for a player-made mission (a service writes its client id). */
+const PLAYER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The player who created [mission], or null when a service made it.
+ * @param mission - Mission row.
+ */
+export function playerCreatorOf(mission: Pick<Mission, 'createdBy'>): string | null {
+  const creator = mission.createdBy ?? '';
+  return PLAYER_ID_RE.test(creator) ? creator : null;
 }
 
 /**

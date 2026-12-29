@@ -36,6 +36,7 @@ import { notifyMissionEvent } from './notifications.service.js';
 import { RATIO_FULL, settledTotal } from './rewards.service.js';
 import { authorizeAction, getGroup, isCorporationMember } from './social.client.js';
 import { validateMissionSpec, type SpecObjectiveInput } from './spec.service.js';
+import { placeZoneObjectives } from './objectivePlaces.service.js';
 import { assertPoiZonesExist, resolveListingPoiGeometry, zoneFilterSql } from './zones.service.js';
 
 const PG_UNIQUE_VIOLATION = '23505';
@@ -427,6 +428,7 @@ export async function createMission(
     { escrowed: false, treasuryEscrow: Boolean(input.escrow) },
   );
   await assertPoiZonesExist(input.zones);
+  await placeZoneObjectives(spec.objectives);
 
   const missionId = randomUUID();
   const requiresMissionIds = await resolveMissionChain(input.requiresMissionIds ?? [], missionId);
@@ -564,6 +566,7 @@ export async function createPlayerMission(
     { escrowed: true, requireReward: true },
   );
   await assertPoiZonesExist(input.zones);
+  await placeZoneObjectives(spec.objectives);
 
   const visibility = input.visibility ?? 'public';
   if (visibility === 'corporation') {

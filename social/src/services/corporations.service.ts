@@ -17,6 +17,7 @@ import {
   type CorporationPermission,
   type CorporationRank,
   type CorporationRecruitmentMode,
+  type EntityType,
   type PlayerLocation,
   type PlayerProfile,
   type PresenceStatus,
@@ -521,6 +522,29 @@ export async function listCorporationMembers(corporationId: string, limit: numbe
     limit,
     offset,
   );
+}
+
+/** One member of a corporation, as a trusted service needs it: who, player or NPC, which rank. */
+export interface CorporationRosterEntry {
+  playerId: string;
+  entityType: EntityType;
+  rank: CorporationRank;
+}
+
+/**
+ * Every member of a corporation with their rank, unpaged: the treasury pays each of them (economie's payroll).
+ * @param corporationId - Corporation id.
+ * @returns Members, highest rank first.
+ */
+export async function listCorporationRoster(corporationId: string): Promise<CorporationRosterEntry[]> {
+  const rows = await db
+    .select({ playerId: corporationMembers.playerId, entityType: playerProfiles.entityType, rank: corporationRanks })
+    .from(corporationMembers)
+    .innerJoin(playerProfiles, eq(playerProfiles.playerId, corporationMembers.playerId))
+    .innerJoin(corporationRanks, eq(corporationRanks.id, corporationMembers.rankId))
+    .where(eq(corporationMembers.corporationId, corporationId))
+    .orderBy(desc(corporationRanks.priority), corporationMembers.joinedAt, asc(corporationMembers.playerId));
+  return rows;
 }
 
 async function requireMemberRow(

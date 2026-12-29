@@ -35,7 +35,9 @@ export type MissionNotificationType =
   /** A measurement failed permanently and the assignment was failed. */
   | 'mission.failed'
   /** The creator (or an admin) cancelled the mission. */
-  | 'mission.cancelled';
+  | 'mission.cancelled'
+  /** Sent to a player who created a mission: another player accepted it (`data.playerId`). */
+  | 'mission.accepted';
 
 /** Sends a mission notification, swallowing every failure. */
 export async function notifyMissionEvent(

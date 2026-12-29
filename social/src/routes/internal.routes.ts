@@ -11,7 +11,7 @@ import { HttpError } from '../lib/httpError.js';
 import { requireServiceRole, SERVICE_ROLES } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { recordActivity } from '../services/activity.service.js';
-import { authorize, authorizeAll, permissionCatalog } from '../services/authorize.service.js';
+import { authorize, authorizeAll, corporationRoster, permissionCatalog } from '../services/authorize.service.js';
 import { recordEncounter } from '../services/encounters.service.js';
 import {
   addNpcCorporationMember,
@@ -62,6 +62,7 @@ import {
   authorizeBody,
   corporationIdParams,
   corporationMemberParams,
+  rosterQuery,
   corporationPatchBody,
   corporationQueryOptional,
   corporationQueryRequired,
@@ -307,6 +308,21 @@ internalRoutes.delete(
     const corporation = await requireCorporation(req.params.corporationId);
     await removeCorporationMember(req.params.corporationId, corporation.ceoId, req.params.playerId);
     res.status(204).send();
+  }),
+);
+
+/**
+ * GET /corporations/:corporationId/roster?action= — Every member with their rank and whether it holds
+ * `action` (economie's payroll: who is the leader, who the treasurer). 404 for an unknown corporation.
+ */
+internalRoutes.get(
+  '/corporations/:corporationId/roster',
+  requireServiceRole(SERVICE_ROLES.corporationRead),
+  validate(corporationIdParams, 'params'),
+  validate(rosterQuery, 'query'),
+  asyncHandler(async (req, res) => {
+    const corporation = await requireCorporation(req.params.corporationId);
+    res.json({ items: await corporationRoster(corporation.id, String(req.query.action)) });
   }),
 );
 

@@ -24,6 +24,7 @@ import {
 } from '../db/schema/index.js';
 import { HttpError, notFound } from '../lib/httpError.js';
 import { ensureAccount, ensureCorporationAccount, requireActiveAccount } from './accounts.service.js';
+import { syncCorporationMembers } from './corporations.service.js';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -118,6 +119,7 @@ export async function setMemberSalary(
   playerId: string,
   patch: { amount: number; currency?: string; enabled?: boolean },
 ): Promise<CorporationMemberSalary> {
+  await syncCorporationMembers(corporationId);
   const membership = await db
     .select()
     .from(corporationMembers)
@@ -256,6 +258,7 @@ async function recordPayout(
  * @returns The list of payouts and the total.
  */
 export async function runPayroll(corporationId: string, currency = 'credits'): Promise<PayrollResult> {
+  await syncCorporationMembers(corporationId);
   const effective = await resolveEffectiveSalaries(corporationId, currency);
   const allMemberIds = await db
     .select({ playerId: corporationMembers.playerId })
@@ -265,7 +268,8 @@ export async function runPayroll(corporationId: string, currency = 'credits'): P
   const skipped = allMemberIds.map((m) => m.playerId).filter((id) => !paidIds.has(id));
 
   if (effective.length === 0) {
-    return { corporationId, currency, paid: [], skipped, total: 0 };
+    // Nobody has a salary: said, not answered "done" with nothing paid (playtest report 2026-12-19).
+    throw new HttpError(422, 'NO_PAYEES', t('payroll.no_payees'), { skipped: skipped.length });
   }
 
   const total = effective.reduce((sum, e) => sum + e.amount, 0);
@@ -328,6 +332,7 @@ export async function payPrime(
   options: { currency?: string; memo?: string } = {},
 ): Promise<{ transaction: typeof transactions.$inferSelect; treasuryBalance: number; memberBalance: number }> {
   const currency = options.currency ?? 'credits';
+  await syncCorporationMembers(corporationId);
   const membership = await db
     .select()
     .from(corporationMembers)
