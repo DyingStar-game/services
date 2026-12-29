@@ -1643,6 +1643,43 @@ async fn the_crowd_earns_and_spends_only_when_switched_on(pool: PgPool) {
     assert!(later.wages_paid > on.wages_paid, "the ledger is read back: {later:?}");
 }
 
+/// A forecast writes nothing, and says what the engine then does.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_forecast_tries_settings_without_saving_them(pool: PgPool) {
+    use crate::db::population as db;
+    let (st, _fake) = setup(pool, 1_000_000).await;
+    let st = AppState { cfg: Arc::new(Config { sim_time_scale: 1.0, ..config() }), ..st };
+    db::set_enabled(&st.pool, true).await.unwrap();
+    for (key, value) in [("crowd_economy", 1.0), ("pay_worker_hour", 12.0), ("pay_itinerant_day", 60.0), ("crowd_spend_share_day", 0.25)] {
+        db::put_setting(&st.pool, "default", "", key, value).await.unwrap();
+    }
+    simulation::tick(&st, true).await.unwrap();
+    let uri = format!("/api/admin/villages/{}/forecast", id(V1));
+    let ask = |body: Value| {
+        let (st, uri) = (st.clone(), uri.clone());
+        async move { call(&st, "POST", &uri, &[("x-player-id", "11111111-1111-1111-1111-111111111111"), ("x-player-roles", "moderator")], Some(body)).await }
+    };
+    let before = db::list_settings(&st.pool).await.unwrap().len();
+    let (status, plain) = ask(json!({ "days": 2 })).await;
+    assert_eq!(status, StatusCode::OK, "{plain}");
+    assert_eq!((plain["current"].as_array().unwrap().len(), &plain["tried"]), (49, &Value::Null));
+    assert_eq!(plain["levers"]["pay_itinerant_day"], 60.0);
+    let (_, tried) = ask(json!({ "days": 2, "settings": { "pay_itinerant_day": 120.0 } })).await;
+    let end = |f: &Value, curve: &str| f[curve][48]["fund"].as_i64().unwrap();
+    assert_eq!(end(&tried, "current"), end(&plain, "current"));
+    assert!(end(&tried, "tried") > end(&tried, "current"));
+    for refused in [json!({ "days": 31 }), json!({ "settings": { "step_hours": 2.0 } }), json!({ "settings": { "pay_itinerant_day": -1.0 } }), json!({ "deliveries": { id(0xF00).to_string(): 10.0 } })] {
+        assert_eq!(ask(refused.clone()).await.0, StatusCode::BAD_REQUEST, "{refused}");
+    }
+    assert_eq!(db::list_settings(&st.pool).await.unwrap().len(), before, "nothing saved");
+    assert_eq!(db::list_economy(&st.pool, Some(id(V1))).await.unwrap().first().map_or(0, |e| e.wages_paid), 0);
+    sqlx::query("UPDATE population_state SET last_step_at = now() - interval '3 hours 5 minutes'").execute(&st.pool).await.unwrap();
+    simulation::tick(&st, true).await.unwrap();
+    let played = db::list_economy(&st.pool, Some(id(V1))).await.unwrap().remove(0).fund;
+    let foreseen = plain["current"][3]["fund"].as_i64().unwrap();
+    assert!((played - foreseen).abs() * 100 <= played, "played {played}, foreseen {foreseen}");
+}
+
 /// The world file of ARES as it ships: its economy balances to the credit, and what players do not deliver has a cost.
 #[sqlx::test(migrations = "./migrations")]
 async fn every_credit_of_the_shipped_world_is_accounted_for(pool: PgPool) {

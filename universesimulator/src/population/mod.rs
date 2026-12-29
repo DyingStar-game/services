@@ -7,6 +7,7 @@
 pub mod clock;
 pub mod economy;
 pub mod events;
+pub mod forecast;
 pub mod funds;
 pub mod migration;
 #[cfg(test)]

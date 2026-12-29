@@ -1287,6 +1287,35 @@ paths:
                         post: { type: string }
                         holder: { type: string, format: uuid, nullable: true }
                         vacantSinceYears: { type: number, nullable: true }
+  /api/admin/villages/{id}/forecast:
+    post:
+      tags:
+      - Admin views
+      operationId: forecastVillage
+      summary: The village over the days to come, as it is set and as it could be; writes nothing
+      description: The engine's own steps played ahead in memory (ADR 0024). Migrations, notables' wealth and missions under way are left out; what players bring is the caller's assumption.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForecastInput'
+      responses:
+        '200':
+          description: The curves
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VillageForecast'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
   /api/admin/villages/{id}/posts/{post}:
     put:
       tags:
@@ -3204,6 +3233,106 @@ components:
           type: string
         value:
           type: number
+    VillageLever:
+      type: string
+      description: A setting of a village's economy that a forecast can try
+      enum:
+      - crowd_activity_floor
+      - crowd_fund_days
+      - crowd_spend_share_day
+      - executive_import_share
+      - lodging_itinerant_night
+      - lodging_refugee_month
+      - lodging_resident_month
+      - pay_executive_day
+      - pay_foreman_hour
+      - pay_itinerant_day
+      - pay_refugee_coupon_share
+      - pay_refugee_day
+      - pay_worker_hour
+      - work_hours_per_day
+    ForecastInput:
+      type: object
+      additionalProperties: false
+      properties:
+        days:
+          type: integer
+          minimum: 1
+          maximum: 30
+          default: 7
+        settings:
+          type: object
+          description: Settings to try, by VillageLever
+          additionalProperties:
+            type: number
+            minimum: 0
+        deliveries:
+          type: object
+          description: What players would bring, in units a day, by resource id (goods of the village only)
+          additionalProperties:
+            type: number
+            minimum: 0
+    ForecastPoint:
+      type: object
+      required: [hour, population, fund, activity, hardship, stocks]
+      properties:
+        hour:
+          type: number
+          description: Real hours from now
+        population:
+          type: integer
+        fund:
+          type: integer
+        activity:
+          type: number
+          description: Share of its work the village can do (0 to 1)
+        hardship:
+          type: number
+          description: Share of their lodging that those paid by the task cannot pay (0 to 1)
+        stocks:
+          type: array
+          description: In the order of goods
+          items:
+            type: integer
+    VillageForecast:
+      type: object
+      required: [villageId, days, paid, levers, goods, current, tried]
+      properties:
+        villageId:
+          $ref: '#/components/schemas/Uuid'
+        days:
+          type: integer
+        paid:
+          type: boolean
+          description: Whether the crowd earns and spends here (crowd_economy)
+        levers:
+          type: object
+          description: Every VillageLever and its value in this village today
+          additionalProperties:
+            type: number
+        goods:
+          type: array
+          items:
+            type: object
+            required: [resourceId, ratePerHour, available, capacity]
+            properties:
+              resourceId:
+                $ref: '#/components/schemas/Uuid'
+              ratePerHour:
+                type: number
+              available:
+                type: integer
+              capacity:
+                type: [integer, 'null']
+        current:
+          type: array
+          items:
+            $ref: '#/components/schemas/ForecastPoint'
+        tried:
+          type: [array, 'null']
+          description: The same village with what was asked; null when nothing was
+          items:
+            $ref: '#/components/schemas/ForecastPoint'
     VillageEconomy:
       type: object
       description: fund + spent + imported - wagesPaid only moves with the estates of notables. Totals since the switch was turned on.

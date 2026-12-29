@@ -4,6 +4,7 @@ pub mod admin;
 pub mod damages;
 pub mod deliveries;
 pub mod sales;
+pub mod forecast;
 pub mod health;
 pub mod inspections;
 pub mod machines;
@@ -98,6 +99,7 @@ pub fn build(st: AppState) -> Router {
         .route("/population/notables", get(population::notables))
         .route("/population/reset", post(population::reset))
         .route("/population/posts", get(population::posts))
+        .route("/villages/{id}/forecast", post(forecast::forecast))
         .route("/villages/{id}/posts/{post}", put(population::put_post))
         // Simulation
         .route("/simulation", get(admin::simulation_state))
