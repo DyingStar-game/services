@@ -164,7 +164,12 @@ pub async fn reading_layer(st: State<AppState>, req: Request, next: Next) -> Res
     staff_layer(st, req, next, |c| c.moderation_level().is_some() || c.narrates()).await
 }
 
-async fn staff_layer(State(st): State<AppState>, mut req: Request, next: Next, allowed: fn(&Caller) -> bool) -> Response {
+async fn staff_layer(
+    State(st): State<AppState>,
+    mut req: Request,
+    next: Next,
+    allowed: fn(&Caller) -> bool,
+) -> Response {
     let caller = match st.auth.caller(req.headers()).await {
         Ok(c) => c,
         Err(e) => return e.into_response(),
