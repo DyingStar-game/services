@@ -11,7 +11,7 @@
  * reporting it online would resurrect a stale state. The stale rule only applies when a
  * cache is configured; without one, the database keeps its legacy semantics.
  */
-import { inArray, sql } from 'drizzle-orm';
+import { inArray, ne, sql } from 'drizzle-orm';
 
 import { cacheConfigured, PRESENCE_KEY_PREFIX, withCache } from '../cache/valkey.js';
 import { env } from '../config/env.js';
@@ -243,4 +243,35 @@ export async function getPresenceMap(playerIds: string[]): Promise<Map<string, P
 export async function getPresence(playerId: string): Promise<Pick<PlayerPresence, 'status' | 'location' | 'updatedAt'>> {
   const map = await getPresenceMap([playerId]);
   return map.get(playerId) ?? { status: 'offline', location: null, updatedAt: new Date(0) };
+}
+
+/** Keys looked at by each step of the scan, and read at once. */
+const SCAN_COUNT = 500;
+
+/**
+ * Everybody in game now. The cache is walked step by step, never blocked; without it, the
+ * database answers, minus the rows no heartbeat refreshed (see the stale rule above).
+ * @returns Presence of each online player.
+ */
+export async function listOnline(): Promise<PlayerPresence[]> {
+  const cached = await withCache(
+    async (redis) => {
+      const found = new Map<string, PlayerPresence>();
+      let cursor = '0';
+      do {
+        const [next, keys] = await redis.scan(cursor, 'MATCH', `${PRESENCE_KEY_PREFIX}*`, 'COUNT', SCAN_COUNT);
+        cursor = next;
+        const raws = keys.length > 0 ? await redis.mget(keys) : [];
+        raws.forEach((raw, index) => {
+          const row = parseCached(keys[index].slice(PRESENCE_KEY_PREFIX.length), raw);
+          if (row && row.status !== 'offline') found.set(row.playerId, row);
+        });
+      } while (cursor !== '0');
+      return [...found.values()];
+    },
+    () => null as PlayerPresence[] | null,
+  );
+  if (cached) return cached;
+  const rows = await db.select().from(playerPresence).where(ne(playerPresence.status, 'offline'));
+  return rows.filter((row) => !(cacheConfigured() && isStale(row)));
 }

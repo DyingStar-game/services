@@ -45,6 +45,7 @@ import {
 } from '../services/politics.service.js';
 import { getPresence, setPresence, setPresenceBatch } from '../services/presence.service.js';
 import { addStanding, getStanding } from '../services/standing.service.js';
+import { announce, audienceOf } from '../services/announcements.service.js';
 import { notifyPlayer } from '../services/notifications.service.js';
 import {
   applyStats,
@@ -59,6 +60,8 @@ import { adjustReputation, rehabilitate } from '../services/reputation.service.j
 import { listActiveSanctions } from '../services/sanctions.service.js';
 import {
   activityBody,
+  announcementBody,
+  announcementPreviewBody,
   authorizeBody,
   corporationIdParams,
   corporationMemberParams,
@@ -556,6 +559,30 @@ internalRoutes.post(
   validate(notificationBody),
   asyncHandler(async (req, res) => {
     res.json(await notifyPlayer(req.params.playerId, req.body));
+  }),
+);
+
+/**
+ * POST /announcements — One ephemeral notification for everybody in game, or for those in `area`.
+ * Returns `{ audience, delivered }`; nobody there is not an error.
+ */
+internalRoutes.post(
+  '/announcements',
+  requireServiceRole(SERVICE_ROLES.notifyWrite),
+  validate(announcementBody),
+  asyncHandler(async (req, res) => {
+    const { area, ...input } = req.body;
+    res.json(await announce(input, area));
+  }),
+);
+
+/** POST /announcements/preview — How many would get it now (`{ audience }`); nothing is sent. */
+internalRoutes.post(
+  '/announcements/preview',
+  requireServiceRole(SERVICE_ROLES.notifyWrite),
+  validate(announcementPreviewBody),
+  asyncHandler(async (req, res) => {
+    res.json({ audience: (await audienceOf(req.body.area)).length });
   }),
 );
 

@@ -168,6 +168,19 @@ export const notificationBody = z.object({
   data: z.record(z.string(), z.unknown()).optional(),
 });
 
+/** Where an announcement is heard: a point in the frame of the body `scene`, and how far around. */
+const announcementArea = z.object({
+  scene: z.string().trim().min(1).max(128),
+  position: z.object({ x: z.number(), y: z.number(), z: z.number() }),
+  radiusM: z.number().positive().max(100_000_000),
+});
+
+/** `POST /api/internal/announcements`; without `area`, for everybody in game. */
+export const announcementBody = notificationBody.extend({ area: announcementArea.optional() });
+
+/** `POST /api/internal/announcements/preview`. */
+export const announcementPreviewBody = z.object({ area: announcementArea.optional() });
+
 export const encounterBody = z
   .object({ playerId: uuidSchema, otherPlayerId: uuidSchema })
   .refine((v) => v.playerId !== v.otherPlayerId, { message: 'playerId and otherPlayerId must differ' });
