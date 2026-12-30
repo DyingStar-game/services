@@ -43,7 +43,7 @@ import {
   transferPoliticalHead,
   updatePoliticalEntity,
 } from '../services/politics.service.js';
-import { getPresence, setPresence, setPresenceBatch } from '../services/presence.service.js';
+import { getPresence, listOnline, setPresence, setPresenceBatch } from '../services/presence.service.js';
 import { addStanding, getStanding } from '../services/standing.service.js';
 import { announce, audienceOf } from '../services/announcements.service.js';
 import { notifyPlayer } from '../services/notifications.service.js';
@@ -108,6 +108,16 @@ internalRoutes.put(
   validate(upsertPlayerBody),
   asyncHandler(async (req, res) => {
     res.json(await ensureProfile(req.params.playerId, req.body.displayName));
+  }),
+);
+
+/** GET /players/online — Everybody in game now, with their status; who is missing is offline (before `/players/:playerId`). */
+internalRoutes.get(
+  '/players/online',
+  requireServiceRole(SERVICE_ROLES.profileRead),
+  asyncHandler(async (_req, res) => {
+    const players = await listOnline();
+    res.json({ players: players.map(({ playerId, status }) => ({ playerId, status })) });
   }),
 );
 

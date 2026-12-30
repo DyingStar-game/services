@@ -417,6 +417,15 @@ impl EconomieClient for FakeWorld {
         Ok(self.with(|s| s.wallets.get(&entity_id).copied().unwrap_or(0)))
     }
 
+    async fn treasury_balance(&self, _holder_type: &str, id: Uuid, currency: &str) -> Result<i64> {
+        self.political_balance(id, currency).await
+    }
+
+    async fn fund(&self, power: Uuid, _to_type: &str, to: Uuid, amount: i64, currency: &str, key: &str, reference: &str) -> Result<()> {
+        self.debit_treasury(power, amount, currency, key, reference).await?;
+        self.credit_treasury(to, amount, currency, key, reference).await
+    }
+
     async fn set_minting(&self, _entity_id: Uuid, _allow: bool, _ceiling: Option<i64>) -> Result<()> {
         Ok(())
     }

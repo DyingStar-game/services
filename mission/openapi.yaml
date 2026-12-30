@@ -1837,8 +1837,8 @@ components:
           required: [payerType, payerId]
           additionalProperties: false
           properties:
-            payerType: { type: string, enum: [politics], description: Political entity (commune … federation, owned by Social) }
-            payerId: { type: string, format: uuid, description: Political entity id whose treasury is debited }
+            payerType: { type: string, enum: [politics, corporation], description: 'Political entity (commune … federation) or corporation, owned by Social' }
+            payerId: { type: string, format: uuid, description: Id of the one whose treasury is debited }
 
     CreateObjective:
       type: object

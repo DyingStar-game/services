@@ -2045,7 +2045,7 @@ paths:
       tags:
       - Admin views
       operationId: writeMission
-      summary: Sends players to a village (ADR 0032); paying credits takes admin or supervisor
+      summary: Sends players to a village (ADR 0032); who offers it pays
       requestBody:
         required: true
         content:
@@ -2063,12 +2063,77 @@ paths:
           $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
+  /api/admin/written-missions/issuers:
+    get:
+      tags:
+      - Admin views
+      operationId: listIssuers
+      summary: Who may offer a mission (ADR 0032), powers and companies of the world and villages
+      responses:
+        '200':
+          description: The powers first, then the companies, then the villages
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [issuers]
+                properties:
+                  issuers:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Issuer'
+  /api/admin/written-missions/issuers/{id}:
+    get:
+      tags:
+      - Admin views
+      operationId: getIssuerPurse
+      summary: What one has to pay a mission, and who may fund it
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: Its purse
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssuerPurse'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/admin/written-missions/issuers/{id}/funds:
+    post:
+      tags:
+      - Admin views
+      operationId: fundIssuer
+      summary: Its power sends it money of its own treasury; nothing is created
+      parameters:
+      - $ref: '#/components/parameters/id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewFunding'
+      responses:
+        '201':
+          description: Its purse, once funded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssuerPurse'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
   /api/admin/written-missions/{id}:
     delete:
       tags:
       - Admin views
       operationId: withdrawWrittenMission
-      summary: Takes a written mission back; its credits return to the treasury (ADR 0032)
+      summary: Takes a written mission back; its credits return to who offered it (ADR 0032)
       parameters:
       - $ref: '#/components/parameters/id'
       responses:
@@ -2204,11 +2269,40 @@ components:
         resourceId: { $ref: '#/components/schemas/Uuid' }
         minThreshold: { type: integer, minimum: 0 }
         targetLevel: { type: integer, minimum: 0 }
+    Issuer:
+      type: object
+      required: [id, name, type, nature]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        name: { type: string }
+        type: { type: string, enum: [politics, corporation] }
+        nature: { type: string, enum: [power, company, village] }
+    IssuerPurse:
+      type: object
+      required: [balance, funder]
+      properties:
+        balance: { type: integer }
+        funder:
+          type: [object, 'null']
+          description: The power it depends on; null for the power itself
+          required: [id, name, balance]
+          properties:
+            id: { $ref: '#/components/schemas/Uuid' }
+            name: { type: string }
+            balance: { type: integer }
+    NewFunding:
+      type: object
+      additionalProperties: false
+      required: [amount, requestId]
+      properties:
+        amount: { type: integer, minimum: 1, maximum: 100000 }
+        requestId: { $ref: '#/components/schemas/Uuid' }
     NewWrittenMission:
       type: object
       additionalProperties: false
-      required: [villageId, title, text, players, hours]
+      required: [issuerId, villageId, title, text, players, hours]
       properties:
+        issuerId: { $ref: '#/components/schemas/Uuid' }
         villageId: { $ref: '#/components/schemas/Uuid' }
         title:
           type: object
@@ -2224,13 +2318,16 @@ components:
             fr: { type: string, minLength: 1, maxLength: 2000 }
         players: { type: integer, minimum: 1, maximum: 100 }
         hours: { type: integer, minimum: 1, maximum: 720 }
-        credits: { type: integer, minimum: 0, maximum: 100000, description: 'Paid by the treasury; 0: for the story' }
+        credits: { type: integer, minimum: 0, maximum: 100000, description: 'Paid by who offers it; 0: for the story' }
     WrittenMission:
       type: object
-      required: [missionId, villageId, titleEn, titleFr, credits, writtenAt, expiresAt, taken]
+      required: [missionId, villageId, issuerId, issuerType, issuerName, titleEn, titleFr, credits, writtenAt, expiresAt, taken]
       properties:
         missionId: { $ref: '#/components/schemas/Uuid' }
         villageId: { $ref: '#/components/schemas/Uuid' }
+        issuerId: { $ref: '#/components/schemas/Uuid' }
+        issuerType: { type: string, enum: [politics, corporation] }
+        issuerName: { type: string }
         titleEn: { type: string }
         titleFr: { type: string }
         credits: { type: integer }

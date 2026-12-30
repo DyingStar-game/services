@@ -43,6 +43,7 @@ import {
   listNpcTransactions,
   listPlayerTransactions,
   listPoliticalTransactions,
+  transfer,
 } from '../services/transactions.service.js';
 import {
   affiliationBody,
@@ -62,6 +63,7 @@ import {
   politicalMemberParams,
   politicalMemberRoleBody,
   politicalSettingsBody,
+  treasuryTransferBody,
 } from './schemas.js';
 
 /** Router for game-server driven updates. */
@@ -420,6 +422,35 @@ internalRoutes.post(
     const account = await ensurePoliticalAccount(req.params.entityId, currency ?? 'credits');
     res.status(201).json(
       await debitAccount(account.id, amount, { currency, type, reference, externalId, caller: requireService(req).clientId }),
+    );
+  }),
+);
+
+/**
+ * POST /politics/:entityId/wallet/transfer — From this treasury to another power's or a corporation's,
+ * in one movement and untaxed: nothing is created, both ledgers show it.
+ */
+internalRoutes.post(
+  '/politics/:entityId/wallet/transfer',
+  requireServiceRole(SERVICE_ROLES.politicsManage),
+  validate(politicalEntityIdParams, 'params'),
+  validate(treasuryTransferBody),
+  asyncHandler(async (req, res) => {
+    const { to, amount, currency = 'credits', reference, externalId } = req.body;
+    const from = await ensurePoliticalAccount(req.params.entityId, currency);
+    const target =
+      to.type === 'political' ? await ensurePoliticalAccount(to.id, currency) : await ensureCorporationAccount(to.id, currency);
+    res.status(201).json(
+      await transfer({
+        fromAccountId: from.id,
+        toAccountId: target.id,
+        amount,
+        currency,
+        taxBps: 0,
+        reference,
+        externalId,
+        caller: requireService(req).clientId,
+      }),
     );
   }),
 );

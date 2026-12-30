@@ -2152,6 +2152,33 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '403': { $ref: '#/components/responses/ServiceForbidden' }
 
+  /api/internal/players/online:
+    get:
+      tags: [internal]
+      operationId: internalListOnline
+      summary: Everybody in game now; who is missing is offline
+      description: Requires the `social:profile:read` capability role.
+      security: [{ serviceAuth: [] }]
+      responses:
+        '200':
+          description: Players in game, with their status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [players]
+                properties:
+                  players:
+                    type: array
+                    items:
+                      type: object
+                      required: [playerId, status]
+                      properties:
+                        playerId: { type: string, format: uuid }
+                        status: { $ref: '#/components/schemas/PresenceStatus' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ServiceForbidden' }
+
   /api/internal/players/presence/batch:
     put:
       tags: [internal]

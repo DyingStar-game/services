@@ -1394,12 +1394,42 @@ async fn acting_on_many_villages(pool: PgPool) {
     crate::db::planned::end_shortages(&st.pool, fed.id).await.unwrap();
     assert!(told().await.is_empty(), "back at its threshold");
 
-    // A mission written by hand: for the story, or for credits of the treasury.
+    // A mission written by hand: for the story, or for credits of who offers it.
     let missions = "/api/admin/written-missions";
-    let mission = |credits: i64| Some(json!({
-        "villageId": id(V3), "title": { "en": "The old well", "fr": "Le vieux puits" }, "text": { "en": "Go and see.", "fr": "Allez voir." },
+    let power = catalog::list_federations(&st.pool).await.unwrap().remove(0).political_entity_id;
+    let village = world::get_village(&st.pool, id(V3)).await.unwrap().unwrap();
+    let mission_of = |issuer: Uuid, credits: i64| Some(json!({
+        "issuerId": issuer, "villageId": id(V3), "title": { "en": "The old well", "fr": "Le vieux puits" }, "text": { "en": "Go and see.", "fr": "Allez voir." },
         "players": 5, "hours": 48, "credits": credits,
     }));
+    let mission = |credits: i64| mission_of(power, credits);
+    assert_eq!(call(&st, "POST", missions, &admin, mission_of(Uuid::new_v4(), 0)).await.0, StatusCode::NOT_FOUND, "nobody of the world");
+
+    // A village pays from its own purse, which its power may fill: nothing is created.
+    let of_village = format!("{missions}/issuers/{}", village.political_entity_id);
+    let (_, body) = call(&st, "GET", &format!("{missions}/issuers"), &narrator, None).await;
+    let natures: std::collections::BTreeSet<&str> = body["issuers"].as_array().unwrap().iter().map(|i| i["nature"].as_str().unwrap()).collect();
+    assert_eq!(natures.into_iter().collect::<Vec<_>>(), ["company", "power", "village"]);
+    let has = |who: Uuid| fake.with(|s| s.wallets.get(&who).copied().unwrap_or(0));
+    let (poor, whole) = (has(village.political_entity_id), has(power) + has(village.political_entity_id));
+    assert_eq!(call(&st, "POST", missions, &narrator, mission_of(village.political_entity_id, poor + 500)).await.1["error"], "ISSUER_TOO_POOR");
+    let funds = Some(json!({ "amount": 500, "requestId": Uuid::new_v4() }));
+    assert_eq!(call(&st, "POST", &format!("{of_village}/funds"), &moderator, funds.clone()).await.0, StatusCode::FORBIDDEN);
+    for _ in 0..2 {
+        let (status, purse) = call(&st, "POST", &format!("{of_village}/funds"), &narrator, funds.clone()).await;
+        assert_eq!((status, &purse["balance"]), (StatusCode::CREATED, &json!(poor + 500)), "sent once: {purse}");
+    }
+    assert_eq!(has(power) + has(village.political_entity_id), whole);
+    let (status, own) = call(&st, "POST", missions, &narrator, mission_of(village.political_entity_id, poor + 500)).await;
+    assert_eq!((status, &own["issuerName"]), (StatusCode::CREATED, &json!(village.name)), "{own}");
+    assert_eq!(has(village.political_entity_id), 0);
+    let own_id: Uuid = own["missionId"].as_str().unwrap().parse().unwrap();
+    assert_eq!(fake.with(|s| s.missions[&own_id].mission.objectives[0]["payload"]["issuer"]["kind"].clone()), "village");
+    let (_, body) = call(&st, "GET", missions, &narrator, None).await;
+    assert_eq!(body["missions"].as_array().unwrap().len(), 1, "found under who offers it");
+    assert_eq!(call(&st, "DELETE", &format!("{missions}/{own_id}"), &narrator, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(call(&st, "POST", &format!("{missions}/issuers/{power}/funds"), &narrator, funds).await.0, StatusCode::BAD_REQUEST);
+
     assert_eq!(call(&st, "POST", missions, &moderator, mission(0)).await.0, StatusCode::FORBIDDEN);
     assert_eq!(call(&st, "POST", missions, &admin, mission(100_001)).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(call(&st, "POST", missions, &narrator, mission(100_000)).await.0, StatusCode::CREATED);

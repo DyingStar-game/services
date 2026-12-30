@@ -287,6 +287,11 @@ mod mission_tests {
 pub trait EconomieClient: Send + Sync {
     async fn ensure_political_wallet(&self, entity_id: Uuid) -> Result<()>;
     async fn political_balance(&self, entity_id: Uuid, currency: &str) -> Result<i64>;
+    /// What a treasury has: `politics` or `corporation`.
+    async fn treasury_balance(&self, holder_type: &str, id: Uuid, currency: &str) -> Result<i64>;
+    /// A power sends money of its treasury to another treasury; the same [key] does it once.
+    #[allow(clippy::too_many_arguments)]
+    async fn fund(&self, power: Uuid, to_type: &str, to: Uuid, amount: i64, currency: &str, key: &str, reference: &str) -> Result<()>;
     async fn set_minting(&self, entity_id: Uuid, allow: bool, ceiling: Option<i64>) -> Result<()>;
     async fn mint(&self, entity_id: Uuid, amount: i64, currency: &str, reason: &str) -> Result<()>;
     /// Takes [amount] out of [entity_id]'s treasury, once per [key]: done already is Ok, a treasury that

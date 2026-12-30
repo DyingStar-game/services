@@ -204,10 +204,20 @@ describe('POST /api/internal/missions with escrow', () => {
     expect(body.error).toBe('ESCROW_CREDITS_REQUIRED');
   });
 
-  it('rejects an unsupported payer type (400 VALIDATION_ERROR)', async () => {
+  it('takes the credits from a corporation when it is the one that pays', async () => {
     const { status, body } = await post(
       '/missions',
       escrowedMission({ escrow: { payerType: 'corporation', payerId: ARES } }),
+    );
+
+    expect(status).toBe(201);
+    expect(body.mission).toMatchObject({ escrowPayerType: 'corporation', escrowPayerId: ARES });
+  });
+
+  it('never takes them from a person (400 VALIDATION_ERROR)', async () => {
+    const { status, body } = await post(
+      '/missions',
+      escrowedMission({ escrow: { payerType: 'player', payerId: ARES } }),
     );
 
     expect(status).toBe(400);

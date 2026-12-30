@@ -1038,6 +1038,44 @@ paths:
         '403': { $ref: '#/components/responses/ServiceForbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
 
+  /api/internal/politics/{entityId}/wallet/transfer:
+    post:
+      tags: [internal]
+      summary: From this treasury to another power's or a corporation's, untaxed, in one movement
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/politicalEntityId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [to, amount]
+              properties:
+                to:
+                  type: object
+                  additionalProperties: false
+                  required: [type, id]
+                  properties:
+                    type: { type: string, enum: [political, corporation] }
+                    id: { type: string, format: uuid }
+                amount: { type: integer, minimum: 1 }
+                currency: { type: string, maxLength: 16 }
+                reference: { type: string, maxLength: 128 }
+                externalId: { type: string, minLength: 1, maxLength: 128, description: Idempotency key }
+      responses:
+        '201':
+          description: Movement result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MovementResult' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ServiceForbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
   /api/internal/politics/{entityId}/mint:
     post:
       tags: [internal]

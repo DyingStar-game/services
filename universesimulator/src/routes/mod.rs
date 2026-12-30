@@ -12,6 +12,7 @@ pub mod machines;
 pub mod population;
 pub mod reads;
 pub mod views;
+pub mod issuers;
 pub mod written;
 
 use axum::{
@@ -123,6 +124,9 @@ pub fn build(st: AppState) -> Router {
         .route("/event-runs", post(events::play))
         .route("/event-runs/{id}", delete(events::stop))
         .route("/written-missions", get(written::list).post(written::write))
+        .route("/written-missions/issuers", get(issuers::list))
+        .route("/written-missions/issuers/{id}", get(issuers::purse))
+        .route("/written-missions/issuers/{id}/funds", post(issuers::fund))
         .route("/written-missions/{id}", delete(written::withdraw))
         .route("/scenarios", get(events::list_scenarios).post(events::create_scenario))
         .route("/scenarios/{id}", put(events::change_scenario).delete(events::delete_scenario))

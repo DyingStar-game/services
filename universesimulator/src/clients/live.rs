@@ -297,8 +297,19 @@ impl EconomieClient for HttpEconomie {
     }
 
     async fn political_balance(&self, entity_id: Uuid, currency: &str) -> Result<i64> {
-        let acc: Accounts = self.0.get(&format!("/politics/{entity_id}/wallet")).await?;
+        self.treasury_balance("politics", entity_id, currency).await
+    }
+
+    async fn treasury_balance(&self, holder_type: &str, id: Uuid, currency: &str) -> Result<i64> {
+        let holders = if holder_type == "corporation" { "corporations" } else { "politics" };
+        let acc: Accounts = self.0.get(&format!("/{holders}/{id}/wallet")).await?;
         Ok(acc.accounts.into_iter().find(|a| a.currency == currency).map(|a| a.balance).unwrap_or(0))
+    }
+
+    async fn fund(&self, power: Uuid, to_type: &str, to: Uuid, amount: i64, currency: &str, key: &str, reference: &str) -> Result<()> {
+        let to = json!({ "type": if to_type == "corporation" { "corporation" } else { "political" }, "id": to });
+        let body = json!({ "to": to, "amount": amount, "currency": currency, "externalId": key, "reference": reference });
+        once(self.0.post(&format!("/politics/{power}/wallet/transfer"), &body).await)
     }
 
     async fn set_minting(&self, entity_id: Uuid, allow: bool, ceiling: Option<i64>) -> Result<()> {

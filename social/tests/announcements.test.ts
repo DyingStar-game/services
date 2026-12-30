@@ -95,3 +95,15 @@ describe('POST /api/internal/announcements', () => {
     expect(sent).toEqual([]);
   });
 });
+
+describe('GET /api/internal/players/online', () => {
+  const online = (roles: string) =>
+    fetch(`${baseUrl}/api/internal/players/online`, { headers: { 'x-test-client': 'svc-admin', 'x-test-roles': roles } });
+
+  it('tells who is in game and what they do, and nobody else', async () => {
+    const { players } = (await (await online('social:profile:read')).json()) as { players: { playerId: string; status: string }[] };
+    expect(new Set(players.map((p) => p.playerId))).toEqual(new Set([NEAR, HIGH, FAR, ELSEWHERE, LOST]));
+    expect(players.find((p) => p.playerId === HIGH)).toEqual({ playerId: HIGH, status: 'mission' });
+    expect((await online('social:notify:write')).status).toBe(403);
+  });
+});

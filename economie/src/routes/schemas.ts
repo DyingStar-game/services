@@ -52,6 +52,17 @@ export const movementBody = z.object({
 });
 export type MovementBody = z.infer<typeof movementBody>;
 
+/** From a political treasury to another treasury: never to a person. */
+export const treasuryTransferBody = z
+  .object({
+    to: z.object({ type: z.enum(['political', 'corporation']), id: uuidSchema }).strict(),
+    amount,
+    currency,
+    reference: z.string().trim().max(128).optional(),
+    externalId: z.string().trim().min(1).max(128).optional(),
+  })
+  .strict();
+
 export const donationBody = z.object({
   amount,
   memo: z.string().trim().max(256).optional(),

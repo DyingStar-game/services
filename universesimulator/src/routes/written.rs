@@ -1,4 +1,6 @@
-//! Missions people write by hand (ADR 0032): go to a village, for the story or for the treasury's credits.
+//! Missions people write by hand (ADR 0032): go to a village, for the story or for the credits of who offers it.
+
+use std::collections::BTreeSet;
 
 use axum::{extract::{Path, State}, http::StatusCode, Extension, Json};
 use serde::{Deserialize, Serialize};
@@ -7,10 +9,10 @@ use time::{Duration, OffsetDateTime};
 use tracing::info;
 use uuid::Uuid;
 
-use super::reads::federation;
+use super::{issuers, reads::federation};
 use crate::auth::Caller;
 use crate::clients::{MissionSummary, NewMission, INSUFFICIENT_FUNDS_CODES};
-use crate::db::{catalog, world, written::{self, Written}};
+use crate::db::{world, written::{self, Written}};
 use crate::error::{AppError, Result};
 use crate::simulation::publisher::{giver_of, village_poi};
 use crate::state::AppState;
@@ -20,8 +22,6 @@ const LONGEST_TEXT: usize = 2000;
 /// A month.
 const LONGEST_H: i32 = 24 * 30;
 const MOST_PLAYERS: i32 = 100;
-/// What one mission may take from the treasury.
-const MOST_CREDITS: i64 = 100_000;
 const CATEGORY: &str = "exploration";
 
 /// A text people wrote, in the languages of the game.
@@ -46,6 +46,8 @@ impl Words {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewWritten {
+    /// Who offers it: a power, a village or a company of the world. Its own purse pays.
+    pub issuer_id: Uuid,
     /// Where players have to go.
     pub village_id: Uuid,
     pub title: Words,
@@ -54,7 +56,7 @@ pub struct NewWritten {
     pub players: i32,
     /// Hours it stays on offer.
     pub hours: i32,
-    /// Paid by the treasury, shared by those who take it; 0: for the story.
+    /// Paid by who offers it, shared by those who take it; 0: for the story.
     #[serde(default)]
     pub credits: i64,
 }
@@ -62,11 +64,17 @@ pub struct NewWritten {
 pub async fn write(State(st): State<AppState>, Extension(c): Extension<Caller>, Json(body): Json<NewWritten>) -> Result<(StatusCode, Json<Written>)> {
     c.require_narration()?;
     let (title, text) = (body.title.check(LONGEST_TITLE)?, body.text.check(LONGEST_TEXT)?);
-    if !(1..=MOST_PLAYERS).contains(&body.players) || !(1..=LONGEST_H).contains(&body.hours) || !(0..=MOST_CREDITS).contains(&body.credits) {
-        return Err(AppError::BadRequest(format!("1 to {MOST_PLAYERS} players, 1 to {LONGEST_H} hours, 0 to {MOST_CREDITS} credits")));
+    if !(1..=MOST_PLAYERS).contains(&body.players) || !(1..=LONGEST_H).contains(&body.hours) || !(0..=issuers::MOST_CREDITS).contains(&body.credits) {
+        return Err(AppError::BadRequest(format!("1 to {MOST_PLAYERS} players, 1 to {LONGEST_H} hours, 0 to {} credits", issuers::MOST_CREDITS)));
     }
     let village = world::get_village(&st.pool, body.village_id).await?.ok_or_else(|| AppError::NotFound(format!("village {}", body.village_id)))?;
     let fed = federation(&st, Some(village.federation_id)).await?;
+    let (issuer, power) = issuers::known(&st, body.issuer_id).await?;
+    let kind = match issuer.nature.as_str() {
+        "power" => power.kind.as_str(),
+        "company" => "corporation",
+        other => other,
+    };
     let poi = village_poi(&st, &fed, village.id).await?.ok_or_else(|| AppError::conflict("VILLAGE_NOT_PLACED", "the game does not know where this village is"))?;
     let made = st
         .clients
@@ -78,10 +86,10 @@ pub async fn write(State(st): State<AppState>, Extension(c): Extension<Caller>, 
             description_i18n: Some(text),
             kind: "scenario",
             category: CATEGORY,
-            issuer_type: "politics",
-            issuer_id: fed.political_entity_id,
-            rewards: if body.credits > 0 { vec![json!({ "type": "credits", "currency": fed.currency, "amount": body.credits })] } else { vec![] },
-            escrow: (body.credits > 0).then(|| json!({ "payerType": "politics", "payerId": fed.political_entity_id })),
+            issuer_type: if issuer.issuer_type == "corporation" { "corporation" } else { "politics" },
+            issuer_id: issuer.id,
+            rewards: if body.credits > 0 { vec![json!({ "type": "credits", "currency": power.currency, "amount": body.credits })] } else { vec![] },
+            escrow: (body.credits > 0).then(|| json!({ "payerType": issuer.issuer_type, "payerId": issuer.id })),
             script_id: format!("usim:written:{}", Uuid::new_v4()),
             objectives: vec![json!({
                 "type": "visit",
@@ -89,10 +97,10 @@ pub async fn write(State(st): State<AppState>, Extension(c): Extension<Caller>, 
                 "titleI18n": { "en": format!("Go to {}", village.name), "fr": format!("Allez \u{e0} {}", village.name) },
                 "locationTo": { "name": village.name, "scene": fed.planet_internal_name, "village": village.name, "villageId": village.id, "poiUuid": poi },
                 "params": { "zone": { "kind": "poi", "poiId": poi } },
-                "payload": { "source": "universesimulator", "issuer": { "name": fed.name, "kind": fed.kind } },
+                "payload": { "source": "universesimulator", "issuer": { "name": issuer.name, "kind": kind } },
             })],
             auto_complete: true,
-            giver: giver_of(&fed.name, CATEGORY),
+            giver: giver_of(&power.name, CATEGORY),
             zones: vec![],
             max_assignees: body.players,
             assignment_deadline_hours: None,
@@ -100,7 +108,7 @@ pub async fn write(State(st): State<AppState>, Extension(c): Extension<Caller>, 
         })
         .await
         .map_err(|e| match e.upstream_code() {
-            Some(code) if INSUFFICIENT_FUNDS_CODES.contains(&code) => AppError::conflict("TREASURY_TOO_LOW", "the treasury cannot pay this mission"),
+            Some(code) if INSUFFICIENT_FUNDS_CODES.contains(&code) => AppError::conflict("ISSUER_TOO_POOR", format!("{} cannot pay this mission", issuer.name)),
             _ => e,
         })?;
     let written = Written {
@@ -109,6 +117,9 @@ pub async fn write(State(st): State<AppState>, Extension(c): Extension<Caller>, 
         title_en: body.title.en.trim().into(),
         title_fr: body.title.fr.trim().into(),
         credits: body.credits,
+        issuer_id: issuer.id,
+        issuer_type: issuer.issuer_type,
+        issuer_name: issuer.name,
         written_at: OffsetDateTime::now_utc(),
         expires_at: OffsetDateTime::now_utc() + Duration::hours(body.hours.into()),
     };
@@ -138,9 +149,10 @@ pub async fn list(State(st): State<AppState>) -> Result<Json<serde_json::Value>>
         // The two clocks may not agree to the minute.
         let since = Some(oldest - Duration::hours(1));
         let mut open: Vec<MissionSummary> = vec![];
-        for fed in catalog::list_federations(&st.pool).await? {
+        let offering: BTreeSet<(&str, Uuid)> = written.iter().map(|w| (w.issuer_type.as_str(), w.issuer_id)).collect();
+        for (issuer_type, issuer_id) in offering {
             for status in ["available", "active"] {
-                open.extend(st.clients.mission.list("politics", fed.political_entity_id, status, since).await?);
+                open.extend(st.clients.mission.list(issuer_type, issuer_id, status, since).await?);
             }
         }
         missions.extend(written.into_iter().filter_map(|w| {
@@ -151,7 +163,7 @@ pub async fn list(State(st): State<AppState>) -> Result<Json<serde_json::Value>>
     Ok(Json(json!({ "missions": missions })))
 }
 
-/// Takes it back; what the treasury had put aside returns to it.
+/// Takes it back; what was put aside returns to who offered it.
 pub async fn withdraw(State(st): State<AppState>, Extension(c): Extension<Caller>, Path(id): Path<Uuid>) -> Result<StatusCode> {
     let written = written::get(&st.pool, id).await?.ok_or_else(|| AppError::NotFound(format!("written mission {id}")))?;
     c.require_narration()?;
