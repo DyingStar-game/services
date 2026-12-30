@@ -77,6 +77,8 @@ pub struct Config {
     pub terrain_url: Option<String>,
     /// The versions it serves for an environment: `dev`, `preprod`, `prod`.
     pub terrain_channel: String,
+    /// The weather of the game: the wind a wall of dust comes with (ADR 0029).
+    pub weather_url: String,
     /// Check that warehouses exist in persistence on creation.
     pub persistence_validate: bool,
     pub http_timeout_ms: u64,
@@ -144,6 +146,7 @@ impl Config {
                 .unwrap_or_else(|_| "http://service-persistence:3001".into()),
             law_api_url: optional("LAW_API_URL"),
             terrain_url: optional("TERRAIN_URL"),
+            weather_url: env::var("WEATHER_URL").unwrap_or_else(|_| "http://service-weather:9400".into()),
             terrain_channel: env::var("TERRAIN_CHANNEL").unwrap_or_else(|_| "dev".into()),
             persistence_validate: flag("PERSISTENCE_VALIDATE", true),
             http_timeout_ms: parsed("HTTP_TIMEOUT_MS", 5000),

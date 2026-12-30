@@ -16,7 +16,6 @@ use super::TickReport;
 use crate::clients::{NewMission, INSUFFICIENT_FUNDS_CODES};
 use crate::db::catalog::Federation;
 use crate::db::machines::{self, Breakdown};
-use crate::db::planned;
 use crate::db::world::{self, Village};
 use crate::error::Result;
 use crate::state::AppState;
@@ -109,12 +108,9 @@ pub async fn run(st: &AppState, fed: &Federation, report: &mut TickReport) -> Re
         }
     }
 
-    let mut broke = begin_planned(st, fed).await?;
-    if broke {
-        rows = machines::pending(&st.pool, fed.id).await?;
-    }
     let mut open = rows.iter().filter(|r| r.repaired_at.is_none()).count();
     let villages_seen = machines::villages_with_machines(&st.pool, fed.id).await?;
+    let mut broke = false;
     let cap = open_cap(st.cfg.sim_breakdowns_open, st.cfg.sim_breakdowns_share, villages_seen);
     while open < cap {
         let Some(machine) = machines::next_to_break(&st.pool, fed.id).await? else { break };
@@ -138,21 +134,6 @@ pub async fn run(st: &AppState, fed: &Federation, report: &mut TickReport) -> Re
         }
     }
     Ok(funds_short)
-}
-
-/// Breaks a machine in each village whose planned breakdown is due (ADR 0028). Returns whether any did.
-pub async fn begin_planned(st: &AppState, fed: &Federation) -> Result<bool> {
-    let mut broke = false;
-    for event in planned::due(&st.pool, fed.id, crate::events::breakdowns::ID).await? {
-        // One may have broken by itself since it was planned: the village has its breakdown.
-        if let Some(machine) = machines::to_break_in(&st.pool, event.village_id).await? {
-            machines::break_machine(&st.pool, machine).await?;
-            info!(%machine, event = %event.id, "machine broken, as planned");
-            broke = true;
-        }
-        planned::set_begun(&st.pool, event.id).await?;
-    }
-    Ok(broke)
 }
 
 /// Reads the missions that ended: done, the machine works again (if the game server had not said so);

@@ -1,10 +1,13 @@
 //! What the villages live through, whatever its kind (ADR 0027), and what people plan for them (`plan`, ADR 0028). A kind is a [`Source`]: it names itself and gives its
 //! events; who shows them needs to know nothing more. A new kind is one more source in [`SOURCES`].
 
+pub mod begin;
 pub mod breakdowns;
 pub mod convoys;
+mod dust_walls;
 pub mod inspections;
 pub mod plan;
+pub mod scenarios;
 
 use async_trait::async_trait;
 use serde::Serialize;
@@ -13,6 +16,7 @@ use uuid::Uuid;
 use crate::auth::Right;
 use crate::db::{catalog::Federation, planned::{self, PlannedEvent}, population, world::{self, Village}};
 use crate::error::Result;
+use crate::population::Settings;
 use crate::state::AppState;
 
 /// A text shown to people, in the languages of the game.
@@ -26,6 +30,7 @@ pub struct Text {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Family {
+    Nature,
     Security,
     People,
     Technical,
@@ -79,6 +84,31 @@ pub struct Event {
     pub subject: Option<Text>,
     /// The plan it comes from, when people wanted it; None: drawn, or it just happened.
     pub planned: Option<Uuid>,
+    /// What it was planned together with.
+    pub run: Option<Run>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Run {
+    pub id: Uuid,
+    pub name: String,
+}
+
+impl Event {
+    /// One that people planned, which goes on until someone puts an end to it.
+    fn planned(kind: &'static str, p: &PlannedEvent) -> Self {
+        Self {
+            id: p.id.to_string(),
+            kind,
+            village_id: p.village_id,
+            from: p.starts_at.unix_timestamp(),
+            to: None,
+            village_hour: None,
+            subject: None,
+            planned: Some(p.id),
+            run: p.run_id.zip(p.run_name.clone()).map(|(id, name)| Run { id, name }),
+        }
+    }
 }
 
 /// What sources are asked about: the villages, from now to some days ahead.
@@ -96,12 +126,12 @@ pub struct Span<'a> {
 
 impl Span<'_> {
     /// Draws the events of each village from its seed and its settings.
-    fn draw(&self, of: impl Fn(&Village, i64, &crate::population::Settings) -> Vec<Event>) -> Vec<Event> {
+    fn draw(&self, of: impl Fn(&Village, i64, &Settings) -> Vec<Event>) -> Vec<Event> {
         self.villages.iter().flat_map(|v| of(v, self.seed, &self.layers.for_village(v.id, v.village_type.as_deref()))).collect()
     }
 
     /// What people planned of a kind, from [before_h] hours before the span to its end.
-    fn planned<'s>(&'s self, kind: &'s str, before_h: f64) -> impl Iterator<Item = (&'s PlannedEvent, crate::population::Settings)> + 's {
+    fn planned<'s>(&'s self, kind: &'s str, before_h: f64) -> impl Iterator<Item = (&'s PlannedEvent, Settings)> + 's {
         let (from, to) = (unix_s(self.from_h - before_h), unix_s(self.to_h));
         self.planned
             .iter()
@@ -113,15 +143,25 @@ impl Span<'_> {
 #[async_trait]
 pub trait Source: Sync {
     fn kind(&self) -> Kind;
+    /// One that people planned, with what its kind adds to it.
+    fn told(&self, planned: &PlannedEvent, settings: &Settings) -> Event;
     async fn events(&self, span: &Span<'_>) -> Result<Vec<Event>>;
     /// Why a village cannot have one, whatever the moment.
-    async fn refusal(&self, _st: &AppState, _village: &Village) -> Result<Option<&'static str>> {
+    async fn refusal(&self, _st: &AppState, _fed: &Federation, _village: &Village) -> Result<Option<&'static str>> {
         Ok(None)
+    }
+    /// How long before its moment (hours) a planned one is begun by us; None: the game reads it, and does the rest.
+    fn begins_ahead_h(&self) -> Option<f64> {
+        None
+    }
+    /// Has it happen.
+    async fn begin(&self, _st: &AppState, _fed: &Federation, _village: &Village, _now: i64) -> Result<()> {
+        Ok(())
     }
 }
 
 /// Every kind there is.
-pub const SOURCES: &[&dyn Source] = &[&inspections::Inspections, &convoys::Convoys, &breakdowns::Breakdowns];
+pub const SOURCES: &[&dyn Source] = &[&dust_walls::DustWalls, &inspections::Inspections, &convoys::Convoys, &breakdowns::Breakdowns];
 
 /// How far back a planned event may have begun and still go on.
 const LONGEST_H: f64 = 24.0 * 31.0;

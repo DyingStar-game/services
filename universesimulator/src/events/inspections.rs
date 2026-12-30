@@ -5,7 +5,8 @@ use async_trait::async_trait;
 use super::{unix_s, Event, Family, Kind, Plan, Source, Span, Text};
 use crate::auth::Right;
 use crate::error::Result;
-use crate::population::events;
+use crate::db::planned::PlannedEvent;
+use crate::population::{events, Settings};
 
 pub struct Inspections;
 pub const ID: &str = "inspection";
@@ -31,6 +32,11 @@ impl Source for Inspections {
         }
     }
 
+    fn told(&self, planned: &PlannedEvent, settings: &Settings) -> Event {
+        let to = planned.starts_at.unix_timestamp() + unix_s(settings.get("event_inspection_hours"));
+        Event { to: Some(to), ..Event::planned(ID, planned) }
+    }
+
     async fn events(&self, span: &Span<'_>) -> Result<Vec<Event>> {
         let mut all = span.draw(|v, seed, settings| {
             events::inspections(seed, v.id.as_u128(), span.from_h, span.to_h, settings)
@@ -44,23 +50,11 @@ impl Source for Inspections {
                     village_hour: None,
                     subject: None,
                     planned: None,
+                    run: None,
                 })
                 .collect()
         });
-        all.extend(span.planned(ID, super::LONGEST_H).filter_map(|(p, settings)| {
-            let from = p.starts_at.unix_timestamp();
-            let to = from + unix_s(settings.get("event_inspection_hours"));
-            (to > unix_s(span.from_h)).then(|| Event {
-                id: p.id.to_string(),
-                kind: ID,
-                village_id: p.village_id,
-                from,
-                to: Some(to),
-                village_hour: None,
-                subject: None,
-                planned: Some(p.id),
-            })
-        }));
+        all.extend(span.planned(ID, super::LONGEST_H).map(|(p, settings)| self.told(p, &settings)).filter(|e| e.to > Some(unix_s(span.from_h))));
         Ok(all)
     }
 }

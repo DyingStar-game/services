@@ -710,6 +710,128 @@ paths:
           $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
+  /api/admin/event-runs:
+    post:
+      tags:
+      - Admin views
+      operationId: playEvents
+      summary: Plans several events in a village under one name, all or none (ADR 0029)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewRun'
+      responses:
+        '201':
+          description: Planned
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/VillageEvent'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/admin/event-runs/{id}:
+    delete:
+      tags:
+      - Admin views
+      operationId: stopEvents
+      summary: Calls off what has not begun of a run (ADR 0029)
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '204':
+          description: Done
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/admin/scenarios:
+    get:
+      tags:
+      - Admin views
+      operationId: listScenarios
+      summary: The scenarios, by name (ADR 0029)
+      responses:
+        '200':
+          description: Scenarios
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenarios'
+    post:
+      tags:
+      - Admin views
+      operationId: createScenario
+      summary: Writes a scenario with kinds the caller may plan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewScenario'
+      responses:
+        '201':
+          description: Written
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenario'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/admin/scenarios/{id}:
+    put:
+      tags:
+      - Admin views
+      operationId: changeScenario
+      summary: Changes one
+      parameters:
+      - $ref: '#/components/parameters/id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewScenario'
+      responses:
+        '200':
+          description: Changed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenario'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - Admin views
+      operationId: deleteScenario
+      summary: Deletes one; what it already had happen stays
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '204':
+          description: Done
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
   /api/admin/past:
     get:
       tags:
@@ -2448,7 +2570,7 @@ components:
           type: string
         family:
           type: string
-          description: 'What it is about, among a few: `security`, `people`, `technical`; more may come'
+          description: 'What it is about, among a few: `nature`, `security`, `people`, `technical`; more may come'
         name:
           $ref: '#/components/schemas/EventText'
         foreseen:
@@ -2494,7 +2616,7 @@ components:
           description: Unix seconds; as soon as it may be when absent. Of a kind that comes at an hour of the village's day, the moment that hour comes
     VillageEvent:
       type: object
-      required: [id, kind, villageId, from, to, villageHour, subject, planned]
+      required: [id, kind, villageId, from, to, villageHour, subject, planned, run]
       properties:
         id:
           type: string
@@ -2529,6 +2651,91 @@ components:
           - $ref: '#/components/schemas/Uuid'
           - type: 'null'
           description: The plan it comes from, to call it off by; null when nobody planned it
+        run:
+          oneOf:
+          - $ref: '#/components/schemas/EventRun'
+          - type: 'null'
+          description: What it was planned together with; null when it was planned alone, or by nobody
+    EventRun:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+    NewRun:
+      type: object
+      additionalProperties: false
+      required: [villageId, name, events]
+      properties:
+        villageId:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        events:
+          type: array
+          minItems: 1
+          maxItems: 12
+          items:
+            type: object
+            additionalProperties: false
+            required: [kind]
+            properties:
+              kind:
+                type: string
+              from:
+                type: integer
+                description: As in `NewEvent`
+    ScenarioStep:
+      type: object
+      additionalProperties: false
+      required: [kind, after]
+      properties:
+        kind:
+          type: string
+        after:
+          type: integer
+          minimum: 0
+          maximum: 2592000
+          description: Seconds after the step before it; after it is played, for the first
+    NewScenario:
+      type: object
+      additionalProperties: false
+      required: [name, steps]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        steps:
+          type: array
+          minItems: 1
+          maxItems: 12
+          items:
+            $ref: '#/components/schemas/ScenarioStep'
+    Scenario:
+      type: object
+      required: [id, name, steps]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScenarioStep'
+    Scenarios:
+      type: object
+      required: [scenarios]
+      properties:
+        scenarios:
+          type: array
+          items:
+            $ref: '#/components/schemas/Scenario'
     Past:
       type: object
       required:

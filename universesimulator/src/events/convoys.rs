@@ -4,10 +4,10 @@ use async_trait::async_trait;
 
 use super::{unix_s, Event, Family, Kind, Plan, Source, Span, Text, VillageHour};
 use crate::auth::Right;
-use crate::db::{population, world::Village};
+use crate::db::{catalog::Federation, planned::PlannedEvent, population, world::Village};
 use crate::state::AppState;
 use crate::error::Result;
-use crate::population::events;
+use crate::population::{events, Settings};
 
 pub struct Convoys;
 pub const ID: &str = "convoy";
@@ -39,19 +39,32 @@ impl Source for Convoys {
         }
     }
 
+    fn told(&self, planned: &PlannedEvent, _: &Settings) -> Event {
+        Event { to: Some(planned.starts_at.unix_timestamp()), village_hour: Some(HOUR), ..Event::planned(ID, planned) }
+    }
+
     async fn events(&self, span: &Span<'_>) -> Result<Vec<Event>> {
-        let event = |id, village_id, at: i64, planned| Event { id, kind: ID, village_id, from: at, to: Some(at), village_hour: Some(HOUR), subject: None, planned };
         let mut all = span.draw(|v, seed, settings| {
             events::convoys(seed, v.id.as_u128(), span.from_h - MARGIN_H, span.to_h + MARGIN_H, settings)
                 .into_iter()
-                .map(|at| event(format!("{ID}/{}/{}", v.id, unix_s(at)), v.id, unix_s(at), None))
+                .map(|at| Event {
+                    id: format!("{ID}/{}/{}", v.id, unix_s(at)),
+                    kind: ID,
+                    village_id: v.id,
+                    from: unix_s(at),
+                    to: Some(unix_s(at)),
+                    village_hour: Some(HOUR),
+                    subject: None,
+                    planned: None,
+                    run: None,
+                })
                 .collect()
         });
-        all.extend(span.planned(ID, MARGIN_H).map(|(p, _)| event(p.id.to_string(), p.village_id, p.starts_at.unix_timestamp(), Some(p.id))));
+        all.extend(span.planned(ID, MARGIN_H).map(|(p, settings)| self.told(p, &settings)));
         Ok(all)
     }
 
-    async fn refusal(&self, st: &AppState, village: &Village) -> Result<Option<&'static str>> {
+    async fn refusal(&self, st: &AppState, _: &Federation, village: &Village) -> Result<Option<&'static str>> {
         let settings = population::load_settings(&st.pool).await?.for_village(village.id, village.village_type.as_deref());
         Ok((settings.get("event_convoy_every_days") <= 0.0).then_some("no refugees work in this village"))
     }

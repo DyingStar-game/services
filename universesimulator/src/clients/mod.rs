@@ -7,6 +7,7 @@ pub mod http;
 pub mod live;
 pub mod terrain;
 pub mod token;
+pub mod weather;
 
 use std::sync::Arc;
 
@@ -375,6 +376,8 @@ pub trait PersistenceClient: Send + Sync {
     /// The planet whose scene is [internal_name] (`tarsis_3`), None when the world holds none: each
     /// environment gives its planets its own uuids, their scenes are the same everywhere.
     async fn find_planet(&self, internal_name: &str) -> Result<Option<Uuid>>;
+    /// Makes an object of the game.
+    async fn create_item(&self, item: &PoiItem) -> Result<()>;
 }
 
 /// The persistence type of a planet (and of a moon).
@@ -397,6 +400,15 @@ pub trait TerrainClient: Send + Sync {
     async fn roads_near(&self, ground: &str, places: &[Direction]) -> Result<Vec<Vec<Direction>>>;
 }
 
+// ── Weather ──────────────────────────────────────────────────────────────────
+
+#[async_trait]
+pub trait WeatherClient: Send + Sync {
+    /// Metres a second to the east and to the north at a place of a body (degrees, as the game counts them); None
+    /// where there is no air.
+    async fn wind(&self, body: Uuid, lat: f64, lon: f64) -> Result<Option<[f64; 2]>>;
+}
+
 // ── Bundle ───────────────────────────────────────────────────────────────────
 
 #[derive(Clone)]
@@ -408,6 +420,7 @@ pub struct Clients {
     pub persistence: Arc<dyn PersistenceClient>,
     pub law: Arc<dyn LawClient>,
     pub terrain: Arc<dyn TerrainClient>,
+    pub weather: Arc<dyn WeatherClient>,
 }
 
 impl Clients {
@@ -426,7 +439,8 @@ impl Clients {
             economie: world.clone(),
             persistence: world.clone(),
             law: world.clone(),
-            terrain: world,
+            terrain: world.clone(),
+            weather: world,
         }
     }
 }

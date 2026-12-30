@@ -1,0 +1,18 @@
+{
+  "scene": "scenes/_universe/environment/weather/forced_dust_wall.tscn",
+  "type": "dust_wall",
+  "leadS": 180,
+  "speed": 15,
+  "length": 20000,
+  "height": 1500,
+  "passedMarginS": 60,
+  "calm": 1,
+  "riseS": 180,
+  "depth": 1500,
+  "spread": 0.05,
+  "tailDepths": 5.15,
+  "wander": [
+    0.3,
+    0.4
+  ]
+}

@@ -66,6 +66,9 @@ pub struct FakeState {
     /// Times the roads were read.
     pub roads_read: usize,
     pub terrain_down: bool,
+    /// The wind everywhere; None: no air.
+    pub wind: Option<[f64; 2]>,
+    pub weather_down: bool,
     /// What the laws were asked to judge, once per key.
     pub facts: Vec<DamageFact>,
     pub law_down: bool,
@@ -510,6 +513,11 @@ impl PersistenceClient for FakeWorld {
         }))
     }
 
+    async fn create_item(&self, item: &PoiItem) -> Result<()> {
+        self.with(|s| s.items.insert(item.uuid, item.clone()));
+        Ok(())
+    }
+
     async fn find_planet(&self, internal_name: &str) -> Result<Option<Uuid>> {
         Ok(self.with(|s| {
             s.items
@@ -537,5 +545,15 @@ impl TerrainClient for FakeWorld {
             s.roads_read += 1;
             Ok(s.roads.as_ref().map(|(_, roads)| roads.clone()).unwrap_or_default())
         })
+    }
+}
+
+#[async_trait]
+impl WeatherClient for FakeWorld {
+    async fn wind(&self, _: Uuid, _: f64, _: f64) -> Result<Option<[f64; 2]>> {
+        if self.with(|s| s.weather_down) {
+            return Err(AppError::Upstream { service: "weather", status: 0, code: "UNREACHABLE".into(), message: "down".into() });
+        }
+        Ok(self.with(|s| s.wind))
     }
 }

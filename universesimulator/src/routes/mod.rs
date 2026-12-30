@@ -116,6 +116,10 @@ pub fn build(st: AppState) -> Router {
     let events = Router::new()
         .route("/events", get(events::list).post(events::plan))
         .route("/events/{id}", delete(events::cancel))
+        .route("/event-runs", post(events::play))
+        .route("/event-runs/{id}", delete(events::stop))
+        .route("/scenarios", get(events::list_scenarios).post(events::create_scenario))
+        .route("/scenarios/{id}", put(events::change_scenario).delete(events::delete_scenario))
         .layer(middleware::from_fn_with_state(st.clone(), auth::events_layer));
 
     Router::new()

@@ -11,4 +11,5 @@ pub mod planned;
 pub mod population;
 pub mod past;
 pub mod roads;
+pub mod scenarios;
 pub mod world;

@@ -1,12 +1,13 @@
 //! Events people plan (ADR 0028): the same as those that come by themselves, at a moment of their choice.
 
+use serde::Deserialize;
 use time::OffsetDateTime;
 use tracing::info;
 use uuid::Uuid;
 
-use super::{span, unix_s, Event, Kind, Source, SOURCES};
+use super::{span, unix_s, Event, Kind, Plan, Source, SOURCES};
 use crate::auth::Caller;
-use crate::db::{catalog::Federation, planned, world};
+use crate::db::{catalog::Federation, planned::{self, PlannedEvent}, population, world};
 use crate::error::{AppError, Result};
 use crate::state::AppState;
 
@@ -25,45 +26,96 @@ fn free_of(from: i64, other: &Event, apart_s: i64) -> bool {
     other.to.is_some_and(|to| from >= to.max(other.from) + apart_s) || from + apart_s <= other.from && other.to.is_some()
 }
 
-/// Plans one in a village; as soon as it may be when no moment is given.
-pub async fn plan(st: &AppState, fed: &Federation, by: &Caller, village: Uuid, kind: &str, from: Option<i64>, now: i64) -> Result<Event> {
+/// One event wanted.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wanted {
+    pub kind: String,
+    /// Unix seconds; as soon as it may be when absent. Of a kind that comes at an hour of the village's day, the moment
+    /// that hour comes.
+    pub from: Option<i64>,
+}
+
+/// How a kind is planned, when the caller may.
+pub fn allowed(by: &Caller, kind: &str) -> Result<(&'static dyn Source, Kind, Plan)> {
     let (source, kind) = source(kind)?;
     let plan = kind.plan.ok_or_else(|| AppError::BadRequest(format!("a {} is not planned", kind.id)))?;
     by.require(plan.right)?;
-    let soonest = now + unix_s(plan.ahead_h);
-    let from = from.map_or(soonest, |f| if f >= soonest - GRACE_S { f.max(soonest) } else { f });
-    if !(soonest..=now + FARTHEST_DAYS * 86_400).contains(&from) {
-        return Err(AppError::BadRequest(format!("a {} is planned from {soonest} on, {FARTHEST_DAYS} days ahead at most", kind.id)));
-    }
-    let at = OffsetDateTime::from_unix_timestamp(from).map_err(|_| AppError::BadRequest("from is not a moment".into()))?;
+    Ok((source, kind, plan))
+}
+
+/// Plans events in a village: all of them, or none. [name]: what they are together, if anything.
+pub async fn plan(st: &AppState, fed: &Federation, by: &Caller, village: Uuid, name: Option<&str>, wanted: &[Wanted], now: i64) -> Result<Vec<Event>> {
     let here = world::active_villages(&st.pool, fed.id).await?.into_iter().find(|v| v.id == village).ok_or_else(|| AppError::NotFound(format!("village {village}")))?;
+    let settings = population::load_settings(&st.pool).await?.for_village(here.id, here.village_type.as_deref());
+    let mut steps = vec![];
+    for w in wanted {
+        let (source, kind, plan) = allowed(by, &w.kind)?;
+        let soonest = now + unix_s(plan.ahead_h);
+        let from = w.from.map_or(soonest, |f| if f >= soonest - GRACE_S { f.max(soonest) } else { f });
+        if !(soonest..=now + FARTHEST_DAYS * 86_400).contains(&from) {
+            return Err(AppError::BadRequest(format!("a {} is planned from {soonest} on, {FARTHEST_DAYS} days ahead at most", kind.id)));
+        }
+        let at = OffsetDateTime::from_unix_timestamp(from).map_err(|_| AppError::BadRequest("from is not a moment".into()))?;
+        if let Some(why) = source.refusal(st, fed, &here).await? {
+            return Err(AppError::conflict("EVENT_IMPOSSIBLE", why));
+        }
+        steps.push((source, kind, plan, at));
+    }
 
     let mut tx = st.pool.begin().await?;
     planned::lock(&mut tx, village).await?;
-    if let Some(why) = source.refusal(st, &here).await? {
-        return Err(AppError::conflict("EVENT_IMPOSSIBLE", why));
+    let run = match name {
+        Some(name) => Some(planned::insert_run(&mut tx, name, &by.label()).await?),
+        None => None,
+    };
+    let mut made: Vec<Event> = vec![];
+    for (source, kind, plan, at) in steps {
+        let from = at.unix_timestamp();
+        let from_h = from as f64 / 3600.0;
+        let around = span(st, fed, Some(village), from_h - plan.apart_h, from_h + plan.apart_h).await?;
+        let others = source.events(&around).await?;
+        // One that began may be told by someone else since: a wall of dust is the game's.
+        let just_begun = around.planned(kind.id, plan.apart_h).any(|(p, _)| p.begun_at.is_some() && (from - p.starts_at.unix_timestamp()).abs() < unix_s(plan.apart_h));
+        if just_begun || others.iter().chain(made.iter().filter(|e| e.kind == kind.id)).any(|e| !free_of(from, e, unix_s(plan.apart_h))) {
+            return Err(AppError::conflict("EVENT_TOO_CLOSE", format!("another {} is too close", kind.id)));
+        }
+        let mut event = PlannedEvent { id: Uuid::nil(), village_id: village, kind: kind.id.into(), starts_at: at, begun_at: None, run_id: run, run_name: name.map(str::to_string) };
+        event.id = planned::insert(&mut tx, &event, &by.label()).await?;
+        made.push(source.told(&event, &settings));
     }
-    let from_h = from as f64 / 3600.0;
-    let around = span(st, fed, Some(village), from_h - plan.apart_h, from_h + plan.apart_h).await?;
-    if source.events(&around).await?.iter().any(|e| !free_of(from, e, unix_s(plan.apart_h))) {
-        return Err(AppError::conflict("EVENT_TOO_CLOSE", format!("another {} is too close", kind.id)));
-    }
-    let made = planned::insert(&mut tx, village, kind.id, at, &by.label()).await?;
     tx.commit().await?;
-    info!(event = %made.id, kind = kind.id, village = %here.code, by = %by.label(), %at, "event planned");
-    let around = span(st, fed, Some(village), from_h, from_h).await?;
-    source.events(&around).await?.into_iter().find(|e| e.planned == Some(made.id)).ok_or_else(|| AppError::NotFound(format!("event {}", made.id)))
+    for e in &made {
+        info!(event = %e.id, kind = e.kind, village = %here.code, by = %by.label(), from = e.from, run = name, "event planned");
+    }
+    Ok(made)
 }
 
-/// Calls off what has not come yet.
-pub async fn cancel(st: &AppState, by: &Caller, id: Uuid) -> Result<()> {
-    let event = planned::get(&st.pool, id).await?.ok_or_else(|| AppError::NotFound(format!("event {id}")))?;
-    if let Some(plan) = source(&event.kind)?.1.plan {
-        by.require(plan.right)?;
+/// Calls off what has not begun of these.
+async fn cancel(st: &AppState, by: &Caller, events: &[PlannedEvent]) -> Result<()> {
+    for event in events {
+        if let Some(plan) = source(&event.kind)?.1.plan {
+            by.require(plan.right)?;
+        }
     }
-    if !planned::cancel(&st.pool, id, &by.label()).await? {
-        return Err(AppError::conflict("EVENT_BEGUN", "it has begun"));
+    let ids: Vec<Uuid> = events.iter().map(|e| e.id).collect();
+    let gone = planned::cancel(&st.pool, &ids, &by.label()).await?;
+    if gone == 0 {
+        return Err(AppError::conflict("EVENT_BEGUN", "nothing is left to call off"));
     }
-    info!(event = %id, by = %by.label(), "event called off");
+    info!(events = ?ids, gone, by = %by.label(), "events called off");
     Ok(())
+}
+
+pub async fn cancel_event(st: &AppState, by: &Caller, id: Uuid) -> Result<()> {
+    let event = planned::get(&st.pool, id).await?.ok_or_else(|| AppError::NotFound(format!("event {id}")))?;
+    cancel(st, by, &[event]).await
+}
+
+pub async fn cancel_run(st: &AppState, by: &Caller, run: Uuid) -> Result<()> {
+    let events = planned::of_run(&st.pool, run).await?;
+    if events.is_empty() {
+        return Err(AppError::NotFound(format!("run {run}")));
+    }
+    cancel(st, by, &events).await
 }

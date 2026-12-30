@@ -35,10 +35,11 @@ pub fn build(cfg: &Config) -> Clients {
         persistence: Arc::new(HttpPersistence(Upstream::new("persistence", &cfg.persistence_api_url, http.clone(), None))),
         law: Arc::new(HttpLaw(api("law", cfg.law_api_url.as_deref().unwrap_or_default()))),
         terrain: Arc::new(terrain::HttpTerrain::new(cfg.terrain_url.as_deref(), &cfg.terrain_channel, http.clone())),
+        weather: Arc::new(weather::HttpWeather::new(&cfg.weather_url, http.clone())),
     }
 }
 
-fn enc(s: &str) -> String {
+pub(super) fn enc(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
@@ -392,6 +393,11 @@ impl PersistenceClient for HttpPersistence {
             }
         }
         Ok(out)
+    }
+
+    async fn create_item(&self, item: &PoiItem) -> Result<()> {
+        let body = json!({ "object_type": item.object_type, "object_uuid": item.uuid, "object_data": item.data });
+        self.0.post::<_, Value>("/items", &body).await.map(|_| ())
     }
 
     async fn find_planet(&self, internal_name: &str) -> Result<Option<Uuid>> {

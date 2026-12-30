@@ -13,13 +13,17 @@ pub struct PlannedEvent {
     pub kind: String,
     pub starts_at: OffsetDateTime,
     pub begun_at: Option<OffsetDateTime>,
+    /// What it was planned together with, and under which name.
+    pub run_id: Option<Uuid>,
+    pub run_name: Option<String>,
 }
 
-const COLS: &str = "p.id, p.village_id, p.kind, p.starts_at, p.begun_at";
+const COLS: &str = "p.id, p.village_id, p.kind, p.starts_at, p.begun_at, p.run_id, r.name AS run_name";
+const FROM: &str = "planned_events p LEFT JOIN event_runs r ON r.id = p.run_id";
 
 /// Those of a village that were not cancelled, whatever their moment, the first first.
 pub async fn of_village<'e>(db: impl sqlx::PgExecutor<'e>, village: Uuid) -> Result<Vec<PlannedEvent>> {
-    Ok(sqlx::query_as(&format!("SELECT {COLS} FROM planned_events p WHERE p.village_id = $1 AND p.cancelled_at IS NULL ORDER BY p.starts_at, p.id"))
+    Ok(sqlx::query_as(&format!("SELECT {COLS} FROM {FROM} WHERE p.village_id = $1 AND p.cancelled_at IS NULL ORDER BY p.starts_at, p.id"))
         .bind(village)
         .fetch_all(db)
         .await?)
@@ -28,7 +32,7 @@ pub async fn of_village<'e>(db: impl sqlx::PgExecutor<'e>, village: Uuid) -> Res
 /// Those of a federation that start from [since] on, or that wait for the tick, the first first.
 pub async fn since(pool: &PgPool, federation: Uuid, since: OffsetDateTime) -> Result<Vec<PlannedEvent>> {
     Ok(sqlx::query_as(&format!(
-        "SELECT {COLS} FROM planned_events p JOIN villages v ON v.id = p.village_id
+        "SELECT {COLS} FROM {FROM} JOIN villages v ON v.id = p.village_id
          WHERE v.federation_id = $1 AND p.cancelled_at IS NULL AND p.starts_at >= $2 ORDER BY p.starts_at, p.id"
     ))
     .bind(federation)
@@ -37,15 +41,13 @@ pub async fn since(pool: &PgPool, federation: Uuid, since: OffsetDateTime) -> Re
     .await?)
 }
 
-/// Those of a kind whose moment has come and that the tick has not begun.
-pub async fn due(pool: &PgPool, federation: Uuid, kind: &str) -> Result<Vec<PlannedEvent>> {
+/// Those of a kind that have to begin by a moment and have not.
+pub async fn due(pool: &PgPool, kind: &str, by: OffsetDateTime) -> Result<Vec<PlannedEvent>> {
     Ok(sqlx::query_as(&format!(
-        "SELECT {COLS} FROM planned_events p JOIN villages v ON v.id = p.village_id
-         WHERE v.federation_id = $1 AND p.kind = $2 AND p.cancelled_at IS NULL AND p.begun_at IS NULL AND p.starts_at <= now()
-         ORDER BY p.starts_at, p.id"
+        "SELECT {COLS} FROM {FROM} WHERE p.kind = $1 AND p.cancelled_at IS NULL AND p.begun_at IS NULL AND p.starts_at <= $2 ORDER BY p.starts_at, p.id"
     ))
-    .bind(federation)
     .bind(kind)
+    .bind(by)
     .fetch_all(pool)
     .await?)
 }
@@ -56,37 +58,53 @@ pub async fn lock(tx: &mut Transaction<'_, Postgres>, village: Uuid) -> Result<(
     Ok(())
 }
 
-pub async fn insert(tx: &mut Transaction<'_, Postgres>, village: Uuid, kind: &str, starts_at: OffsetDateTime, by: &str) -> Result<PlannedEvent> {
-    Ok(sqlx::query_as(
-        "INSERT INTO planned_events (village_id, kind, starts_at, planned_by) VALUES ($1, $2, $3, $4)
-         RETURNING id, village_id, kind, starts_at, begun_at",
-    )
-    .bind(village)
-    .bind(kind)
-    .bind(starts_at)
-    .bind(by)
-    .fetch_one(&mut **tx)
-    .await?)
+/// What is planned together, under one name.
+pub async fn insert_run(tx: &mut Transaction<'_, Postgres>, name: &str, by: &str) -> Result<Uuid> {
+    Ok(sqlx::query_scalar("INSERT INTO event_runs (name, planned_by) VALUES ($1, $2) RETURNING id").bind(name).bind(by).fetch_one(&mut **tx).await?)
+}
+
+/// Adds it to its run, if it has one; its `id` is given here.
+pub async fn insert(tx: &mut Transaction<'_, Postgres>, event: &PlannedEvent, by: &str) -> Result<Uuid> {
+    Ok(sqlx::query_scalar("INSERT INTO planned_events (village_id, kind, starts_at, planned_by, run_id) VALUES ($1, $2, $3, $4, $5) RETURNING id")
+        .bind(event.village_id)
+        .bind(&event.kind)
+        .bind(event.starts_at)
+        .bind(by)
+        .bind(event.run_id)
+        .fetch_one(&mut **tx)
+        .await?)
+}
+
+/// Those of a run that were not cancelled.
+pub async fn of_run(pool: &PgPool, run: Uuid) -> Result<Vec<PlannedEvent>> {
+    Ok(sqlx::query_as(&format!("SELECT {COLS} FROM {FROM} WHERE p.run_id = $1 AND p.cancelled_at IS NULL")).bind(run).fetch_all(pool).await?)
 }
 
 pub async fn get(pool: &PgPool, id: Uuid) -> Result<Option<PlannedEvent>> {
-    Ok(sqlx::query_as(&format!("SELECT {COLS} FROM planned_events p WHERE p.id = $1 AND p.cancelled_at IS NULL")).bind(id).fetch_optional(pool).await?)
+    Ok(sqlx::query_as(&format!("SELECT {COLS} FROM {FROM} WHERE p.id = $1 AND p.cancelled_at IS NULL")).bind(id).fetch_optional(pool).await?)
 }
 
-/// Only what has not come yet; returns whether it was cancelled.
-pub async fn cancel(pool: &PgPool, id: Uuid, by: &str) -> Result<bool> {
+/// Only what has not come yet; returns how many were cancelled.
+pub async fn cancel(pool: &PgPool, ids: &[Uuid], by: &str) -> Result<u64> {
     let done = sqlx::query(
         "UPDATE planned_events SET cancelled_at = now(), cancelled_by = $2
-         WHERE id = $1 AND cancelled_at IS NULL AND begun_at IS NULL AND starts_at > now()",
+         WHERE id = ANY($1) AND cancelled_at IS NULL AND begun_at IS NULL AND starts_at > now()",
     )
-    .bind(id)
+    .bind(ids)
     .bind(by)
     .execute(pool)
     .await?;
+    Ok(done.rows_affected())
+}
+
+/// Takes one to begin it: once, however many of us ask. Returns whether it is ours.
+pub async fn claim(pool: &PgPool, id: Uuid) -> Result<bool> {
+    let done = sqlx::query("UPDATE planned_events SET begun_at = now() WHERE id = $1 AND begun_at IS NULL AND cancelled_at IS NULL").bind(id).execute(pool).await?;
     Ok(done.rows_affected() == 1)
 }
 
-pub async fn set_begun(pool: &PgPool, id: Uuid) -> Result<()> {
-    sqlx::query("UPDATE planned_events SET begun_at = now() WHERE id = $1").bind(id).execute(pool).await?;
+/// Gives it back: it could not begin, and is tried again.
+pub async fn release(pool: &PgPool, id: Uuid) -> Result<()> {
+    sqlx::query("UPDATE planned_events SET begun_at = NULL WHERE id = $1").bind(id).execute(pool).await?;
     Ok(())
 }

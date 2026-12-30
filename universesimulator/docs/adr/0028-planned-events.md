@@ -28,7 +28,7 @@ We will take option 2: the table `planned_events`, `POST /api/admin/events` and 
   changes the village's day at the same moment, and nobody jumps in front of a player.
 - **Convoys stay three days apart and rank one after the other**, drawn or planned: the game knows by the rank who came
   with which convoy. A plan is never deleted, only marked cancelled.
-- **A breakdown** waits for the tick, which breaks a machine as it does by itself; its repair is a mission the treasury
+- **A breakdown** breaks a machine as the tick does by itself; its repair is a mission the treasury
   pays (ADR 0020).
 - What has not begun is called off; what has is not.
 
@@ -36,4 +36,4 @@ We will take option 2: the table `planned_events`, `POST /api/admin/events` and 
 
 - A change of `event_convoy_every_days` can bring a drawn convoy close to a planned one, as it already moves them all.
 - A planned breakdown counts among the open ones: fewer come by themselves meanwhile.
-- While the simulation is paused a planned breakdown waits.
+- What is ours to begin does not wait for the tick (ADR 0029).

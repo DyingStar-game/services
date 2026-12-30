@@ -74,6 +74,7 @@ fn config() -> Config {
         law_api_url: None,
         terrain_url: None,
         terrain_channel: "dev".into(),
+        weather_url: String::new(),
         persistence_validate: true,
         http_timeout_ms: 1000,
     }
@@ -1115,7 +1116,7 @@ const SERVICE: (&str, &str) = ("x-internal-key", "test-key");
 
 #[sqlx::test(migrations = "./migrations")]
 async fn http_villages_and_auth(pool: PgPool) {
-    let (st, _) = setup(pool, 1_000_000).await;
+    let (st, fake) = setup(pool, 1_000_000).await;
     simulation::tick(&st, true).await.unwrap();
     let player = Uuid::new_v4().to_string();
     let admin = [("x-player-id", player.as_str()), ("x-player-roles", "admin")];
@@ -1181,8 +1182,8 @@ async fn http_villages_and_auth(pool: PgPool) {
     assert_eq!(call(&st, "GET", "/api/admin/network", &narrator, None).await.0, StatusCode::FORBIDDEN);
     let (_, body) = call(&st, "GET", events, &narrator, None).await;
     let allowed: Vec<bool> = body["kinds"].as_array().unwrap().iter().map(|k| k["plan"]["allowed"].as_bool().unwrap()).collect();
-    assert_eq!(allowed, [true, true, false], "an inspection, a convoy, not a breakdown");
-    assert_eq!(body["kinds"][1]["plan"]["villageHour"], 10.0);
+    assert_eq!(allowed, [true, true, true, false], "a wall of dust, an inspection, a convoy, not a breakdown");
+    assert_eq!(body["kinds"][2]["plan"]["villageHour"], 10.0);
     assert_eq!(call(&st, "POST", events, &narrator, plan("breakdown", id(V2), None)).await.0, StatusCode::FORBIDDEN);
     assert_eq!(call(&st, "POST", events, &narrator, plan("riot", id(V2), None)).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(call(&st, "POST", events, &narrator, plan("inspection", id(V2), Some(now + 60))).await.0, StatusCode::BAD_REQUEST, "told two hours ahead");
@@ -1221,12 +1222,65 @@ async fn http_villages_and_auth(pool: PgPool) {
     let (status, body) = call(&st, "POST", events, &admin, plan("breakdown", id(V2), None)).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert_eq!(call(&st, "POST", events, &admin, plan("breakdown", id(V2), None)).await.1["error"], "EVENT_TOO_CLOSE");
-    let fed = crate::db::catalog::get_federation(&st.pool, fed_id).await.unwrap().unwrap();
-    assert!(crate::simulation::breakdowns::begin_planned(&st, &fed).await.unwrap());
-    assert!(!crate::simulation::breakdowns::begin_planned(&st, &fed).await.unwrap(), "once");
+    let begin = |st: AppState, now: i64| async move { crate::events::begin::begin_due(&st, now).await.unwrap() };
+    assert_eq!((begin(st.clone(), now + 5).await, begin(st.clone(), now + 5).await), (1, 0), "once");
     let (_, body) = call(&st, "GET", &format!("{events}?village={}", id(V2)), &admin, None).await;
     let broken = of(&body, "breakdown");
     assert_eq!((broken.len(), &broken[0]["subject"]["en"], &broken[0]["planned"]), (1, &json!("crusher"), &Value::Null));
+
+    // A scenario: written once, by who may plan all of it, then played in a village.
+    let step = |kind: &str, after: i64| json!({ "kind": kind, "after": after });
+    let story = json!({ "name": " Clampdown ", "steps": [step("dust_wall", 0), step("inspection", 7200)] });
+    let (status, scenario) = call(&st, "POST", "/api/admin/scenarios", &narrator, Some(story)).await;
+    assert_eq!((status, &scenario["name"]), (StatusCode::CREATED, &json!("Clampdown")), "{scenario}");
+    let costly = json!({ "name": "Costly", "steps": [step("breakdown", 0)] });
+    assert_eq!(call(&st, "POST", "/api/admin/scenarios", &narrator, Some(costly.clone())).await.0, StatusCode::FORBIDDEN);
+    let of_admins = call(&st, "POST", "/api/admin/scenarios", &admin, Some(costly)).await.1;
+    let costly_uri = format!("/api/admin/scenarios/{}", of_admins["id"].as_str().unwrap());
+    assert_eq!(call(&st, "DELETE", &costly_uri, &narrator, None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&st, "PUT", &costly_uri, &narrator, Some(json!({ "name": "Mine", "steps": [step("convoy", 0)] }))).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&st, "DELETE", &costly_uri, &admin, None).await.0, StatusCode::NO_CONTENT);
+    for wrong in [json!([]), json!([step("riot", 0)]), json!([step("convoy", -1)]), json!([step("convoy", 31 * 86_400)])] {
+        assert_eq!(call(&st, "POST", "/api/admin/scenarios", &admin, Some(json!({ "name": "x", "steps": wrong }))).await.0, StatusCode::BAD_REQUEST);
+    }
+    let (_, body) = call(&st, "GET", "/api/admin/scenarios", &narrator, None).await;
+    assert_eq!(body["scenarios"], json!([scenario]));
+
+    let run = |village: Uuid, visit: i64| Some(json!({ "villageId": village, "name": "Clampdown", "events": [
+        { "kind": "dust_wall" }, { "kind": "inspection", "from": visit }, { "kind": "dust_wall", "from": visit + 3600 },
+    ] }));
+    let runs = "/api/admin/event-runs";
+    let (status, body) = call(&st, "POST", runs, &narrator, run(id(V3), now + 3 * 3600)).await;
+    assert_eq!((status, &body["error"]), (StatusCode::CONFLICT, &json!("EVENT_IMPOSSIBLE")), "no air");
+    fake.add_item(id(PLANET), "planet", Uuid::nil(), json!({ "scenename": "scenes/systems/tarsis/tarsis_3.tscn" }));
+    fake.with(|s| s.wind = Some([3.0, 0.0]));
+    assert_eq!(call(&st, "POST", runs, &narrator, run(id(V3), now + 60)).await.0, StatusCode::BAD_REQUEST);
+    let twice = json!({ "villageId": id(V3), "name": "x", "events": [{ "kind": "dust_wall" }, { "kind": "dust_wall" }] });
+    assert_eq!(call(&st, "POST", runs, &narrator, Some(twice)).await.1["error"], "EVENT_TOO_CLOSE", "between themselves too");
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM planned_events WHERE village_id = $1").bind(id(V3)).fetch_one(&st.pool).await.unwrap();
+    assert_eq!(left, 0, "all or none");
+    let (status, made) = call(&st, "POST", runs, &narrator, run(id(V3), now + 3 * 3600)).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let (_, body) = call(&st, "GET", &format!("{events}?village={}", id(V3)), &admin, None).await;
+    for event in made.as_array().unwrap() {
+        assert!(body["events"].as_array().unwrap().contains(event), "{event} in {body}");
+    }
+    // The wall is made three minutes before it arrives; a weather service that does not answer only delays it.
+    fake.with(|s| s.weather_down = true);
+    assert_eq!(begin(st.clone(), now + 5).await, 0);
+    fake.with(|s| s.weather_down = false);
+    assert_eq!(begin(st.clone(), now + 15).await, 1, "the first wall, not the second");
+    let walls = fake.with(|s| s.items.values().filter(|i| i.object_type == "dust_wall").cloned().collect::<Vec<_>>());
+    assert_eq!(walls.len(), 1);
+    assert_eq!((walls[0].uuid_field("parent_id"), &walls[0].data["born_at"]), (Some(id(PLANET)), &json!((now + 15) as f64)));
+    let again = json!({ "villageId": id(V3), "kind": "dust_wall" });
+    assert_eq!(call(&st, "POST", events, &narrator, Some(again)).await.1["error"], "EVENT_TOO_CLOSE", "one made already counts");
+    // Stopped on the way: what has begun stays, the rest does not come.
+    let stop = format!("{runs}/{}", made[0]["run"]["id"].as_str().unwrap());
+    assert_eq!(call(&st, "DELETE", &stop, &narrator, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(call(&st, "DELETE", &stop, &narrator, None).await.1["error"], "EVENT_BEGUN");
+    let (_, body) = call(&st, "GET", &format!("{events}?village={}", id(V3)), &admin, None).await;
+    assert!(body["events"].as_array().unwrap().iter().all(|e| e["run"].is_null()), "{body}");
 
     // The past: the same stock two hours ago, and nothing before it was first written down.
     let water = catalog::find_resource(&st.pool, Some("water"), None).await.unwrap().unwrap().id;
