@@ -9,7 +9,6 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::{Event, Family, Kind, Plan, Source, Span, Text};
-use crate::auth::Right;
 use crate::clients::PoiItem;
 use crate::db::{catalog::Federation, planned::PlannedEvent, world::Village};
 use crate::error::{AppError, Result};
@@ -113,7 +112,6 @@ impl Source for DustWalls {
             name: Text { en: "Dust wall", fr: "Mur de poussi\u{e8}re" },
             foreseen: false,
             plan: Some(Plan {
-                right: Right::Narrate,
                 ahead_h: SHAPE.lead_s / 3600.0,
                 apart_h: 0.5,
                 village_hour: None,
@@ -147,7 +145,7 @@ impl Source for DustWalls {
         Some(SHAPE.lead_s / 3600.0)
     }
 
-    async fn begin(&self, st: &AppState, fed: &Federation, village: &Village, now: i64) -> Result<()> {
+    async fn begin(&self, st: &AppState, fed: &Federation, village: &Village, _: &PlannedEvent, now: i64) -> Result<()> {
         let blown = wind(st, fed, village).await?;
         let made = blown.and_then(|(body, wind)| wall(village, body, wind, now as f64)).ok_or_else(|| AppError::conflict("EVENT_IMPOSSIBLE", "no air carries dust there"))?;
         st.clients.persistence.create_item(&made).await

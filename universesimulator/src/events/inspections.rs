@@ -3,7 +3,6 @@
 use async_trait::async_trait;
 
 use super::{unix_s, Event, Family, Kind, Plan, Source, Span, Text};
-use crate::auth::Right;
 use crate::error::Result;
 use crate::db::planned::PlannedEvent;
 use crate::population::{events, Settings};
@@ -20,7 +19,6 @@ impl Source for Inspections {
             name: Text { en: "Inspection", fr: "Inspection" },
             foreseen: true,
             plan: Some(Plan {
-                right: Right::Narrate,
                 ahead_h: events::AHEAD_H,
                 apart_h: 24.0,
                 village_hour: None,

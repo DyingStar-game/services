@@ -8,12 +8,12 @@ mod dust_walls;
 pub mod inspections;
 pub mod plan;
 pub mod scenarios;
+mod shortages;
 
 use async_trait::async_trait;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::auth::Right;
 use crate::db::{catalog::Federation, planned::{self, PlannedEvent}, population, world::{self, Village}};
 use crate::error::Result;
 use crate::population::Settings;
@@ -24,6 +24,13 @@ use crate::state::AppState;
 pub struct Text {
     pub en: &'static str,
     pub fr: &'static str,
+}
+
+/// The same, when what it names is in the database.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Subject {
+    pub en: String,
+    pub fr: String,
 }
 
 /// What a kind is about. There are few of them, however many kinds: they are what one filters and colours by.
@@ -50,7 +57,6 @@ pub struct Kind {
 /// How an event of a kind is planned.
 #[derive(Debug, Clone, Copy)]
 pub struct Plan {
-    pub right: Right,
     /// Hours it is told to the game before it comes: no sooner than that.
     pub ahead_h: f64,
     /// Hours between two of them in a village.
@@ -81,7 +87,7 @@ pub struct Event {
     pub to: Option<i64>,
     pub village_hour: Option<VillageHour>,
     /// What it bears on, when its kind does not say it all.
-    pub subject: Option<Text>,
+    pub subject: Option<Subject>,
     /// The plan it comes from, when people wanted it; None: drawn, or it just happened.
     pub planned: Option<Uuid>,
     /// What it was planned together with.
@@ -155,13 +161,13 @@ pub trait Source: Sync {
         None
     }
     /// Has it happen.
-    async fn begin(&self, _st: &AppState, _fed: &Federation, _village: &Village, _now: i64) -> Result<()> {
+    async fn begin(&self, _st: &AppState, _fed: &Federation, _village: &Village, _event: &PlannedEvent, _now: i64) -> Result<()> {
         Ok(())
     }
 }
 
 /// Every kind there is.
-pub const SOURCES: &[&dyn Source] = &[&dust_walls::DustWalls, &inspections::Inspections, &convoys::Convoys, &breakdowns::Breakdowns];
+pub const SOURCES: &[&dyn Source] = &[&dust_walls::DustWalls, &inspections::Inspections, &convoys::Convoys, &breakdowns::Breakdowns, &shortages::Shortages];
 
 /// How far back a planned event may have begun and still go on.
 const LONGEST_H: f64 = 24.0 * 31.0;

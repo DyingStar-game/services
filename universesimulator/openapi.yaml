@@ -1996,6 +1996,90 @@ paths:
                 $ref: '#/components/schemas/VillagePolicy'
         '400':
           $ref: '#/components/responses/Error'
+  /api/admin/village-policies/many:
+    put:
+      tags:
+      - Admin
+      operationId: setManyVillagePolicies
+      summary: The same thresholds of one good in many villages, all or none (ADR 0032)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManyPolicies'
+      responses:
+        '200':
+          description: How many villages have them now
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [changed]
+                properties:
+                  changed: { type: integer }
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/admin/written-missions:
+    get:
+      tags:
+      - Admin views
+      operationId: listWrittenMissions
+      summary: The missions people wrote that are on offer or taken (ADR 0032)
+      responses:
+        '200':
+          description: Missions, the newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [missions]
+                properties:
+                  missions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/WrittenMission'
+    post:
+      tags:
+      - Admin views
+      operationId: writeMission
+      summary: Sends players to a village (ADR 0032); paying credits takes admin or supervisor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewWrittenMission'
+      responses:
+        '201':
+          description: On offer (`taken` is not said)
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/admin/written-missions/{id}:
+    delete:
+      tags:
+      - Admin views
+      operationId: withdrawWrittenMission
+      summary: Takes a written mission back; its credits return to the treasury (ADR 0032)
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '204':
+          description: Done
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
   /api/admin/village-policies/{village}/{resource}:
     delete:
       tags:
@@ -2111,6 +2195,48 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
   schemas:
+    ManyPolicies:
+      type: object
+      additionalProperties: false
+      required: [villageIds, resourceId, minThreshold, targetLevel]
+      properties:
+        villageIds: { type: array, minItems: 1, maxItems: 5000, items: { $ref: '#/components/schemas/Uuid' } }
+        resourceId: { $ref: '#/components/schemas/Uuid' }
+        minThreshold: { type: integer, minimum: 0 }
+        targetLevel: { type: integer, minimum: 0 }
+    NewWrittenMission:
+      type: object
+      additionalProperties: false
+      required: [villageId, title, text, players, hours]
+      properties:
+        villageId: { $ref: '#/components/schemas/Uuid' }
+        title:
+          type: object
+          required: [en, fr]
+          properties:
+            en: { type: string, minLength: 1, maxLength: 120 }
+            fr: { type: string, minLength: 1, maxLength: 120 }
+        text:
+          type: object
+          required: [en, fr]
+          properties:
+            en: { type: string, minLength: 1, maxLength: 2000 }
+            fr: { type: string, minLength: 1, maxLength: 2000 }
+        players: { type: integer, minimum: 1, maximum: 100 }
+        hours: { type: integer, minimum: 1, maximum: 720 }
+        credits: { type: integer, minimum: 0, maximum: 100000, description: 'Paid by the treasury; 0: for the story' }
+    WrittenMission:
+      type: object
+      required: [missionId, villageId, titleEn, titleFr, credits, writtenAt, expiresAt, taken]
+      properties:
+        missionId: { $ref: '#/components/schemas/Uuid' }
+        villageId: { $ref: '#/components/schemas/Uuid' }
+        titleEn: { type: string }
+        titleFr: { type: string }
+        credits: { type: integer }
+        writtenAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        taken: { type: boolean }
     Point:
       type: object
       description: A place from its planet's centre (m).

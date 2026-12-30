@@ -324,7 +324,7 @@ const WAREHOUSE_POI_RADIUS_M: f64 = 40.0;
 /// The POI of a village in `inventory` (its `metadata.persistence` the village's uuid), created over the
 /// village's radius when there is none yet: a mission zoned on it shows to the players in the village,
 /// at its town hall. None when the village has no position (its missions then show everywhere).
-pub(super) async fn village_poi(st: &AppState, fed: &Federation, village_id: Uuid) -> Result<Option<Uuid>> {
+pub async fn village_poi(st: &AppState, fed: &Federation, village_id: Uuid) -> Result<Option<Uuid>> {
     if let Some(id) = st.clients.inventory.find_poi_by_persistence(village_id).await? {
         return Ok(Some(id));
     }
@@ -559,6 +559,7 @@ pub fn build_mission(
         zones: Vec::new(),
         max_assignees: tier.max_assignees(),
         assignment_deadline_hours: Some(hours),
+        expires_in_hours: None,
     }
 }
 

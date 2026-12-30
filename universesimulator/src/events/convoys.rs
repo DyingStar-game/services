@@ -3,7 +3,6 @@
 use async_trait::async_trait;
 
 use super::{unix_s, Event, Family, Kind, Plan, Source, Span, Text, VillageHour};
-use crate::auth::Right;
 use crate::db::{catalog::Federation, planned::PlannedEvent, population, world::Village};
 use crate::state::AppState;
 use crate::error::Result;
@@ -27,7 +26,6 @@ impl Source for Convoys {
             name: Text { en: "Refugee convoy", fr: "Convoi de r\u{e9}fugi\u{e9}s" },
             foreseen: true,
             plan: Some(Plan {
-                right: Right::Narrate,
                 ahead_h: events::CONVOY_AHEAD_H,
                 apart_h: APART_H,
                 village_hour: Some(HOUR.at),

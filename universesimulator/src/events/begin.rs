@@ -38,7 +38,7 @@ pub async fn begin_due(st: &AppState, now: i64) -> Result<usize> {
             if !planned::claim(&st.pool, event.id).await? {
                 continue;
             }
-            match source.begin(st, &fed, &village, now).await {
+            match source.begin(st, &fed, &village, &event, now).await {
                 Ok(()) => {
                     begun += 1;
                     info!(event = %event.id, kind = %event.kind, village = %village.code, "planned event begun");

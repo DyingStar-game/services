@@ -2,8 +2,7 @@
 
 use async_trait::async_trait;
 
-use super::{Event, Family, Kind, Plan, Source, Span, Text};
-use crate::auth::Right;
+use super::{Event, Family, Kind, Plan, Source, Span, Subject, Text};
 use crate::db::{catalog::Federation, machines, planned::PlannedEvent, world::Village};
 use crate::error::Result;
 use crate::population::Settings;
@@ -22,7 +21,6 @@ impl Source for Breakdowns {
             name: Text { en: "Breakdown", fr: "Panne" },
             foreseen: false,
             plan: Some(Plan {
-                right: Right::Administer,
                 ahead_h: 0.0,
                 apart_h: 0.0,
                 village_hour: None,
@@ -55,7 +53,7 @@ impl Source for Breakdowns {
                     from: b.broken_at.unix_timestamp(),
                     to: None,
                     village_hour: None,
-                    subject: Some(Text { en: name.en, fr: name.fr }),
+                    subject: Some(Subject { en: name.en.into(), fr: name.fr.into() }),
                     planned: None,
                     run: None,
                 }
@@ -73,7 +71,7 @@ impl Source for Breakdowns {
     }
 
     /// The next tick offers its repair.
-    async fn begin(&self, st: &AppState, _: &Federation, village: &Village, _: i64) -> Result<()> {
+    async fn begin(&self, st: &AppState, _: &Federation, village: &Village, _: &PlannedEvent, _: i64) -> Result<()> {
         // One may have broken by itself since it was planned: the village has its breakdown.
         if let Some(machine) = machines::to_break_in(&st.pool, village.id).await? {
             machines::break_machine(&st.pool, machine).await?;

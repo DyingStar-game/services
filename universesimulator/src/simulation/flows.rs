@@ -4,8 +4,9 @@
 use std::collections::HashMap;
 
 use tracing::warn;
+use uuid::Uuid;
 
-use super::stocks::Stocks;
+use super::stocks::{self, Level, Stocks};
 use super::TickReport;
 use crate::clients::Holder;
 use crate::db::{catalog::{self, Federation}, world};
@@ -19,10 +20,27 @@ pub fn split(rate_per_hour: f64, hours: f64, carry: f64) -> (i64, f64) {
     (whole as i64, total - whole)
 }
 
+/// What the flows changed, still to be stored.
+#[derive(Default)]
+struct Moved {
+    levels: HashMap<(Uuid, Uuid), Level>,
+    /// flow → what it carries to the next tick.
+    carries: Vec<(Uuid, f64)>,
+}
+
 pub async fn apply(st: &AppState, fed: &Federation, hours: f64, stocks: &mut Stocks, report: &mut TickReport) -> Result<()> {
     if hours <= 0.0 {
         return Ok(());
     }
+    let mut moved = Moved::default();
+    let done = move_goods(st, fed, hours, stocks, &mut moved, report).await;
+    // Stopped halfway, what moved in inventory did move: it is stored all the same.
+    stocks::write(st, moved.levels).await?;
+    world::set_flow_carries(&st.pool, &moved.carries).await?;
+    done
+}
+
+async fn move_goods(st: &AppState, fed: &Federation, hours: f64, stocks: &mut Stocks, moved: &mut Moved, report: &mut TickReport) -> Result<()> {
     let goods: HashMap<_, _> = catalog::list_resources(&st.pool).await?.into_iter().map(|r| (r.id, r.inventory_good_type)).collect();
     let capacities: HashMap<_, _> = world::list_capacities(&st.pool, None, None, Some(fed.id))
         .await?
@@ -44,7 +62,7 @@ pub async fn apply(st: &AppState, fed: &Federation, hours: f64, stocks: &mut Sto
             if qty > 0 {
                 st.clients.inventory.credit(Holder::warehouse(*main), good, qty).await?;
                 level.quantity += qty;
-                world::set_stock_level(&st.pool, *main, flow.resource_id, level.quantity, level.held).await?;
+                moved.levels.insert((*main, flow.resource_id), *level);
             }
         } else if whole < 0 {
             let mut wanted = -whole;
@@ -61,7 +79,7 @@ pub async fn apply(st: &AppState, fed: &Federation, hours: f64, stocks: &mut Sto
                 }
                 let level = stocks.level_mut(w, flow.resource_id);
                 level.quantity -= qty;
-                world::set_stock_level(&st.pool, w, flow.resource_id, level.quantity, level.held).await?;
+                moved.levels.insert((w, flow.resource_id), *level);
                 wanted -= qty;
             }
             if wanted > 0 {
@@ -70,9 +88,7 @@ pub async fn apply(st: &AppState, fed: &Federation, hours: f64, stocks: &mut Sto
                 warn!(village = %flow.village_id, resource = %good, missing = wanted, "shortage");
             }
         }
-        let mut tx = st.pool.begin().await?;
-        world::set_flow_carry(&mut tx, flow.id, carry).await?;
-        tx.commit().await?;
+        moved.carries.push((flow.id, carry));
         report.flows_applied += 1;
     }
     Ok(())

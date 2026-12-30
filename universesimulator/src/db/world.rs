@@ -469,6 +469,37 @@ pub async fn upsert_policy(pool: &PgPool, p: &VillagePolicy) -> Result<VillagePo
     .await?)
 }
 
+/// Sets one good's thresholds in many villages, all or none; returns how many villages have them now.
+pub async fn set_policies(pool: &PgPool, villages: &[Uuid], resource: Uuid, min_threshold: i64, target_level: i64) -> Result<u64> {
+    let done = sqlx::query(
+        "INSERT INTO village_policies (village_id, resource_id, min_threshold, target_level)
+         SELECT id, $2, $3, $4 FROM villages WHERE id = ANY($1) AND active
+         ON CONFLICT (village_id, resource_id) DO UPDATE SET min_threshold = $3, target_level = $4, updated_at = now()",
+    )
+    .bind(villages)
+    .bind(resource)
+    .bind(min_threshold)
+    .bind(target_level)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected())
+}
+
+/// The good a village has the most of beside its threshold, among those at it or above.
+pub async fn best_stocked(pool: &PgPool, village: Uuid) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "SELECT p.resource_id FROM village_policies p
+         JOIN warehouses w ON w.village_id = p.village_id AND w.active
+         JOIN stock_levels s ON s.warehouse_id = w.id AND s.resource_id = p.resource_id
+         WHERE p.village_id = $1 AND p.min_threshold > 0
+         GROUP BY p.resource_id, p.min_threshold HAVING sum(s.quantity - s.held) >= p.min_threshold
+         ORDER BY sum(s.quantity - s.held)::FLOAT8 / p.min_threshold DESC, p.resource_id LIMIT 1",
+    )
+    .bind(village)
+    .fetch_optional(pool)
+    .await?)
+}
+
 /// Inserts a policy only when the village has none for this resource (import defaults never
 /// overwrite what an admin set). Returns `true` when inserted.
 pub async fn insert_policy_if_missing(pool: &PgPool, p: &VillagePolicy) -> Result<bool> {
@@ -733,8 +764,13 @@ pub async fn update_flow(pool: &PgPool, id: Uuid, rate_per_hour: Option<f64>, la
     get_flow(pool, id).await
 }
 
-pub async fn set_flow_carry(tx: &mut Transaction<'_, Postgres>, id: Uuid, carry: f64) -> Result<()> {
-    sqlx::query("UPDATE village_flows SET carry = $2 WHERE id = $1").bind(id).bind(carry).execute(&mut **tx).await?;
+/// Stores what each (flow, carry) keeps for the next tick, in one statement.
+pub async fn set_flow_carries(pool: &PgPool, carries: &[(Uuid, f64)]) -> Result<()> {
+    sqlx::query("UPDATE village_flows f SET carry = c.carry FROM unnest($1::UUID[], $2::FLOAT8[]) AS c(id, carry) WHERE f.id = c.id")
+        .bind(carries.iter().map(|c| c.0).collect::<Vec<_>>())
+        .bind(carries.iter().map(|c| c.1).collect::<Vec<_>>())
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
@@ -846,15 +882,17 @@ impl StockLevel {
     }
 }
 
-pub async fn set_stock_level(pool: &PgPool, warehouse: Uuid, resource: Uuid, quantity: i64, held: i64) -> Result<()> {
+/// Stores (warehouse, resource, quantity, held) levels: one statement for all; each pair at most once.
+pub async fn set_stock_levels(pool: &PgPool, levels: &[(Uuid, Uuid, i64, i64)]) -> Result<()> {
     sqlx::query(
-        "INSERT INTO stock_levels (warehouse_id, resource_id, quantity, held, observed_at) VALUES ($1, $2, $3, $4, now())
-         ON CONFLICT (warehouse_id, resource_id) DO UPDATE SET quantity = $3, held = $4, observed_at = now()",
+        "INSERT INTO stock_levels (warehouse_id, resource_id, quantity, held, observed_at)
+         SELECT w, r, q, h, now() FROM unnest($1::UUID[], $2::UUID[], $3::BIGINT[], $4::BIGINT[]) AS l(w, r, q, h) ORDER BY w, r
+         ON CONFLICT (warehouse_id, resource_id) DO UPDATE SET quantity = excluded.quantity, held = excluded.held, observed_at = now()",
     )
-    .bind(warehouse)
-    .bind(resource)
-    .bind(quantity)
-    .bind(held)
+    .bind(levels.iter().map(|l| l.0).collect::<Vec<_>>())
+    .bind(levels.iter().map(|l| l.1).collect::<Vec<_>>())
+    .bind(levels.iter().map(|l| l.2).collect::<Vec<_>>())
+    .bind(levels.iter().map(|l| l.3).collect::<Vec<_>>())
     .execute(pool)
     .await?;
     Ok(())

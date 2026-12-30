@@ -22,8 +22,8 @@ We will take option 2: the table `planned_events`, `POST /api/admin/events` and 
 
 - Each kind says how it is planned (`Plan`): who may, how long before, how far from another, and its effect in plain
   words. `GET /api/admin/events` gives it, with whether the caller may: who shows events needs no rule of their own.
-- **Rights**: `narrator` and `narration_lead` (the roles of `law`) plan what moves no money (inspection, convoy);
-  `admin` and `supervisor` plan everything. The narration has these routes alone of the Admin API.
+- **Rights**: `narrator` and `narration_lead` (the roles of `law`) plan every kind, as `admin` and `supervisor` do
+  (2026-12-30; until then, not what costs the treasury). The narration has these routes alone of the Admin API.
 - **As soon as the game is told**: two hours before an inspection, two days before a convoy, so that every machine
   changes the village's day at the same moment, and nobody jumps in front of a player.
 - **Convoys stay three days apart and rank one after the other**, drawn or planned: the game knows by the rank who came

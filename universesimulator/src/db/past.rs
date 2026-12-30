@@ -23,7 +23,7 @@ pub struct Past {
     pub villages: Vec<PastVillage>,
 }
 
-/// One value for each instant; none when nothing was written down around it.
+/// One value for each instant; none before anything was written down.
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PastVillage {
@@ -60,7 +60,7 @@ pub async fn read(pool: &PgPool, federation: Uuid, village: Option<Uuid>, now: O
              CROSS JOIN unnest($3::TIMESTAMPTZ[]) AS i(at)
              LEFT JOIN LATERAL (
                  SELECT quantity - held AS available FROM stock_history
-                 WHERE warehouse_id = w.id AND resource_id = s.resource_id AND tick_at <= i.at AND tick_at > i.at - make_interval(mins => $4)
+                 WHERE warehouse_id = w.id AND resource_id = s.resource_id AND tick_at <= i.at
                  ORDER BY tick_at DESC LIMIT 1) h ON true
              WHERE v.federation_id = $1 AND w.active AND ($2::UUID IS NULL OR v.id = $2)
              GROUP BY 1, 2, 3) x
@@ -69,7 +69,6 @@ pub async fn read(pool: &PgPool, federation: Uuid, village: Option<Uuid>, now: O
     .bind(federation)
     .bind(village)
     .bind(&times)
-    .bind(step as i32)
     .fetch_all(pool)
     .await?;
     let people: Vec<(Uuid, Vec<Option<i64>>)> = sqlx::query_as(

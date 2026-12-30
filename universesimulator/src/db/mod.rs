@@ -14,3 +14,4 @@ pub mod past;
 pub mod roads;
 pub mod scenarios;
 pub mod world;
+pub mod written;

@@ -121,9 +121,20 @@ impl SocialClient for HttpSocial {
 
 struct HttpInventory(Upstream);
 
+/// The most `inventory` reads in one request.
+const HOLDERS_AT_ONCE: usize = 1000;
+
 #[derive(Deserialize)]
-struct HolderInventory {
-    stacks: Vec<StackView>,
+struct StacksOf {
+    stacks: Vec<HeldStack>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HeldStack {
+    holder_id: Uuid,
+    #[serde(flatten)]
+    stack: StackView,
 }
 
 #[derive(Deserialize)]
@@ -138,9 +149,13 @@ struct PoiCreated {
 
 #[async_trait]
 impl InventoryClient for HttpInventory {
-    async fn stacks(&self, h: Holder) -> Result<Vec<StackView>> {
-        let inv: HolderInventory = self.0.get(&format!("/holders/{}/{}?limit=1", h.holder_type, h.holder_id)).await?;
-        Ok(inv.stacks)
+    async fn warehouse_stacks(&self, warehouses: &[Uuid]) -> Result<Vec<(Uuid, StackView)>> {
+        let mut out = Vec::new();
+        for ids in warehouses.chunks(HOLDERS_AT_ONCE) {
+            let read: StacksOf = self.0.post("/holders/warehouse/stacks", &json!({ "holderIds": ids })).await?;
+            out.extend(read.stacks.into_iter().map(|s| (s.holder_id, s.stack)));
+        }
+        Ok(out)
     }
 
     async fn stack(&self, h: Holder, good_type: &str) -> Result<Option<StackView>> {

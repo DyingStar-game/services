@@ -254,14 +254,17 @@ impl SocialClient for FakeWorld {
 
 #[async_trait]
 impl InventoryClient for FakeWorld {
-    async fn stacks(&self, holder: Holder) -> Result<Vec<StackView>> {
+    async fn warehouse_stacks(&self, warehouses: &[Uuid]) -> Result<Vec<(Uuid, StackView)>> {
         Ok(self.with(|s| {
-            s.stacks
+            warehouses
                 .iter()
-                .filter(|((h, _), _)| *h == holder)
-                .map(|((_, g), q)| {
+                .flat_map(|w| {
+                    let holder = Holder::warehouse(*w);
+                    s.stacks.iter().filter(move |((h, _), _)| *h == holder).map(move |((_, g), q)| (*w, holder, g, *q))
+                })
+                .map(|(w, holder, g, q)| {
                     let held = Self::held(s, holder, g);
-                    StackView { good_type: g.clone(), quantity: *q, held, available: q - held }
+                    (w, StackView { good_type: g.clone(), quantity: q, held, available: q - held })
                 })
                 .collect()
         }))

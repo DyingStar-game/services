@@ -33,15 +33,6 @@ const MODERATION: [&str; 3] = ["moderator", "admin", "supervisor"];
 /// Roles of the narration teams, the same as `law`'s.
 const NARRATION: [&str; 2] = ["narrator", "narration_lead"];
 
-/// What planning an event asks for (ADR 0028).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Right {
-    /// What tells a story and moves no money: the narration teams, and admins.
-    Narrate,
-    /// What costs the treasury: admins.
-    Administer,
-}
-
 /// The authenticated caller, inserted in the request extensions by the auth middlewares.
 #[derive(Debug, Clone)]
 pub enum Caller {
@@ -75,12 +66,13 @@ impl Caller {
         matches!(self, Self::Player { roles, .. } if NARRATION.iter().any(|r| roles.contains(*r)))
     }
 
-    pub fn has(&self, right: Right) -> bool {
-        self.require_admin().is_ok() || (right == Right::Narrate && self.narrates())
+    /// Makes the story of the villages, events and missions, whatever it costs (ADR 0032): the narration teams, and admins.
+    pub fn may_narrate(&self) -> bool {
+        self.require_admin().is_ok() || self.narrates()
     }
 
-    pub fn require(&self, right: Right) -> Result<()> {
-        if self.has(right) { Ok(()) } else { Err(AppError::Forbidden("this account may not do that".into())) }
+    pub fn require_narration(&self) -> Result<()> {
+        if self.may_narrate() { Ok(()) } else { Err(AppError::Forbidden("narrator role required".into())) }
     }
 
     /// `admin` or `supervisor`: required for every admin write.
@@ -276,8 +268,8 @@ mod tests {
     }
 
     #[test]
-    fn narrators_plan_what_moves_no_money() {
-        let may = |roles: &[&str]| (player(roles).has(Right::Narrate), player(roles).has(Right::Administer));
+    fn narrators_make_the_story_and_administer_nothing() {
+        let may = |roles: &[&str]| (player(roles).require_narration().is_ok(), player(roles).require_admin().is_ok());
         assert_eq!(may(&["narrator"]), (true, false));
         assert_eq!(may(&["narration_lead"]), (true, false));
         assert_eq!(may(&["moderator"]), (false, false));

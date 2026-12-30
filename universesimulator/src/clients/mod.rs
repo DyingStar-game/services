@@ -142,7 +142,8 @@ pub struct NewPoi {
 
 #[async_trait]
 pub trait InventoryClient: Send + Sync {
-    async fn stacks(&self, holder: Holder) -> Result<Vec<StackView>>;
+    /// The stacks of many warehouses, whatever their number; one that holds nothing has none.
+    async fn warehouse_stacks(&self, warehouses: &[Uuid]) -> Result<Vec<(Uuid, StackView)>>;
     async fn stack(&self, holder: Holder, good_type: &str) -> Result<Option<StackView>>;
     async fn credit(&self, holder: Holder, good_type: &str, quantity: i64) -> Result<()>;
     /// Fails with upstream 409 `INSUFFICIENT_GOODS` when the available quantity is too low.
@@ -196,6 +197,9 @@ pub struct NewMission {
     /// Hours an assignment has to finish it, from its acceptance (its tier).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assignment_deadline_hours: Option<i32>,
+    /// Hours it stays on offer; None: until it is cancelled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_in_hours: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

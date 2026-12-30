@@ -12,6 +12,7 @@ pub mod machines;
 pub mod population;
 pub mod reads;
 pub mod views;
+pub mod written;
 
 use axum::{
     middleware,
@@ -85,6 +86,7 @@ pub fn build(st: AppState) -> Router {
         .route("/travel-routes", get(admin::list_routes).post(admin::upsert_route))
         .route("/travel-routes/{id}", delete(admin::delete_route))
         .route("/village-policies", get(admin::list_policies).put(admin::upsert_policy))
+        .route("/village-policies/many", put(admin::set_policies))
         .route("/village-policies/{village}/{resource}", delete(admin::delete_policy))
         .route("/warehouse-capacities", get(admin::list_capacities).put(admin::upsert_capacity))
         .route("/warehouse-capacities/{warehouse}/{resource}", delete(admin::delete_capacity))
@@ -120,6 +122,8 @@ pub fn build(st: AppState) -> Router {
         .route("/events/{id}", delete(events::cancel))
         .route("/event-runs", post(events::play))
         .route("/event-runs/{id}", delete(events::stop))
+        .route("/written-missions", get(written::list).post(written::write))
+        .route("/written-missions/{id}", delete(written::withdraw))
         .route("/scenarios", get(events::list_scenarios).post(events::create_scenario))
         .route("/scenarios/{id}", put(events::change_scenario).delete(events::delete_scenario))
         .layer(middleware::from_fn_with_state(st.clone(), auth::events_layer));

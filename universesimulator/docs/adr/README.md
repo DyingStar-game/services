@@ -47,3 +47,5 @@ with the same conventions as the admin panel (`adminpanel/docs/adr`).
 | [0028](./0028-planned-events.md) | Events people plan, beside those drawn | Proposed | 2026-12-29 |
 | [0029](./0029-scenarios.md) | Scenarios: several events told as one story | Proposed | 2026-12-29 |
 | [0030](./0030-what-players-did.md) | What players did: one shape, a source for each kind | Proposed | 2026-12-30 |
+| [0031](./0031-stock-changes.md) | Stocks read and written at once, and a history of their changes | Proposed | 2026-12-30 |
+| [0032](./0032-acting-widely.md) | Acting widely: many thresholds, shortages, missions written by hand | Proposed | 2026-12-30 |

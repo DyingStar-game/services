@@ -66,7 +66,7 @@ pub async fn list(State(st): State<AppState>, Extension(c): Extension<Caller>, Q
             name: k.name,
             foreseen: k.foreseen,
             plan: k.plan.map(|p| PlanTold {
-                allowed: c.has(p.right),
+                allowed: c.may_narrate(),
                 ahead: seconds(p.ahead_h),
                 apart: seconds(p.apart_h),
                 farthest: plan::FARTHEST_DAYS * 86_400,

@@ -18,13 +18,17 @@ pub struct StockPoint {
     pub tick_at: OffsetDateTime,
 }
 
-/// Snapshots `stock_levels` of a federation into `stock_history`.
+/// Writes down in `stock_history` the levels of a federation that changed since they were last
+/// written: a line holds until the next one of its warehouse and resource (ADR 0031).
 pub async fn snapshot_stocks(pool: &PgPool, federation: Uuid) -> Result<()> {
     sqlx::query(
         "INSERT INTO stock_history (warehouse_id, resource_id, quantity, held)
          SELECT s.warehouse_id, s.resource_id, s.quantity, s.held FROM stock_levels s
          JOIN warehouses w ON w.id = s.warehouse_id JOIN villages v ON v.id = w.village_id
-         WHERE v.federation_id = $1 AND w.active",
+         LEFT JOIN LATERAL (
+             SELECT quantity, held FROM stock_history h
+             WHERE h.warehouse_id = s.warehouse_id AND h.resource_id = s.resource_id ORDER BY tick_at DESC LIMIT 1) h ON true
+         WHERE v.federation_id = $1 AND w.active AND (h.quantity, h.held) IS DISTINCT FROM (s.quantity, s.held)",
     )
     .bind(federation)
     .execute(pool)
@@ -32,26 +36,75 @@ pub async fn snapshot_stocks(pool: &PgPool, federation: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// History of a warehouse, or of a village (sum of its warehouses at each tick).
+/// History of a warehouse, or of a village (sum of its warehouses), from an instant to now: a point
+/// at each change, and one just before it, so that a line drawn between them says what was held.
 pub async fn stock_history(pool: &PgPool, warehouse: Option<Uuid>, village: Option<Uuid>, resource: Uuid, from: OffsetDateTime) -> Result<Vec<StockPoint>> {
-    Ok(sqlx::query_as(
-        "SELECT sum(h.quantity)::BIGINT AS quantity, sum(h.held)::BIGINT AS held, h.tick_at FROM stock_history h
-         JOIN warehouses w ON w.id = h.warehouse_id
-         WHERE ($1::UUID IS NULL OR h.warehouse_id = $1) AND ($2::UUID IS NULL OR w.village_id = $2)
-           AND h.resource_id = $3 AND h.tick_at >= $4
-         GROUP BY h.tick_at ORDER BY h.tick_at LIMIT 5000",
+    let changes: Vec<StockPoint> = sqlx::query_as(
+        "WITH lines AS (
+             SELECT h.warehouse_id, h.quantity, h.held, h.tick_at FROM warehouses w
+             CROSS JOIN LATERAL (
+                 (SELECT warehouse_id, quantity, held, $4 AS tick_at FROM stock_history
+                  WHERE warehouse_id = w.id AND resource_id = $3 AND tick_at < $4 ORDER BY stock_history.tick_at DESC LIMIT 1)
+                 UNION ALL
+                 SELECT warehouse_id, quantity, held, tick_at FROM stock_history
+                 WHERE warehouse_id = w.id AND resource_id = $3 AND tick_at >= $4) h
+             WHERE ($1::UUID IS NULL OR w.id = $1) AND ($2::UUID IS NULL OR w.village_id = $2)
+         ), steps AS (
+             SELECT tick_at, quantity - lag(quantity, 1, 0::BIGINT) OVER own AS quantity, held - lag(held, 1, 0::BIGINT) OVER own AS held
+             FROM lines WINDOW own AS (PARTITION BY warehouse_id ORDER BY tick_at)
+         )
+         SELECT * FROM (
+             SELECT (sum(sum(quantity)) OVER so_far)::BIGINT AS quantity, (sum(sum(held)) OVER so_far)::BIGINT AS held, tick_at
+             FROM steps GROUP BY tick_at WINDOW so_far AS (ORDER BY tick_at)
+             ORDER BY tick_at DESC LIMIT 2500) latest
+         ORDER BY tick_at",
     )
     .bind(warehouse)
     .bind(village)
     .bind(resource)
     .bind(from)
     .fetch_all(pool)
-    .await?)
+    .await?;
+    let mut points: Vec<StockPoint> = Vec::with_capacity(2 * changes.len());
+    for change in changes {
+        if let Some(before) = points.last().cloned() {
+            points.push(StockPoint { tick_at: change.tick_at - time::Duration::SECOND, ..before });
+        }
+        points.push(change);
+    }
+    if let Some(last) = points.last().cloned() {
+        points.push(StockPoint { tick_at: OffsetDateTime::now_utc(), ..last });
+    }
+    Ok(points)
 }
 
+/// Past this, one line an hour is enough.
+const IN_DETAIL: time::Duration = time::Duration::hours(48);
+
+/// Forgets what is older than [days], save the line that still held then; past two days, keeps the
+/// last line of each hour. Meant to run every hour.
 pub async fn purge_history(pool: &PgPool, days: i64) -> Result<()> {
-    let cutoff = OffsetDateTime::now_utc() - time::Duration::days(days);
-    sqlx::query("DELETE FROM stock_history WHERE tick_at < $1").bind(cutoff).execute(pool).await?;
+    let now = OffsetDateTime::now_utc();
+    let cutoff = now - time::Duration::days(days);
+    sqlx::query(
+        "DELETE FROM stock_history h WHERE tick_at < $1 AND EXISTS (
+             SELECT 1 FROM stock_history l
+             WHERE l.warehouse_id = h.warehouse_id AND l.resource_id = h.resource_id AND l.tick_at > h.tick_at AND l.tick_at <= $1)",
+    )
+    .bind(cutoff)
+    .execute(pool)
+    .await?;
+    // Looks a day back, for the hours missed while the service was down.
+    let detailed = now - IN_DETAIL;
+    sqlx::query(
+        "DELETE FROM stock_history h WHERE tick_at < date_trunc('hour', $1) AND tick_at >= date_trunc('hour', $1) - interval '1 day' AND EXISTS (
+             SELECT 1 FROM stock_history l
+             WHERE l.warehouse_id = h.warehouse_id AND l.resource_id = h.resource_id AND l.tick_at > h.tick_at
+               AND l.tick_at < date_trunc('hour', h.tick_at) + interval '1 hour')",
+    )
+    .bind(detailed)
+    .execute(pool)
+    .await?;
     sqlx::query("DELETE FROM price_history WHERE computed_at < $1").bind(cutoff).execute(pool).await?;
     Ok(())
 }

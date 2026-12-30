@@ -295,6 +295,7 @@ pub fn build_mission(fed: &Federation, village: &Village, site: &Site, poi: Uuid
         zones: Vec::new(),
         max_assignees: 1,
         assignment_deadline_hours: Some(INSPECTION_HOURS),
+        expires_in_hours: None,
     }
 }
 

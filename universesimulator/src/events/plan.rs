@@ -38,9 +38,9 @@ pub struct Wanted {
 
 /// How a kind is planned, when the caller may.
 pub fn allowed(by: &Caller, kind: &str) -> Result<(&'static dyn Source, Kind, Plan)> {
+    by.require_narration()?;
     let (source, kind) = source(kind)?;
     let plan = kind.plan.ok_or_else(|| AppError::BadRequest(format!("a {} is not planned", kind.id)))?;
-    by.require(plan.right)?;
     Ok((source, kind, plan))
 }
 
@@ -80,7 +80,7 @@ pub async fn plan(st: &AppState, fed: &Federation, by: &Caller, village: Uuid, n
         if just_begun || others.iter().chain(made.iter().filter(|e| e.kind == kind.id)).any(|e| !free_of(from, e, unix_s(plan.apart_h))) {
             return Err(AppError::conflict("EVENT_TOO_CLOSE", format!("another {} is too close", kind.id)));
         }
-        let mut event = PlannedEvent { id: Uuid::nil(), village_id: village, kind: kind.id.into(), starts_at: at, begun_at: None, run_id: run, run_name: name.map(str::to_string) };
+        let mut event = PlannedEvent { id: Uuid::nil(), village_id: village, kind: kind.id.into(), starts_at: at, begun_at: None, run_id: run, run_name: name.map(str::to_string), resource_id: None, over_at: None };
         event.id = planned::insert(&mut tx, &event, &by.label()).await?;
         made.push(source.told(&event, &settings));
     }
@@ -93,11 +93,7 @@ pub async fn plan(st: &AppState, fed: &Federation, by: &Caller, village: Uuid, n
 
 /// Calls off what has not begun of these.
 async fn cancel(st: &AppState, by: &Caller, events: &[PlannedEvent]) -> Result<()> {
-    for event in events {
-        if let Some(plan) = source(&event.kind)?.1.plan {
-            by.require(plan.right)?;
-        }
-    }
+    by.require_narration()?;
     let ids: Vec<Uuid> = events.iter().map(|e| e.id).collect();
     let gone = planned::cancel(&st.pool, &ids, &by.label()).await?;
     if gone == 0 {

@@ -16,9 +16,12 @@ pub struct PlannedEvent {
     /// What it was planned together with, and under which name.
     pub run_id: Option<Uuid>,
     pub run_name: Option<String>,
+    /// The good it bears on, and when that was over (`shortage`).
+    pub resource_id: Option<Uuid>,
+    pub over_at: Option<OffsetDateTime>,
 }
 
-const COLS: &str = "p.id, p.village_id, p.kind, p.starts_at, p.begun_at, p.run_id, r.name AS run_name";
+const COLS: &str = "p.id, p.village_id, p.kind, p.starts_at, p.begun_at, p.run_id, r.name AS run_name, p.resource_id, p.over_at";
 const FROM: &str = "planned_events p LEFT JOIN event_runs r ON r.id = p.run_id";
 
 /// Those of a village that were not cancelled, whatever their moment, the first first.
@@ -101,6 +104,29 @@ pub async fn cancel(pool: &PgPool, ids: &[Uuid], by: &str) -> Result<u64> {
 pub async fn claim(pool: &PgPool, id: Uuid) -> Result<bool> {
     let done = sqlx::query("UPDATE planned_events SET begun_at = now() WHERE id = $1 AND begun_at IS NULL AND cancelled_at IS NULL").bind(id).execute(pool).await?;
     Ok(done.rows_affected() == 1)
+}
+
+/// The good it bears on.
+pub async fn set_resource(pool: &PgPool, id: Uuid, resource: Uuid) -> Result<()> {
+    sqlx::query("UPDATE planned_events SET resource_id = $2 WHERE id = $1").bind(id).bind(resource).execute(pool).await?;
+    Ok(())
+}
+
+/// Ends the shortages whose good is back at its threshold, or has none any more.
+pub async fn end_shortages(pool: &PgPool, federation: Uuid) -> Result<()> {
+    sqlx::query(
+        "UPDATE planned_events p SET over_at = now() FROM villages v
+         WHERE v.id = p.village_id AND v.federation_id = $1 AND p.kind = 'shortage' AND p.begun_at IS NOT NULL AND p.over_at IS NULL
+           AND NOT EXISTS (
+               SELECT 1 FROM village_policies o
+               WHERE o.village_id = p.village_id AND o.resource_id = p.resource_id AND o.min_threshold > (
+                   SELECT coalesce(sum(s.quantity - s.held), 0) FROM stock_levels s JOIN warehouses w ON w.id = s.warehouse_id
+                   WHERE w.village_id = p.village_id AND w.active AND s.resource_id = p.resource_id))",
+    )
+    .bind(federation)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// Gives it back: it could not begin, and is tried again.

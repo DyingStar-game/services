@@ -1169,8 +1169,9 @@ async fn http_villages_and_auth(pool: PgPool) {
     assert!(!body["events"].as_array().unwrap().is_empty());
     assert!(body["events"].as_array().unwrap().iter().all(|e| e["villageId"] == json!(id(V2))));
 
-    // Events people plan. A narrator has those that move no money, and nothing else of the simulator.
+    // Events people plan. A narrator has them all, a moderator only sees them; the narration has nothing else of the simulator.
     let narrator = [("x-player-id", player.as_str()), ("x-player-roles", "narrator")];
+    let moderator = [("x-player-id", player.as_str()), ("x-player-roles", "moderator")];
     let nobody = [("x-player-id", player.as_str()), ("x-player-roles", "player")];
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let events = "/api/admin/events";
@@ -1180,11 +1181,12 @@ async fn http_villages_and_auth(pool: PgPool) {
     });
     assert_eq!(call(&st, "GET", events, &nobody, None).await.0, StatusCode::FORBIDDEN);
     assert_eq!(call(&st, "GET", "/api/admin/network", &narrator, None).await.0, StatusCode::FORBIDDEN);
+    let may_all = |body: &Value, may: bool| body["kinds"].as_array().unwrap().iter().all(|k| k["plan"]["allowed"] == may);
+    assert!(may_all(&call(&st, "GET", events, &moderator, None).await.1, false));
     let (_, body) = call(&st, "GET", events, &narrator, None).await;
-    let allowed: Vec<bool> = body["kinds"].as_array().unwrap().iter().map(|k| k["plan"]["allowed"].as_bool().unwrap()).collect();
-    assert_eq!(allowed, [true, true, true, false], "a wall of dust, an inspection, a convoy, not a breakdown");
+    assert!(may_all(&body, true));
     assert_eq!(body["kinds"][2]["plan"]["villageHour"], 10.0);
-    assert_eq!(call(&st, "POST", events, &narrator, plan("breakdown", id(V2), None)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&st, "POST", events, &moderator, plan("breakdown", id(V2), None)).await.0, StatusCode::FORBIDDEN);
     assert_eq!(call(&st, "POST", events, &narrator, plan("riot", id(V2), None)).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(call(&st, "POST", events, &narrator, plan("inspection", id(V2), Some(now + 60))).await.0, StatusCode::BAD_REQUEST, "told two hours ahead");
     // Without drawn ones there is room.
@@ -1234,12 +1236,12 @@ async fn http_villages_and_auth(pool: PgPool) {
     let (status, scenario) = call(&st, "POST", "/api/admin/scenarios", &narrator, Some(story)).await;
     assert_eq!((status, &scenario["name"]), (StatusCode::CREATED, &json!("Clampdown")), "{scenario}");
     let costly = json!({ "name": "Costly", "steps": [step("breakdown", 0)] });
-    assert_eq!(call(&st, "POST", "/api/admin/scenarios", &narrator, Some(costly.clone())).await.0, StatusCode::FORBIDDEN);
-    let of_admins = call(&st, "POST", "/api/admin/scenarios", &admin, Some(costly)).await.1;
-    let costly_uri = format!("/api/admin/scenarios/{}", of_admins["id"].as_str().unwrap());
-    assert_eq!(call(&st, "DELETE", &costly_uri, &narrator, None).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(call(&st, "PUT", &costly_uri, &narrator, Some(json!({ "name": "Mine", "steps": [step("convoy", 0)] }))).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(call(&st, "DELETE", &costly_uri, &admin, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(call(&st, "POST", "/api/admin/scenarios", &moderator, Some(costly.clone())).await.0, StatusCode::FORBIDDEN);
+    let of_narrators = call(&st, "POST", "/api/admin/scenarios", &narrator, Some(costly)).await.1;
+    let costly_uri = format!("/api/admin/scenarios/{}", of_narrators["id"].as_str().unwrap());
+    assert_eq!(call(&st, "DELETE", &costly_uri, &moderator, None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&st, "PUT", &costly_uri, &moderator, Some(json!({ "name": "Mine", "steps": [step("convoy", 0)] }))).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&st, "DELETE", &costly_uri, &narrator, None).await.0, StatusCode::NO_CONTENT);
     for wrong in [json!([]), json!([step("riot", 0)]), json!([step("convoy", -1)]), json!([step("convoy", 31 * 86_400)])] {
         assert_eq!(call(&st, "POST", "/api/admin/scenarios", &admin, Some(json!({ "name": "x", "steps": wrong }))).await.0, StatusCode::BAD_REQUEST);
     }
@@ -1294,7 +1296,7 @@ async fn http_villages_and_auth(pool: PgPool) {
     assert_eq!(body["villages"][0]["population"].as_array().unwrap().len(), frames);
     let past = body["villages"][0]["stocks"].as_array().unwrap().iter().find(|s| s["resourceId"] == json!(water)).unwrap();
     assert_eq!(past["available"][0], 100, "both warehouses, less what was held");
-    assert_eq!(past["available"][1], Value::Null, "nothing written down then");
+    assert_eq!(past["available"][1], 100, "a level holds until the next change");
     let (_, body) = call(&st, "GET", "/api/admin/past?days=9999", &admin, None).await;
     assert_eq!(body["villages"].as_array().unwrap().len(), 3);
     assert_eq!(body["stepMinutes"], 240, "no further than the history kept");
@@ -1316,6 +1318,104 @@ async fn http_villages_and_auth(pool: PgPool) {
     let (status, body) = call(&st, "PUT", &format!("/api/admin/villages/{}", id(V3)), &admin, Some(json!({ "mainWarehouseId": id(D3B) }))).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["mainWarehouseId"], id(D3B).to_string());
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn stock_history_keeps_the_changes(pool: PgPool) {
+    use crate::db::history;
+    let (st, _) = setup(pool, 1_000_000).await;
+    let water = catalog::find_resource(&st.pool, Some("water"), None).await.unwrap().unwrap().id;
+    let fed = catalog::list_federations(&st.pool).await.unwrap().remove(0).id;
+    let lines = || async { sqlx::query_scalar::<_, i64>("SELECT count(*) FROM stock_history").fetch_one(&st.pool).await.unwrap() };
+    sqlx::query("DELETE FROM stock_history").execute(&st.pool).await.unwrap();
+    let set = |w, q| { let pool = st.pool.clone(); async move { world::set_stock_levels(&pool, &[(w, water, q, 0)]).await.unwrap() } };
+    set(id(D3A), 100).await;
+    set(id(D3B), 50).await;
+    history::snapshot_stocks(&st.pool, fed).await.unwrap();
+    let first = lines().await;
+    history::snapshot_stocks(&st.pool, fed).await.unwrap();
+    assert_eq!(lines().await, first, "nothing changed, nothing written");
+    // Three days ago: 100 and 50. One changed since, twice in the same hour.
+    sqlx::query("UPDATE stock_history SET tick_at = now() - interval '20 days'").execute(&st.pool).await.unwrap();
+    for (minutes, q) in [(10, 80), (20, 70)] {
+        sqlx::query("INSERT INTO stock_history (warehouse_id, resource_id, quantity, held, tick_at) VALUES ($1, $2, $3, 0, date_trunc('hour', now()) - interval '60 hours' + make_interval(mins => $4))")
+            .bind(id(D3A)).bind(water).bind(q as i64).bind(minutes).execute(&st.pool).await.unwrap();
+    }
+    let read = |days| { let pool = st.pool.clone(); async move {
+        let from = time::OffsetDateTime::now_utc() - time::Duration::days(days);
+        history::stock_history(&pool, None, Some(id(V3)), water, from).await.unwrap().iter().map(|p| p.quantity).collect::<Vec<_>>()
+    } };
+    assert_eq!(read(4).await, [150, 150, 130, 130, 120, 120], "the other warehouse still counts; flat between the changes");
+    assert_eq!(read(1).await, [120, 120], "nothing changed since: what was held then, and still is");
+    history::purge_history(&st.pool, 14).await.unwrap();
+    assert_eq!(read(4).await, [150, 150, 120, 120], "one line an hour, and what held before is not forgotten");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn acting_on_many_villages(pool: PgPool) {
+    let (st, fake) = setup(pool, 1_000_000).await;
+    let player = Uuid::new_v4().to_string();
+    let admin = [("x-player-id", player.as_str()), ("x-player-roles", "admin")];
+    let narrator = [("x-player-id", player.as_str()), ("x-player-roles", "narrator")];
+    let moderator = [("x-player-id", player.as_str()), ("x-player-roles", "moderator")];
+    let water = catalog::find_resource(&st.pool, Some("water"), None).await.unwrap().unwrap().id;
+
+    // The same thresholds in several villages.
+    let many = |min: i64, villages: Vec<Uuid>| Some(json!({ "villageIds": villages, "resourceId": water, "minThreshold": min, "targetLevel": 90 }));
+    let path = "/api/admin/village-policies/many";
+    assert_eq!(call(&st, "PUT", path, &narrator, many(40, vec![id(V1)])).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&st, "PUT", path, &admin, many(100, vec![id(V1)])).await.0, StatusCode::BAD_REQUEST);
+    let (status, body) = call(&st, "PUT", path, &admin, many(40, vec![id(V1), id(V3), Uuid::new_v4()])).await;
+    assert_eq!((status, &body["changed"]), (StatusCode::OK, &json!(2)), "{body}");
+    assert_eq!(world::get_policy(&st.pool, id(V3), water).await.unwrap().unwrap().min_threshold, 40);
+
+    // A shortage: the good runs out, until it is back at its threshold.
+    sqlx::query("DELETE FROM village_policies WHERE village_id = $1 AND resource_id <> $2").bind(id(V3)).bind(water).execute(&st.pool).await.unwrap();
+    fake.set_quantity(Holder::warehouse(id(D3A)), "water", 30);
+    fake.set_quantity(Holder::warehouse(id(D3B)), "water", 25);
+    world::set_stock_levels(&st.pool, &[(id(D3A), water, 30, 0), (id(D3B), water, 25, 0)]).await.unwrap();
+    let events = "/api/admin/events";
+    let plan = || Some(json!({ "villageId": id(V3), "kind": "shortage" }));
+    assert_eq!(call(&st, "POST", events, &moderator, plan()).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&st, "POST", events, &narrator, plan()).await.0, StatusCode::CREATED);
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    assert_eq!(crate::events::begin::begin_due(&st, now + 5).await.unwrap(), 1);
+    let told = || async {
+        let (_, body) = call(&st, "GET", &format!("{events}?village={}", id(V3)), &admin, None).await;
+        body["events"].as_array().unwrap().iter().filter(|e| e["kind"] == "shortage").cloned().collect::<Vec<_>>()
+    };
+    assert_eq!(fake.quantity(Holder::warehouse(id(D3A)), "water") + fake.quantity(Holder::warehouse(id(D3B)), "water"), 0);
+    assert!(told().await[0]["subject"]["en"].is_string());
+    let fed = catalog::list_federations(&st.pool).await.unwrap().remove(0);
+    crate::db::planned::end_shortages(&st.pool, fed.id).await.unwrap();
+    assert_eq!(told().await.len(), 1, "still short");
+    assert_eq!(call(&st, "POST", events, &admin, plan()).await.1["error"], "EVENT_IMPOSSIBLE");
+    world::set_stock_levels(&st.pool, &[(id(D3A), water, 40, 0)]).await.unwrap();
+    crate::db::planned::end_shortages(&st.pool, fed.id).await.unwrap();
+    assert!(told().await.is_empty(), "back at its threshold");
+
+    // A mission written by hand: for the story, or for credits of the treasury.
+    let missions = "/api/admin/written-missions";
+    let mission = |credits: i64| Some(json!({
+        "villageId": id(V3), "title": { "en": "The old well", "fr": "Le vieux puits" }, "text": { "en": "Go and see.", "fr": "Allez voir." },
+        "players": 5, "hours": 48, "credits": credits,
+    }));
+    assert_eq!(call(&st, "POST", missions, &moderator, mission(0)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&st, "POST", missions, &admin, mission(100_001)).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(call(&st, "POST", missions, &narrator, mission(100_000)).await.0, StatusCode::CREATED);
+    let (status, made) = call(&st, "POST", missions, &narrator, mission(0)).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let mission_id: Uuid = made["missionId"].as_str().unwrap().parse().unwrap();
+    let sent = fake.with(|s| s.missions[&mission_id].mission.clone());
+    assert!(sent.rewards.is_empty() && sent.escrow.is_none() && sent.expires_in_hours == Some(48));
+    let (_, body) = call(&st, "GET", missions, &narrator, None).await;
+    assert_eq!(body["missions"].as_array().unwrap().len(), 2);
+    assert_eq!((&body["missions"][0]["titleFr"], &body["missions"][0]["taken"]), (&json!("Le vieux puits"), &json!(false)));
+    let paid = body["missions"].as_array().unwrap().iter().find(|m| m["credits"] != 0).unwrap()["missionId"].as_str().unwrap().to_string();
+    assert_eq!(call(&st, "DELETE", &format!("{missions}/{paid}"), &moderator, None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&st, "DELETE", &format!("{missions}/{paid}"), &narrator, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(call(&st, "DELETE", &format!("{missions}/{mission_id}"), &narrator, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(fake.with(|s| s.missions[&mission_id].status.clone()), "cancelled");
 }
 
 #[sqlx::test(migrations = "./migrations")]
