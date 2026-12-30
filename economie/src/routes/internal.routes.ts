@@ -35,7 +35,7 @@ import {
   setPoliticalMember,
   updatePoliticalSettings,
 } from '../services/politics.service.js';
-import { assessTaxes, payTaxDebts } from '../services/taxation.service.js';
+import { assessTaxes, listOutstandingTaxes, payTaxDebts } from '../services/taxation.service.js';
 import {
   creditAccount,
   debitAccount,
@@ -51,6 +51,7 @@ import {
   corporationMemberParams,
   corporationSettingsBody,
   limitQuery,
+  outstandingTaxesQuery,
   memberRoleBody,
   mintBody,
   movementBody,
@@ -502,6 +503,22 @@ internalRoutes.get(
   validate(limitQuery, 'query'),
   asyncHandler(async (req, res) => {
     res.json(await listPoliticalMembers(req.params.entityId, Number(req.query.limit), Number(req.query.offset)));
+  }),
+);
+
+/** GET /taxes/outstanding?entityId=&limit=&offset= — Who still owes taxes, the largest first. */
+internalRoutes.get(
+  '/taxes/outstanding',
+  requireServiceRole(SERVICE_ROLES.politicsRead),
+  validate(outstandingTaxesQuery, 'query'),
+  asyncHandler(async (req, res) => {
+    res.json(
+      await listOutstandingTaxes({
+        entityId: req.query.entityId as string | undefined,
+        limit: Number(req.query.limit),
+        offset: Number(req.query.offset),
+      }),
+    );
   }),
 );
 

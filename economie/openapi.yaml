@@ -1191,6 +1191,27 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/ServiceForbidden' }
 
+  /api/internal/taxes/outstanding:
+    get:
+      tags: [internal]
+      summary: Who still owes taxes, a line for each taxpayer and entity, the largest first
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - name: entityId
+          in: query
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/offset'
+      responses:
+        '200':
+          description: Taxes still due
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OutstandingTaxPage' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ServiceForbidden' }
+
   /api/internal/npcs/{npcId}/taxes:
     get:
       tags: [internal]
@@ -1725,6 +1746,36 @@ components:
         details: { type: [object, 'null'], additionalProperties: true, description: Assessment base and rate used }
         createdAt: { type: string, format: date-time }
         paidAt: { type: [string, 'null'], format: date-time }
+
+    OutstandingTaxPage:
+      type: object
+      required: [items, total, limit, offset, owed]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [entityId, debtorType, debtorId, currency, amount, debts, since]
+            properties:
+              entityId: { type: string, format: uuid }
+              debtorType: { $ref: '#/components/schemas/TaxDebtorType' }
+              debtorId: { type: string, format: uuid }
+              currency: { type: string }
+              amount: { type: integer, description: Integer minor units }
+              debts: { type: integer, minimum: 1, description: Debts it is made of }
+              since: { type: string, format: date-time, description: When the oldest was booked }
+        total: { type: integer, minimum: 0 }
+        limit: { type: integer }
+        offset: { type: integer }
+        owed:
+          type: array
+          description: What is owed in all, by currency
+          items:
+            type: object
+            required: [currency, amount]
+            properties:
+              currency: { type: string }
+              amount: { type: integer }
 
     AssessmentResult:
       type: object

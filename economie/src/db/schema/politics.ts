@@ -114,6 +114,8 @@ export const politicalTaxDebts = pgTable(
     unique('political_tax_debts_assessment_unique').on(t.assessmentId, t.debtorType, t.debtorId),
     index('political_tax_debts_debtor_idx').on(t.debtorType, t.debtorId, t.status),
     index('political_tax_debts_entity_idx').on(t.entityId, t.status),
+    // What is owed, without the ever growing past of what was paid.
+    index('political_tax_debts_due_idx').on(t.entityId, t.debtorType, t.debtorId).where(sql`status = 'due'`),
     check('political_tax_debts_amount_positive', sql`${t.amount} > 0`),
   ],
 );

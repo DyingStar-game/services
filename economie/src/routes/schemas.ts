@@ -115,6 +115,9 @@ export const playerSearchQuery = limitQuery.extend({
 
 export const politicalEntityIdParams = z.object({ entityId: uuidSchema });
 
+/** `GET /api/internal/taxes/outstanding`. */
+export const outstandingTaxesQuery = limitQuery.extend({ entityId: uuidSchema.optional() });
+
 export const politicalMemberParams = politicalEntityIdParams.extend({ playerId: uuidSchema });
 
 export const politicalMemberRoleBody = z.object({
