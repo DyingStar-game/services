@@ -10,7 +10,8 @@ info:
     are described in `docs/NPC_GATEWAY.md`.
 
     Authentication (Keycloak): `/api/admin/*` needs a staff bearer token with a moderation role
-    (`moderator`, `admin`, `supervisor`); writes need `admin` or `supervisor`. Dev only
+    (`moderator`, `admin`, `supervisor`); writes need `admin` or `supervisor`. The narration teams
+    (`narrator`, `narration_lead`) read the NPCs, their names and what they do now, nothing else. Dev only
     (`AUTH_DEV_BYPASS=true`): `X-Player-Id` and `X-Player-Roles` headers instead.
 
     Errors: `{ "error": "<CODE>", "message": "<text>" }`.

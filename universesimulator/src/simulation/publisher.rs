@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::tiers::{self, Tier};
 use super::{stocks, TickReport};
 use crate::clients::{MissionSummary, NewMission, NewPoi, INSUFFICIENT_FUNDS_CODES};
-use crate::db::{catalog::{self, Federation, Resource}, history, orders::{self, Leg, SupplyOrder}, world::{self, Warehouse}};
+use crate::db::{catalog::{self, Federation, Resource}, history, orders::{self, Leg, SupplyOrder}, world::{self, Warehouse}, written};
 use crate::error::{AppError, Result};
 use crate::pricing;
 use crate::state::AppState;
@@ -130,7 +130,7 @@ async fn publish(st: &AppState, fed: &Federation, leg: &Leg) -> Result<bool> {
         // 2026-12-09: 24 kg of 80 on the shelves).
         let Some(from_village) = leg.from_village_id else { return Ok(false) };
         let still = match leg.from_warehouse_id {
-            Some(w) if free_at(st, w, leg, &input).await? >= leg.quantity => Some(w),
+            Some(w) if free_at(st, w, leg.id, &input).await? >= leg.quantity => Some(w),
             _ => source_warehouse(st, &order, leg, from_village, &input).await?,
         };
         let Some(from) = still else {
@@ -188,7 +188,7 @@ async fn source_warehouse(st: &AppState, order: &SupplyOrder, leg: &Leg, village
     }
     let mut best: Option<(Uuid, i64)> = None;
     for w in stocks::village_warehouses(st, village, None).await? {
-        let free = free_at(st, w.id, leg, resource).await?;
+        let free = free_at(st, w.id, leg.id, resource).await?;
         if free >= leg.quantity && best.is_none_or(|(_, b)| free > b) {
             best = Some((w.id, free));
         }
@@ -196,11 +196,13 @@ async fn source_warehouse(st: &AppState, order: &SupplyOrder, leg: &Leg, village
     Ok(best.map(|(w, _)| w))
 }
 
-/// What [warehouse] holds of [resource] that no other open transport leg than [leg] is to take: two
-/// missions must not count on the same crates (nothing holds them in `inventory`).
-async fn free_at(st: &AppState, warehouse: Uuid, leg: &Leg, resource: &Resource) -> Result<i64> {
+/// What [warehouse] holds of [resource] that no open transport is to take, a leg other than [leg] or a
+/// mission written by hand: two missions must not count on the same crates (nothing holds them in
+/// `inventory`).
+pub async fn free_at(st: &AppState, warehouse: Uuid, leg: Uuid, resource: &Resource) -> Result<i64> {
     let available = stocks::refresh_one(st, warehouse, resource.id, &resource.inventory_good_type).await?.available();
-    Ok(available - orders::promised_from_warehouse(&st.pool, warehouse, resource.id, leg.id).await?)
+    let legs = orders::promised_from_warehouse(&st.pool, warehouse, resource.id, leg).await?;
+    Ok(available - legs - written::promised(&st.pool, warehouse, resource.id).await?)
 }
 
 /// Village names of a leg, for mission texts: (from, to, refinery) -- the refinery, asked for only when
@@ -292,7 +294,7 @@ impl Pay {
 
 /// The POI `inventory` holds for a warehouse, created the first time a mission points at it:
 /// `mission` resolves its objectives' places there, and `inventory` makes up its own ids.
-async fn warehouse_poi(st: &AppState, fed: &Federation, w: &Warehouse) -> Result<Uuid> {
+pub async fn warehouse_poi(st: &AppState, fed: &Federation, w: &Warehouse) -> Result<Uuid> {
     if let Some(id) = w.inventory_poi_id {
         return Ok(id);
     }
@@ -378,7 +380,7 @@ pub fn quantity_text(quantity: i64, unit: &str) -> String {
     }
 }
 
-fn location(w: &Warehouse, village: &str) -> Value {
+pub fn location(w: &Warehouse, village: &str) -> Value {
     json!({
         "warehouseId": w.id,
         "villageId": w.village_id,

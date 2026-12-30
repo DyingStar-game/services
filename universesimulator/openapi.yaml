@@ -5,7 +5,7 @@ info:
   description: "Simulates the physical economy (stocks, flows, supply missions, prices) of a federation by\norchestrating\
     \ social, inventory, persistence, mission and economie. See `docs/adr`.\n\nAuthentication (Keycloak):\n- `/api/*`: player\
     \ bearer token (dev: `X-Player-Id`, optional `X-Player-Roles`).\n- `/api/admin/*`: player token with a moderation role\
-    \ (`moderator`, `admin`, `supervisor`);\n  writes need `admin` or `supervisor`.\n- `/api/internal/*`: service-account\
+    \ (`moderator`, `admin`, `supervisor`);\n  writes need `admin` or `supervisor`; `narrator` and `narration_lead` read all but `doings`.\n- `/api/internal/*`: service-account\
     \ token with `aud=universesimulator-api`, `azp` in\n  `INTERNAL_SERVICE_CLIENTS`; `GET` needs `usim:read`, `POST /orders`\
     \ `usim:write`,\n  `POST /warehouse-deliveries` and
   `POST /warehouse-sales` `usim:deliver` (dev: `X-Internal-Key`).\n\nErrors: `{ \"error\": \"<CODE>\"\
@@ -2045,7 +2045,7 @@ paths:
       tags:
       - Admin views
       operationId: writeMission
-      summary: Sends players to a village (ADR 0032); who offers it pays
+      summary: A mission of one to five steps (ADR 0032); who offers it pays
       requestBody:
         required: true
         content:
@@ -2297,13 +2297,46 @@ components:
       properties:
         amount: { type: integer, minimum: 1, maximum: 100000 }
         requestId: { $ref: '#/components/schemas/Uuid' }
+    MissionStep:
+      description: What a written mission asks for; quantities are in the unit of the good
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required: [kind, villageId]
+        properties:
+          kind: { type: string, enum: [visit] }
+          villageId: { $ref: '#/components/schemas/Uuid' }
+      - type: object
+        description: A good to shelve in the warehouse of a village, wherever it comes from
+        additionalProperties: false
+        required: [kind, villageId, resourceId, quantity]
+        properties:
+          kind: { type: string, enum: [deliver] }
+          villageId: { $ref: '#/components/schemas/Uuid' }
+          resourceId: { $ref: '#/components/schemas/Uuid' }
+          quantity: { type: integer, minimum: 1, maximum: 100000 }
+      - type: object
+        description: A good to take off the warehouse of a village, which has it, for another's
+        additionalProperties: false
+        required: [kind, fromVillageId, villageId, resourceId, quantity]
+        properties:
+          kind: { type: string, enum: [transport] }
+          fromVillageId: { $ref: '#/components/schemas/Uuid' }
+          villageId: { $ref: '#/components/schemas/Uuid' }
+          resourceId: { $ref: '#/components/schemas/Uuid' }
+          quantity: { type: integer, minimum: 1, maximum: 100000 }
     NewWrittenMission:
       type: object
       additionalProperties: false
-      required: [issuerId, villageId, title, text, players, hours]
+      required: [issuerId, steps, title, text, players, hours]
       properties:
         issuerId: { $ref: '#/components/schemas/Uuid' }
-        villageId: { $ref: '#/components/schemas/Uuid' }
+        steps:
+          type: array
+          description: Done in this order
+          minItems: 1
+          maxItems: 5
+          items: { $ref: '#/components/schemas/MissionStep' }
         title:
           type: object
           required: [en, fr]
@@ -2321,10 +2354,13 @@ components:
         credits: { type: integer, minimum: 0, maximum: 100000, description: 'Paid by who offers it; 0: for the story' }
     WrittenMission:
       type: object
-      required: [missionId, villageId, issuerId, issuerType, issuerName, titleEn, titleFr, credits, writtenAt, expiresAt, taken]
+      required: [missionId, villageId, steps, issuerId, issuerType, issuerName, titleEn, titleFr, credits, writtenAt, expiresAt, taken]
       properties:
         missionId: { $ref: '#/components/schemas/Uuid' }
         villageId: { $ref: '#/components/schemas/Uuid' }
+        steps:
+          type: array
+          items: { $ref: '#/components/schemas/MissionStep' }
         issuerId: { $ref: '#/components/schemas/Uuid' }
         issuerType: { type: string, enum: [politics, corporation] }
         issuerName: { type: string }

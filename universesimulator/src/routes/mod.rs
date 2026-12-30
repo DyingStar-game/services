@@ -13,6 +13,7 @@ pub mod population;
 pub mod reads;
 pub mod views;
 pub mod issuers;
+pub mod steps;
 pub mod written;
 
 use axum::{
@@ -75,7 +76,6 @@ pub fn build(st: AppState) -> Router {
         .route("/local-prices", get(views::local_prices))
         .route("/incoming", get(views::incoming))
         .route("/mint-events", get(views::mint_events))
-        .route("/doings", get(views::doings))
         // Configuration
         .route("/federations", post(admin::create_federation))
         .route("/federations/{id}", put(admin::update_federation))
@@ -107,7 +107,6 @@ pub fn build(st: AppState) -> Router {
         .route("/population/notables", get(population::notables))
         .route("/population/reset", post(population::reset))
         .route("/population/posts", get(population::posts))
-        .route("/villages/{id}/forecast", post(forecast::forecast))
         .route("/villages/{id}/posts/{post}", put(population::put_post))
         // Simulation
         .route("/simulation", get(admin::simulation_state))
@@ -117,7 +116,12 @@ pub fn build(st: AppState) -> Router {
         .route("/import", post(admin::import))
         .layer(middleware::from_fn_with_state(st.clone(), auth::admin_layer));
 
-    // The narration teams have these alone (ADR 0028).
+    // What players did, one by one: the moderation's.
+    let players = Router::new()
+        .route("/doings", get(views::doings))
+        .layer(middleware::from_fn_with_state(st.clone(), auth::moderation_layer));
+
+    // The narration teams write these (ADR 0028); a forecast only reads.
     let events = Router::new()
         .route("/events", get(events::list).post(events::plan))
         .route("/events/{id}", delete(events::cancel))
@@ -128,6 +132,7 @@ pub fn build(st: AppState) -> Router {
         .route("/written-missions/issuers/{id}", get(issuers::purse))
         .route("/written-missions/issuers/{id}/funds", post(issuers::fund))
         .route("/written-missions/{id}", delete(written::withdraw))
+        .route("/villages/{id}/forecast", post(forecast::forecast))
         .route("/scenarios", get(events::list_scenarios).post(events::create_scenario))
         .route("/scenarios/{id}", put(events::change_scenario).delete(events::delete_scenario))
         .layer(middleware::from_fn_with_state(st.clone(), auth::events_layer));
@@ -136,7 +141,7 @@ pub fn build(st: AppState) -> Router {
         .route("/healthz", get(health::healthz))
         .route("/openapi.yaml", get(health::openapi))
         .nest("/api/internal", internal)
-        .nest("/api/admin", admin.merge(events))
+        .nest("/api/admin", admin.merge(events).merge(players))
         .nest("/api", player)
         .with_state(st)
 }

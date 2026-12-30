@@ -66,6 +66,14 @@ impl Caller {
         matches!(self, Self::Player { roles, .. } if NARRATION.iter().any(|r| roles.contains(*r)))
     }
 
+    fn moderates(&self) -> bool {
+        self.moderation_level().is_some()
+    }
+
+    fn is_staff(&self) -> bool {
+        self.moderates() || self.narrates()
+    }
+
     /// Makes the story of the villages, events and missions, whatever it costs (ADR 0032): the narration teams, and admins.
     pub fn may_narrate(&self) -> bool {
         self.require_admin().is_ok() || self.narrates()
@@ -214,14 +222,21 @@ pub async fn player_layer(State(st): State<AppState>, mut req: Request, next: Ne
     }
 }
 
-/// `/api/admin/*`: a player with a moderation role. Writes also call [`Caller::require_admin`].
+/// `/api/admin/*`: a player with a moderation role, and the narration teams to read: a story is told of the
+/// economy as it is. Writes also call [`Caller::require_admin`].
 pub async fn admin_layer(st: State<AppState>, req: Request, next: Next) -> Response {
-    staff_layer(st, req, next, |c| c.moderation_level().is_some()).await
+    let allowed = if req.method() == axum::http::Method::GET { Caller::is_staff } else { Caller::moderates };
+    staff_layer(st, req, next, allowed).await
 }
 
-/// `/api/admin/events`: the narration teams as well. Writes also call [`Caller::require`].
+/// What names players: a moderation role.
+pub async fn moderation_layer(st: State<AppState>, req: Request, next: Next) -> Response {
+    staff_layer(st, req, next, Caller::moderates).await
+}
+
+/// `/api/admin/events`: the narration teams as well. Writes also call [`Caller::require_narration`].
 pub async fn events_layer(st: State<AppState>, req: Request, next: Next) -> Response {
-    staff_layer(st, req, next, |c| c.moderation_level().is_some() || c.narrates()).await
+    staff_layer(st, req, next, Caller::is_staff).await
 }
 
 async fn staff_layer(State(st): State<AppState>, mut req: Request, next: Next, allowed: fn(&Caller) -> bool) -> Response {

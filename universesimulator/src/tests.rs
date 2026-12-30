@@ -1169,7 +1169,7 @@ async fn http_villages_and_auth(pool: PgPool) {
     assert!(!body["events"].as_array().unwrap().is_empty());
     assert!(body["events"].as_array().unwrap().iter().all(|e| e["villageId"] == json!(id(V2))));
 
-    // Events people plan. A narrator has them all, a moderator only sees them; the narration has nothing else of the simulator.
+    // Events people plan. A narrator has them all, a moderator only sees them.
     let narrator = [("x-player-id", player.as_str()), ("x-player-roles", "narrator")];
     let moderator = [("x-player-id", player.as_str()), ("x-player-roles", "moderator")];
     let nobody = [("x-player-id", player.as_str()), ("x-player-roles", "player")];
@@ -1180,7 +1180,6 @@ async fn http_villages_and_auth(pool: PgPool) {
         None => json!({ "villageId": village, "kind": kind }),
     });
     assert_eq!(call(&st, "GET", events, &nobody, None).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(call(&st, "GET", "/api/admin/network", &narrator, None).await.0, StatusCode::FORBIDDEN);
     let may_all = |body: &Value, may: bool| body["kinds"].as_array().unwrap().iter().all(|k| k["plan"]["allowed"] == may);
     assert!(may_all(&call(&st, "GET", events, &moderator, None).await.1, false));
     let (_, body) = call(&st, "GET", events, &narrator, None).await;
@@ -1399,7 +1398,7 @@ async fn acting_on_many_villages(pool: PgPool) {
     let power = catalog::list_federations(&st.pool).await.unwrap().remove(0).political_entity_id;
     let village = world::get_village(&st.pool, id(V3)).await.unwrap().unwrap();
     let mission_of = |issuer: Uuid, credits: i64| Some(json!({
-        "issuerId": issuer, "villageId": id(V3), "title": { "en": "The old well", "fr": "Le vieux puits" }, "text": { "en": "Go and see.", "fr": "Allez voir." },
+        "issuerId": issuer, "steps": [{ "kind": "visit", "villageId": id(V3) }], "title": { "en": "The old well", "fr": "Le vieux puits" }, "text": { "en": "Go and see.", "fr": "Allez voir." },
         "players": 5, "hours": 48, "credits": credits,
     }));
     let mission = |credits: i64| mission_of(power, credits);
@@ -1446,6 +1445,76 @@ async fn acting_on_many_villages(pool: PgPool) {
     assert_eq!(call(&st, "DELETE", &format!("{missions}/{paid}"), &narrator, None).await.0, StatusCode::NO_CONTENT);
     assert_eq!(call(&st, "DELETE", &format!("{missions}/{mission_id}"), &narrator, None).await.0, StatusCode::NO_CONTENT);
     assert_eq!(fake.with(|s| s.missions[&mission_id].status.clone()), "cancelled");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_written_mission_carries_goods(pool: PgPool) {
+    let (st, fake) = setup(pool, 1_000_000).await;
+    let player = Uuid::new_v4().to_string();
+    let narrator = [("x-player-id", player.as_str()), ("x-player-roles", "narrator")];
+    let water = catalog::find_resource(&st.pool, Some("water"), None).await.unwrap().unwrap();
+    let fed = catalog::list_federations(&st.pool).await.unwrap().remove(0);
+    fake.set_quantity(Holder::warehouse(id(D3A)), "water", 100);
+    fake.set_quantity(Holder::warehouse(id(D3B)), "water", 30);
+    let carry = |quantity: i64| json!({ "kind": "transport", "fromVillageId": id(V3), "villageId": id(V1), "resourceId": water.id, "quantity": quantity });
+    let path = "/api/admin/written-missions";
+    let write = |steps: Vec<Value>| {
+        let body = json!({ "issuerId": fed.political_entity_id, "steps": steps, "title": { "en": "Thirst", "fr": "La soif" }, "text": { "en": "Help.", "fr": "Aidez." }, "players": 2, "hours": 24 });
+        let (st, narrator) = (st.clone(), narrator);
+        async move { call(&st, "POST", path, &narrator, Some(body)).await }
+    };
+    let free = || async { crate::simulation::publisher::free_at(&st, id(D3A), Uuid::nil(), &water).await.unwrap() };
+
+    // Go there, carry water away, bring more from anywhere: three objectives, in this order.
+    let deliver = json!({ "kind": "deliver", "villageId": id(V1), "resourceId": water.id, "quantity": 1500 });
+    let (status, made) = write(vec![json!({ "kind": "visit", "villageId": id(V3) }), carry(60), deliver.clone()]).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert_eq!((&made["villageId"], &made["steps"][1]["quantity"]), (&json!(id(V1)), &json!(60)), "it ends where the last step does");
+    let mission: Uuid = made["missionId"].as_str().unwrap().parse().unwrap();
+    let sent = fake.with(|s| s.missions[&mission].mission.clone());
+    assert_eq!((sent.category, sent.kind), ("delivery", "scenario"));
+    let told: Vec<_> = sent.objectives.iter().map(|o| (o["type"].as_str().unwrap(), o["order"].as_i64().unwrap())).collect();
+    assert_eq!(told, [("visit", 0), ("transport", 1), ("deliver_material", 2)]);
+    let transport = &sent.objectives[1];
+    assert_eq!((&transport["locationFrom"]["warehouseId"], &transport["params"]["via"], &transport["targetQuantity"]), (&json!(id(D3A)), &json!("warehouse"), &json!(60)));
+    assert_ne!(transport["params"]["source"], transport["params"]["zone"]);
+
+    // Nobody else counts on those crates, until the mission is over.
+    assert_eq!(free().await, 40);
+    assert_eq!(write(vec![carry(41)]).await.1["error"], "INSUFFICIENT_STOCK");
+    assert_eq!(write(vec![carry(30), carry(30)]).await.0, StatusCode::CREATED, "the second from the other warehouse");
+    fake.with(|s| s.missions.get_mut(&mission).unwrap().status = "completed".into());
+    crate::routes::written::settle(&st).await.unwrap();
+    assert_eq!(free().await, 70);
+    assert_eq!(call(&st, "GET", path, &narrator, None).await.1["missions"].as_array().unwrap().len(), 1);
+
+    let bad = [vec![], vec![deliver; 6], vec![carry(0)], vec![json!({ "kind": "transport", "fromVillageId": id(V1), "villageId": id(V1), "resourceId": water.id, "quantity": 1 })]];
+    for steps in bad {
+        assert_eq!(write(steps).await.0, StatusCode::BAD_REQUEST);
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn narrators_read_the_economy_and_no_player(pool: PgPool) {
+    let (st, _) = setup(pool, 1_000_000).await;
+    let player = Uuid::new_v4().to_string();
+    let as_ = |role: &'static str| [("x-player-id", player.clone()), ("x-player-roles", role.to_string())];
+    let ask = |method: &'static str, path: String, role: &'static str, body: Option<Value>| {
+        let (st, who) = (st.clone(), as_(role));
+        async move {
+            let headers: Vec<(&str, &str)> = who.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            call(&st, method, &path, &headers, body).await.0
+        }
+    };
+    for path in ["dashboard", "network", "past?days=1", "village-policies", "population"] {
+        assert_eq!(ask("GET", format!("/api/admin/{path}"), "narrator", None).await, StatusCode::OK, "{path}");
+        assert_eq!(ask("GET", format!("/api/admin/{path}"), "player", None).await, StatusCode::FORBIDDEN, "{path}");
+    }
+    assert_eq!(ask("GET", "/api/admin/doings".into(), "narrator", None).await, StatusCode::FORBIDDEN);
+    assert_eq!(ask("GET", "/api/admin/doings".into(), "moderator", None).await, StatusCode::OK);
+    for path in ["simulation/tick", "simulation/pause", "orders/preview"] {
+        assert_eq!(ask("POST", format!("/api/admin/{path}"), "narrator", Some(json!({}))).await, StatusCode::FORBIDDEN, "{path}");
+    }
 }
 
 #[sqlx::test(migrations = "./migrations")]

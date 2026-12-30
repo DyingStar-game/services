@@ -136,6 +136,9 @@ async fn run_locked(st: &AppState, force: bool) -> Result<TickReport> {
     if let Err(e) = population::run(st, &federations, now, &mut report).await {
         report.error("population", e);
     }
+    if let Err(e) = crate::routes::written::settle(st).await {
+        report.error("written missions", e);
+    }
     for fed in &federations {
         if refresh_political {
             if let Err(e) = stocks::refresh_political_cache(st, fed).await {
