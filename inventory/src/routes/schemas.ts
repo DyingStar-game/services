@@ -26,6 +26,10 @@ export const holderParams = z.object({
   holderId: uuidSchema,
 });
 
+export const holderTypeParams = holderParams.pick({ holderType: true });
+
+export const stacksOfBody = z.object({ holderIds: z.array(uuidSchema).min(1).max(1000) });
+
 export const holderStackParams = holderParams.extend({
   goodType: z.string().trim().min(1).max(128),
 });

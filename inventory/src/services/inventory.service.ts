@@ -3,7 +3,7 @@
  * stored here — only who owns what and what is reserved. Transfers are only applied when
  * a trusted caller (game server, market, mission) reports that the exchange happened.
  */
-import { and, count, desc, eq, sql } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, sql } from 'drizzle-orm';
 import { t } from '../i18n/index.js';
 
 import { db } from '../db/connection.js';
@@ -103,6 +103,44 @@ async function isInstanceHeld(tx: Tx, instanceId: string): Promise<boolean> {
 }
 
 /**
+ * The stacks of many holders of one type, with held/available: two queries, however many holders and goods.
+ * @param holderType - Holder type.
+ * @param holderIds - Holders; those owning nothing have no line.
+ * @returns Stacks, by holder then good type.
+ */
+export async function getStacksOf(holderType: Holder['holderType'], holderIds: string[]): Promise<StackView[]> {
+  const [stacks, holds] = await Promise.all([
+    db
+      .select()
+      .from(inventoryStacks)
+      .where(and(eq(inventoryStacks.holderType, holderType), inArray(inventoryStacks.holderId, holderIds)))
+      .orderBy(inventoryStacks.holderId, inventoryStacks.goodType),
+    db
+      .select({
+        holderId: inventoryHolds.holderId,
+        goodType: inventoryHolds.goodType,
+        total: sql<string>`sum(${inventoryHolds.quantity})`,
+      })
+      .from(inventoryHolds)
+      .where(
+        and(
+          eq(inventoryHolds.holderType, holderType),
+          inArray(inventoryHolds.holderId, holderIds),
+          eq(inventoryHolds.kind, 'stack'),
+          eq(inventoryHolds.status, 'active'),
+        ),
+      )
+      .groupBy(inventoryHolds.holderId, inventoryHolds.goodType),
+  ]);
+  const key = (of: { holderId: string; goodType: string | null }) => `${of.holderId} ${of.goodType}`;
+  const held = new Map(holds.map((h) => [key(h), Number(h.total)]));
+  return stacks.map((stack) => {
+    const heldCount = held.get(key(stack)) ?? 0;
+    return { ...stack, held: heldCount, available: stack.quantity - heldCount - stack.carried };
+  });
+}
+
+/**
  * Inventory of a holder: all stacks (with held/available) plus a page of instances.
  * @param holder - Holder.
  * @param limit - Page size for `instances`.
@@ -115,11 +153,7 @@ export async function getHolderInventory(holder: Holder, limit: number, offset: 
     eq(inventoryInstances.holderId, holder.holderId),
   );
   const [stacks, instanceTotal, instances] = await Promise.all([
-    db
-      .select()
-      .from(inventoryStacks)
-      .where(and(eq(inventoryStacks.holderType, holder.holderType), eq(inventoryStacks.holderId, holder.holderId)))
-      .orderBy(inventoryStacks.goodType),
+    getStacksOf(holder.holderType, [holder.holderId]),
     db.select({ total: count() }).from(inventoryInstances).where(instanceCondition),
     db
       .select()
@@ -130,28 +164,10 @@ export async function getHolderInventory(holder: Holder, limit: number, offset: 
       .offset(offset),
   ]);
 
-  const views: StackView[] = [];
-  for (const stack of stacks) {
-    const held = await db
-      .select({ total: sql<string>`coalesce(sum(${inventoryHolds.quantity}), 0)` })
-      .from(inventoryHolds)
-      .where(
-        and(
-          eq(inventoryHolds.holderType, holder.holderType),
-          eq(inventoryHolds.holderId, holder.holderId),
-          eq(inventoryHolds.goodType, stack.goodType),
-          eq(inventoryHolds.kind, 'stack'),
-          eq(inventoryHolds.status, 'active'),
-        ),
-      );
-    const heldCount = Number(held[0]?.total ?? 0);
-    views.push({ ...stack, held: heldCount, carried: stack.carried, available: stack.quantity - heldCount - stack.carried });
-  }
-
   return {
     holderType: holder.holderType,
     holderId: holder.holderId,
-    stacks: views,
+    stacks,
     instances,
     instancesTotal: instanceTotal[0].total,
     limit,
