@@ -1837,6 +1837,9 @@ async fn post_holders_are_asked_for_in_a_body_and_the_move_is_followed(pool: PgP
     assert_eq!((res["state"].as_str(), res["npcId"].as_str().map(str::to_string)), (Some("embodied"), Some(npc.to_string())));
     assert_eq!(res["arrivalVillageId"], json!(id(V2)), "the village Horizon chose, noted after the arrival");
     assert_eq!(res["appearanceUuid"], json!(npc), "the notable takes the face of the NPC that embodies it");
+    let listed = db::list_notables(&st.pool, Some(id(V1)), true, 1000).await.unwrap();
+    let bodies: Vec<_> = listed.iter().filter_map(|n| n.npc_id.map(|body| (n.id.to_string(), body))).collect();
+    assert_eq!(bodies, [(notable.clone(), npc)], "only who has a body in the game leads to it");
     let (status, _) = call(&st, "PUT", &path, &[SERVICE], Some(json!({ "state": "nonsense" }))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = call(&st, "PUT", &format!("/api/internal/population/embodiments/{}", Uuid::from_u128(1)), &[SERVICE], Some(json!({ "state": "arriving" }))).await;
@@ -1952,4 +1955,80 @@ async fn every_credit_of_the_shipped_world_is_accounted_for(pool: PgPool) {
     let mut again = world_file(1_000_000);
     again.federation.population = serde_json::from_value(serde_json::json!({ "defaults": { "pay_itinerant_day": 60 } })).unwrap();
     assert_eq!(import::import(&st, again).await.unwrap().settings_proposed, 0);
+}
+
+/// A preview makes no order, and its pay is the one the mission then offers.
+#[sqlx::test(migrations = "./migrations")]
+async fn an_order_is_previewed_at_the_price_it_then_pays(pool: PgPool) {
+    let (st, _fake) = setup(pool, 1_000_000).await;
+    simulation::tick(&st, true).await.unwrap();
+    let ore = catalog::find_resource(&st.pool, Some("ore_fer"), None).await.unwrap().unwrap().id;
+    let body = json!({ "resourceId": ore, "quantity": 30, "originVillageId": id(V1), "destinationVillageId": id(V2) });
+    let ask = |uri: &'static str, role: &'static str, body: Value| {
+        let st = st.clone();
+        async move { call(&st, "POST", uri, &[("x-player-id", "11111111-1111-1111-1111-111111111111"), ("x-player-roles", role)], Some(body)).await }
+    };
+    let count = || async { sqlx::query_scalar::<_, i64>("SELECT count(*) FROM supply_orders").fetch_one(&st.pool).await.unwrap() };
+    let before = count().await;
+    let (status, preview) = ask("/api/admin/orders/preview", "admin", body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!((&preview["originVillageId"], count().await), (&json!(id(V1)), before));
+    assert_eq!(ask("/api/admin/orders/preview", "moderator", body.clone()).await.0, StatusCode::FORBIDDEN);
+    let mut same = body.clone();
+    same["originVillageId"] = json!(id(V2));
+    assert_eq!(ask("/api/admin/orders/preview", "admin", same).await.0, StatusCode::CONFLICT, "no way to itself");
+    let (status, order) = ask("/api/admin/orders", "admin", body).await;
+    assert_eq!(status, StatusCode::CREATED, "{order}");
+    assert_eq!(order["path"], preview["path"]);
+    let fed = catalog::get_federation(&st.pool, order["federationId"].as_str().unwrap().parse().unwrap()).await.unwrap().unwrap();
+    let res = catalog::get_resource(&st.pool, ore).await.unwrap().unwrap();
+    let pay = crate::simulation::publisher::Pay::of(&st, &fed, id(V2), &res).await.unwrap();
+    let of = Uuid::parse_str(order["id"].as_str().unwrap()).unwrap();
+    let legs: Vec<f64> = sqlx::query_scalar("SELECT distance_m FROM supply_order_legs WHERE order_id = $1").bind(of).fetch_all(&st.pool).await.unwrap();
+    assert!(!legs.is_empty());
+    assert_eq!(preview["reward"], json!(legs.iter().map(|m| pay.leg("transport", 30, *m, &res)).sum::<i64>()));
+}
+
+/// Sales, deliveries, damages and repairs come in one list, by player, kind and page (ADR 0030).
+#[sqlx::test(migrations = "./migrations")]
+async fn what_players_did_is_read_as_one_list(pool: PgPool) {
+    let (st, _fake) = setup(pool, 1_000_000).await;
+    let (seller, culprit) = (Uuid::new_v4(), id(CULPRIT));
+    for (key, player) in [("sale-1", seller), ("sale-2", culprit)] {
+        let (status, res) = call(&st, "POST", "/api/internal/warehouse-sales", &[SERVICE], Some(sale_body(key, player, 40))).await;
+        assert_eq!(status, StatusCode::CREATED, "{res}");
+    }
+    put_damages(&st, damaged(id(CRATE), -8_000.0, Some(culprit), json!({}))).await;
+    let staff = Uuid::new_v4().to_string();
+    let admin = [("x-player-id", staff.as_str()), ("x-player-roles", "admin")];
+    let read = |query: String| {
+        let st = st.clone();
+        async move {
+            let (status, res) = call(&st, "GET", &format!("/api/admin/doings{query}"), &admin, None).await;
+            assert_eq!(status, StatusCode::OK, "{res}");
+            res["items"].as_array().unwrap().clone()
+        }
+    };
+    let kinds = |items: &[Value]| items.iter().map(|i| i["kind"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+
+    let all = read(String::new()).await;
+    assert_eq!(kinds(&all), ["damage", "sale", "sale"], "the latest first");
+    assert_eq!((&all[0]["playerId"], &all[0]["settled"], &all[0]["objectKind"]), (&json!(culprit), &json!(false), &json!("crate")));
+    assert_eq!((&all[2]["playerId"], &all[2]["quantity"], &all[2]["accepted"], &all[2]["settled"]), (&json!(seller), &json!(40), &json!(40), &json!(true)));
+    assert_eq!(kinds(&read(format!("?player={culprit}")).await), ["damage", "sale"]);
+    assert_eq!(read("?kind=sale".into()).await.len(), 2);
+    assert_eq!(read(format!("?village={}", Uuid::new_v4())).await.len(), 0);
+    // The next page starts after the last one read.
+    let first = read("?limit=1".into()).await;
+    let at = first[0]["at"].as_str().unwrap();
+    assert_eq!(kinds(&read(format!("?before={at}")).await), ["sale", "sale"]);
+
+    let repaired = json!({ "scene": "tarsis_3", "repaired": [{ "id": id(CRATE), "playerId": seller }] });
+    put_damages(&st, repaired).await;
+    let after = read(String::new()).await;
+    assert_eq!(kinds(&after), ["repair", "damage", "sale", "sale"]);
+    assert_eq!((&after[0]["playerId"], &after[1]["settled"]), (&json!(seller), &json!(true)));
+
+    let (status, _) = call(&st, "GET", "/api/admin/doings?kind=theft", &admin, None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }

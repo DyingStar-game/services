@@ -243,35 +243,51 @@ pub(super) async fn find_by_script(st: &AppState, fed: &Federation, script: &str
 }
 
 async fn reward(st: &AppState, fed: &Federation, order: &SupplyOrder, leg: &Leg, resource: &Resource) -> Result<i64> {
-    let params = fed.pricing();
-    let unit_price = history::price_indices(&st.pool, fed.id)
-        .await?
-        .into_iter()
-        .find(|p| p.resource_id == resource.id)
-        .map(|p| p.unit_price)
-        .unwrap_or(resource.base_price);
-    let dest = order.destination_village_id;
-    let urgency = match world::get_policy(&st.pool, dest, resource.id).await? {
-        Some(p) => {
-            let available: i64 = world::list_stock_levels(&st.pool, Some(fed.id), Some(dest))
-                .await?
-                .into_iter()
-                .filter(|l| l.resource_id == resource.id)
-                .map(|l| l.available())
-                .sum();
-            pricing::urgency(&params, available, p.min_threshold)
+    let pay = Pay::of(st, fed, order.destination_village_id, resource).await?;
+    Ok(pay.leg(&order.kind, leg.quantity, leg.distance_m, resource))
+}
+
+/// What sets the pay of a delivery of a resource to a village now: its price, and how badly it is needed.
+pub(crate) struct Pay {
+    params: pricing::Params,
+    unit_price: f64,
+    urgency: f64,
+}
+
+impl Pay {
+    pub(crate) async fn of(st: &AppState, fed: &Federation, destination: Uuid, resource: &Resource) -> Result<Pay> {
+        let params = fed.pricing();
+        let unit_price = history::price_indices(&st.pool, fed.id)
+            .await?
+            .into_iter()
+            .find(|p| p.resource_id == resource.id)
+            .map(|p| p.unit_price)
+            .unwrap_or(resource.base_price);
+        let urgency = match world::get_policy(&st.pool, destination, resource.id).await? {
+            Some(p) => {
+                let available: i64 = world::list_stock_levels(&st.pool, Some(fed.id), Some(destination))
+                    .await?
+                    .into_iter()
+                    .filter(|l| l.resource_id == resource.id)
+                    .map(|l| l.available())
+                    .sum();
+                pricing::urgency(&params, available, p.min_threshold)
+            }
+            None => 1.0,
+        };
+        Ok(Pay { params, unit_price, urgency })
+    }
+
+    pub(crate) fn leg(&self, kind: &str, quantity: i64, distance_m: f64, resource: &Resource) -> i64 {
+        let mining = || pricing::mining_reward(&self.params, quantity, self.unit_price, self.urgency);
+        let transport = || pricing::transport_reward(&self.params, quantity, resource.mass_per_unit_kg, distance_m, self.unit_price, self.urgency);
+        match kind {
+            "mining" => mining(),
+            // Mining it, then carrying it the whole way: both rewards.
+            "mining_transport" => mining() + transport(),
+            _ => transport(),
         }
-        None => 1.0,
-    };
-    Ok(match order.kind.as_str() {
-        "mining" => pricing::mining_reward(&params, leg.quantity, unit_price, urgency),
-        // Mining it, then carrying it the whole way: both rewards.
-        "mining_transport" => {
-            pricing::mining_reward(&params, leg.quantity, unit_price, urgency)
-                + pricing::transport_reward(&params, leg.quantity, resource.mass_per_unit_kg, leg.distance_m, unit_price, urgency)
-        }
-        _ => pricing::transport_reward(&params, leg.quantity, resource.mass_per_unit_kg, leg.distance_m, unit_price, urgency),
-    })
+    }
 }
 
 /// The POI `inventory` holds for a warehouse, created the first time a mission points at it:

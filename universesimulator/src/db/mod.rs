@@ -3,6 +3,7 @@
 pub mod catalog;
 pub mod connection;
 pub mod damages;
+pub mod doings;
 pub mod history;
 pub mod inspections;
 pub mod machines;

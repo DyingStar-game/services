@@ -445,12 +445,15 @@ pub struct NotableRow {
     pub parent_a: Option<Uuid>,
     pub parent_b: Option<Uuid>,
     pub wealth_share: i64,
+    /// The character of the game that is them, once they have a body there.
+    pub npc_id: Option<Uuid>,
 }
 
 pub async fn list_notables(pool: &PgPool, village: Option<Uuid>, alive_only: bool, limit: i64) -> Result<Vec<NotableRow>> {
     Ok(sqlx::query_as(
-        "SELECT id, village_id, born_years, died_years, appearance_uuid, traits, parent_a, parent_b, wealth_share FROM notables
-         WHERE ($1::UUID IS NULL OR village_id = $1) AND (NOT $2 OR died_years IS NULL) ORDER BY born_years LIMIT $3",
+        "SELECT n.id, n.village_id, n.born_years, n.died_years, n.appearance_uuid, n.traits, n.parent_a, n.parent_b, n.wealth_share, e.npc_id
+         FROM notables n LEFT JOIN population_embodiments e ON e.notable_id = n.id AND e.state = 'embodied'
+         WHERE ($1::UUID IS NULL OR n.village_id = $1) AND (NOT $2 OR n.died_years IS NULL) ORDER BY n.born_years LIMIT $3",
     )
     .bind(village)
     .bind(alive_only)

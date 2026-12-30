@@ -16,7 +16,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use super::stocks::Stocks;
-use super::tiers;
+use super::{publisher, tiers};
 use super::TickReport;
 use crate::db::{catalog::{self, Federation}, orders::{self, NewLeg, NewOrder, SupplyOrder}, world};
 use crate::error::{AppError, Result};
@@ -287,6 +287,45 @@ pub async fn manual_order(
     origin: Option<Uuid>,
     created_by: String,
 ) -> Result<SupplyOrder> {
+    let (fed, path) = manual_path(st, resource, quantity, destination, origin).await?;
+    create_transport_order(st, &fed, resource, quantity, &path, "manual", Some(created_by)).await
+}
+
+/// What a manual order would be, without making it: where it leaves from and what it pays.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderPreview {
+    pub origin_village_id: Uuid,
+    pub destination_village_id: Uuid,
+    pub path: Vec<Uuid>,
+    pub distance_m: f64,
+    /// What the origin holds of it now, for whoever asks.
+    pub available: i64,
+    /// Paid by the treasury to whoever carries it, at today's price: the sum of its legs' rewards.
+    pub reward: i64,
+    pub currency: String,
+}
+
+pub async fn preview_order(st: &AppState, resource: Uuid, quantity: i64, destination: Uuid, origin: Option<Uuid>) -> Result<OrderPreview> {
+    let (fed, path) = manual_path(st, resource, quantity, destination, origin).await?;
+    let res = catalog::get_resource(&st.pool, resource).await?.ok_or_else(|| AppError::BadRequest("unknown resourceId".into()))?;
+    let order = transport_order(&fed, resource, quantity, &path, "manual", None);
+    let pay = publisher::Pay::of(st, &fed, order.destination, &res).await?;
+    let from = path.hops[0].from;
+    let levels = world::list_stock_levels(&st.pool, Some(fed.id), Some(from)).await?;
+    Ok(OrderPreview {
+        origin_village_id: from,
+        destination_village_id: order.destination,
+        path: order.path,
+        distance_m: order.legs.iter().map(|l| l.distance_m).sum(),
+        available: levels.iter().filter(|l| l.resource_id == resource).map(|l| l.available()).sum(),
+        reward: order.legs.iter().map(|l| pay.leg(order.kind, quantity, l.distance_m, &res)).sum(),
+        currency: fed.currency.clone(),
+    })
+}
+
+/// The way a manual order goes: from `origin` when given, else from the nearest surplus.
+async fn manual_path(st: &AppState, resource: Uuid, quantity: i64, destination: Uuid, origin: Option<Uuid>) -> Result<(Federation, Path)> {
     let dest = world::get_village(&st.pool, destination).await?.ok_or_else(|| AppError::NotFound(format!("village {destination}")))?;
     let fed = catalog::get_federation(&st.pool, dest.federation_id).await?.ok_or_else(|| AppError::NotFound("federation".into()))?;
     let graph = graph(st, &fed).await?;
@@ -307,7 +346,7 @@ pub async fn manual_order(
         }
     }
     .ok_or_else(|| AppError::conflict("NO_ROUTE", "no route or no supplier for this order"))?;
-    create_transport_order(st, &fed, resource, quantity, &path, "manual", Some(created_by)).await
+    Ok((fed, path))
 }
 
 #[cfg(test)]

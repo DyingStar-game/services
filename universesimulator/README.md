@@ -61,7 +61,7 @@ Contract: [`openapi.yaml`](openapi.yaml) (also served at `GET /openapi.yaml`).
 | `/healthz` | none | health |
 | `/api/*` | player token | federations, entities, resources, prices, villages (aggregated stocks, warehouses), warehouses (live stocks), entity stock, paths, orders |
 | `/api/internal/*` | service account, `aud=universesimulator-api` | same reads (`usim:read`), `GET /warehouses/by-poi/{uuid}`, `POST /warehouse-deliveries`, `POST /warehouse-sales`, `PUT /machines`, `PUT /breakdowns/{id}/repaired` and `PUT /damages` (`usim:deliver`), `POST /orders` (`usim:write`) |
-| `/api/admin/*` | moderation role (writes: `admin`/`supervisor`) | dashboard, network, histories, local prices, configuration (villages, village policies, flows, warehouse capacities, routes, mineral sources), orders, simulation control, `POST /import` |
+| `/api/admin/*` | moderation role (writes: `admin`/`supervisor`) | dashboard, network, histories, local prices, configuration (villages, village policies, flows, warehouse capacities, routes, mineral sources), orders (`POST /orders/preview`: the way and the pay of one, without making it), simulation control, `POST /import` |
 
 ### Off-mission deliveries (game server)
 

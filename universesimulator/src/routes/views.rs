@@ -9,7 +9,7 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use uuid::Uuid;
 
 use super::reads::{federation, village_stocks, FederationQuery};
-use crate::db::{history, orders, world};
+use crate::db::{doings, history, orders, world};
 use crate::error::{AppError, Result};
 use crate::state::AppState;
 
@@ -178,4 +178,35 @@ pub struct MintQuery {
 pub async fn mint_events(State(st): State<AppState>, Query(q): Query<MintQuery>) -> Result<Json<Value>> {
     let fed = federation(&st, q.federation).await?;
     Ok(Json(json!({ "items": history::mint_events(&st.pool, fed.id, q.limit.unwrap_or(100)).await? })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DoingsQuery {
+    pub federation: Option<Uuid>,
+    pub village: Option<Uuid>,
+    pub player: Option<Uuid>,
+    pub kind: Option<String>,
+    pub before: Option<String>,
+    pub limit: Option<i64>,
+}
+
+/// What players sold, delivered, damaged and repaired, the latest first (ADR 0030).
+pub async fn doings(State(st): State<AppState>, Query(q): Query<DoingsQuery>) -> Result<Json<Value>> {
+    let fed = federation(&st, q.federation).await?;
+    if q.kind.as_deref().is_some_and(|k| !doings::is_kind(k)) {
+        return Err(AppError::BadRequest("kind must be sale, delivery, damage or repair".into()));
+    }
+    let before = match q.before.as_deref() {
+        Some(s) => Some(OffsetDateTime::parse(s, &Rfc3339).map_err(|_| AppError::BadRequest("before must be RFC 3339".into()))?),
+        None => None,
+    };
+    let filter = doings::Filter {
+        federation: fed.id,
+        village: q.village,
+        player: q.player,
+        kind: q.kind.as_deref(),
+        before,
+        limit: q.limit.unwrap_or(50).clamp(1, 200),
+    };
+    Ok(Json(json!({ "items": doings::list(&st.pool, &filter).await?, "currency": fed.currency })))
 }

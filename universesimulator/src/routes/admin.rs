@@ -216,6 +216,15 @@ async fn create_order(st: &AppState, c: &Caller, body: OrderInput) -> Result<(St
     Ok((StatusCode::CREATED, Json(order)))
 }
 
+/// What an order would be and cost, without making it.
+pub async fn preview_order(State(st): State<AppState>, Extension(c): Extension<Caller>, Json(body): Json<OrderInput>) -> Result<Json<planner::OrderPreview>> {
+    c.require_admin()?;
+    if body.quantity <= 0 {
+        return Err(AppError::BadRequest("quantity must be positive".into()));
+    }
+    Ok(Json(planner::preview_order(&st, body.resource_id, body.quantity, body.destination_village_id, body.origin_village_id).await?))
+}
+
 pub async fn create_order_admin(State(st): State<AppState>, Extension(c): Extension<Caller>, Json(body): Json<OrderInput>) -> Result<(StatusCode, Json<SupplyOrder>)> {
     c.require_admin()?;
     create_order(&st, &c, body).await

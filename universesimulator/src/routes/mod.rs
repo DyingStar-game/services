@@ -73,6 +73,7 @@ pub fn build(st: AppState) -> Router {
         .route("/local-prices", get(views::local_prices))
         .route("/incoming", get(views::incoming))
         .route("/mint-events", get(views::mint_events))
+        .route("/doings", get(views::doings))
         // Configuration
         .route("/federations", post(admin::create_federation))
         .route("/federations/{id}", put(admin::update_federation))
@@ -93,6 +94,7 @@ pub fn build(st: AppState) -> Router {
         .route("/mineral-sources/{id}", delete(admin::delete_mineral_source))
         // Orders
         .route("/orders", post(admin::create_order_admin))
+        .route("/orders/preview", post(admin::preview_order))
         .route("/orders/{id}/cancel", post(admin::cancel_order))
         // Population engine (observation mode)
         .route("/population", get(population::state).put(population::update_state))
