@@ -158,6 +158,17 @@ pub fn of(state: &NpcState) -> Option<Knowledge> {
     serde_json::from_value(state.get(KEY)?).ok()
 }
 
+/// Whether the NPC may become `who`'s friend. Either they asked through Social themselves, or the NPC
+/// likes them enough (`offer_affinity`) to offer its own friendship; both need enough talks and affinity.
+pub fn may_accept_friend(state: &NpcState, who: &str, min_talks: u32, min_affinity: i64, offer_affinity: i64) -> bool {
+    let affinity = super::affinity::of(state, who);
+    let asked = of(state).is_some_and(|k| k.requests.iter().any(|r| r.from == who));
+    !is_friend(state, who)
+        && affinity >= min_affinity
+        && super::affinity::talks(state, who) >= u64::from(min_talks)
+        && (asked || affinity >= offer_affinity)
+}
+
 pub fn is_friend(state: &NpcState, who: &str) -> bool {
     of(state).is_some_and(|k| k.friends.iter().any(|f| f.id == who))
 }
@@ -211,6 +222,21 @@ pub fn render(k: &Knowledge) -> String {
         out.push_str(&format!("\nCe que tu possèdes : {}.", goods.join(", ")));
     }
     out
+}
+
+/// What Social says of a player, for a first impression: `(reputation, sum of positive standing)`.
+pub async fn stranger(desk: &Desk, who: &str) -> Option<(i64, i64)> {
+    if who.is_empty() || !who.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return None;
+    }
+    let p = read(desk, "social", &format!("/api/profiles/{who}")).await?;
+    let reputation = p.get("reputation").and_then(Value::as_i64).unwrap_or(0);
+    let standing = p
+        .get("standing")
+        .and_then(Value::as_object)
+        .map(|m| m.values().filter_map(Value::as_i64).filter(|n| *n > 0).sum())
+        .unwrap_or(0);
+    Some((reputation, standing))
 }
 
 /// Become friends with `who`: accept their request if there is one, else ask.
@@ -270,5 +296,36 @@ mod tests {
         let st = NpcState::new();
         store(&st, &k());
         assert!(is_friend(&st, "a") && !is_friend(&st, "b"));
+    }
+
+    /// An affinity already earned (the pacing is tested in `affinity`).
+    fn set_affinity(st: &NpcState, who: &str, score: i64) {
+        let mut all = crate::mind::affinity::all(st);
+        all.entry(who.to_string()).or_default().score = score;
+        crate::mind::affinity::restore(st, &all);
+    }
+
+    #[test]
+    fn friendship_is_accepted_only_after_their_request_and_enough_talks() {
+        let st = NpcState::new();
+        store(&st, &k()); // « b » a une demande en attente, « c » non
+        assert!(!may_accept_friend(&st, "b", 3, 0, 100), "pas encore d'échanges");
+        for _ in 0..2 {
+            crate::mind::affinity::talked(&st, "b");
+        }
+        assert!(!may_accept_friend(&st, "b", 3, 0, 100), "deux échanges sur trois");
+        crate::mind::affinity::talked(&st, "b");
+        assert!(may_accept_friend(&st, "b", 3, 0, 100));
+        for _ in 0..9 {
+            crate::mind::affinity::talked(&st, "c");
+        }
+        assert!(!may_accept_friend(&st, "c", 3, 0, 100), "sans demande, jamais : le PNJ ne propose pas");
+        assert!(!may_accept_friend(&st, "a", 0, 0, 100), "déjà ami");
+        set_affinity(&st, "c", 60);
+        assert!(may_accept_friend(&st, "c", 3, 20, 60), "il aime assez « c » pour proposer lui-même");
+        assert!(!may_accept_friend(&st, "c", 3, 20, 80), "pas assez pour proposer, et « c » n'a rien demandé");
+        assert!(!may_accept_friend(&st, "b", 3, 20, 100), "assez d'échanges mais pas assez d'affinité");
+        set_affinity(&st, "b", 20);
+        assert!(may_accept_friend(&st, "b", 3, 20, 100));
     }
 }

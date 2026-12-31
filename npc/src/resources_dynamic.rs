@@ -15,12 +15,16 @@ use serde::Deserialize;
 use tokio::sync::RwLock;
 use tracing::{info, warn};
 
+use crate::solar::Orbit;
+
 /// Resolved rotation parameters for one planet.
 #[derive(Debug, Clone)]
 pub struct PlanetInfo {
     pub uuid: Option<String>,
     /// Rotation period in hours — the length of one planetary day.
     pub rotation_h: f64,
+    /// Its way round its star, when that is known.
+    pub orbit: Option<Orbit>,
 }
 
 /// One planet row as returned by `GET /api/planets`. drizzle serialises the
@@ -35,6 +39,57 @@ struct PlanetRow {
     internal_name: String,
     #[serde(rename = "rotationH")]
     rotation_h: f64,
+    #[serde(default, rename = "systemId")]
+    system_id: Option<i64>,
+    #[serde(flatten)]
+    elements: Option<Elements>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Elements {
+    periapsis_au: f64,
+    apoapsis_au: f64,
+    inc_rad: f64,
+    node_rad: f64,
+    arg_peri_rad: f64,
+    mean_anomaly_rad: f64,
+    tilt_rad: f64,
+    mass_kg: f64,
+}
+
+impl Elements {
+    fn around(self, star_kg: f64) -> Orbit {
+        Orbit {
+            periapsis_au: self.periapsis_au,
+            apoapsis_au: self.apoapsis_au,
+            inc: self.inc_rad,
+            node: self.node_rad,
+            arg_peri: self.arg_peri_rad,
+            mean_anomaly: self.mean_anomaly_rad,
+            tilt: self.tilt_rad,
+            mass_kg: self.mass_kg,
+            star_kg,
+        }
+    }
+}
+
+/// `GET /api/systems/{id}`: its star's mass is all we want.
+#[derive(Debug, Deserialize)]
+struct SystemResponse {
+    data: SystemRow,
+}
+
+#[derive(Debug, Deserialize)]
+struct SystemRow {
+    #[serde(default)]
+    stars: Vec<StarRow>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StarRow {
+    #[serde(rename = "massKg")]
+    mass_kg: f64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -51,10 +106,13 @@ pub struct PlanetCatalog {
 }
 
 impl PlanetCatalog {
-    fn from_rows(rows: Vec<PlanetRow>) -> Self {
+    /// `stars`: the mass (kg) of the star of each system.
+    fn from_rows(rows: Vec<PlanetRow>, stars: &HashMap<i64, f64>) -> Self {
         let mut by_key = HashMap::new();
         for r in rows {
-            let info = PlanetInfo { uuid: r.uuid.clone(), rotation_h: r.rotation_h };
+            let star = r.system_id.and_then(|id| stars.get(&id));
+            let orbit = r.elements.zip(star).map(|(e, kg)| e.around(*kg));
+            let info = PlanetInfo { uuid: r.uuid.clone(), rotation_h: r.rotation_h, orbit };
             by_key.insert(r.name.to_lowercase(), info.clone());
             by_key.insert(r.internal_name.to_lowercase(), info);
         }
@@ -83,15 +141,30 @@ impl PlanetCatalog {
 /// Fetch the planet catalogue from `GET {http_base}/api/planets`.
 async fn fetch(http_base: &str) -> anyhow::Result<PlanetCatalog> {
     let url = format!("{}/api/planets", http_base.trim_end_matches('/'));
-    let resp: PlanetsResponse = reqwest::Client::new()
-        .get(&url)
+    let resp: PlanetsResponse = get(&url).await?;
+    let mut stars = HashMap::new();
+    for id in resp.data.iter().filter_map(|r| r.system_id) {
+        if stars.contains_key(&id) {
+            continue;
+        }
+        // Without it the clocks count the planet's turns, as before: no reason to lose the catalogue.
+        match get::<SystemResponse>(&format!("{}/api/systems/{id}", http_base.trim_end_matches('/'))).await {
+            Ok(s) => stars.extend(s.data.stars.first().map(|star| (id, star.mass_kg))),
+            Err(e) => warn!(system = id, error = %e, "no star for this system: its planets' clocks ignore the sun"),
+        }
+    }
+    Ok(PlanetCatalog::from_rows(resp.data, &stars))
+}
+
+async fn get<T: serde::de::DeserializeOwned>(url: &str) -> anyhow::Result<T> {
+    Ok(reqwest::Client::new()
+        .get(url)
         .timeout(Duration::from_secs(10))
         .send()
         .await?
         .error_for_status()?
         .json()
-        .await?;
-    Ok(PlanetCatalog::from_rows(resp.data))
+        .await?)
 }
 
 /// A shared, periodically-refreshed planet catalogue. Cheap to clone (`Arc`).
@@ -129,6 +202,11 @@ impl PlanetCatalogHandle {
         self.inner.read().await.rotation_h_or(planet_key, fallback)
     }
 
+    /// The way of `planet_key` round its star, when it is known.
+    pub async fn orbit(&self, planet_key: &str) -> Option<Orbit> {
+        self.inner.read().await.get(planet_key).and_then(|p| p.orbit)
+    }
+
     /// Spawn a background task that re-fetches the catalogue every `interval`,
     /// swapping it in on success and leaving the previous one on failure.
     pub fn spawn_refresh(&self, http_base: String, interval: Duration) {
@@ -157,20 +235,27 @@ mod tests {
     use super::*;
 
     fn catalog() -> PlanetCatalog {
-        PlanetCatalog::from_rows(vec![
-            PlanetRow {
-                uuid: Some("uuid-4".into()),
-                name: "Tarsis 4".into(),
-                internal_name: "tarsis_4".into(),
-                rotation_h: 25.0,
-            },
-            PlanetRow {
-                uuid: Some("uuid-3".into()),
-                name: "Tarsis 3".into(),
-                internal_name: "tarsis_3".into(),
-                rotation_h: 24.0,
-            },
-        ])
+        PlanetCatalog::from_rows(
+            vec![
+                PlanetRow {
+                    uuid: Some("uuid-4".into()),
+                    name: "Tarsis 4".into(),
+                    internal_name: "tarsis_4".into(),
+                    rotation_h: 25.0,
+                    system_id: None,
+                    elements: None,
+                },
+                PlanetRow {
+                    uuid: Some("uuid-3".into()),
+                    name: "Tarsis 3".into(),
+                    internal_name: "tarsis_3".into(),
+                    rotation_h: 24.0,
+                    system_id: None,
+                    elements: None,
+                },
+            ],
+            &HashMap::new(),
+        )
     }
 
     #[test]
@@ -197,8 +282,25 @@ mod tests {
              "tidalLocked":false,"tiltRad":0.26,"rotationH":25.0}
         ]}"#;
         let resp: PlanetsResponse = serde_json::from_str(raw).unwrap();
-        let c = PlanetCatalog::from_rows(resp.data);
+        let c = PlanetCatalog::from_rows(resp.data, &HashMap::new());
         assert_eq!(c.get("tarsis_4").unwrap().rotation_h, 25.0);
         assert_eq!(c.get("tarsis_4").unwrap().uuid.as_deref(), Some("abc"));
+    }
+
+    /// As the service sends it (27 December 2026): the planet and its star make the hour of the sun.
+    #[test]
+    fn a_planet_and_its_star_give_its_orbit() {
+        let raw = r#"{"data":[{"id":2,"uuid":"f9","systemId":1,"name":"SandBox","internalName":"tarsis_3",
+            "massKg":4.7059360000000005e24,"periapsisAu":0.5335,"apoapsisAu":0.5665,"incRad":0.02617993877991494,
+            "nodeRad":1.9198621771937625,"argPeriRad":0.7853981633974483,"meanAnomalyRad":0.3490658503988659,
+            "tiltRad":0.2617993877991494,"rotationH":25}]}"#;
+        let rows = || serde_json::from_str::<PlanetsResponse>(raw).unwrap().data;
+        let star: SystemResponse =
+            serde_json::from_str(r#"{"data":{"id":1,"stars":[{"massKg":1.5088184e30}]}}"#).unwrap();
+        let known = PlanetCatalog::from_rows(rows(), &HashMap::from([(1, star.data.stars[0].mass_kg)]));
+        let shift = |o: Orbit| o.solar_shift(40.0, 1_798_382_109.0);
+        let read = known.get("tarsis_3").unwrap().orbit.expect("both are known");
+        assert!((shift(read) - shift(crate::solar::SANDBOX)).abs() < 1e-6, "{read:?}");
+        assert_eq!(PlanetCatalog::from_rows(rows(), &HashMap::new()).get("tarsis_3").unwrap().orbit, None);
     }
 }

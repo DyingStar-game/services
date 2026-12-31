@@ -4,7 +4,22 @@ import { ApiError } from './api';
 import { has, t } from './i18n';
 
 /** The kinds of ids the client names: each worded in `locales` as `<category>.<id>`. */
-export type Category = 'action' | 'tool' | 'place' | 'activity' | 'status' | 'role' | 'goal' | 'need' | 'trait' | 'input';
+export type Category =
+  | 'action'
+  | 'tool'
+  | 'place'
+  | 'activity'
+  | 'status'
+  | 'role'
+  | 'goal'
+  | 'need'
+  | 'trait'
+  | 'input'
+  | 'emote'
+  | 'feeling'
+  | 'benchFamily'
+  | 'bark'
+  | 'loreTag';
 
 /**
  * An id the client names (an action, a place, a need…), in the interface language. Ids
@@ -63,3 +78,6 @@ export function explain(e: unknown): string {
   if (/Failed to fetch|NetworkError/.test(m)) return t('errors.noAnswer');
   return t('common.error', { m });
 }
+
+/** The office a notable holds: « Greffier · M0001 ». */
+export const postLabel = (p: { title: string; at: string }): string => [p.title, p.at].filter(Boolean).join(' · ');

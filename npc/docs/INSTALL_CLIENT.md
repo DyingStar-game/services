@@ -67,3 +67,20 @@ revenir en arrière). Les modèles fournis se modifient librement.
 ajoutez le serveur MCP `http://127.0.0.1:9500/mcp`, ou la commande `npc-client mcp`.
 
 L'API du Studio est décrite dans `client-openapi.yaml`.
+
+## 5. Quel modèle de langage choisir
+
+Mesuré sur le banc du projet (64 cas : outils, lore, pièges, fuites, injections, ton, actions, langues, paiement ;
+`docs/NPC_LORE.md`), en local avec LM Studio, quantification Q4_K_M, taille déclarée `small` :
+
+| Modèle | Réussite au banc | Réponse typique | Mémoire | À savoir |
+|---|---|---|---|---|
+| `qwen/qwen3-4b` | **le meilleur** (environ 87 à 93 %) | 0,35 s | 2,5 Go | choix conseillé ; bon sur les ordres (« suis-moi », « va au puits ») et les langues |
+| `google/gemma-4-e2b` | environ 84 % | 0,55 s | 4,4 Go | n'invente jamais et ne donne jamais d'argent à tort, mais ignore souvent un ordre |
+| `qwen/qwen3.5-9b` | équivalent au 4B | 1,2 s | 6,5 Go | pas mieux, 3 fois plus lent : à réserver à la traduction des dialogues |
+| `google/gemma-4-e4b` | mauvais en choix libre (44 %), correct avec `llm.menu` (77 %) | 1 à 2 s | 6,3 Go | pas recommandé |
+
+Pour tout PNJ : déclarez la taille du modèle (`small` pour un 4 B) dans les Réglages, ou `LLM_MODEL_TIER=small`. Le
+**lore** est ce qui rapporte le plus (environ +20 points) : un modèle de 4 B qui connaît le lore bat un modèle
+plus gros qui ne le connaît pas. Un modèle plus lent n'est pas meilleur ici. Les chiffres sont ceux d'un banc
+précis ; refaites-le (`cargo test llm_live_eval -- --ignored`) avant de changer de modèle.

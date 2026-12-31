@@ -13,6 +13,10 @@ pub struct PlayerState {
     /// Display name Horizon replicates on channel 0. `None` until a frame
     /// carrying it arrives.
     pub name: Option<String>,
+    /// Their name as the game tells it; `name` is what this NPC knows of it ([`WorldView::know_only`]).
+    ///
+    /// [`WorldView::know_only`]: crate::world::view::WorldView::know_only
+    pub real_name: Option<String>,
     pub parent_id: Option<String>,
     pub position: Vec3,
     pub rotation: Vec3,
@@ -29,6 +33,13 @@ pub struct PlayerState {
     /// est donc rafraîchi sans cesse, alors que celui-ci ne bouge que pour une
     /// nouvelle réplique (clé de déduplication de `llm_turn`).
     pub conversation_since: Option<Instant>,
+    /// The language of that line, sent by the game client with it (`conversation_lang`, « fr », « en »…):
+    /// a hint to answer in, absent for an NPC or an older client.
+    pub conversation_lang: Option<String>,
+    /// Who that line was said to (`conversation_to`, a player or NPC id); `None`: to whoever is around.
+    pub conversation_to: Option<String>,
+    /// That line was shouted: heard from farther, said to nobody in particular.
+    pub shouted: bool,
     /// Propriété répliquée `is_npc` : un PNJ (compte du service `npc`) et non une personne.
     /// Faux tant que Horizon ne l'a pas annoncée.
     pub is_npc: bool,
@@ -40,15 +51,29 @@ impl PlayerState {
         Self {
             uuid,
             name: None,
+            real_name: None,
             parent_id: None,
             position: Vec3::default(),
             rotation: Vec3::default(),
             conversation: None,
             conversation_at: None,
             conversation_since: None,
+            conversation_lang: None,
+            conversation_to: None,
+            shouted: false,
             is_npc: false,
             last_seen: Instant::now(),
         }
+    }
+
+    /// A body that only stands for citizens of the crowd ([`crate::client::citizen::is_parleur`]): nobody for the other NPCs.
+    pub fn is_parleur(&self) -> bool {
+        self.is_npc && self.name.as_deref().is_some_and(crate::client::citizen::is_parleur)
+    }
+
+    /// The line it says is for `who`: said to them, or to nobody in particular.
+    pub fn speaks_to(&self, who: &str) -> bool {
+        self.conversation_to.as_deref().is_none_or(|to| to == who)
     }
 }
 

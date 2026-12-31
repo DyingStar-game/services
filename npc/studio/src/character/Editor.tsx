@@ -1,7 +1,11 @@
+import { saveOver } from '../ui/saveOver';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, type ContentItem, type DefinitionCatalog, type MindCatalog, type Npc } from '../api';
+import { api, download, type ContentItem, type DefinitionCatalog, type MindCatalog, type Npc } from '../api';
 import { checkDefinition, type DefinitionForm } from '../definition/model';
 import { Actions, FixedTraits, Places, Schedule, Personality, Who } from '../definition/Sections';
+import { Arc, Backstage, Dodges, Ties } from '../definition/Narration';
+import { Knowledge } from '../definition/Knowledge';
+import { useRights } from '../rights';
 import DialogueEditor from '../dialogue/Editor';
 import { blank, type DialogueFile } from '../dialogue/model';
 import { explain, status as statusLabel } from '../labels';
@@ -13,6 +17,7 @@ import { Live } from './Live';
 import { Unheard } from './Unheard';
 import { movedBody, movedSituations } from '../lib/preview';
 import { Talk } from './Talk';
+import { Bench } from './Bench';
 import { Needs, Traits } from '../mind/Needs';
 import { Rules } from '../mind/Rules';
 import { Tasks } from '../mind/Tasks';
@@ -24,7 +29,7 @@ import { Notice, type Message } from '../ui/Notice';
 import { Tabs } from '../ui/Tabs';
 import { useMode } from '../mode';
 import { useUnsavedGuard } from '../ui/useUnsaved';
-import { free, toTemplate, validName } from './model';
+import { fileName, free, readFile, toFile, toTemplate, validName } from './model';
 
 type Tab = 'who' | 'day' | 'behaviour' | 'dialogues' | 'talk' | 'live';
 type MindTab = 'needs' | 'traits' | 'goals' | 'tasks' | 'rules' | 'advanced';
@@ -59,6 +64,9 @@ type MindState = {
 export default function CharacterEditor({ name, dialogue, onClose }: { name: string; dialogue?: string; onClose: () => void }) {
   const [d, setD] = useState<DefinitionForm | null>(null);
   const [version, setVersion] = useState<number | null>(null);
+  /** A narrator's own version, that a lead has not published yet. */
+  const [proposal, setProposal] = useState<{ comment: string | null } | null>(null);
+  const rights = useRights();
   const [mind, setMind] = useState<MindState | null>(null);
   const [mindVersion, setMindVersion] = useState<number | null>(null);
   const [dirtyDef, setDirtyDef] = useState(false);
@@ -83,6 +91,7 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
   /** Its dialogues taken out: deleted once it is saved without them. */
   const [dropped, setDropped] = useState<string[]>([]);
   const dialogs = useDialogs();
+  const fileInput = useRef<HTMLInputElement>(null);
   const dirty = dirtyDef || dirtyMind;
   useUnsavedGuard(dirty);
   /** The open dialogue's own way to save (it is saved with the character, one Save). */
@@ -94,6 +103,7 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
       if (!r.form) throw new Error(t('character.unreadable'));
       setD(r.form);
       setVersion(r.version);
+      setProposal(r.proposal ?? null);
       setMinds(all.items);
       setDirtyDef(false);
       setDirtyMind(false);
@@ -167,12 +177,16 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
         if (moved.length && !(await dialogs.confirm({ title: t('preview.title'), body: movedBody(moved), confirm: t('preview.save') }))) return;
         // A shared mind is left as it is: this character gets its own copy.
         mindName = mind.own ? mind.from : free(name, minds.map((m) => m.name));
-        await api.save('minds', mindName, { form: mind.form, note: note.trim() || undefined });
+        // Its own mind over the version read; a copy under a free name, over none.
+        const kept = await saveOver(dialogs, 'minds', mindName, { form: mind.form, note: note.trim() || undefined }, mind.own ? mindVersion : null);
+        if (!kept) return setMessage({ text: t('conflict.kept'), bad: true });
+        setMindVersion(kept.version);
       }
       const next = { ...d, mind: mindName };
       if (!next.mind) delete next.mind;
       if (dirtyDef || next.mind !== d.mind) {
-        const r = await api.save('definitions', name, { form: next, note: note.trim() || undefined });
+        const r = await saveOver(dialogs, 'definitions', name, { form: next, note: note.trim() || undefined }, version);
+        if (!r) return setMessage({ text: t('conflict.kept'), bad: true });
         setVersion(r.version);
       }
       setNote('');
@@ -180,7 +194,7 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
       for (const id of dropped) await api.remove('dialogues', id).catch(() => undefined);
       setDropped([]);
       await load();
-      setMessage({ text: t('character.saved') });
+      setMessage({ text: rights.publishes ? t('character.saved') : t('proposals.sent') });
     } catch (e) {
       setMessage({ text: explain(e), bad: true });
     }
@@ -247,20 +261,66 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
   const newDialogue = async () => {
     if (!(await leaveDialogue())) return;
     const taken = catalog?.dialogues ?? [];
-    const id = await dialogs.prompt({
+    const title = await dialogs.prompt({
       title: t('character.newDialogueTitle'),
       label: t('library.nameLabel'),
       value: free(`${name}_dialogue`, taken),
       confirm: t('character.create'),
-      validate: (v) => (!validName(v) ? t('library.nameContainsCharactersNot') : taken.includes(v) ? t('library.nameAlreadyTaken') : null),
+      validate: (v) => (taken.includes(v.trim()) ? t('library.nameAlreadyTaken') : null),
     });
-    if (!id) return;
+    if (!title?.trim()) return;
+    // Named as its author likes; kept under a name files and conditions take.
+    const id = validName(title.trim()) ? title.trim() : free(fileName(title), taken);
     try {
       await api.save('dialogues', id, { form: blank(id), note: t('character.dialogueFor', { name: d.name }) });
       setCatalog((c) => (c ? { ...c, dialogues: [...c.dialogues, id] } : c));
       set({ dialogues: [...(d.dialogues ?? []), id] });
       setOpenDialogue(id);
       setMessage({ text: t('character.dialogueCreated', { id }) });
+    } catch (e) {
+      setMessage({ text: explain(e), bad: true });
+    }
+  };
+
+  /** Its dialogues, as saved. */
+  const written = async () => {
+    const forms = await Promise.all(allDialogues.map((id) => api.get<DialogueFile>('dialogues', id).then((r) => r.form)));
+    return forms.filter((f): f is DialogueFile => !!f);
+  };
+
+  const exportIt = async () => {
+    try {
+      download(`${name}.json`, JSON.stringify(toFile(d, mind?.form ?? null, await written()), null, 2));
+    } catch (e) {
+      setMessage({ text: explain(e), bad: true });
+    }
+  };
+
+  /** A file of this character, changed elsewhere, taken back: its dialogues are kept at once, the rest once saved. */
+  const takeBack = async (file: File) => {
+    try {
+      const f = readFile(await file.text());
+      if (dialogueDirty && !(await leaveDialogue())) return;
+      const body = t('character.takeBackBody', { from: f.definition.name, name: d.name });
+      if (!(await dialogs.confirm({ title: t('character.takeBack'), body, confirm: t('character.takeBackConfirm') }))) return;
+      const known = (await api.content('dialogues')).items;
+      const ids = new Map<string, string>();
+      for (const x of f.dialogues ?? []) {
+        // Its own under their name; somebody else's stays theirs.
+        const own = (d.dialogues ?? []).includes(x.id) && !known.some((k) => k.name === x.id && k.usedBy.some((u) => u !== `definition ${d.name}`));
+        const id = own ? x.id : free(x.id, [...known.map((k) => k.name), ...ids.values()]);
+        ids.set(x.id, id);
+        await api.save('dialogues', id, { form: { ...x, id }, note: t('character.fromFile', { file: file.name }) });
+      }
+      const rename = (l?: string[]) => l?.map((x) => ids.get(x) ?? x);
+      set({ ...f.definition, name: d.name, npc: d.npc, count: d.count, mind: d.mind, dialogues: rename(f.definition.dialogues) });
+      if (f.mind) {
+        setMind(mind ? { ...mind, form: { ...f.mind, dialogues: rename(f.mind.dialogues) } } : { from: name, form: { ...f.mind, dialogues: rename(f.mind.dialogues) }, own: false, usedBy: [] });
+        setDirtyMind(true);
+      }
+      setEditorKey((k) => k + 1);
+      setNote(t('character.fromFile', { file: file.name }));
+      setMessage({ text: t('character.takenBack') });
     } catch (e) {
       setMessage({ text: explain(e), bad: true });
     }
@@ -278,9 +338,7 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
     });
     if (!tpl) return;
     try {
-      const ids = [...new Set([...(d.dialogues ?? []), ...(mind?.form.dialogues ?? [])])];
-      const forms = await Promise.all(ids.map((id) => api.get<DialogueFile>('dialogues', id).then((r) => r.form)));
-      const form = toTemplate(d.name, d, mind?.form ?? null, forms.filter((f): f is DialogueFile => !!f));
+      const form = toTemplate(d.name, d, mind?.form ?? null, await written());
       await api.save('templates', tpl, { form, note: t('character.templateFrom', { name: d.name }) });
       setMessage({ text: t('character.templateSaved', { name: tpl }) });
     } catch (e) {
@@ -299,6 +357,24 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
         <span className="tag">{name}</span>
         {(dirty || dialogueDirty) && <span className="tag warn">{t('common.notSaved')}</span>}
         <div className="grow" />
+        <button type="button" onClick={() => void exportIt()}>
+          {t('character.export')}
+        </button>
+        <button type="button" onClick={() => fileInput.current?.click()}>
+          {t('character.takeBack')}
+        </button>
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".json"
+          hidden
+          aria-label={t('character.takeBack')}
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (f) void takeBack(f);
+          }}
+        />
         <button type="button" onClick={() => void saveAsTemplate()}>
           {t('character.asTemplate')}
         </button>
@@ -307,10 +383,15 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
         </button>
         <input className="note" aria-label={t('editor.note')} placeholder={t('editor.note')} value={note} onChange={(e) => setNote(e.target.value)} />
         <button type="button" className="primary" disabled={!(dirty || dialogueDirty) || blocking.length > 0} title={blocking.map((b) => b.text).join('\n')} onClick={() => void save()}>
-          {t('common.save')}
+          {rights.publishes ? t('common.save') : t('proposals.propose')}
         </button>
       </header>
       <Notice message={message} onClose={() => setMessage(null)} />
+      {proposal && (
+        <p className={`notice ${proposal.comment ? 'bad' : ''}`} role="note">
+          {proposal.comment ? t('proposals.toChange', { comment: proposal.comment }) : t('proposals.waiting')}
+        </p>
+      )}
       {history && (
         <div className="panel wide">
           <History
@@ -358,16 +439,21 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
           ['behaviour', t('character.tabBehaviour') + (dirtyMind ? ' ●' : '')],
           ['dialogues', t('character.tabDialogues') + (dialogueDirty ? ' ●' : '')],
           ['talk', t('talk.tab')],
-          ['live', t('live.tab')],
+          ...(rights.oversees ? ([['live', t('live.tab')]] as [Tab, string][]) : []),
         ]}
         value={tab}
         onChange={(k) => void switchTab(k)}
       >
         {tab === 'who' && (
           <div className="sheet definition">
-            <Who d={d} name="fixed" onRename={() => void renameIt()} />
+            <Who d={d} name="fixed" onRename={rights.publishes ? () => void renameIt() : undefined} />
             <ItsNpcs name={name} />
             <Personality d={d} set={set} catalog={catalog} />
+            {d.llm && <Knowledge value={(d.llm.knowledge as string[] | undefined) ?? []} onChange={(knowledge) => set({ llm: { ...d.llm, knowledge } })} />}
+            <Ties value={d.ties ?? []} onChange={(ties) => set({ ties })} />
+            <Dodges value={d.dodges ?? []} dialogues={allDialogues} onChange={(dodges) => set({ dodges })} />
+            <Arc value={d.arc ?? []} dialogues={allDialogues} secrets={d.dodges?.flatMap((x) => (x.reveal ? [x.reveal.id] : []))} onChange={(arc) => set({ arc })} />
+            <Backstage value={d.backstage} onChange={(backstage) => set({ backstage })} />
           </div>
         )}
         {tab === 'day' && (
@@ -425,7 +511,12 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
               </button>
             </div>
           ))}
-        {tab === 'talk' && <Talk d={d} />}
+        {tab === 'talk' && (
+          <>
+            <Talk d={d} />
+            <Bench d={d} catalog={catalog} />
+          </>
+        )}
         {tab === 'live' && <Live name={name} />}
         {tab === 'dialogues' && (
           <div className="character-dialogues">
@@ -459,7 +550,7 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
             ) : (
               <p className="muted">{t('character.noDialogue')}</p>
             )}
-            {allDialogues.length > 0 && <Unheard name={name} dialogues={allDialogues} dirty={dialogueDirty} onChanged={() => setEditorKey((k) => k + 1)} />}
+            {rights.oversees && allDialogues.length > 0 && <Unheard name={name} dialogues={allDialogues} dirty={dialogueDirty} onChanged={() => setEditorKey((k) => k + 1)} />}
           </div>
         )}
       </Tabs>
@@ -473,6 +564,7 @@ export default function CharacterEditor({ name, dialogue, onClose }: { name: str
  */
 function ItsNpcs({ name }: { name: string }) {
   const [npcs, setNpcs] = useState<Npc[] | null>(null);
+  const { oversees, manages } = useRights();
   useEffect(() => {
     let stop = false;
     const read = () => api.npcs().then((r) => !stop && setNpcs(r.items.filter((n) => n.definition === name)), () => !stop && setNpcs([]));
@@ -494,12 +586,13 @@ function ItsNpcs({ name }: { name: string }) {
         <ul className="its-npcs">
           {npcs.map((n) => (
             <li key={n.id}>
-              <a href={href({ page: 'npc', id: n.id })}>{n.name}</a>{' '}
+              {oversees ? <a href={href({ page: 'npc', id: n.id })}>{n.name}</a> : n.name}{' '}
               <span className="muted small">{n.playing ? statusLabel(n.status) : n.paused ? t('hub.pausedNow') : t('hub.outGame')}</span>{' '}
               <label className="check inline">
                 <input
                   type="checkbox"
                   checked={!n.paused}
+                  disabled={!manages}
                   onChange={async (e) => {
                     const on = e.target.checked;
                     const r = await (on ? api.resume(n.id) : api.pause(n.id)).catch(() => null);

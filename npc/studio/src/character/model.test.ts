@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { blank } from '../dialogue/model';
 import { blankMind } from '../mind/model';
-import { fileName, free, makeCharacter, toTemplate, type TemplateForm } from './model';
+import { fileName, free, makeCharacter, readFile, toFile, toTemplate, type TemplateForm } from './model';
 
 const canteen: TemplateForm = {
   format_version: 1,
@@ -35,6 +35,23 @@ describe('a character', () => {
     expect(made.definition.npc).toBeUndefined();
     // The template is left as it was.
     expect(canteen.definition.mind).toBe('villager');
+  });
+
+  it('keeps its story in its file, not in a template, and names its secrets after who gets them', () => {
+    const lea = structuredClone(canteen);
+    lea.definition.backstage = { secrets: 'Elle a saboté le puits.' };
+    lea.definition.dodges = [{ about: ['puits 7'], say: 'Non.', reveal: { id: 'puits_7', when: ['trust >= 40'], say: 'Moi.' } }];
+    lea.definition.arc = [{ title: 'Se confie', when: ['knows.puits_7', '!knows.ailleurs'] }];
+    lea.dialogues![0].start.when = ['knows.puits_7'];
+    const file = readFile(JSON.stringify(toFile(lea.definition, lea.mind!, lea.dialogues!)));
+    expect(file.definition).toMatchObject({ backstage: { secrets: 'Elle a saboté le puits.' }, arc: lea.definition.arc });
+    const bare = toTemplate('Maija', lea.definition, null, []).definition;
+    expect([bare.backstage, bare.arc, bare.dodges]).toEqual([undefined, undefined, [{ about: ['puits 7'], say: 'Non.' }]]);
+    const made = makeCharacter(file, 'Zoé Roc', { definitions: [], minds: [], dialogues: [] });
+    expect(made.definition.dodges![0].reveal!.id).toBe('zoe_roc_puits_7');
+    expect(made.definition.arc![0].when).toEqual(['knows.zoe_roc_puits_7', '!knows.ailleurs']);
+    expect(made.dialogues[0].start.when).toEqual(['knows.zoe_roc_puits_7']);
+    expect(() => readFile('{"a":1}')).toThrow(/fiche de personnage/);
   });
 
   it('starts blank without a template, and becomes one', () => {

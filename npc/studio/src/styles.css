@@ -72,6 +72,9 @@ ol.steps li.done { color: var(--text); }
 ol.steps li.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .talk-log { min-height: 160px; max-height: 360px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 0; }
 .talk-log .line { margin: 0; padding: 6px 10px; border-radius: 10px; background: var(--line); max-width: 85%; }
+.talk-log .origin { display: block; margin-top: 3px; color: var(--muted); }
+.talk-log .origin.warn { color: var(--warn); }
+.talk-options { gap: 16px; align-items: center; }
 .talk-log .line.player { align-self: flex-end; background: var(--accent-soft); }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 6px 0 14px; }
 .tile { display: flex; flex-direction: column; gap: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
@@ -93,8 +96,8 @@ ol.steps li.on { background: var(--accent-soft); color: var(--accent); font-weig
 .panel footer { display: flex; gap: 8px; justify-content: flex-end; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 0.92em; }
 label small { color: var(--muted); }
-label.check { flex-direction: row; align-items: center; gap: 8px; }
-label.check input { width: auto; }
+label.check, label.inline { flex-direction: row; align-items: center; gap: 8px; }
+label.check input, label.inline input { width: auto; }
 .row { display: flex; gap: 10px; }
 .row > * { flex: 1; }
 
@@ -112,7 +115,8 @@ label.check input { width: auto; }
 .dialogue-picker { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .dialogue-picker button.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .workspace { flex: 1; display: flex; gap: 14px; min-height: 0; }
-.canvas { flex: 1; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; position: relative; }
+.canvas { flex: 1; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; position: relative; display: flex; flex-direction: column; }
+.canvas .react-flow { flex: 1; min-height: 0; }
 .canvas .hint { position: absolute; bottom: 8px; left: 60px; right: 10px; font-size: 0.8em; color: var(--muted); pointer-events: none; }
 .inspector { width: 360px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; overflow-y: auto; }
 .tabs, .seg { display: flex; gap: 4px; }
@@ -240,7 +244,6 @@ a { color: var(--accent); }
 .side a.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .state > div { display: block; }
 .bad { color: var(--bad); }
-label.inline { flex-direction: row; align-items: center; gap: 8px; }
 label.inline select { width: auto; }
 ul.cards { list-style: none; padding: 0; margin: 0; }
 .card h2 a { color: inherit; text-decoration: none; }
@@ -285,7 +288,7 @@ fieldset.row { border: 1px solid var(--line); border-radius: 8px; padding: 8px 1
 .diff .gap { color: var(--muted); text-align: center; }
 
 /* The dialogue canvas: a line picked without a mouse. */
-.line-picker { position: absolute; top: 8px; left: 8px; z-index: 5; background: var(--panel); padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); }
+.line-picker { align-self: flex-start; margin: 6px 8px; background: var(--panel); padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); }
 .line-picker select { max-width: 260px; }
 .score-head { width: 100%; background: none; border: none; padding: 0; text-align: left; }
 .row-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -297,4 +300,28 @@ fieldset.row { border: 1px solid var(--line); border-radius: 8px; padding: 8px 1
 
 .conditions { display: flex; flex-direction: column; gap: 0.35rem; }
 .condition-row { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
+.condition-row select, .condition-row input { width: auto; flex: 0 1 auto; }
+.condition-row input:not([type]) { flex: 1 1 10rem; }
 .condition-row input[type='number'] { width: 5rem; }
+.conditions > button { align-self: flex-start; }
+
+/* In the narrow panels, tabs go to a second row rather than out of sight. */
+.inspector [role='tablist'] { flex-wrap: wrap; overflow: visible; }
+
+/* What the narration writes, and what waits for a lead. */
+.dodge { border: none; padding: 0; margin: 0; align-items: end; }
+.dodge > button { flex: 0 0 auto; }
+.dodge > .row { align-items: end; }
+.dodge > .row > button { flex: 0 0 auto; }
+.proposals { margin-bottom: 14px; }
+.proposal { border-top: 1px solid var(--line); padding-top: 8px; }
+.proposal .row-buttons { align-items: center; }
+.proposal .row-buttons > input[type='checkbox'] { width: auto; flex: 0 0 auto; margin: 0; }
+.bar input.note { width: 220px; }
+
+/* The story: a secret behind a dodge, the steps of an arc, what a character knows. */
+.reveal { border-left: 3px solid var(--accent); padding-left: 10px; margin: 6px 0 12px; display: flex; flex-direction: column; gap: 8px; }
+.stage { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; }
+.subjects { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 12px; }
+.lore-pages { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.talk .brought { color: var(--accent); }

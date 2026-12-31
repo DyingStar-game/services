@@ -65,7 +65,7 @@ pub fn routes() -> Router<Operator> {
         .route("/api/npcs/{id}/reassign", post(reassign))
 }
 
-fn actor(h: &HeaderMap) -> Option<String> {
+pub(super) fn actor(h: &HeaderMap) -> Option<String> {
     h.get(ACTOR).and_then(|v| v.to_str().ok()).map(|v| v.chars().take(128).collect())
 }
 

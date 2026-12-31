@@ -101,6 +101,8 @@ export async function finishSignIn(o: Oidc): Promise<boolean> {
   if (!flow || (!code && !q.get('error'))) return false;
   sessionStorage.removeItem(FLOW);
   history.replaceState(null, '', `${location.pathname}${flow.hash}`);
+  // The router reads the address on this event only: a link received opens its page, not the first one.
+  window.dispatchEvent(new HashChangeEvent('hashchange'));
   if (!code || q.get('state') !== flow.state) return false;
   keep(o, await token(o, { grant_type: 'authorization_code', code, code_verifier: flow.verifier, redirect_uri: back() }));
   // Signed in: a later expiry may try silently again.

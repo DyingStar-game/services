@@ -263,7 +263,8 @@ Composants :
 
 - **Perception** : transforme `WorldView` + `NpcState` en un *état structuré*
   (pas en texte brut) : joueurs proches et distance, dernier message reçu,
-  position et lieu, action en cours, horaire, rôle, stock, humeur.
+  position et lieu, action en cours, horaire, rôle, stock, humeur, sirène de tempête
+  du village (lue à chaque tour, `world::alarm`).
 - **Contexte** : assemble persona (fiche du PNJ), règles, état, mémoire
   résumée et la liste **fermée** des outils disponibles.
 - **Backend** : une interface unique `ModelBackend::complete(request) ->

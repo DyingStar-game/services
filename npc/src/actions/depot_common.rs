@@ -35,6 +35,13 @@ pub(crate) fn zone_key(place: &str) -> Option<String> {
     (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())).then(|| format!("zone_{digits}"))
 }
 
+/// Whether this NPC holds a box: no hand left for a gesture, nor for running away.
+pub(crate) fn hands_full(state: &crate::npc::state::NpcState) -> bool {
+    [super::depot_store_item::SHELF_BOX_IN_HANDS_KEY, super::depot_store_reception_to_temp_area::BOX_IN_HANDS_KEY]
+        .iter()
+        .any(|k| state.get(k).is_some())
+}
+
 /// Whether `item` currently rides in someone's hands: the server reparents a
 /// carried prop under its carrier, so a player uuid (the NPC's own included)
 /// as `parent_id` means the box is not restable-on-the-counter yet.

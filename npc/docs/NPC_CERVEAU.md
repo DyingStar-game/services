@@ -79,7 +79,8 @@ operators:                              # primitives, avec leurs effets
 ```
 
 Les entrées (`input`) : `need.<nom>`, `trait.<nom>`, `shift.<activité>` (emploi du
-temps), `at.<lieu>`, `role.<rôle>`, `nearby.npc`, `nearby.player`, `hour` (0..1). Une
+temps), `at.<lieu>`, `role.<rôle>`, `nearby.npc`, `nearby.player`, `hour` (0..1),
+`alarm.on`, `alarm.warning`, `alarm.during` (sirène de tempête du village ; aussi pour les conditions des dialogues). Une
 considération rend un nombre dans 0..1 ; le score d'un but est le produit de ses
 considérations (compensé pour ne pas punir les buts qui en ont beaucoup) fois `weight`.
 
@@ -100,6 +101,20 @@ considérations (compensé pour ne pas punir les buts qui en ont beaucoup) fois 
 - **Migration** : un PNJ passe au nouveau cerveau par un champ `mind:` (définition ou
   gabarit de rôle). Les actions existantes deviennent des primitives (`action: <nom>`)
   le temps d'être découpées.
+
+## 3 bis A. La sirène de tempête passe avant l'esprit (`client/shelter.rs`, fait le 2026-12-26)
+
+Quand la sirène du village sonne, le PNJ lâche ce qu'il fait, esprit ou profil d'actions, et va au plus proche de son
+domicile et de son lieu de travail. Il y reste jusqu'à la fin de l'alerte (statut `sheltering`), puis ressort dans la
+minute, chacun à son moment, et son esprit choisit un nouveau but.
+
+- **Les PNJ d'entrepôt aussi** arrêtent leur travail (décision de l'utilisateur, 2026-12-26), une fois leur caisse posée.
+- **Avant de partir** : en conversation, il prévient le joueur (une fois par alerte) et attend 3 s ; à l'abri, il répond
+  encore. Une caisse en main est d'abord posée (60 s au plus). À bord d'un véhicule, il reste dans la cabine.
+- **Passent avant** : la modération, une tâche donnée à la main, un corps prêté à un citoyen (il prévient, sans bouger).
+- **Pendant l'abri, l'esprit et ses règles ne tournent pas** : `alarm.*` y sert surtout aux dialogues, et aux PNJ qui
+  n'ont pas pu s'abriter (à bord, sans abri connu).
+- Il marche à 2 m/s : le jeu ne fait pas encore courir les PNJ.
 
 ## 3 ter. Règles « quand… alors… » (`mind/rules.rs`, fait le 2026-11-29)
 
@@ -143,6 +158,12 @@ Le LLM donne la touche réaliste, l'esprit garde la cohérence :
   marqués `promise: true`, envers le joueur qui lui parle, avec un lieu connu s'il le
   faut. Une promesse devient une entrée `want.<but>` (force 0,8, une heure) que
   l'utilité pèse comme le reste : un PNJ affamé mange d'abord, puis tient parole.
+- **Le temps** : le jeu est en temps réel, l'heure de référence est l'UTC. Le joueur peut fixer un
+  délai (« dans dix minutes », « reviens dans trois jours ») : le modèle le met dans `in_minutes` et/ou
+  `in_days` (au plus 30 jours), le code calcule `not_before` (secondes Unix UTC). Avant cette date la
+  promesse ne tire pas (`want.<but>` absent) et le modèle la voit avec son délai (« dans 3 jours ») ;
+  elle vit six heures après sa date (un client éteint à l'heure dite la tient encore au retour), puis est lâchée. Elle est gardée avec le reste de l'esprit, donc
+  survit à un redémarrage du client. Mesuré (`qwen3-4b`, famille `time` du banc) : 5/5.
 - Les étapes du but promis trouvent le lieu et la personne par `walk_to: promised` et
   `meet: promised`. Tenue, la promesse disparaît et le PNJ s'en souvient (« tu as tenu
   ta promesse ») pour ses conversations suivantes.
@@ -182,6 +203,60 @@ tasks:
 | 13 | Voix des PNJ de rôle (client du cluster) : villageois et magasiniers ont `llm_turn` (persona par rôle, `config/roles.yaml`) ; quand l'esprit va bavarder, le modèle ouvre la conversation (`chat:open`, 8 s, sinon une réplique écrite) | fait, vérifié en jeu |
 | 12 | Services du jeu : savoir pour parler (corporations, amis, demandes d'amitié, argent, biens) et relations (amis préférés pour bavarder, demandes acceptées selon le caractère, outil `befriend`), par le relais de la gateway (`gateway/services.rs`, `mind/knowledge.rs`) | fait ; en jeu, attend les audiences de `npc-login` dans Keycloak |
 | 11 | Personnalité : traits tirés par PNJ dans des fourchettes (déterministe, d'après son id), surchargeables par sa définition, dits au modèle (« Ton caractère : … ») | fait, testé |
+
+## 4 bis. Affinité par joueur (13 décembre 2026)
+
+Chaque PNJ garde un score de -100 à +100 par joueur (`src/mind/affinity.rs`, table `affinity` du client, effacé avec
+le joueur par `forget_player`, visible dans l'onglet « Relations » de la page du PNJ dans le studio). **Le temps limite
+ce qu'un joueur peut obtenir** : le score monte lentement et chute vite.
+
+- Parler rapporte +1 par échange jusqu'à 15 ; un geste aimable +4 (intention `kind` de l'interprète) ; une
+  promesse tenue +10 ; une insulte ou une menace -8 (`rude`, jamais ralentie).
+- **Au plus 10 points gagnés sur toute fenêtre glissante de 24 h** avec un même PNJ : une longue conversation ne vaut pas plus, et minuit ne remet rien à zéro.
+- **Un seul palier par jour** : paliers à 20, 40, 60 et 80 ; quand le score atteint le seuil d'un palier moins
+  d'un jour après le précédent franchi, il attend à seuil - 1.
+- Conséquence : devenir ami (20) prend au moins 2 jours, et se faire proposer l'amitié (60) au moins 6.
+
+- **Première impression** (une fois par joueur, hors plafond du jour) : à la première phrase, le PNJ lit le profil du
+  joueur dans Social (`GET /api/profiles/{id}`, déjà ouvert aux PNJ) : une réputation négative le rend méfiant
+  (jusqu'à -30), une bonne ou un standing élevé le réchauffe à peine (au plus +10, sous tous les paliers).
+
+Le modèle sait ce qu'il ressent (« tu te méfies de lui », « tu l'apprécies beaucoup »).
+
+| Ce que ça commande | Seuil (réglable dans `llm`) |
+|---|---|
+| Accepter l'amitié (outil `befriend`) | `befriend_min_affinity` 20 (donc 2 jours au moins) et `befriend_min_talks` 5 échanges |
+| Proposer lui-même son amitié, sans demande | `befriend_offer_affinity` 60 |
+| Don d'argent (`pay`) | être ami **et** `pay_min_affinity` 50 |
+
+Limites : l'affinité ne vient que de ce qui est dit (le ton est jugé par le modèle, donc manipulable : une
+flatterie répétée suffit à monter) et des promesses tenues ; la réputation et le standing de Social ne
+servent qu'à la première impression. Les échanges comptés pour `befriend_min_talks` sont gardés avec le score.
+
+## 4 ter. Rumeurs entre personnages d'un même village (13 décembre 2026)
+
+`src/mind/rumor.rs`, sans modèle, dans un même client (rien ne voyage entre clients). Quand un PNJ voit un joueur
+être aimable (`kind`), agressif (`rude`), se faire un ami ou recevoir un don, il le raconte au village : les
+autres PNJ **du même village** (celui qui contient le PNJ, d'après les données du monde ; sans village connu, pas
+de rumeur) l'apprennent **120 s plus tard** par un proche (`client::ties`, dit : « ta sœur Mei t'a dit »), 20 min plus tard par n'importe qui, une fois chacun, deux au plus par tour, et l'oublient après 6 h. Un
+ouï-dire déplace l'affinité de moins d'un tiers de ce que ferait le fait vu (+1 aimable, -2 agressif, +2 ami ou
+don, sous le plafond quotidien) et arrive au modèle comme « Ouï-dire : on raconte au village que… (une rumeur, pas
+un fait : ne l'affirme pas) ». Le PNJ qui a vu la scène ne la réentend pas ; une rumeur plus récente du même
+fait par le même PNJ remplace la précédente ; 100 rumeurs au plus.
+
+Pas fait : la déformation d'une rumeur de bouche en bouche.
+
+## 4 quater. Liens et journal du village (27 décembre 2026)
+
+- **Liens** (`src/client/ties.rs`) : famille, ami, rival. Pour un citoyen de la foule, le jeu les tire de la graine du
+  village (`crowd_ties.gd`), réciproques, et les dit dans `lent.b` ; pour un personnage, la narration les écrit (`ties`
+  de sa fiche, « Ses liens » au studio). Ils entrent dans sa personnalité, répondent sans modèle (« tu as de la
+  famille ? », « tu connais Mei ? ») et portent les rumeurs.
+- **Journal** (`src/client/journal.rs`, table `journal`) : ce qui est vraiment arrivé au village depuis 5 jours. Convoi de
+  réfugiés et inspection viennent d'universesimulator (lus toutes les 5 min), la tempête de la sirène, un nouveau
+  titulaire de « qui est qui ». « Quoi de neuf ? » et les mots de chaque nouvelle ont une réponse écrite, en français ou
+  en anglais. Conditions des dialogues : `world.news_convoy`, `world.news_storm`, `world.news_inspection`,
+  `world.news_office`. Le studio le montre page « Histoire ».
 
 ## 5. Suite
 

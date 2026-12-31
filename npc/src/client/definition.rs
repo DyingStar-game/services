@@ -52,11 +52,20 @@ pub struct Definition {
     #[serde(default)]
     pub npc: Option<String>,
     /// How many NPCs the client keeps for this definition when `npc` is absent:
-    /// one by default, declared under `name`; more get names of their own.
+    /// one by default, declared under `name`; more get names of their own, or
+    /// numbered ones (`numbered`).
     #[serde(default)]
     pub count: Option<u32>,
+    /// Its NPCs are declared as `name` and a letter each (`Parleur A`, `Parleur B`…):
+    /// the game knows some of them by the start of their name.
+    #[serde(default)]
+    pub numbered: bool,
     pub name: String,
     pub action_profile: Vec<String>,
+    /// What it looks like: a look as the game writes it (`CharacterAppearance.encode`). Without it, one that
+    /// suits its name and role (`client::looks`).
+    #[serde(default)]
+    pub appearance: Option<String>,
     /// Without it, where the NPC appeared.
     #[serde(default)]
     pub home: Option<Spot>,
@@ -72,6 +81,18 @@ pub struct Definition {
     /// Its dialogue trees (`config/dialogues/<id>.yaml`), beside its mind's.
     #[serde(default)]
     pub dialogues: Vec<String>,
+    /// The subjects it does not talk about, and what it says instead: written lines, played first and with no model.
+    #[serde(default)]
+    pub dodges: Vec<super::portrait::Dodge>,
+    /// For the narration only: goes neither to a model nor to a player.
+    #[serde(default)]
+    pub backstage: Option<super::portrait::Backstage>,
+    /// How its story goes with a player, step by step.
+    #[serde(default)]
+    pub arc: Vec<crate::dialogue::story::StageDef>,
+    /// Its family, friends and rivals in its village.
+    #[serde(default)]
+    pub ties: Vec<super::ties::Written>,
     /// Its personality, 0..1, over what its mind would draw (`sociable: 0.9`).
     #[serde(default)]
     pub traits: std::collections::BTreeMap<String, f64>,
@@ -88,6 +109,15 @@ pub struct Definition {
     /// What its declared NPCs are kept under; not written in it.
     #[serde(skip)]
     pub file: String,
+    /// The citizen of the crowd it is for good (`client::settlers`); not written in it.
+    #[serde(skip)]
+    pub citizen: Option<super::citizen::Lent>,
+    /// That citizen is a character of the village (`client::settlers::characters`); not written in it.
+    #[serde(skip)]
+    pub character: bool,
+    /// The office it holds, for the portraits (`client::portrait`); not written in it.
+    #[serde(skip)]
+    pub post: Option<super::portrait::Post>,
 }
 
 impl Definition {
@@ -146,6 +176,12 @@ impl Definition {
         if self.count.is_some_and(|c| !(1..=crate::db::gateway_tokens::MAX_NPCS as u32).contains(&c)) {
             return bad(format!("count must be within 1..={}", crate::db::gateway_tokens::MAX_NPCS));
         }
+        if self.numbered && (self.npc.is_some() || name.contains(' ')) {
+            return bad("numbered: for declared NPCs, under a name of one word".into());
+        }
+        super::portrait::check_dodges(&self.dodges)?;
+        super::ties::check(&self.ties)?;
+        crate::dialogue::story::check(&self.arc)?;
         for a in &self.action_profile {
             if !ACTIONS.contains(&a.as_str()) {
                 return bad(format!("action '{a}' is not available in the client (one of: {})", ACTIONS.join(", ")));
@@ -155,6 +191,13 @@ impl Definition {
             if !self.action_profile.contains(a) {
                 return bad(format!("action_timing names '{a}', absent from action_profile"));
             }
+        }
+        if self.appearance.as_ref().is_some_and(|a| {
+            a.is_empty()
+                || a.len() > crate::gateway::act::MAX_APPEARANCE
+                || !a.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        }) {
+            return bad("appearance: a look as the game writes it (base64url)".into());
         }
         match &self.schedule {
             Some(t) => t.validate(&self.action_profile).map_err(NpcError::BadRequest)?,
@@ -254,6 +297,14 @@ mod tests {
         let llm = s.llm.unwrap();
         assert!(llm.tools == ["say"] && !llm.vehicle, "not granted");
         assert!(Definition::parse(&OK.replace("[say]", "[drive_to]")).is_err(), "NPCs do not drive in the game");
+    }
+
+    #[test]
+    fn numbered_npcs_share_one_word() {
+        let numbered = |more: &str| Definition::parse(&OK.replace("name: Zoé", more));
+        assert!(numbered("name: Parleur\ncount: 6\nnumbered: true").unwrap().numbered);
+        assert!(numbered("name: Zoé Vernier\nnumbered: true").is_err());
+        assert!(numbered("name: Parleur\nnpc: Parleur A\nnumbered: true").is_err());
     }
 
     #[test]

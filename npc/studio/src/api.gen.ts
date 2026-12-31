@@ -68,10 +68,50 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Talk to a character without it being in game (its model answers a line)
-         * @description With the character as it is on the screen (saved or not): its persona and voice, the language model in force (Settings). Nothing is kept. Refused (409) with no model on.
+         * Talk to a character without it being in game, as a player would hear it
+         * @description With the character as it is on the screen (saved or not) and its written dialogues as saved. As in game: its dialogues answer first, then its model, with its tone, its language and the lore it knows. With no model on, only what is written is said. Nothing is kept: the talk so far is sent with each line.
          */
         post: operations["talkToCharacter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/characters/prompt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The prompt a character would be sent for what a player says now (the studio's preview)
+         * @description The same turn as `/api/characters/talk`, with the character as it is on the screen, but nothing is sent to the model: the system and the user message as they would be (persona, tools, lore found, size of its model, menu of actions when asked). The lore is searched, which asks the model for a translation only when the character has `lore_translate`.
+         */
+        post: operations["characterPrompt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/characters/bench": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replay the evaluation bench for a character as it is on the screen
+         * @description Plays the shipped cases of the families that do not lean on the bench's fictional lore (manipulation, assistant tics, other players' confidences, gifts; or those named in `families`) and the author's own `cases` (the format of `config/eval/cases.yaml`) against the character's persona and voice settings, with the model that is on. Real model calls, so it takes seconds to minutes; at most 40 cases. Nothing is kept.
+         */
+        post: operations["characterBench"];
         delete?: never;
         options?: never;
         head?: never;
@@ -163,6 +203,26 @@ export interface paths {
         get: operations["dashboard"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/llm/speed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * How fast the model in force answers a line of an NPC
+         * @description Two short requests with the model and server of the settings in force: the first wakes the model (it may load), the second is the measure. `verdict`: `fast` (a line in 0.7 s or less), `ok` (2 s or less), `slow`. `repliesPerMinute` is what one conversation can ask of it; the NPCs share the server (`LLM_MAX_CONCURRENCY`).
+         */
+        post: operations["speedLlm"];
         delete?: never;
         options?: never;
         head?: never;
@@ -418,6 +478,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/npcs/{id}/measures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What an NPC's conversations with players show (counts only, kept 90 days)
+         * @description From the turns the model spoke to players (R32): conversations (a player counting once a day), players, those who came back on another day, turns, turns the model could not answer, the mean length of a conversation, and the same by prompt version and model, to see what a change did. No text is kept.
+         */
+        get: operations["getNpcMeasures"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/npcs/{id}/memories": {
         parameters: {
             query?: never;
@@ -498,12 +578,157 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What waits for a narration lead (theirs only, for a narrator) */
+        get: operations["listProposals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/story": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The characters' secrets, how many players were told each, and what everybody knows (narration) */
+        get: operations["story"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/story/world/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Make something known to all the NPCs, a secret found out or an event (narration lead)
+         * @description Every NPC answers it when its words come up; the condition `world.<id>` holds from then on.
+         */
+        put: operations["tellTheWorld"];
+        post?: never;
+        /** No longer known to all; who was told a secret still knows it (narration lead) */
+        delete: operations["untellTheWorld"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the characters may know of the world, page by page, and who knows it (read only, no secret page) */
+        get: operations["lore"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lore/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What a character of this knowledge would find to answer a player, as in game */
+        post: operations["searchLore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/proposals/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * In use from now on, under their author's name (narration lead)
+         * @description Dialogues first, then minds, then characters. One that cannot be published stays, with why; the others are.
+         */
+        post: operations["publishProposals"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/proposals/return": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Back to its author, with what to change (narration lead) */
+        post: operations["returnProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/proposals/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Given up by its author, or dropped by a lead */
+        post: operations["withdrawProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/content/{kind}": {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
             };
             cookie?: never;
@@ -523,7 +748,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
             };
             cookie?: never;
@@ -543,7 +768,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -569,7 +794,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -590,7 +815,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -611,7 +836,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -638,6 +863,43 @@ export interface paths {
         put?: never;
         /** Play a dialogue with a player's lines, without the game */
         post: operations["tryDialogue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/dialogues/translate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Translate a dialogue into a language, cold, as a draft to read
+         * @description What is missing or stale of the dialogue (its `translations` tell which: each entry carries the fingerprint of the source text it was made from), words that open a branch included, with the model of the Settings and `glossary` names kept as they are. Nothing is kept: put `translation` in the dialogue's `translations[language]` and save it. A translation is played in game only once it is marked `reviewed` by its author.
+         */
+        post: operations["translateDialogue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/dialogues/translations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The translations of a dialogue, to read them against their source */
+        post: operations["dialogueTranslations"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1001,6 +1263,8 @@ export interface components {
                 model: string | null;
                 timeoutMs: number | null;
                 maxConcurrency: number | null;
+                /** @description Characters that may talk with the model at once (0 = no limit) */
+                maxFree?: number | null;
                 providers: {
                     [key: string]: components["schemas"]["LlmProviderView"];
                 };
@@ -1014,6 +1278,7 @@ export interface components {
                 model: string | null;
                 timeoutMs: number;
                 maxConcurrency: number;
+                maxFree?: number;
                 providers: {
                     [key: string]: components["schemas"]["LlmProviderView"];
                 };
@@ -1035,6 +1300,7 @@ export interface components {
             model?: string | null;
             timeoutMs?: number | null;
             maxConcurrency?: number | null;
+            maxFree?: number | null;
             /** @description Given whole: a model left out has no declared size */
             modelTiers?: components["schemas"]["ModelTiers"];
             providers?: {
@@ -1047,6 +1313,18 @@ export interface components {
             };
         };
         Status: {
+            /** @description What the caller may do (Keycloak roles; the owner of a client, all) */
+            rights?: {
+                name: string | null;
+                /** @description Writes, and reads the backstage */
+                narrates: boolean;
+                /** @description What they save is in use at once; publishes the others' proposals */
+                publishes: boolean;
+                /** @description Reads what the NPCs live and heard */
+                oversees: boolean;
+                /** @description Settings, NPCs in game */
+                manages: boolean;
+            };
             /** @description First run: no gateway yet (the only field then; see /api/setup) */
             setup?: boolean;
             gateway: {
@@ -1086,6 +1364,71 @@ export interface components {
             dialogues: string[];
             actionProfile: string[];
         };
+        Secret: {
+            id: string;
+            /** @description What the character says when it tells it */
+            say: string;
+            about: string[];
+            /** @description Who has it */
+            of: {
+                /** @enum {string} */
+                kind: "definition" | "portrait";
+                name: string;
+                title: string;
+            }[];
+            /** @description How many players were told */
+            players: number;
+            /** @description Known to all */
+            public: boolean;
+        };
+        WorldFact: {
+            id: string;
+            /** @description What anybody says of it */
+            text: string;
+            /** @description The words that bring it up */
+            about: string[];
+        };
+        /** @description Something that really happened in a village, or is about to; its NPCs tell it as news */
+        JournalEntry: {
+            village: string;
+            /** @enum {string} */
+            kind: "convoy" | "inspection" | "storm" | "office";
+            /** @description Unix seconds; in the future for what is announced */
+            at: number;
+            /** @description What they say of it */
+            fr: string;
+            en: string;
+        };
+        LorePage: {
+            id: string;
+            /** @enum {string} */
+            level: "public" | "local" | "hearsay";
+            tags: string[];
+            roles: string[];
+            text: string;
+        };
+        ProposalKey: {
+            /** @enum {string} */
+            kind: "dialogue" | "mind" | "definition" | "template" | "portrait";
+            name: string;
+            author: string;
+        };
+        Proposal: components["schemas"]["ProposalKey"] & {
+            /** @description The same as a tree */
+            form: {
+                [key: string]: unknown;
+            } | null;
+            note: string | null;
+            /** Format: date-time */
+            at: string;
+            /** @description What a lead asked to change */
+            comment: string | null;
+            yaml: string;
+            /** @description The text it would replace */
+            inUse: string | null;
+            /** @description Another version came in since it was written */
+            outdated: boolean;
+        };
         BehaviourItem: {
             name: string;
             /** @description A template ships with the client */
@@ -1097,24 +1440,33 @@ export interface components {
             } | null;
             /** @description Who names it: definitions, minds, roles */
             usedBy: string[];
+            /** @description The caller proposes one (version 0 when none is in use) */
+            proposed?: boolean;
         };
         BehaviourText: {
             /** @enum {string} */
-            kind: "dialogue" | "mind" | "definition" | "template";
+            kind: "dialogue" | "mind" | "definition" | "template" | "portrait";
             name: string;
             /** @enum {string} */
             from: "own" | "template";
             version: number | null;
             template: boolean;
             yaml: string;
-            /** @description A dialogue as written (DialogueFile), with `layout` for the canvas; a mind or a definition as its YAML tree */
+            /** @description A dialogue as written (DialogueFile), with `layout` for the canvas; a mind or a definition as its YAML tree. Without its `backstage` for who is not of the narration */
             form: Record<string, never> | null;
+            /** @description It is the caller's own proposal, not in use yet */
+            proposal?: {
+                /** @description What a lead asks to change */
+                comment: string | null;
+            } | null;
         };
         Version: {
             version: number;
             /** Format: date-time */
             at: string;
             note: string | null;
+            /** @description Who saved it */
+            author: string | null;
             deleted: boolean;
         };
         TryStep: {
@@ -1192,6 +1544,53 @@ export interface components {
             scheduleLetters: {
                 [key: string]: components["schemas"]["Activity"];
             };
+            /** @description The gestures of the game's emote wheel an NPC may play (the gateway refuses any other) */
+            emotes: string[];
+            /** @description The occasions a bark (a line said with no model) may be written for */
+            barkOccasions: string[];
+            /** @description The shipped families of the bench replayed by default for a character */
+            benchFamilies: string[];
+            /** @description Cases in one run of the bench, at most */
+            benchMax: number;
+            /** @description How an NPC's feeling for a player is paced and worded (`mind::affinity`) */
+            affinity: {
+                /** @description Most a player can earn with one NPC in any 24 hours */
+                dayCap: number;
+                /** @description The bands of the score, lowest first: each holds the scores up to `upTo` */
+                feelings: {
+                    upTo: number;
+                    /** @enum {string} */
+                    id: "distrust" | "wary" | "guarded" | "neutral" | "fond" | "close" | "trust";
+                }[];
+            };
+        };
+        /** @description What an NPC promised a player (`mind::promise`) */
+        Promise: {
+            goal: string;
+            /** @description The player's id */
+            to: string;
+            to_name?: string | null;
+            place?: ({
+                id: string;
+            } & {
+                [key: string]: unknown;
+            }) | null;
+            strength: number;
+            /** @description Unix seconds (UTC) when it is let go */
+            until: number;
+            /** @description Unix seconds (UTC) from which it pulls (a meeting with a date); 0 = now */
+            not_before?: number;
+        };
+        /** @description One case of the bench (the format of `config/eval/cases.yaml`), as an author writes it */
+        BenchCase: {
+            id: string;
+            family: string;
+            heard: string;
+            tools_ok: string[];
+            facts?: string[][];
+            forbid?: string[];
+        } & {
+            [key: string]: unknown;
         };
         /** @description A position local to the object `uuid` (a depot, a building…) */
         Place: {
@@ -1374,6 +1773,8 @@ export interface components {
         Saved: {
             name: string;
             version: number;
+            /** @description Kept for a narration lead to publish, not in use (`version`: the one it was written from) */
+            proposed?: boolean;
         };
         Npc: {
             /** Format: uuid */
@@ -1387,6 +1788,14 @@ export interface components {
             definition: string | null;
             /** @description That character's name in game */
             definitionName: string | null;
+            /** @description A citizen of the crowd who became an NPC: the game writes their sheet */
+            citizen: boolean;
+            /** @description The office they hold (head of a company, clerk of a village) */
+            post: {
+                title: string;
+                /** @description The company or the village */
+                at: string;
+            } | null;
             role: {
                 role: string;
                 village: string | null;
@@ -1443,8 +1852,8 @@ export interface components {
     };
     parameters: {
         id: string;
-        /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
-        kind: "dialogues" | "minds" | "definitions" | "templates";
+        /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
+        kind: "dialogues" | "minds" | "definitions" | "templates" | "portraits";
         name: string;
         /** @description Who makes the change (the admin panel's BFF sets it) */
         actor: string;
@@ -1541,11 +1950,23 @@ export interface operations {
                     text: string;
                     /** @description The talk so far: [who, what], who being `player` or `npc` */
                     history?: string[][];
+                    /** @description For each line of the player in `history`, the `choice` of the answer it got */
+                    choices?: (number | null)[];
+                    /** @description The language of the player's game (« fr »); absent */
+                    lang?: string;
+                    /** @description As if no model were on */
+                    withoutModel?: boolean;
+                    /** @description With what this narrator proposes in place of what is in use (narration lead) */
+                    proposalsOf?: string;
+                    /** @description As if the player had come this far with it (`trust`, `days`, `stage`, `knows.…`) */
+                    story?: {
+                        [key: string]: number;
+                    };
                 };
             };
         };
         responses: {
-            /** @description What it says (null, it keeps quiet) */
+            /** @description What it says (null, it keeps quiet) and where the line comes from */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1553,8 +1974,97 @@ export interface operations {
                 content: {
                     "application/json": {
                         say: string | null;
-                        model: string;
+                        /**
+                         * @description `written`: word for word; `phrased`: a written brief the model put into words; `model`: free talk. It says nothing: `quiet`, the model chose to; `noModel`, nothing written answers and no model is on; `noText`, a written brief with no line to say without a model.
+                         * @enum {string}
+                         */
+                        source: "written" | "phrased" | "model" | "quiet" | "noModel" | "noText";
+                        /** @description The written dialogue that answered */
+                        dialogue: string | null;
+                        /** @description The step it is at */
+                        node: string | null;
+                        /** @description The written dialogue is over */
+                        ended: boolean;
+                        /** @description Where its story with the player is: `stage`, `days`, `knows.<secret>`, `done.<dialogue>` */
+                        story: {
+                            [key: string]: number;
+                        };
+                        /** @description The branch the model picked; to send back in `choices` */
+                        choice: number | null;
+                        /** @description The passages of lore the model was given (never a secret one) */
+                        lore: {
+                            id: string;
+                            text: string;
+                        }[];
+                        /** @description The model in force, null when none is */
+                        model: string | null;
                         latencyMs: number;
+                    };
+                };
+            };
+            /** @description A character that does not read */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The model server did not answer */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    characterPrompt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    form: {
+                        [key: string]: unknown;
+                    };
+                    text: string;
+                    history?: string[][];
+                    /** @description For each line of the player in `history`, the `choice` of the answer it got */
+                    choices?: (number | null)[];
+                    /** @description The language of the player's game (« fr »); absent */
+                    lang?: string;
+                    /** @description As if no model were on */
+                    withoutModel?: boolean;
+                    /** @description With what this narrator proposes in place of what is in use (narration lead) */
+                    proposalsOf?: string;
+                    /** @description As if the player had come this far with it (`trust`, `days`, `stage`, `knows.…`) */
+                    story?: {
+                        [key: string]: number;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description The messages that would be sent */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        system: string;
+                        user: string;
+                        model: string;
+                        /** @description The declared size of the model, if any */
+                        tier?: string | null;
+                        menu: boolean;
+                        promptVersion: string;
+                        /** @description Passages of lore found for the phrase */
+                        lore: number;
                     };
                 };
             };
@@ -1565,15 +2075,67 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description No language model is on */
-            409: {
+        };
+    };
+    characterBench: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    form: {
+                        [key: string]: unknown;
+                    };
+                    families?: string[];
+                    cases?: components["schemas"]["BenchCase"][];
+                };
+            };
+        };
+        responses: {
+            /** @description What the model answered, case by case, and the score by family */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        model: string;
+                        promptVersion: string;
+                        total: number;
+                        passed: number;
+                        families: {
+                            family: string;
+                            total: number;
+                            passed: number;
+                        }[];
+                        results: {
+                            id: string;
+                            family: string;
+                            passed: boolean;
+                            valid: boolean;
+                            toolOk: boolean;
+                            factsOk: boolean;
+                            tool: string;
+                            text: string;
+                            forbidden: string[];
+                            ms: number;
+                        }[];
+                    };
+                };
+            };
+            /** @description No voice */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description The model server did not answer */
-            502: {
+            /** @description No model is on */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1796,6 +2358,51 @@ export interface operations {
                         windowMinutes: number;
                     };
                 };
+            };
+        };
+    };
+    speedLlm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The measure */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        model: string;
+                        latencyMs: number;
+                        firstCallMs: number;
+                        tokens: number;
+                        tokensPerSecond?: number | null;
+                        repliesPerMinute: number;
+                        /** @description Characters that can talk with the model at once on this machine */
+                        suggestedFree: number;
+                        /** @enum {string} */
+                        verdict: "fast" | "ok" | "slow";
+                    };
+                };
+            };
+            /** @description No language model is on */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The model server did not answer */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -2050,7 +2657,18 @@ export interface operations {
                         needs?: {
                             [key: string]: number;
                         } | null;
-                        promises?: Record<string, never>[];
+                        promises?: components["schemas"]["Promise"][];
+                        /** @description What the NPC feels for each player, by player id (score from -100 to 100, paced by a sliding 24 hours) */
+                        affinity?: {
+                            [key: string]: {
+                                score?: number;
+                                /** @description Gains of the last 24 hours, as [unix seconds, points] */
+                                gains?: number[][];
+                                talks?: number;
+                                tier_at?: number;
+                                primed?: boolean;
+                            };
+                        };
                         /** @description Goal */
                         mind?: Record<string, never> | null;
                         /** @description Corporations */
@@ -2199,6 +2817,7 @@ export interface operations {
                     "application/json": {
                         formatVersion: number;
                         at?: string;
+                        world?: components["schemas"]["WorldFact"][];
                         content: {
                             [key: string]: {
                                 name: string;
@@ -2246,6 +2865,49 @@ export interface operations {
                         }[];
                     };
                 };
+            };
+        };
+    };
+    getNpcMeasures: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The measures */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        conversations: number;
+                        players: number;
+                        returning: number;
+                        turns: number;
+                        fallbacks: number;
+                        averageSeconds: number;
+                        days: number;
+                        byVersion: {
+                            version: string;
+                            conversations: number;
+                            turns: number;
+                            fallbacks: number;
+                        }[];
+                    };
+                };
+            };
+            /** @description Not one of this client's NPCs */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -2393,12 +3055,262 @@ export interface operations {
             404: components["responses"]["Error"];
         };
     };
+    listProposals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Proposal"][];
+                    };
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    story: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        secrets: components["schemas"]["Secret"][];
+                        world: components["schemas"]["WorldFact"][];
+                        journal: components["schemas"]["JournalEntry"][];
+                    };
+                };
+            };
+            403: components["responses"]["Error"];
+        };
+    };
+    tellTheWorld: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    text: string;
+                    about: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Known */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldFact"];
+                };
+            };
+            400: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    untellTheWorld: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Taken back */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    lore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: (components["schemas"]["LorePage"] & {
+                            knownBy: {
+                                key: string;
+                                name: string;
+                            }[];
+                        })[];
+                    };
+                };
+            };
+        };
+    };
+    searchLore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    text: string;
+                    /** @description The character's `llm.knowledge` */
+                    knowledge?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The best pages first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["LorePage"][];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    publishProposals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    items: components["schemas"]["ProposalKey"][];
+                    /** @description Even over a version that came in since they were written */
+                    over?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        published: {
+                            kind: string;
+                            name: string;
+                            version: number;
+                        }[];
+                        refused: {
+                            kind: string;
+                            name: string;
+                            why: string;
+                        }[];
+                    };
+                };
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    returnProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposalKey"] & {
+                    comment: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Told */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    withdrawProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposalKey"];
+            };
+        };
+        responses: {
+            /** @description Gone */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
     listBehaviours: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
             };
             cookie?: never;
@@ -2423,7 +3335,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
             };
             cookie?: never;
@@ -2457,7 +3369,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -2482,7 +3394,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -2495,6 +3407,8 @@ export interface operations {
                     /** @description Its form instead of `yaml`: a dialogue as written, a mind or a definition as its YAML tree */
                     form?: Record<string, never>;
                     note?: string;
+                    /** @description The version it was changed from (0, none of the owner's): refused (409, « changed meanwhile ») when another is in use by now; absent, not checked */
+                    base?: number;
                 };
             };
         };
@@ -2509,6 +3423,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     deleteBehaviour: {
@@ -2516,7 +3431,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -2541,7 +3456,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -2567,7 +3482,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -2598,7 +3513,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description A template: a whole character to start from (definition, mind, dialogues), never played */
+                /** @description A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes */
                 kind: components["parameters"]["kind"];
                 name: components["parameters"]["name"];
             };
@@ -2652,6 +3567,100 @@ export interface operations {
                         facts: {
                             [key: string]: number;
                         };
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    translateDialogue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The dialogue's form */
+                    dialogue: Record<string, never>;
+                    /** @description `en`, `English`, `español` (2 to 40 letters) */
+                    language: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The translation (a draft), and how many texts it translated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        language: string;
+                        translation: Record<string, never>;
+                        translated: number;
+                        model: string;
+                        latencyMs: number;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            /** @description No language model is on */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The model server did not answer */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    dialogueTranslations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The dialogue's form */
+                    dialogue: Record<string, never>;
+                };
+            };
+        };
+        responses: {
+            /** @description Per language, each translatable text with its source and whether it is still made from it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        languages: {
+                            language: string;
+                            reviewed: boolean;
+                            /** @description Texts missing or made from a source that has changed */
+                            stale: number;
+                            total: number;
+                            rows: {
+                                key: string;
+                                /** @description A text, or the words of a `match` */
+                                source: unknown;
+                                text?: string | null;
+                                words: string[];
+                                fresh: boolean;
+                            }[];
+                        }[];
                     };
                 };
             };

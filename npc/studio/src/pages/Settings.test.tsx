@@ -17,6 +17,18 @@ beforeEach(() => resetRouter('#/settings'));
 afterEach(cleanup);
 
 describe('settings', () => {
+  it('measures how fast the model answers and says it in the words of a conversation', async () => {
+    mockApi({
+      ...answers,
+      'GET /api/settings/llm': view(),
+      'POST /api/settings/llm/speed': { model: 'qwen/qwen3-4b', latencyMs: 350, firstCallMs: 900, tokens: 20, tokensPerSecond: 57.1, repliesPerMinute: 171, suggestedFree: 8, verdict: 'fast' },
+    });
+    render(<App />);
+    await screen.findByText(/vos PNJ parlent sans modèle/);
+    fireEvent.click(screen.getByRole('button', { name: 'Mesurer la vitesse' }));
+    await screen.findByText(/une réplique en 350 ms \(57.1 jetons\/s\), environ 171 par minute\. Fluide/);
+  });
+
   it('sets the language model over the environment, tests it, and never shows a key back', async () => {
     const api = mockApi({
       ...answers,

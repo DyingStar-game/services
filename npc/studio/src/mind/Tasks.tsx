@@ -1,4 +1,5 @@
 // The tasks of a mind: how it reaches a goal, step by step.
+import { WordsInput } from '../ui/WordsInput';
 import { label } from '../labels';
 import { type MindCatalog } from '../api';
 import { t } from '../i18n';
@@ -46,10 +47,10 @@ export function StepEditor({ s, onChange, tasks, catalog }: { s: Step; onChange:
       )}
       {kind === 'routine' && (
         <>
-          <input
-            value={((value as { actions?: string[] }).actions ?? []).join(', ')}
+          <WordsInput
+            value={(value as { actions?: string[] }).actions ?? []}
             placeholder={t('mind.actionsSeparatedCommas')}
-            onChange={(e) => onChange({ routine: { ...(value as object), actions: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) } })}
+            onChange={(actions) => onChange({ routine: { ...(value as object), actions } })}
           />
           <input
             type="number"
@@ -60,10 +61,10 @@ export function StepEditor({ s, onChange, tasks, catalog }: { s: Step; onChange:
         </>
       )}
       {kind === 'achieve' && (
-        <input
-          value={(value as string[]).join(', ')}
+        <WordsInput
+          value={value as string[]}
           placeholder={t('mind.atDepotNearby')}
-          onChange={(e) => onChange({ achieve: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })}
+          onChange={(achieve) => onChange({ achieve })}
         />
       )}
     </div>

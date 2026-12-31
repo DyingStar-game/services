@@ -6,6 +6,11 @@ import Roles from './pages/Roles';
 import Characters from './pages/Characters';
 import Templates from './pages/Templates';
 import Settings from './pages/Settings';
+import Portraits from './pages/Portraits';
+import Proposals from './pages/Proposals';
+import Story from './pages/Story';
+import Lore from './pages/Lore';
+import { setRights, useRights } from './rights';
 import { LANGS, setLang, t, useLang, type Key } from './i18n';
 import { setMode, useMode, type Mode } from './mode';
 import { href, useRoute, type Route } from './router';
@@ -33,6 +38,7 @@ function Studio() {
   // Every text is read again when the language changes.
   useLang();
   const route = useRoute();
+  const rights = useRights();
   const [status, setStatus] = useState<Status | null>(null);
   const [locked, setLocked] = useState(false);
   const [down, setDown] = useState(false);
@@ -48,6 +54,7 @@ function Studio() {
         const s = await api.status();
         if (!stop) {
           setStatus(s);
+          setRights(s.rights);
           setLocked(false);
           setDown(false);
         }
@@ -123,7 +130,7 @@ function Studio() {
       </a>
       <nav className="side" aria-label={t('app.npcStudio')}>
         <div className="brand">{t('app.npcStudio')}</div>
-        {NAV.map(([page, label]) => (
+        {NAV.filter(([page]) => page !== 'settings' || rights.manages).map(([page, label]) => (
           <a key={page} href={href({ page } as Route)} className={section === page ? 'on' : ''} aria-current={section === page ? 'page' : undefined}>
             {t(label)}
           </a>
@@ -132,6 +139,27 @@ function Studio() {
         {status?.roles && (
           <a href={href({ page: 'roles' })} className={section === 'roles' ? 'on' : ''} aria-current={section === 'roles' ? 'page' : undefined}>
             {t('roles.title')}
+          </a>
+        )}
+        {/* The notables are the cluster's; what waits for a lead, where people sign in. */}
+        {status.roles && (
+          <a href={href({ page: 'portraits' })} className={section === 'portraits' ? 'on' : ''} aria-current={section === 'portraits' ? 'page' : undefined}>
+            {t('portraits.title')}
+          </a>
+        )}
+        {status.roles && rights.narrates && (
+          <a href={href({ page: 'story' })} className={section === 'story' ? 'on' : ''} aria-current={section === 'story' ? 'page' : undefined}>
+            {t('story.title')}
+          </a>
+        )}
+        {status.roles && (
+          <a href={href({ page: 'lore' })} className={section === 'lore' ? 'on' : ''} aria-current={section === 'lore' ? 'page' : undefined}>
+            {t('lore.title')}
+          </a>
+        )}
+        {oidc && rights.narrates && (
+          <a href={href({ page: 'proposals' })} className={section === 'proposals' ? 'on' : ''} aria-current={section === 'proposals' ? 'page' : undefined}>
+            {t('proposals.title')}
           </a>
         )}
         <div className="grow" />
@@ -174,6 +202,10 @@ function Studio() {
         {route.page === 'characters' && <Characters name={route.name} dialogue={route.dialogue} />}
         {route.page === 'templates' && <Templates name={route.name} />}
         {route.page === 'settings' && <Settings />}
+        {route.page === 'portraits' && <Portraits name={route.name} />}
+        {route.page === 'proposals' && <Proposals />}
+        {route.page === 'story' && <Story />}
+        {route.page === 'lore' && <Lore />}
         {route.page === 'roles' && <Roles name={route.name} />}
       </main>
     </div>

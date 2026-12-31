@@ -25,10 +25,11 @@ pub enum Access {
 }
 
 /// What a token grants, by service (`social`, `economie`, `inventory`,
-/// `market`, `mission`).
+/// `market`, `mission`, `weather`).
 pub type Grants = BTreeMap<String, Access>;
 
-pub const SERVICES: [&str; 5] = ["social", "economie", "inventory", "market", "mission"];
+pub const SERVICES: [&str; 7] =
+    ["social", "economie", "inventory", "market", "mission", "weather", "universesimulator"];
 
 /// Every service, to act in: the cluster client's token.
 pub fn all() -> Grants {
@@ -80,6 +81,12 @@ const ROUTES: &[(&str, &str, &str, bool)] = &[
     ("market", "GET", "/api/market/catalog", false),
     ("mission", "GET", "/api/missions", false),
     ("mission", "GET", "/api/me/missions", false),
+    // The weather where it stands: a pure function of the body, the place and the time.
+    ("weather", "GET", "/api/v1/{}/point", false),
+    // The village's state (shortages), the names of resources and their price: as a player reads them.
+    ("universesimulator", "GET", "/api/villages", false),
+    ("universesimulator", "GET", "/api/resources", false),
+    ("universesimulator", "GET", "/api/prices", false),
 ];
 
 fn segment_ok(s: &str) -> bool {
@@ -168,6 +175,20 @@ mod tests {
             query: Default::default(),
             body: None,
         }
+    }
+
+    #[test]
+    fn the_simulator_is_only_read() {
+        assert_eq!(route(&call("universesimulator", "GET", "/api/villages"), &all()), Ok(false));
+        assert!(route(&call("universesimulator", "PUT", "/api/internal/population/presence"), &all()).is_err());
+        assert!(route(&call("universesimulator", "GET", "/api/admin/dashboard"), &all()).is_err());
+    }
+
+    #[test]
+    fn the_weather_is_read_at_a_point_and_nothing_else() {
+        assert_eq!(route(&call("weather", "GET", "/api/v1/SandBox/point"), &all()), Ok(false));
+        assert!(route(&call("weather", "GET", "/api/v1/SandBox/fields"), &all()).is_err());
+        assert!(route(&call("weather", "POST", "/api/v1/SandBox/point"), &all()).is_err());
     }
 
     #[test]

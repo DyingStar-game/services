@@ -8,6 +8,8 @@
 //! caller's (`actions::llm_turn`).
 
 pub mod classify;
+pub mod story;
+pub mod translate;
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -19,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{NpcError, Result};
 
 pub const FORMAT_VERSION: u32 = 1;
-pub const MAX_BYTES: usize = 128 * 1024;
+pub const MAX_BYTES: usize = 512 * 1024;
 const MAX_LINE: usize = 400;
 const MAX_BRIEF: usize = 1000;
 /// A conversation left this long is over.
@@ -36,6 +38,18 @@ pub struct DialogueFile {
     /// How the NPC speaks, for the model, in and out of this tree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<Style>,
+    /// Names and words kept as they are when the dialogue is translated (places, corporations).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub glossary: Vec<String>,
+    /// The same tree in other languages, translated by the studio and read by the author
+    /// (`translate.rs`), by language (`en`, `español`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub translations: BTreeMap<String, translate::Translation>,
+    /// Short lines said with no model and no tree, by occasion (`greeting`, `busy`), for the NPC to
+    /// never be silent: a player who arrives, a model that is busy. Variants are rotated and not repeated
+    /// within [`BARK_REPEAT`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub barks: BTreeMap<String, Vec<String>>,
     /// What opens it.
     pub start: Start,
     pub nodes: BTreeMap<String, NodeDef>,
@@ -50,6 +64,11 @@ pub struct Style {
     /// A few words: `bourru mais juste`, `parle en vieux marin`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tone: Option<String>,
+    /// The only language the NPC speaks, the one its words are written in: `français`, `la langue
+    /// des mineurs`. The words that open a tree are of that language, and the model that fills the
+    /// gaps between the trees speaks it too, whatever the player writes in. Absent: the player's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
     /// Exchanges in its voice, shown to the model as examples.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub examples: Vec<Example>,
@@ -102,6 +121,9 @@ pub struct NodeDef {
     /// When the player's answer fits no choice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub otherwise: Option<OtherwiseDef>,
+    /// A gesture of the game's emote wheel played with the line (`yes`, `no`, `dance`…: `gateway::act::EMOTES`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emote: Option<String>,
     /// The conversation stops after this node.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub end: bool,
@@ -145,6 +167,24 @@ pub enum Line {
     Brief { brief: String, facts: Vec<String>, fallback: Option<String> },
 }
 
+/// What the model is told of a [`Line::Brief`], after the situation: the same in game and in the studio's trial.
+pub fn told_to_model(brief: &str, facts: &[String], fallback: Option<&str>) -> String {
+    let mut b = format!("\nTu suis un dialogue écrit. Consigne pour ta réplique : {brief}.");
+    if !facts.is_empty() {
+        b.push_str(&format!(" Faits que tu peux donner, et aucun autre : {}.", facts.join(" ; ")));
+    }
+    if let Some(f) = fallback {
+        b.push_str(&format!(" Exemple de réplique, à dire avec tes mots : « {f} »."));
+    }
+    b.push_str(" Réponds en une ou deux phrases, avec ta façon de parler.");
+    b
+}
+
+/// The value a fact set by a node has for conditions (a yes is 1, a text is nothing).
+pub fn fact_value(v: &serde_yaml::Value) -> f64 {
+    v.as_f64().or_else(|| v.as_bool().map(|b| f64::from(u8::from(b)))).unwrap_or(0.0)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Choice {
     words: Vec<Vec<String>>,
@@ -157,8 +197,7 @@ pub struct Choice {
 /// conversations set (`dialogue_facts`). Absent = 0.
 pub type Facts = HashMap<String, f64>;
 
-/// A condition: `has.x`, `!has.x`, `need.hunger > 60`; `done.<dialogue>` is
-/// whether this player went through that dialogue to its end.
+/// What is this player's alone (`done.<dialogue>`, `knows.<secret>`, `stage`…): see [`story`].
 /// A condition on facts: `has.x`, `!has.x`, `need.hunger > 60`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cond {
@@ -189,8 +228,8 @@ impl Cond {
         } else {
             (t, Cmp::Ne, 0.0)
         };
-        let done = name.strip_prefix("done.").is_some_and(|r| !r.is_empty());
-        if !done {
+        let done = name.strip_prefix(story::DONE).is_some_and(|r| !r.is_empty());
+        if !done && !story::is_told(name) {
             crate::mind::model::check_input(name).map_err(|e| bad(format!("condition '{text}': {e}")))?;
         }
         Ok(Self { name: name.to_string(), cmp, value })
@@ -235,6 +274,7 @@ struct Node {
     name: String,
     line: Line,
     effects: Vec<(String, serde_yaml::Value)>,
+    emote: Option<String>,
     choices: Vec<Choice>,
     otherwise: Option<(Option<Line>, Option<usize>)>,
     end: bool,
@@ -245,12 +285,31 @@ struct Node {
 pub struct Dialogue {
     pub id: String,
     pub style: Style,
+    pub barks: BTreeMap<String, Vec<String>>,
     start_when: Vec<Cond>,
     start_words: Vec<Vec<String>>,
     pub start_intent: Option<String>,
     start: usize,
     once: bool,
     nodes: Vec<Node>,
+    /// The same dialogue in each language of its reviewed translations (same nodes, same order): the
+    /// player's game language picks one (`Dialogues::heard_in`). A draft is never played.
+    variants: HashMap<String, Dialogue>,
+    /// One line the client made (a dodge, who is who): having heard it is no part of a story.
+    passing: bool,
+}
+
+impl Dialogue {
+    pub fn passing(mut self) -> Self {
+        self.passing = true;
+        self
+    }
+
+    /// The same dialogue as it is played for whoever plays in `lang`: same nodes, same order.
+    pub fn in_language(mut self, lang: &str, d: Dialogue) -> Self {
+        self.variants.insert(lang.into(), d);
+        self
+    }
 }
 
 fn bad(m: String) -> NpcError {
@@ -297,6 +356,18 @@ impl Dialogue {
     }
 
     fn compile(f: DialogueFile) -> Result<Self> {
+        let mut variants = HashMap::new();
+        for (lang, tr) in &f.translations {
+            if tr.reviewed {
+                variants.insert(lang.clone(), Self::compile_plain(translate::localized(&f, lang, false))?);
+            }
+        }
+        let mut d = Self::compile_plain(f)?;
+        d.variants = variants;
+        Ok(d)
+    }
+
+    fn compile_plain(f: DialogueFile) -> Result<Self> {
         let id = bounded("id", &f.id, 64)?;
         let index: HashMap<&str, usize> = f.nodes.keys().enumerate().map(|(i, n)| (n.as_str(), i)).collect();
         let to =
@@ -336,17 +407,22 @@ impl Dialogue {
                 None => None,
             };
             for (k, v) in &n.effects {
-                let ok_name = k
-                    .strip_prefix("has.")
-                    .is_some_and(|r| !r.is_empty() && r.chars().all(|c| c.is_alphanumeric() || c == '_'));
+                let ok_name = ["has.", story::KNOWS].iter().any(|p| k.strip_prefix(p).is_some_and(story::valid_id));
                 if !ok_name || !(v.is_bool() || v.is_i64()) {
                     return Err(bad(format!(
-                        "node '{name}': effect on '{k}': a fact `has.…` set to true, false or a number"
+                        "node '{name}': effect on '{k}': a fact `has.…` (or a secret told, `knows.…`) set to true, false or a number"
                     )));
                 }
             }
+            if let Some(e) = n.emote.as_deref().filter(|e| !crate::gateway::act::EMOTES.contains(e)) {
+                return Err(bad(format!(
+                    "node '{name}': emote '{e}' is not one of {}",
+                    crate::gateway::act::EMOTES.join(", ")
+                )));
+            }
             nodes.push(Node {
                 name: name.clone(),
+                emote: n.emote.clone(),
                 line,
                 effects: n.effects.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
                 choices,
@@ -362,7 +438,43 @@ impl Dialogue {
             bounded("style example", &e.npc, MAX_LINE)?;
         }
         let start_when = f.start.when.iter().map(|w| Cond::parse(w)).collect::<Result<_>>()?;
-        Ok(Self { id, style, start_when, start_words, start_intent: f.start.intent, start, once: f.start.once, nodes })
+        let mut barks = BTreeMap::new();
+        for (occasion, lines) in f.barks {
+            if !BARK_OCCASIONS.contains(&occasion.as_str()) {
+                return Err(bad(format!(
+                    "barks: unknown occasion '{occasion}' (one of {})",
+                    BARK_OCCASIONS.join(", ")
+                )));
+            }
+            if lines.len() > MAX_BARKS {
+                return Err(bad(format!("barks.{occasion}: {MAX_BARKS} variants at most")));
+            }
+            let mut clean = Vec::new();
+            for l in lines {
+                let l = l.trim();
+                if l.is_empty() {
+                    continue;
+                }
+                bounded("bark", l, MAX_LINE)?;
+                clean.push(l.to_string());
+            }
+            if !clean.is_empty() {
+                barks.insert(occasion, clean);
+            }
+        }
+        Ok(Self {
+            id,
+            style,
+            barks,
+            start_when,
+            start_words,
+            start_intent: f.start.intent,
+            start,
+            once: f.start.once,
+            nodes,
+            variants: HashMap::new(),
+            passing: false,
+        })
     }
 }
 
@@ -514,7 +626,15 @@ pub enum Outcome {
     /// No dialogue of the NPC is concerned: the usual conversation.
     None,
     /// Say this; set these facts; `ended`: the conversation is over.
-    Reply { dialogue: String, node: String, line: Line, effects: Vec<(String, serde_yaml::Value)>, ended: bool },
+    Reply {
+        dialogue: String,
+        node: String,
+        line: Line,
+        effects: Vec<(String, serde_yaml::Value)>,
+        /// A gesture to play with the line.
+        emote: Option<String>,
+        ended: bool,
+    },
     /// Words do not tell: the model is to say which of these the sentence
     /// means (by index), or none; then [`Dialogues::resolve`].
     Ask { intents: Vec<String> },
@@ -540,14 +660,57 @@ enum Asked {
 #[derive(Debug, Default)]
 pub struct Dialogues {
     pub list: Vec<Dialogue>,
+    /// When each bark was last said (the line itself).
+    barked: HashMap<String, Instant>,
     talks: HashMap<String, Talk>,
-    /// `(player, dialogue)` already played, for `once`.
-    done: std::collections::HashSet<(String, String)>,
+    /// What it lived with each player (dialogues done, secrets told, the step of its arc), and what all know.
+    pub story: story::Story,
+    /// The game language each player plays in, as their client sent it with their last line ([`Dialogues::heard_in`]):
+    /// picks the reviewed translation their dialogue is played in; none = as written.
+    langs: HashMap<String, String>,
 }
 
+/// `d` as it is played in `lang`: its reviewed translation in that language, else as written.
+fn played<'a>(d: &'a Dialogue, lang: Option<&str>) -> &'a Dialogue {
+    lang.and_then(|l| d.variants.get(l)).unwrap_or(d)
+}
+
+/// The occasions a bark may be written for: a player who arrives, a model that cannot answer now.
+pub const BARK_OCCASIONS: [&str; 2] = ["greeting", "busy"];
+const MAX_BARKS: usize = 20;
+/// A bark is not said again before this.
+pub const BARK_REPEAT: std::time::Duration = std::time::Duration::from_secs(600);
+
 impl Dialogues {
+    /// A written line for `occasion`, from any of the NPC's dialogues: the variant said least recently, none
+    /// that was said within [`BARK_REPEAT`]. `None`: nothing written, or all said too recently.
+    /// `lang`: the game language of the player it is said to (none: as written).
+    pub fn bark(&mut self, occasion: &str, lang: Option<&str>, now: Instant) -> Option<String> {
+        let line = self
+            .list
+            .iter()
+            .map(|d| played(d, lang))
+            .filter_map(|d| d.barks.get(occasion))
+            .flatten()
+            .filter(|l| self.barked.get(*l).is_none_or(|at| now.saturating_duration_since(*at) >= BARK_REPEAT))
+            .min_by_key(|l| self.barked.get(*l).copied())?
+            .clone();
+        self.barked.insert(line.clone(), now);
+        Some(line)
+    }
+
+    /// Dialogue `i` as it is played for `player` (in their game language).
+    fn view(&self, i: usize, player: &str) -> &Dialogue {
+        played(&self.list[i], self.langs.get(player).map(String::as_str))
+    }
+
     pub fn new(list: Vec<Dialogue>) -> Self {
         Self { list, ..Default::default() }
+    }
+
+    /// The language its dialogues are written in, when one of them says so.
+    pub fn language(&self) -> Option<String> {
+        self.list.iter().find_map(|d| d.style.language.clone())
     }
 
     /// How the NPC speaks: the styles of its dialogues, for the model.
@@ -567,7 +730,7 @@ impl Dialogues {
     /// Open a dialogue with a player (a game master, a goal), whatever was said.
     pub fn open(&mut self, player: &str, id: &str, now: Instant) -> Outcome {
         let Some(d) = self.list.iter().position(|x| x.id == id) else { return Outcome::None };
-        let start = self.list[d].start;
+        let start = self.view(d, player).start;
         self.enter(player, d, start, now)
     }
 
@@ -590,21 +753,31 @@ impl Dialogues {
 
     fn holds(&self, player: &str, when: &[Cond], facts: &Facts) -> bool {
         when.iter().all(|c| {
-            let v = match c.name.strip_prefix("done.") {
-                Some(id) => f64::from(u8::from(self.done.contains(&(player.to_string(), id.to_string())))),
-                None => facts.get(&c.name).copied().unwrap_or(0.0),
-            };
-            c.holds(v)
+            // A player's own first; `facts` may stand for it (a trial « as if »).
+            let v = self.story.fact(player, &c.name).or_else(|| facts.get(&c.name).copied());
+            c.holds(v.unwrap_or(0.0))
         })
     }
 
-    /// A player said `text` to the NPC; `facts`: what it knows (conditions).
+    /// A player said `text` to the NPC; `facts`: what it knows (conditions). As written: see [`Self::heard_in`].
     pub fn heard(&mut self, player: &str, text: &str, now: Instant, facts: &Facts) -> Outcome {
+        self.heard_in(player, text, None, now, facts)
+    }
+
+    /// The same, said by a player whose game is in `lang` (« fr », « en »…, as their client sent it): their dialogue
+    /// is played in its reviewed translation in that language, as written when there is none. The language holds
+    /// for what follows with that player ([`Self::resolve`]) until their next line.
+    pub fn heard_in(&mut self, player: &str, text: &str, lang: Option<&str>, now: Instant, facts: &Facts) -> Outcome {
+        match lang {
+            Some(l) => self.langs.insert(player.to_string(), l.to_string()),
+            None => self.langs.remove(player),
+        };
         self.talks.retain(|_, t| now.duration_since(t.at) < IDLE);
+        self.go_on(player, facts);
         let norm = normalize(text);
         let said: Vec<&str> = norm.split(' ').filter(|w| !w.is_empty()).collect();
         if let Some(t) = self.talks.get(player).cloned() {
-            let node = &self.list[t.dialogue].nodes[t.node];
+            let node = &self.view(t.dialogue, player).nodes[t.node];
             // The choices whose conditions hold, only.
             let open: Vec<usize> =
                 (0..node.choices.len()).filter(|i| self.holds(player, &node.choices[*i].when, facts)).collect();
@@ -622,17 +795,46 @@ impl Dialogues {
         }
         // Not in a dialogue: does this open one?
         let open: Vec<usize> = (0..self.list.len())
-            .filter(|d| self.may_open(player, *d) && self.holds(player, &self.list[*d].start_when, facts))
+            .filter(|d| self.may_open(player, *d) && self.holds(player, &self.view(*d, player).start_when, facts))
             .collect();
-        if let Some(d) = open.iter().copied().find(|d| matches(&said, &self.list[*d].start_words)) {
-            let start = self.list[d].start;
+        if let Some(d) = open.iter().copied().find(|d| matches(&said, &self.view(*d, player).start_words)) {
+            let start = self.view(d, player).start;
             return self.enter(player, d, start, now);
         }
-        let with_intent: Vec<usize> = open.into_iter().filter(|d| self.list[*d].start_intent.is_some()).collect();
+        // What the whole world knows by now, whoever is asked.
+        if let Some(f) = self.story.world.about(&said) {
+            return Outcome::Reply {
+                dialogue: "world".into(),
+                node: f.id.clone(),
+                line: Line::Brief {
+                    brief: "Dis avec tes mots ce que tout le monde sait maintenant à ce sujet, sans rien y ajouter"
+                        .into(),
+                    facts: vec![f.text.clone()],
+                    fallback: Some(f.text.clone()),
+                },
+                effects: Vec::new(),
+                emote: None,
+                ended: true,
+            };
+        }
+        // What is new in its village.
+        if let Some(n) = self.story.news_about(&said) {
+            return Outcome::Reply {
+                dialogue: "news".into(),
+                node: n.id.clone(),
+                line: Line::Exact(n.told(self.langs.get(player).map(String::as_str)).to_string()),
+                effects: Vec::new(),
+                emote: None,
+                ended: true,
+            };
+        }
+        let with_intent: Vec<usize> =
+            open.into_iter().filter(|d| self.view(*d, player).start_intent.is_some()).collect();
         if with_intent.is_empty() {
             return Outcome::None;
         }
-        let intents = with_intent.iter().map(|d| self.list[*d].start_intent.clone().expect("filtered")).collect();
+        let intents =
+            with_intent.iter().map(|d| self.view(*d, player).start_intent.clone().expect("filtered")).collect();
         self.talks.insert(
             player.into(),
             Talk { dialogue: usize::MAX, node: 0, at: now, asked: Some(Asked::Start(with_intent)) },
@@ -647,7 +849,7 @@ impl Dialogues {
         match (t.asked.clone(), choice) {
             (Some(Asked::Start(ds)), Some(i)) if i < ds.len() => {
                 self.talks.remove(player);
-                let start = self.list[ds[i]].start;
+                let start = self.view(ds[i], player).start;
                 self.enter(player, ds[i], start, now)
             }
             (Some(Asked::Start(_)), _) => {
@@ -655,7 +857,8 @@ impl Dialogues {
                 Outcome::None
             }
             (Some(Asked::Choice(offered)), Some(i)) => {
-                let Some(c) = offered.get(i).and_then(|c| self.list[t.dialogue].nodes[t.node].choices.get(*c)) else {
+                let Some(c) = offered.get(i).and_then(|c| self.view(t.dialogue, player).nodes[t.node].choices.get(*c))
+                else {
                     return self.otherwise(player, t, now);
                 };
                 let to = c.to;
@@ -668,11 +871,27 @@ impl Dialogues {
 
     fn may_open(&self, player: &str, d: usize) -> bool {
         let x = &self.list[d];
-        !(x.once && self.done.contains(&(player.to_string(), x.id.clone())))
+        !(x.once && self.story.fact(player, &format!("{}{}", story::DONE, x.id)).is_some())
+    }
+
+    /// One more line of `player`: the days they met, and the steps of the story it brings.
+    fn go_on(&mut self, player: &str, facts: &Facts) {
+        let mut s = std::mem::take(&mut self.story);
+        s.met(player, crate::clock::unix_s() / 86_400);
+        let at = s.fact(player, story::STAGE).or_else(|| facts.get(story::STAGE).copied()).unwrap_or(0.0);
+        s.go_on(player, at.max(0.0) as usize, |s, when| {
+            when.iter().all(|c| c.holds(s.fact(player, &c.name).or_else(|| facts.get(&c.name).copied()).unwrap_or(0.0)))
+        });
+        self.story = s;
+    }
+
+    /// It has nothing written to say, whatever it hears.
+    pub fn is_mute(&self) -> bool {
+        self.list.is_empty() && self.story.world.facts.is_empty() && self.story.news.is_empty()
     }
 
     fn otherwise(&mut self, player: &str, t: Talk, now: Instant) -> Outcome {
-        let node = &self.list[t.dialogue].nodes[t.node];
+        let node = &self.view(t.dialogue, player).nodes[t.node];
         match node.otherwise.clone() {
             Some((line, to)) => {
                 let to = to.unwrap_or(t.node);
@@ -680,12 +899,13 @@ impl Dialogues {
                     // Its own line, then where it leads (without the node's line).
                     Some(line) => {
                         self.talks.insert(player.into(), Talk { dialogue: t.dialogue, node: to, at: now, asked: None });
-                        let d = &self.list[t.dialogue];
+                        let d = self.view(t.dialogue, player);
                         Outcome::Reply {
                             dialogue: d.id.clone(),
                             node: d.nodes[to].name.clone(),
                             line,
                             effects: Vec::new(),
+                            emote: None,
                             ended: false,
                         }
                     }
@@ -701,19 +921,31 @@ impl Dialogues {
     }
 
     fn enter(&mut self, player: &str, d: usize, node: usize, now: Instant) -> Outcome {
-        let n = &self.list[d].nodes[node];
-        let id = self.list[d].id.clone();
+        // Field by field (not `view`): `talks` and `story` are written below while `n` is still read.
+        let base = &self.list[d];
+        let n = &played(base, self.langs.get(player).map(String::as_str)).nodes[node];
+        let id = base.id.clone();
         if n.end {
             self.talks.remove(player);
-            self.done.insert((player.to_string(), id.clone()));
+            // The lines the client writes itself (a dodge, who is who) are said again and again.
+            if !base.passing {
+                self.story.learn(player, &format!("{}{id}", story::DONE), 1.0);
+            }
         } else {
             self.talks.insert(player.into(), Talk { dialogue: d, node, at: now, asked: None });
+        }
+        // What is this player's alone is not a fact of the NPC, common to all.
+        let (theirs, effects): (Vec<_>, Vec<_>) =
+            n.effects.iter().cloned().partition(|(k, _)| k.starts_with(story::KNOWS));
+        for (k, v) in &theirs {
+            self.story.learn(player, k, fact_value(v));
         }
         Outcome::Reply {
             dialogue: id,
             node: n.name.clone(),
             line: n.line.clone(),
-            effects: n.effects.clone(),
+            effects,
+            emote: n.emote.clone(),
             ended: n.end,
         }
     }
@@ -727,6 +959,14 @@ impl Dialogues {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_dialogue_can_say_which_language_its_npc_speaks() {
+        let yaml = FORGE.replace("style:\n", "style:\n  language: français\n");
+        let d = Dialogue::parse(&yaml).unwrap();
+        assert_eq!(d.style.language.as_deref(), Some("français"));
+        assert_eq!(Dialogue::parse(FORGE).unwrap().style.language, None, "not said: the player's language");
+    }
 
     pub(crate) const FORGE: &str = r#"
 format_version: 1
@@ -781,6 +1021,45 @@ nodes:
         // A short word that means something else is not one of them.
         assert!(!matches(&["non"], &words(&["oui".into()])));
         assert!(!matches(&["quand"], &words(&["qui".into()])));
+    }
+
+    #[test]
+    fn barks_rotate_are_not_repeated_within_the_window_and_are_checked_when_read() {
+        let with = |barks: &str| FORGE.replace("start:", &format!("barks:\n{barks}\nstart:"));
+        let mut d =
+            Dialogues::new(vec![
+                Dialogue::parse(&with("  greeting: [\"A\", \"B\"]\n  busy: [\"Un instant.\"]")).unwrap()
+            ]);
+        let t0 = t();
+        let first = d.bark("greeting", None, t0).unwrap();
+        let second = d.bark("greeting", None, t0).unwrap();
+        assert_ne!(first, second, "the variant said least recently comes next");
+        assert_eq!(d.bark("greeting", None, t0), None, "both were said just now");
+        assert!(d.bark("greeting", None, t0 + BARK_REPEAT).is_some(), "later, again");
+        assert_eq!(d.bark("busy", None, t0).as_deref(), Some("Un instant."));
+        assert_eq!(d.bark("farewell", None, t0), None, "an occasion nobody wrote");
+        assert!(Dialogue::parse(&with("  farewell: [\"Salut.\"]")).is_err(), "an unknown occasion is refused");
+    }
+
+    #[test]
+    fn a_node_may_play_a_gesture_of_the_wheel_and_only_one_the_gateway_allows() {
+        let with = |emote: &str| {
+            FORGE.replace(
+                "    say: \"Alors reviens quand tu sauras.\"",
+                &format!("    say: \"Alors reviens quand tu sauras.\"\n    emote: {emote}"),
+            )
+        };
+        let mut d = Dialogues::new(vec![Dialogue::parse(&with("no")).unwrap()]);
+        d.heard("p", "du boulot ?", t(), &Facts::new());
+        let Outcome::Reply { emote, .. } = d.heard("p", "non", t(), &Facts::new()) else { panic!() };
+        assert_eq!(emote.as_deref(), Some("no"));
+        assert!(Dialogue::parse(&with("tpose")).is_err(), "a gag emote is refused when the file is read");
+        let Outcome::Reply { emote, .. } =
+            Dialogues::new(vec![Dialogue::parse(FORGE).unwrap()]).heard("q", "du boulot ?", t(), &Facts::new())
+        else {
+            panic!()
+        };
+        assert_eq!(emote, None);
     }
 
     #[test]

@@ -142,9 +142,36 @@ pub fn split_name(name: &str) -> (Option<String>, Option<String>) {
     }
 }
 
+/// The next name of a numbered definition (`Parleur A`… `Z`, `AA`…) that is not `taken`. Letters: the gateway takes no
+/// digit in a name.
+pub fn numbered_name(first: &str, taken: impl Fn(&str) -> bool) -> (String, String) {
+    let letters = |mut n: usize| {
+        let mut s = Vec::new();
+        loop {
+            s.insert(0, b'A' + (n % 26) as u8);
+            n /= 26;
+            if n == 0 {
+                return String::from_utf8(s).expect("ascii");
+            }
+            n -= 1;
+        }
+    };
+    let last = (0..).map(letters).find(|l| !taken(&format!("{first} {l}"))).expect("endless");
+    (first.to_string(), last)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbered_names_take_the_first_free_letter() {
+        let next = |taken: &[&str]| numbered_name("Parleur", |n| taken.contains(&n)).1;
+        assert_eq!(next(&[]), "A");
+        assert_eq!(next(&["Parleur A", "Parleur C"]), "B");
+        let all: Vec<String> = (b'A'..=b'Z').map(|c| format!("Parleur {}", c as char)).collect();
+        assert_eq!(next(&all.iter().map(String::as_str).collect::<Vec<_>>()), "AA");
+    }
 
     #[test]
     fn a_name_splits_at_its_first_space() {

@@ -22,6 +22,9 @@ export function inputName(input: string): string {
   if (input.startsWith('trait.')) return t('mind.inputTrait', { n: label('trait', input.slice(6)) });
   if (input === 'nearby.npc') return t('mind.anotherNpcNear');
   if (input === 'nearby.player') return t('mind.playerNear');
+  if (input === 'alarm.on') return t('mind.alarmOn');
+  if (input === 'alarm.warning') return t('mind.alarmWarning');
+  if (input === 'alarm.during') return t('mind.alarmDuring');
   return label('input', input.split('.')[0]);
 }
 

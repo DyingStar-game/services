@@ -22,8 +22,9 @@ describe('i18n', () => {
   it('has no key left unused', () => {
     const used = named();
     expect(used.size).toBeGreaterThan(400);
-    // The words of the client's ids are used through `label(category, id)`.
-    const byId = /^(action|tool|place|activity|status|role|goal|need|trait|input)\./;
+    // The words of the client's ids are used through `label(category, id)`, those of a condition's kinds and of a
+    // page's level by their name.
+    const byId = /^(action|tool|place|activity|status|role|goal|need|trait|input|emote|feeling|benchFamily|bark|loreTag)\.|^cond\.(trust|days|stage|knows|world|done)(Hint)?$|^lore\.(public|local|hearsay)$/;
     expect(Object.keys(fr).filter((k) => !used.has(k) && !byId.test(k))).toEqual([]);
   });
 

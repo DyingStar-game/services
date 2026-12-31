@@ -6,7 +6,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::Deserialize;
 
-use crate::error::{NpcError, Result};
+use crate::{
+    error::{NpcError, Result},
+    hash::stable_hash,
+    world::alarm,
+};
 
 pub const FORMAT_VERSION: u32 = 1;
 pub const MAX_BYTES: usize = 256 * 1024;
@@ -86,18 +90,6 @@ pub struct Trait {
     pub max: f64,
     pub high: Option<String>,
     pub low: Option<String>,
-}
-
-/// FNV-1a: a hash that stays the same from one build to the next.
-fn stable_hash(parts: &[&str]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for p in parts {
-        for b in p.bytes().chain([0u8]) {
-            h ^= u64::from(b);
-            h = h.wrapping_mul(0x0100_0000_01b3);
-        }
-    }
-    h
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -444,7 +436,7 @@ pub struct Mind {
 }
 
 /// Inputs given by the senses: their prefix, and whether a name follows.
-const INPUTS: [(&str, bool); 12] = [
+const INPUTS: [(&str, bool); 13] = [
     ("want", true),
     ("invited", false),
     // From the game's services (`mind::knowledge`).
@@ -457,6 +449,8 @@ const INPUTS: [(&str, bool); 12] = [
     ("role", true),
     ("has", true),
     ("nearby", true),
+    // The village's storm alarm (`world::alarm`).
+    (alarm::PROP, true),
     ("hour", false),
 ];
 const SHIFTS: [&str; 2] = ["work", "off"];
@@ -765,6 +759,9 @@ impl Compiler {
         }
         match (prefix, rest) {
             ("shift", Some(r)) if !SHIFTS.contains(&r) => Err(bad(format!("'{name}': shift is one of {SHIFTS:?}"))),
+            (alarm::PROP, Some(r)) if !alarm::FACTS.contains(&r) => {
+                Err(bad(format!("'{name}': alarm is one of {:?}", alarm::FACTS)))
+            }
             ("nearby", Some(r)) if !NEARBY.contains(&r) => Err(bad(format!("'{name}': nearby is one of {NEARBY:?}"))),
             _ => Ok(()),
         }

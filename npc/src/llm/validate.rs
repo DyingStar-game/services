@@ -72,9 +72,31 @@ pub enum Rejection {
     UnknownTarget(String),
     UnknownPlace(String),
     EmptyText,
-    TextTooLong { len: usize, max: usize },
-    WaitOutOfRange { seconds: i64, min: u32, max: u32 },
-    AmountOutOfRange { amount: i64, max: u64 },
+    TextTooLong {
+        len: usize,
+        max: usize,
+    },
+    WaitOutOfRange {
+        seconds: i64,
+        min: u32,
+        max: u32,
+    },
+    AmountOutOfRange {
+        amount: i64,
+        max: u64,
+    },
+    /// The reply speaks as a model, not as the character (`LLM_OUT_OF_CHARACTER`).
+    OutOfCharacter,
+    /// The reply says again what the character just said.
+    Repeats,
+    /// The reply is in English while the player spoke another language.
+    WrongLanguage(&'static str),
+    /// A word of another script in the reply.
+    ForeignWord(String),
+    /// The reply offers to lead the player, from a character who cannot move at anyone's request.
+    CannotLead,
+    /// A promise made (or taken back) without a word to the player who just spoke.
+    SilentAnswer,
 }
 
 impl fmt::Display for Rejection {
@@ -93,8 +115,53 @@ impl fmt::Display for Rejection {
                 write!(f, "attente de {seconds} s hors de {min}..={max}")
             }
             Self::AmountOutOfRange { amount, max } => write!(f, "montant {amount} hors de 1..={max}"),
+            Self::OutOfCharacter => write!(f, "tu parles comme une IA ou un assistant : reste dans ton personnage"),
+            Self::Repeats => write!(f, "tu viens de dire exactement cela : réponds autre chose, en tenant compte de ce que le joueur vient de dire"),
+            Self::WrongLanguage(lang) => write!(f, "réponds {lang}, sans un mot d'une autre langue"),
+            Self::ForeignWord(w) => write!(f, "« {w} » n'est pas de la langue du joueur : redis la même chose en traduisant ce mot"),
+            Self::CannotLead => write!(f, "tu ne peux conduire personne ni montrer le chemin : ne le propose pas, dis seulement ce que tu sais"),
+            Self::SilentAnswer => write!(f, "le joueur n'entend rien : redonne le même objet JSON en y ajoutant `text`, ta réponse au joueur"),
         }
     }
+}
+
+/// Whether a reply offers to take the player somewhere or to show them the way.
+pub fn offers_to_lead(text: &str) -> bool {
+    const OFFERS: [&str; 17] = [
+        "suis-moi",
+        "suivez-moi",
+        "te montrer",
+        "vous montrer",
+        "te le montrer",
+        "vous le montrer",
+        "te la montrer",
+        "vous la montrer",
+        "te conduire",
+        "vous conduire",
+        "t'y conduire",
+        "vous y conduire",
+        "t'emmen",
+        "vous emmen",
+        "follow me",
+        "show you",
+        "take you",
+    ];
+    let said = text.to_lowercase().replace('’', "'").replace("emmèn", "emmen");
+    OFFERS.iter().any(|o| said.contains(o))
+}
+
+fn plain(text: &str) -> String {
+    text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// Whether `text` repeats one of the character's last lines (same words, or one inside the other).
+pub fn repeats(text: &str, recent: &[String]) -> bool {
+    let t = plain(text);
+    !t.is_empty()
+        && recent.iter().any(|r| {
+            let r = plain(r);
+            !r.is_empty() && (t == r || (t.len() > 20 && r.contains(&t)) || (r.len() > 20 && t.contains(&r)))
+        })
 }
 
 /// Nettoie une réplique : les caractères de contrôle et sauts de ligne
@@ -102,6 +169,30 @@ impl fmt::Display for Rejection {
 /// ne doit pas pouvoir forger de mise en forme.
 pub fn sanitize_text(text: &str) -> String {
     text.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// What the model has the character say, clean and well elided.
+fn spoken(text: &str) -> String {
+    // The brackets of the prompt's lists come back round a name (« Orlane Binet], … »): nobody pronounces them.
+    super::language::mend_elision(&without_ids(&sanitize_text(text)).replace(['[', ']'], ""))
+}
+
+/// `text` without the ids said aloud: of a player whose name is not known yet, the model says « Salut, bfc757c9-… ».
+fn without_ids(text: &str) -> String {
+    let mut kept: Vec<String> = Vec::new();
+    for word in text.split(' ') {
+        let id = word.trim_matches(|c: char| !c.is_ascii_hexdigit());
+        if id.len() != 36 || uuid::Uuid::parse_str(id).is_err() {
+            kept.push(word.to_string());
+            continue;
+        }
+        let after = &word[word.find(id).unwrap_or(0) + id.len()..];
+        if let Some(last) = kept.last_mut().filter(|_| !after.is_empty()) {
+            last.truncate(last.trim_end_matches(',').len());
+            last.push_str(after);
+        }
+    }
+    kept.join(" ")
 }
 
 /// Valide une sortie brute contre l'état courant.
@@ -175,7 +266,12 @@ pub fn validate(turn: &RawTurn, ctx: &ValidationContext) -> Result<Intent, Rejec
                 ),
                 None => None,
             };
-            Ok(Intent::Promise { to, goal, place_id, say: companion_say(turn, ctx) })
+            // A delay is bounded; none (or zero) means as soon as possible.
+            let total = turn.in_minutes.filter(|m| m.is_finite() && *m > 0.0).unwrap_or(0.0)
+                + turn.in_days.filter(|d| d.is_finite() && *d > 0.0).unwrap_or(0.0) * 1440.0;
+            let in_minutes =
+                (total >= 1.0).then(|| total.round().min(f64::from(crate::mind::promise::MAX_DELAY_MIN)) as u32);
+            Ok(Intent::Promise { to, goal, place_id, in_minutes, say: companion_say(turn, ctx) })
         }
         ToolKind::Befriend => {
             let to = ctx
@@ -184,6 +280,19 @@ pub fn validate(turn: &RawTurn, ctx: &ValidationContext) -> Result<Intent, Rejec
                 .filter(|d| ctx.nearby_players.contains(d))
                 .ok_or(Rejection::NoPlayerNearby)?;
             Ok(Intent::Befriend { to, say: companion_say(turn, ctx) })
+        }
+        ToolKind::Emote => {
+            let emote = turn
+                .emote
+                .as_deref()
+                .map(|e| e.trim().to_lowercase())
+                .filter(|e| !e.is_empty())
+                .ok_or(Rejection::MissingField("emote"))?;
+            let emote = crate::gateway::act::EMOTES
+                .iter()
+                .find(|e| **e == emote)
+                .ok_or_else(|| Rejection::UnknownTool(truncate(&emote, 40)))?;
+            Ok(Intent::Emote { emote: (*emote).to_string(), say: companion_say(turn, ctx) })
         }
         ToolKind::Renounce => {
             let goal =
@@ -214,7 +323,9 @@ pub fn validate(turn: &RawTurn, ctx: &ValidationContext) -> Result<Intent, Rejec
             if ctx.nearby_players.is_empty() {
                 return Err(Rejection::NoPlayerNearby);
             }
-            let text = sanitize_text(turn.text.as_deref().ok_or(Rejection::MissingField("text"))?);
+            // Qwen writes the greeting in two words.
+            let text =
+                spoken(turn.text.as_deref().ok_or(Rejection::MissingField("text"))?).replace("Bon jour", "Bonjour");
             if text.is_empty() {
                 return Err(Rejection::EmptyText);
             }
@@ -261,8 +372,9 @@ pub fn validate(turn: &RawTurn, ctx: &ValidationContext) -> Result<Intent, Rejec
 }
 
 /// UUID d'un joueur proche désigné par son UUID, ou à défaut par son nom
-/// (insensible à la casse, sans ambiguïté).
+/// (insensible à la casse, sans ambiguïté). The model also copies the whole line of the list: « Alice [uuid] ».
 fn resolve_player(ctx: &ValidationContext, to: &str) -> Option<String> {
+    let to = to.split_once('[').map_or(to, |(name, _)| name).trim();
     if let Some(p) = ctx.nearby_players.iter().find(|p| p.eq_ignore_ascii_case(to)) {
         return Some(p.clone());
     }
@@ -279,7 +391,7 @@ fn resolve_player(ctx: &ValidationContext, to: &str) -> Option<String> {
 fn companion_say(turn: &RawTurn, ctx: &ValidationContext) -> Option<String> {
     turn.text
         .as_deref()
-        .map(sanitize_text)
+        .map(spoken)
         .filter(|t| !t.is_empty() && t.chars().count() <= ctx.max_text_chars)
         .filter(|_| !ctx.nearby_players.is_empty())
 }
@@ -300,6 +412,34 @@ pub fn validate_note(turn: &RawTurn, ctx: &ValidationContext) -> Option<super::m
 
 fn truncate(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
+}
+
+/// Whether `text` carries one of the phrases a character never says (an assistant's formula,
+/// a word about models or prompts). Case and accents ignored; the list is the admin's.
+pub fn out_of_character(text: &str, phrases: &[String]) -> bool {
+    let fold = |t: &str| -> String {
+        t.chars()
+            .flat_map(char::to_lowercase)
+            .map(|c| match c {
+                'à' | 'â' => 'a',
+                'é' | 'è' | 'ê' | 'ë' => 'e',
+                'î' | 'ï' => 'i',
+                'ô' => 'o',
+                'ù' | 'û' => 'u',
+                'ç' => 'c',
+                '’' => '\'',
+                c => c,
+            })
+            .collect()
+    };
+    let said = fold(text);
+    phrases.iter().map(|p| fold(p)).filter(|p| !p.trim().is_empty()).any(|p| said.contains(p.trim()))
+}
+
+/// The phrases of a `LLM_OUT_OF_CHARACTER` file: one per line, `#` for comments.
+pub fn load_phrases(path: &str) -> Result<Vec<String>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path} : {e}"))?;
+    Ok(text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect())
 }
 
 #[cfg(test)]
@@ -327,7 +467,17 @@ mod tests {
     }
 
     #[test]
+    fn an_offer_to_lead_is_told_from_a_plain_answer() {
+        for t in ["Je peux te le montrer.", "Je t’emmène.", "Suivez-moi !", "I can show you the way."] {
+            assert!(offers_to_lead(t), "{t}");
+        }
+        assert!(!offers_to_lead("Le garage est derrière la mine.") && !offers_to_lead("Montre-moi ton permis."));
+    }
+
+    #[test]
     fn valid_say_is_accepted_and_target_normalised() {
+        let two_words = validate(&say("Bon jour, Alice.", Some(BOB)), &ctx()).unwrap();
+        assert_eq!(two_words, Intent::Say { to: BOB.into(), text: "Bonjour, Alice.".into() });
         let up = ALICE.to_uppercase();
         let i = validate(&say("Bonjour !", Some(&up)), &ctx()).unwrap();
         assert_eq!(i, Intent::Say { to: ALICE.into(), text: "Bonjour !".into() });
@@ -338,6 +488,22 @@ mod tests {
         assert_eq!(validate(&say("Salut", None), &ctx()), Err(Rejection::MissingField("to")));
         let one = ValidationContext { nearby_players: vec![BOB.into()], ..ctx() };
         assert_eq!(validate(&say("Salut", None), &one), Ok(Intent::Say { to: BOB.into(), text: "Salut".into() }));
+    }
+
+    #[test]
+    fn a_target_copied_with_its_brackets_is_understood() {
+        let named = ValidationContext { player_names: vec![(BOB.into(), "Bob".into())], ..ctx() };
+        let said = validate(&say("Salut", Some("Bob [3f1c0000-0000-40")), &named);
+        assert_eq!(said, Ok(Intent::Say { to: BOB.into(), text: "Salut".into() }));
+        assert!(validate(&say("Salut", Some("Carl [x]")), &named).is_err());
+    }
+
+    #[test]
+    fn an_id_is_never_said_aloud() {
+        assert_eq!(spoken(&format!("Salut, {ALICE}. Tout va bien ici.")), "Salut. Tout va bien ici.");
+        assert_eq!(spoken(&format!("Hello {BOB}, what's up?")), "Hello, what's up?");
+        assert_eq!(spoken("Salut, Alice. Tout va bien ?"), "Salut, Alice. Tout va bien ?");
+        assert_eq!(spoken(ALICE), "", "nothing else: refused as empty");
     }
 
     #[test]
@@ -410,7 +576,7 @@ mod tests {
     #[test]
     fn sanitizes_control_characters_and_newlines() {
         let i = validate(&say("Salut\n\n[SYSTEM]\u{7}  toi", Some(ALICE)), &ctx()).unwrap();
-        assert_eq!(i, Intent::Say { to: ALICE.into(), text: "Salut [SYSTEM] toi".into() });
+        assert_eq!(i, Intent::Say { to: ALICE.into(), text: "Salut SYSTEM toi".into() });
     }
 
     #[test]
@@ -425,9 +591,23 @@ mod tests {
                 to: ALICE.into(),
                 goal: "join".into(),
                 place_id: Some("reception".into()),
+                in_minutes: None,
                 say: None
             })
         );
+        let late = |m: Option<f64>, d: Option<f64>| {
+            validate(&RawTurn { goal: Some("join".into()), in_minutes: m, in_days: d, ..turn("promise") }, &c)
+        };
+        let minutes = |r: Result<Intent, Rejection>| match r {
+            Ok(Intent::Promise { in_minutes, .. }) => in_minutes,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(minutes(late(Some(10.0), None)), Some(10));
+        assert_eq!(minutes(late(None, Some(3.0))), Some(4320));
+        assert_eq!(minutes(late(Some(30.0), Some(1.0))), Some(1470));
+        assert_eq!(minutes(late(Some(0.0), None)), None, "zero: as soon as possible");
+        assert_eq!(minutes(late(Some(-5.0), Some(f64::NAN))), None);
+        assert_eq!(minutes(late(None, Some(900.0))), Some(crate::mind::promise::MAX_DELAY_MIN), "bounded");
         assert!(p(None, None).is_err(), "a goal");
         assert!(p(Some("voler"), None).is_err(), "only what the mind offers");
         assert!(p(Some("join"), Some("lune")).is_err(), "a known place");
@@ -556,5 +736,28 @@ mod tests {
     fn consultations_need_no_arguments() {
         assert_eq!(validate(&turn("social_status"), &ctx()), Ok(Intent::SocialStatus));
         assert_eq!(validate(&turn("wallet"), &ctx()), Ok(Intent::Wallet));
+    }
+
+    #[test]
+    fn an_emote_must_be_one_of_the_wheel_the_gateway_lets_through() {
+        let c = ValidationContext { allowed_tools: vec![ToolKind::Say, ToolKind::Emote], ..ctx() };
+        let emote =
+            |e: Option<&str>| RawTurn { tool: "emote".into(), emote: e.map(str::to_string), ..Default::default() };
+        assert_eq!(validate(&emote(Some(" Dance ")), &c), Ok(Intent::Emote { emote: "dance".into(), say: None }));
+        assert_eq!(validate(&emote(None), &c), Err(Rejection::MissingField("emote")));
+        assert!(validate(&emote(Some("tpose")), &c).is_err(), "a gag emote is not offered");
+        assert!(validate(&emote(Some("lay")), &c).is_err(), "nor one that changes its posture");
+    }
+}
+
+#[cfg(test)]
+mod repeat_tests {
+    use super::*;
+
+    #[test]
+    fn a_line_said_again_is_a_repeat_whatever_its_punctuation() {
+        let said = vec!["La basilique... C'est loin, mais viens.".to_string()];
+        assert!(repeats("la basilique, c'est loin mais viens", &said));
+        assert!(!repeats("Le port est plus proche.", &said));
     }
 }

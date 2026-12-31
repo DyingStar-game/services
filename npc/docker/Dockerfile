@@ -27,9 +27,11 @@ RUN cargo build --release && rm -rf src
 
 # Copy real source and rebuild. The migrations are embedded at compile time
 # (`sqlx::migrate!`), and so are the docs the client's MCP server serves
-# (`include_str!` in src/client/api/mcp.rs).
+# (`include_str!` in src/client/api/mcp.rs) and the shipped bench cases the studio
+# replays (`include_str!` in src/client/api.rs).
 COPY migrations ./migrations
 COPY docs ./docs
+COPY config/eval/cases.yaml ./config/eval/cases.yaml
 COPY src ./src
 COPY --from=studio /npc/studio/dist ./studio/dist
 RUN touch src/lib.rs src/main.rs src/bin/npc-client.rs && cargo build --release

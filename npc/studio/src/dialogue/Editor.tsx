@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { WordsInput } from '../ui/WordsInput';
+import { saveOver } from '../ui/saveOver';
 import {
   Background,
   Controls,
@@ -13,8 +15,9 @@ import {
   type NodeChange,
 } from '@xyflow/react';
 import { api, type TryStep } from '../api';
-import { explain } from '../labels';
+import { explain, label } from '../labels';
 import { LineCard, StartCard } from './Cards';
+import { TranslatePanel } from './Translate';
 import { anyOverlap, freeSpot, spread, type Box } from './overlap';
 import {
   START,
@@ -30,7 +33,11 @@ import {
   type NodeDef,
 } from './model';
 import { t } from '../i18n';
+import { useDefinitionCatalog } from '../lib/catalog';
+import type { DefinitionCatalog } from '../api';
 import { Conditions } from '../ui/Conditions';
+import { useSecrets } from '../lib/story';
+import { Effects } from './Effects';
 import { empty as emptyHistory, record, redo, undo, type History as Steps } from './history';
 import { useDialogs } from '../ui/dialogs';
 import { History } from '../ui/History';
@@ -39,7 +46,7 @@ import { Tabs } from '../ui/Tabs';
 import { useUnsavedGuard } from '../ui/useUnsaved';
 
 const cards = { line: LineCard, start: StartCard };
-type Tab = 'edit' | 'try' | 'history';
+type Tab = 'edit' | 'try' | 'translate' | 'history';
 
 type Props = {
   name: string;
@@ -80,6 +87,8 @@ function EditorInner({ name, fresh, onClose, onDirty, onSaveReady, bound }: Prop
   const [tab, setTab] = useState<Tab>('edit');
   const [message, setMessage] = useState<Message>(null);
   const [note, setNote] = useState('');
+  /** The emotes and bark occasions the client allows. */
+  const catalog = useDefinitionCatalog();
   useUnsavedGuard(dirty);
   useEffect(() => onDirty?.(dirty), [dirty, onDirty]);
 
@@ -186,6 +195,7 @@ function EditorInner({ name, fresh, onClose, onDirty, onSaveReady, bound }: Prop
   };
 
   const flowView = useReactFlow();
+  const dialogs = useDialogs();
   /** The cards as drawn (their measured size), for keeping them apart. */
   const boxes = (): Box[] =>
     flowView.getNodes().map((n) => ({
@@ -256,7 +266,11 @@ function EditorInner({ name, fresh, onClose, onDirty, onSaveReady, bound }: Prop
       return false;
     }
     try {
-      const r = await api.save('dialogues', name, { form: clean(d), note: (withNote ?? note).trim() || undefined });
+      const r = await saveOver(dialogs, 'dialogues', name, { form: clean(d), note: (withNote ?? note).trim() || undefined }, version);
+      if (!r) {
+        setMessage({ text: t('conflict.kept'), bad: true });
+        return false;
+      }
       setVersion(r.version);
       setFrom('own');
       setDirty(false);
@@ -388,6 +402,7 @@ function EditorInner({ name, fresh, onClose, onDirty, onSaveReady, bound }: Prop
             tabs={[
               ['edit', t('dialogue.settings')],
               ['try', t('dialogue.try')],
+              ['translate', t('dialogue.translations')],
               ...(bound ? [] : ([['history', t('editor.versions')]] as [Tab, string][])),
             ]}
             value={tab}
@@ -402,11 +417,13 @@ function EditorInner({ name, fresh, onClose, onDirty, onSaveReady, bound }: Prop
                   onRename={setSelected}
                   onRemove={() => setSelected(null)}
                   onAddAfter={() => addLine({ after: selected })}
+                  emotes={catalog?.emotes ?? []}
                 />
               ) : (
-                <StartPanel d={d} onChange={change} issues={issues.filter((i) => !i.node).map((i) => i.text)} />
+                <StartPanel d={d} onChange={change} issues={issues.filter((i) => !i.node).map((i) => i.text)} occasions={catalog?.barkOccasions ?? []} />
               ))}
             {tab === 'try' && <TryPanel d={clean(d)} />}
+            {tab === 'translate' && <TranslatePanel d={d} onChange={change} />}
             {tab === 'history' && (
               <History
                 kind="dialogues"
@@ -426,13 +443,18 @@ function EditorInner({ name, fresh, onClose, onDirty, onSaveReady, bound }: Prop
   );
 }
 
-const words = (s: string) =>
-  s
-    .split(',')
-    .map((w) => w.trim())
-    .filter(Boolean);
-
-function StartPanel({ d, onChange, issues }: { d: DialogueFile; onChange: (d: DialogueFile) => void; issues: string[] }) {
+function StartPanel({
+  d,
+  onChange,
+  issues,
+  occasions,
+}: {
+  d: DialogueFile;
+  onChange: (d: DialogueFile) => void;
+  issues: string[];
+  occasions: DefinitionCatalog['barkOccasions'];
+}) {
+  const secrets = useSecrets();
   const s = d.start;
   const set = (patch: Partial<DialogueFile['start']>) => onChange({ ...d, start: { ...s, ...patch } });
   const style = d.style ?? {};
@@ -447,7 +469,7 @@ function StartPanel({ d, onChange, issues }: { d: DialogueFile; onChange: (d: Di
       ))}
       <label>
         {t('dialogue.dialogueOpensWhenPlayer')}
-        <input value={(s.match ?? []).join(', ')} placeholder={t('dialogue.helloHi')} onChange={(e) => set({ match: words(e.target.value) })} />
+        <WordsInput value={s.match ?? []} placeholder={t('dialogue.helloHi')} onChange={(w) => set({ match: w })} />
         <small>{t('dialogue.wordsPhrasesSeparatedCommas')}</small>
       </label>
       <label>
@@ -464,12 +486,28 @@ function StartPanel({ d, onChange, issues }: { d: DialogueFile; onChange: (d: Di
         <input value={style.tone ?? ''} placeholder={t('dialogue.gruffButFair')} onChange={(e) => setStyle({ tone: e.target.value || undefined })} />
         <small>{t('dialogue.modelSpeaksWayDialogue')}</small>
       </label>
+      <label>
+        {t('dialogue.onlyLanguage')}
+        <input value={style.language ?? ''} placeholder={t('dialogue.onlyLanguageHint')} onChange={(e) => setStyle({ language: e.target.value || undefined })} />
+        <small>{t('dialogue.onlyLanguageHelp')}</small>
+      </label>
       <Examples examples={style.examples ?? []} onChange={(examples) => setStyle({ examples })} />
+      {occasions.map((occasion) => (
+        <label key={occasion}>
+          {label('bark', occasion)}
+          <textarea
+            rows={3}
+            value={(d.barks?.[occasion] ?? []).join('\n')}
+            onChange={(e) => onChange({ ...d, barks: { ...d.barks, [occasion]: e.target.value.split('\n') } })}
+          />
+        </label>
+      ))}
+      <small>{t('dialogue.barkHint')}</small>
       <details>
         <summary>{t('common.advanced')}</summary>
         <div className="field">
           <span className="label">{t('dialogue.openingConditions')}</span>
-          <Conditions value={s.when ?? []} needs={['social']} example={t('dialogue.needSocial40Done')} onChange={(when) => set({ when })} />
+          <Conditions value={s.when ?? []} needs={['social']} story={{ secrets, dialogues: [d.id] }} example={t('dialogue.needSocial40Done')} onChange={(when) => set({ when })} />
           <small>{t('dialogue.allMustHoldE')}</small>
         </div>
       </details>
@@ -503,8 +541,11 @@ function LinePanel(props: {
   onRemove: () => void;
   /** A player's answer leading to a new line. */
   onAddAfter: () => void;
+  /** The gestures of the game's wheel an NPC may play (the client's list). */
+  emotes: DefinitionCatalog['emotes'];
 }) {
   const { d, id } = props;
+  const secrets = useSecrets();
   const dialogs = useDialogs();
   const n = d.nodes[id];
   const set = (patch: Partial<NodeDef>) => props.onChange({ ...d, nodes: { ...d.nodes, [id]: { ...n, ...patch } } });
@@ -536,7 +577,7 @@ function LinePanel(props: {
             {t('dialogue.whatKnows')}
             <textarea
               value={(n.facts ?? []).join('\n')}
-              placeholder={t('dialogue.dishDayRootStew')}
+              placeholder={t('dialogue.lineExample')}
               onChange={(e) => set({ facts: e.target.value.split('\n') })}
             />
             <small>{t('dialogue.onePieceInformationPer')}</small>
@@ -558,7 +599,7 @@ function LinePanel(props: {
         <div key={i} className="choice">
           <label>
             {t('dialogue.ifTheySay')}
-            <input value={(c.match ?? []).join(', ')} placeholder={t('dialogue.yesOkay')} onChange={(e) => setChoice(i, { match: words(e.target.value) })} />
+            <WordsInput value={c.match ?? []} placeholder={t('dialogue.yesOkay')} onChange={(w) => setChoice(i, { match: w })} />
           </label>
           <label>
             {t('dialogue.ifTheyMean')}
@@ -576,10 +617,10 @@ function LinePanel(props: {
           </label>
           <details>
             <summary>{t('common.advanced')}</summary>
-            <label>
-              {t('dialogue.answerPossibleOnlyIf')}
-              <input value={(c.when ?? []).join(', ')} placeholder="has.loyal_customer" onChange={(e) => setChoice(i, { when: words(e.target.value) })} />
-            </label>
+            <div className="field">
+              <span className="label">{t('dialogue.answerPossibleOnlyIf')}</span>
+              <Conditions value={c.when ?? []} needs={['social']} story={{ secrets, dialogues: [d.id] }} onChange={(when) => setChoice(i, { when })} />
+            </div>
           </details>
           <button className="danger small" onClick={() => set({ choices: (n.choices ?? []).filter((_, j) => j !== i) })}>
             {t('dialogue.removeAnswer', { answer: answerLabel(c) })}
@@ -641,29 +682,22 @@ function LinePanel(props: {
           </div>
         </label>
         <label>
-          {t('dialogue.whatLineChangesNpc')}
-          <textarea
-            value={Object.entries(n.effects ?? {})
-              .map(([k, v]) => `${k} = ${JSON.stringify(v)}`)
-              .join('\n')}
-            placeholder={t('dialogue.hasQuestTrue')}
-            onChange={(e) => {
-              const effects: Record<string, unknown> = {};
-              for (const line of e.target.value.split('\n')) {
-                const [k, ...rest] = line.split('=');
-                if (!k?.trim()) continue;
-                const raw = rest.join('=').trim();
-                try {
-                  effects[k.trim()] = raw ? JSON.parse(raw) : true;
-                } catch {
-                  effects[k.trim()] = raw;
-                }
-              }
-              set({ effects });
-            }}
-          />
-          <small>{t('dialogue.oneFactPerLine')}</small>
+          {t('dialogue.emote')}
+          <select value={n.emote ?? ''} onChange={(e) => set({ emote: e.target.value || undefined })}>
+            <option value="">{t('dialogue.noEmote')}</option>
+            {props.emotes.map((key) => (
+              <option key={key} value={key}>
+                {label('emote', key)}
+              </option>
+            ))}
+          </select>
+          <small>{t('dialogue.emoteHint')}</small>
         </label>
+        <div className="field">
+          <span className="label">{t('dialogue.whatLineChangesNpc')}</span>
+          <Effects key={id} value={n.effects ?? {}} onChange={(effects) => set({ effects })} />
+          <small>{t('dialogue.oneFactPerLine')}</small>
+        </div>
       </details>
       <button
         type="button"

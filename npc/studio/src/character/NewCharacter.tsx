@@ -7,7 +7,7 @@ import type { DefinitionForm } from '../definition/model';
 import type { DialogueFile } from '../dialogue/model';
 import type { MindForm } from '../mind/model';
 import { SuggestPersona } from './SuggestPersona';
-import { makeCharacter, toTemplate, type TemplateForm } from './model';
+import { makeCharacter, toFile, toTemplate, type TemplateForm } from './model';
 
 export type TemplateEntry = { name: string; shipped: boolean; form: TemplateForm };
 
@@ -90,15 +90,24 @@ export async function ensureNameFree(
     throw new NameRefused(check.reason === 'invalid' ? t('characters.nameFirstLast') : t('characters.nameTakenInGame', { name }));
 }
 
-/** A character as a template, read whole (its definition, its mind, its dialogues). */
-export async function templateOf(key: string): Promise<TemplateForm> {
+/** A character read whole: its definition, its mind, its dialogues. */
+async function whole(key: string): Promise<[DefinitionForm, MindForm | null, DialogueFile[]]> {
   const def = await api.get<DefinitionForm>('definitions', key);
   if (!def.form) throw new Error(t('character.unreadable'));
   const mind = def.form.mind ? (await api.get<MindForm>('minds', def.form.mind)).form : null;
   const ids = [...new Set([...(def.form.dialogues ?? []), ...(mind?.dialogues ?? [])])];
   const forms = await Promise.all(ids.map((id) => api.get<DialogueFile>('dialogues', id).then((r) => r.form)));
-  return toTemplate(def.form.name, def.form, mind ?? null, forms.filter((f): f is DialogueFile => !!f));
+  return [def.form, mind ?? null, forms.filter((f): f is DialogueFile => !!f)];
 }
+
+/** A character as a template: what makes others like it. */
+export async function templateOf(key: string): Promise<TemplateForm> {
+  const [def, mind, dialogues] = await whole(key);
+  return toTemplate(def.name, def, mind, dialogues);
+}
+
+/** A character as a file, with all that is written of it. */
+export const fileOf = async (key: string): Promise<TemplateForm> => toFile(...(await whole(key)));
 
 /** The traits an owner may choose in the wizard: the mind's, with its own words for each end. */
 function choosable(template: TemplateForm | null) {

@@ -46,6 +46,8 @@ pub enum NpcStatus {
     Walking,
     /// Standing at the point a stroll reached, before setting off again.
     WalkPause,
+    /// Going to shelter from a storm, or waiting there for its end (`client::shelter`).
+    Sheltering,
     /// Walking after the player it follows (`follow_player`).
     Following,
 }
@@ -88,6 +90,12 @@ impl NpcState {
     /// Une conversation est-elle en cours ?
     pub fn in_conversation(&self) -> bool {
         self.get(CONVERSATION_UNTIL_KEY).and_then(|v| v.as_u64()).is_some_and(|t| unix_ms() < t)
+    }
+
+    /// How long ago the last conversation was over (its hold included); `None` during one, or without any yet.
+    pub fn quiet_for(&self) -> Option<std::time::Duration> {
+        let until = self.get(CONVERSATION_UNTIL_KEY)?.as_u64()?;
+        unix_ms().checked_sub(until).map(std::time::Duration::from_millis)
     }
 
     /// Read a blackboard value, or `None` if unset.

@@ -10,13 +10,13 @@ use std::{
 };
 
 use async_trait::async_trait;
-use serde_json::json;
 use tracing::info;
 
 use super::{Action, ActionContext, ActionTiming, Layer};
 use crate::{
     dialogue::{Dialogues, Line, Outcome},
     error::Result,
+    gateway::act::Act,
     llm::{
         perception::{perceive, Heard},
         LlmRuntime,
@@ -25,6 +25,8 @@ use crate::{
 
 /// How long a player who speaks keeps the NPC's attention.
 const HOLD: Duration = Duration::from_secs(20);
+/// A player already greeted is not greeted again before this.
+const GREET_COOLDOWN: Duration = Duration::from_secs(600);
 
 pub struct DialogueTurn {
     talks: Arc<Mutex<Dialogues>>,
@@ -32,6 +34,8 @@ pub struct DialogueTurn {
     llm: Option<(crate::llm::LlmConfig, Arc<LlmRuntime>)>,
     /// Last line handled per player.
     handled: Mutex<HashMap<String, Instant>>,
+    /// When each player was greeted (a bark), so as not to greet again at once.
+    greeted: Mutex<HashMap<String, Instant>>,
 }
 
 impl DialogueTurn {
@@ -40,7 +44,7 @@ impl DialogueTurn {
             (true, Some(cfg), Some(rt)) => Some((cfg, rt)),
             _ => None,
         };
-        Self { talks, llm, handled: Mutex::default() }
+        Self { talks, llm, handled: Mutex::default(), greeted: Mutex::default() }
     }
 
     /// The model is there to play the trees.
@@ -48,9 +52,32 @@ impl DialogueTurn {
         self.llm.as_ref().is_some_and(|(cfg, rt)| cfg.enabled && rt.settings.enabled)
     }
 
+    /// A player who came near and whom the NPC has a written greeting for (`barks.greeting`), when no model
+    /// is there to greet him.
+    fn newcomer(&self, ctx: &ActionContext) -> Option<String> {
+        if self.model_plays() || ctx.send.is_silenced() {
+            return None;
+        }
+        let talks = self.talks.lock().unwrap();
+        if !talks.list.iter().any(|d| d.barks.contains_key("greeting")) {
+            return None;
+        }
+        let now = Instant::now();
+        let greeted = self.greeted.lock().unwrap();
+        perceive(&ctx.world, now)
+            .nearby
+            .iter()
+            .find(|n| {
+                !n.is_npc
+                    && !talks.in_dialogue(&n.uuid)
+                    && greeted.get(&n.uuid).is_none_or(|t| now.saturating_duration_since(*t) >= GREET_COOLDOWN)
+            })
+            .map(|n| n.uuid.clone())
+    }
+
     /// A player's line not answered yet.
     fn next(&self, ctx: &ActionContext) -> Option<Heard> {
-        if self.model_plays() || ctx.send.is_silenced() || self.talks.lock().unwrap().list.is_empty() {
+        if self.model_plays() || ctx.send.is_silenced() || self.talks.lock().unwrap().is_mute() {
             return None;
         }
         let handled = self.handled.lock().unwrap();
@@ -61,11 +88,22 @@ impl DialogueTurn {
     }
 
     async fn answer(&self, ctx: &mut ActionContext) -> Result<()> {
-        let Some(h) = self.next(ctx) else { return Ok(()) };
+        let Some(h) = self.next(ctx) else {
+            // Nobody spoke: a player who arrived is greeted from the written lines.
+            let Some(to) = self.newcomer(ctx) else { return Ok(()) };
+            self.greeted.lock().unwrap().insert(to.clone(), Instant::now());
+            let lang = ctx.world.players.get(&to).and_then(|p| p.conversation_lang.clone());
+            let Some(text) = self.talks.lock().unwrap().bark("greeting", lang.as_deref(), Instant::now()) else {
+                return Ok(());
+            };
+            info!(npc = %ctx.npc_name, %text, "bark greeting");
+            ctx.state.talk_for(HOLD);
+            return ctx.send.act(&Act::Say { to, text }, &ctx.world.my_uuid).await;
+        };
         self.handled.lock().unwrap().insert(h.uuid.clone(), h.at);
         let now = Instant::now();
         let facts = crate::dialogue::dialogue_facts(&ctx.state);
-        let mut outcome = self.talks.lock().unwrap().heard(&h.uuid, &h.text, now, &facts);
+        let mut outcome = self.talks.lock().unwrap().heard_in(&h.uuid, &h.text, h.lang.as_deref(), now, &facts);
         if matches!(outcome, Outcome::Ask { .. }) {
             // Words alone decide here: no model to read a free sentence.
             outcome = self.talks.lock().unwrap().resolve(&h.uuid, None, now);
@@ -73,9 +111,14 @@ impl DialogueTurn {
                 crate::dialogue::note_unheard(ctx.npc_id, &h.text);
             }
         }
-        let Outcome::Reply { dialogue, node, line, effects, ended } = outcome else { return Ok(()) };
+        let Outcome::Reply { dialogue, node, line, effects, emote, ended } = outcome else { return Ok(()) };
+        // A written conversation brings them closer too.
+        crate::mind::affinity::talked(&ctx.state, &h.uuid);
         for (fact, v) in effects {
             ctx.state.set(format!("fact:{fact}"), serde_json::to_value(v).unwrap_or_default());
+        }
+        if let Some(key) = emote {
+            ctx.send.act(&Act::Emote { key }, &ctx.world.my_uuid).await?;
         }
         let text = match line {
             Line::Exact(t) | Line::Brief { fallback: Some(t), .. } => t,
@@ -87,13 +130,7 @@ impl DialogueTurn {
         };
         info!(npc = %ctx.npc_name, %dialogue, %node, ended, %text, "dialogue");
         ctx.state.talk_for(HOLD);
-        ctx.send
-            .send(
-                "player",
-                "client_action",
-                json!({ "action": "dialog", "to": h.uuid, "text": text, "uuid": ctx.world.my_uuid }),
-            )
-            .await
+        ctx.send.act(&Act::Say { to: h.uuid, text }, &ctx.world.my_uuid).await
     }
 }
 
@@ -117,7 +154,7 @@ impl Action for DialogueTurn {
     }
 
     fn can_run(&self, ctx: &ActionContext) -> bool {
-        self.next(ctx).is_some()
+        self.next(ctx).is_some() || self.newcomer(ctx).is_some()
     }
 
     async fn run(&self, ctx: &mut ActionContext) -> Result<()> {
@@ -136,7 +173,7 @@ impl Action for DialogueTurn {
 #[cfg(test)]
 mod tests {
     use rand::{rngs::StdRng, SeedableRng};
-    use serde_json::Value;
+    use serde_json::{json, Value};
 
     use super::*;
     use crate::{
@@ -226,6 +263,23 @@ mod tests {
             "the written line of a brief"
         );
         assert_eq!(c.state.get("fact:has.quete_minerai"), Some(json!(true)));
+    }
+
+    #[tokio::test]
+    async fn a_player_who_arrives_is_greeted_from_the_written_lines_once_and_only_if_there_are_some() {
+        let with_barks =
+            FORGE.replace("start:", "barks:\n  greeting: [\"Tiens, un visage.\", \"Bienvenue à la forge.\"]\nstart:");
+        let a = action(&with_barks);
+        let w = world();
+        let (mut c, mut rx) = ctx(Arc::clone(&w));
+        assert!(a.can_run(&c), "Alice is near and nobody greeted her");
+        a.run(&mut c).await.unwrap();
+        let said = rx.try_recv().unwrap();
+        assert!(["Tiens, un visage.", "Bienvenue à la forge."].contains(&said["data"]["text"].as_str().unwrap()));
+        assert_eq!(said["data"]["to"], ALICE, "to her, not to the other NPC");
+        assert!(!a.can_run(&c), "greeted: not again at once");
+        let (quiet, _) = (action(FORGE), ());
+        assert!(!quiet.can_run(&c), "no written greeting: no greeting");
     }
 
     #[tokio::test]

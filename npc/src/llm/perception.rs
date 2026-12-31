@@ -15,8 +15,13 @@ use crate::{
     world::view::WorldView,
 };
 
-/// Au-delà, un joueur n'est ni écouté ni interpellé.
+/// Au-delà, un joueur n'est pas interpellé (on l'entend de moins loin : [`EARSHOT_M`]).
 pub const TALK_RANGE_M: f64 = 15.0;
+/// Portée (m) d'une voix : 8 m, et deux de plus pour celui qui fait un pas pendant sa phrase (le canal de
+/// parole d'Horizon, `player_def.json`).
+const EARSHOT_M: f64 = 10.0;
+/// A shout is heard from here (the game's SayMessage.SHOUT_RANGE_M). Past [`EARSHOT_M`] it is known, not answered.
+const SHOUT_M: f64 = 25.0;
 /// Âge maximal d'une réplique entendue pour encore mériter une réponse.
 pub const HEARD_MAX_AGE: Duration = Duration::from_secs(20);
 /// Joueurs listés dans le prompt (les plus proches) : borne la taille du contexte.
@@ -40,6 +45,10 @@ pub struct Heard {
     pub at: Instant,
     /// L'émetteur est un PNJ (propriété répliquée `is_npc`), pas une personne.
     pub is_npc: bool,
+    /// The language the game client said it in (« fr »), when it told.
+    pub lang: Option<String>,
+    /// Said to this very character (not to whoever is around).
+    pub to_me: bool,
 }
 
 /// Un véhicule en vue.
@@ -60,12 +69,44 @@ pub struct Perception {
     pub nearby: Vec<NearbyPlayer>,
     /// Répliques récentes des joueurs proches, de la plus ancienne à la plus récente.
     pub heard: Vec<Heard>,
+    /// Répliques entendues mais dites à quelqu'un d'autre : il n'y répond pas, il s'en souvient un moment.
+    pub overheard: Vec<Overheard>,
+}
+
+/// A line said near him to someone else.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Overheard {
+    /// Uuid of who it was said to.
+    pub to: Option<String>,
+    pub from: String,
+    pub from_name: Option<String>,
+    pub to_name: Option<String>,
+    pub text: String,
+    pub at: Instant,
 }
 
 impl Perception {
     pub fn player(&self, uuid: &str) -> Option<&NearbyPlayer> {
         self.nearby.iter().find(|p| p.uuid == uuid)
     }
+}
+
+/// The language NPCs speak among themselves: the game language of the nearest player who has spoken, who may be
+/// reading them; French, the language they are written in, when there is none.
+fn language_around(world: &WorldView) -> String {
+    let me = world.my_global_position();
+    let far =
+        |p: &crate::world::state::PlayerState| match (me, world.resolve_global(p.position, p.parent_id.as_deref())) {
+            (Some(a), Some(b)) => (a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2),
+            _ => f64::MAX,
+        };
+    world
+        .players
+        .iter()
+        .filter(|p| !p.is_npc && p.conversation_lang.is_some())
+        .min_by(|a, b| far(a).total_cmp(&far(b)))
+        .and_then(|p| p.conversation_lang.clone())
+        .unwrap_or_else(|| "fr".into())
 }
 
 /// Lit le monde. Sans position propre résoluble, ne perçoit personne (comme
@@ -76,25 +117,44 @@ pub fn perceive(world: &WorldView, now: Instant) -> Perception {
     };
     let mut nearby = Vec::new();
     let mut heard = Vec::new();
-    for p in world.players.iter() {
+    let around = language_around(world);
+    let mut overheard = Vec::new();
+    for p in world.players.iter().filter(|p| !p.is_parleur()) {
         let Some(there) = world.resolve_global(p.position, p.parent_id.as_deref()) else {
             continue;
         };
         let d = ((there.x - here.x).powi(2) + (there.y - here.y).powi(2) + (there.z - here.z).powi(2)).sqrt();
-        if d > TALK_RANGE_M {
+        // Une phrase dite à quelqu'un d'autre n'est pas pour lui : il ne la traite pas.
+        let line = p
+            .conversation_since
+            .filter(|at| now.saturating_duration_since(*at) <= HEARD_MAX_AGE)
+            .filter(|_| d <= if p.shouted { SHOUT_M } else { EARSHOT_M })
+            .and_then(|at| p.conversation.as_ref().filter(|t| !t.trim().is_empty()).map(|t| (t, at)));
+        let (line, aside) = if p.speaks_to(&world.my_uuid) && d <= EARSHOT_M { (line, None) } else { (None, line) };
+        if let Some((text, at)) = aside {
+            overheard.push(Overheard {
+                from: p.uuid.clone(),
+                to: p.conversation_to.clone(),
+                from_name: p.name.clone(),
+                to_name: p.conversation_to.as_deref().and_then(|to| world.players.get(to)?.name.clone()),
+                text: text.clone(),
+                at,
+            });
+        }
+        if d > TALK_RANGE_M && line.is_none() {
             continue;
         }
         nearby.push(NearbyPlayer { uuid: p.uuid.clone(), name: p.name.clone(), distance_m: d, is_npc: p.is_npc });
-        if let (Some(text), Some(at)) = (&p.conversation, p.conversation_since) {
-            if now.saturating_duration_since(at) <= HEARD_MAX_AGE && !text.trim().is_empty() {
-                heard.push(Heard {
-                    uuid: p.uuid.clone(),
-                    name: p.name.clone(),
-                    text: text.clone(),
-                    at,
-                    is_npc: p.is_npc,
-                });
-            }
+        if let Some((text, at)) = line {
+            heard.push(Heard {
+                uuid: p.uuid.clone(),
+                name: p.name.clone(),
+                text: text.clone(),
+                at,
+                is_npc: p.is_npc,
+                lang: if p.is_npc { Some(around.clone()) } else { p.conversation_lang.clone() },
+                to_me: p.conversation_to.is_some(),
+            });
         }
     }
     nearby.sort_by(|a, b| a.distance_m.total_cmp(&b.distance_m));
@@ -112,7 +172,8 @@ pub fn perceive(world: &WorldView, now: Instant) -> Perception {
         .collect();
     vehicles.sort_by(|a, b| a.distance_m.total_cmp(&b.distance_m));
     vehicles.truncate(3);
-    Perception { nearby, heard, vehicles }
+    overheard.sort_by_key(|o| o.at);
+    Perception { nearby, heard, overheard, vehicles }
 }
 
 /// Un lieu nommé que le PNJ peut rejoindre (`go_to_place`).
@@ -149,7 +210,7 @@ pub fn vehicle_place(
     }) {
         return Some(place);
     }
-    let (here, local) = (world.my_global_position()?, world.my_position()?);
+    let here = world.my_global_position()?;
     let v = world.objects.get(&near.uuid)?;
     let g = world.resolve_global(v.position, v.parent_id.as_deref())?;
     let k = (VEHICLE_STAND_M / near.distance_m.max(f64::EPSILON)).min(1.0);
@@ -157,11 +218,11 @@ pub fn vehicle_place(
         id: "vehicle".into(),
         desc: format!("le véhicule le plus proche, à {:.0} m", near.distance_m),
         frame: world.my_parent().unwrap_or_default(),
-        position: Vec3 {
-            x: local.x + (g.x - here.x) + (here.x - g.x) * k,
-            y: local.y + (g.y - here.y) + (here.y - g.y) * k,
-            z: local.z + (g.z - here.z) + (here.z - g.z) * k,
-        },
+        position: world.in_my_frame(Vec3 {
+            x: g.x + (here.x - g.x) * k,
+            y: g.y + (here.y - g.y) * k,
+            z: g.z + (here.z - g.z) * k,
+        })?,
     })
 }
 
@@ -174,7 +235,7 @@ pub const CONVERSATION_STAND_M: f64 = 2.0;
 /// `follow_player`) : où s'arrêter pour lui parler. `None` si l'un des deux n'a pas de
 /// position résoluble.
 pub fn player_place(world: &WorldView, uuid: &str, stand_m: f64) -> Option<Place> {
-    let (here, local) = (world.my_global_position()?, world.my_position()?);
+    let here = world.my_global_position()?;
     let p = world.players.get(uuid)?;
     let g = world.resolve_global(p.position, p.parent_id.as_deref())?;
     let d = ((g.x - here.x).powi(2) + (g.y - here.y).powi(2) + (g.z - here.z).powi(2)).sqrt();
@@ -183,11 +244,11 @@ pub fn player_place(world: &WorldView, uuid: &str, stand_m: f64) -> Option<Place
         id: "player".into(),
         desc: format!("le joueur qui te parle, à {d:.0} m"),
         frame: world.my_parent().unwrap_or_default(),
-        position: Vec3 {
-            x: local.x + (g.x - here.x) + (here.x - g.x) * k,
-            y: local.y + (g.y - here.y) + (here.y - g.y) * k,
-            z: local.z + (g.z - here.z) + (here.z - g.z) * k,
-        },
+        position: world.in_my_frame(Vec3 {
+            x: g.x + (here.x - g.x) * k,
+            y: g.y + (here.y - g.y) * k,
+            z: g.z + (here.z - g.z) * k,
+        })?,
     })
 }
 
@@ -241,10 +302,14 @@ fn status_label(s: NpcStatus) -> &'static str {
         NpcStatus::Driving => "tu conduis",
         NpcStatus::GoingHome => "tu rentres chez toi",
         NpcStatus::Walking => "tu te promènes",
+        NpcStatus::Sheltering => "tu te mets à l'abri de la tempête et tu attends la fin de l'alerte",
         NpcStatus::Following => "tu suis un joueur qui t'a intrigué",
         NpcStatus::WalkPause => "tu t'es arrêté pendant ta promenade",
     }
 }
+
+/// Someone whose name the NPC was not given.
+pub const STRANGER: &str = "quelqu'un dont tu ne connais pas le nom";
 
 /// Texte de situation du prompt. Les noms de joueurs sont du contenu non
 /// fiable : nettoyés et bornés ici, comme leurs répliques le sont ailleurs.
@@ -252,7 +317,7 @@ pub fn render_situation(npc_name: &str, status: NpcStatus, p: &Perception, place
     use super::validate::sanitize_text;
     let label = |n: &Option<String>| match n.as_deref().map(sanitize_text).filter(|s| !s.is_empty()) {
         Some(n) => n.chars().take(32).collect::<String>(),
-        None => "inconnu".to_string(),
+        None => STRANGER.to_string(),
     };
     let mut s = format!("Tu t'appelles {}. Actuellement, {}.", sanitize_text(npc_name), status_label(status));
     if p.nearby.is_empty() {
@@ -310,6 +375,85 @@ mod tests {
         let w = WorldView::new("self".into());
         at(&w, "self", 1000.0);
         w
+    }
+
+    #[test]
+    fn npcs_speak_among_themselves_the_language_of_the_player_around() {
+        let person = |id: &str, x: f64, npc: bool, lang: Option<&str>| {
+            let mut p = crate::world::state::PlayerState::new(id.into());
+            p.position = Vec3 { x, y: 0.0, z: 0.0 };
+            p.is_npc = npc;
+            p.conversation_lang = lang.map(Into::into);
+            p
+        };
+        let w = WorldView::new("self".into());
+        w.apply(&crate::horizon::messages::GorcFrame {
+            kind: crate::horizon::messages::GorcKind::ZoneEnter,
+            channel: 0,
+            object_id: "self".into(),
+            object_type: "player".into(),
+            player_id: None,
+            timestamp: None,
+            sub_event: None,
+            data: serde_json::json!({ "position": { "x": 0.0, "y": 0.0, "z": 0.0 } }),
+        });
+        let mut karl = person("karl", 2.0, true, None);
+        karl.conversation = Some("Salut".into());
+        karl.conversation_since = Some(Instant::now());
+        w.players.insert("karl".into(), karl);
+        let lang = || perceive(&w, Instant::now()).heard[0].lang.clone();
+        assert_eq!(lang().as_deref(), Some("fr"), "nobody around");
+        w.players.insert("far".into(), person("far", 30.0, false, Some("de")));
+        w.players.insert("near".into(), person("near", 5.0, false, Some("en")));
+        assert_eq!(lang().as_deref(), Some("en"));
+    }
+
+    #[test]
+    fn a_line_said_to_someone_else_or_too_far_is_not_heard() {
+        use crate::world::state::PlayerState;
+        let w = WorldView::new("self".into());
+        w.apply(&crate::horizon::messages::GorcFrame {
+            kind: crate::horizon::messages::GorcKind::ZoneEnter,
+            channel: 0,
+            object_id: "self".into(),
+            object_type: "player".into(),
+            player_id: None,
+            timestamp: None,
+            sub_event: None,
+            data: serde_json::json!({ "position": { "x": 0.0, "y": 0.0, "z": 0.0 } }),
+        });
+        let heard = |x: f64, to: Option<&str>| {
+            let mut p = PlayerState::new("alice".into());
+            p.position.x = x;
+            p.conversation = Some("Salut".into());
+            p.conversation_since = Some(Instant::now());
+            p.conversation_to = to.map(str::to_string);
+            w.players.insert("alice".into(), p);
+            let p = perceive(&w, Instant::now());
+            (p.heard.first().map(|h| h.to_me), p.nearby.len())
+        };
+        assert_eq!(heard(5.0, Some("self")), (Some(true), 1));
+        assert_eq!(heard(5.0, None), (Some(false), 1), "said to whoever is around");
+        assert_eq!(heard(5.0, Some("karl")), (None, 1), "seen, but not spoken to");
+        let aside = perceive(&w, Instant::now()).overheard;
+        assert_eq!(aside.iter().map(|o| (o.from.as_str(), o.text.as_str())).collect::<Vec<_>>(), [("alice", "Salut")]);
+        assert_eq!(heard(12.0, Some("karl")), (None, 1), "too far");
+        assert!(perceive(&w, Instant::now()).overheard.is_empty());
+        assert_eq!(heard(12.0, None), (None, 1));
+        w.players.get_mut("alice").unwrap().shouted = true;
+        let far = perceive(&w, Instant::now());
+        assert!(far.heard.is_empty(), "everyone 25 m around does not answer a shout");
+        assert_eq!(far.overheard.len(), 1, "but they know of it");
+    }
+
+    #[test]
+    fn a_parleur_is_nobody_for_the_other_npcs() {
+        let w = world();
+        at(&w, "a", 1001.0);
+        let mut p = w.players.get_mut("a").unwrap();
+        (p.is_npc, p.name) = (true, Some("Parleur A".into()));
+        drop(p);
+        assert!(perceive(&w, Instant::now()).nearby.is_empty(), "« Bonjour, Parleur A »");
     }
 
     #[test]
@@ -446,6 +590,7 @@ mod tests {
     #[test]
     fn situation_text_has_players_places_and_no_raw_control_chars() {
         let p = Perception {
+            overheard: vec![],
             nearby: vec![NearbyPlayer {
                 uuid: "u1".into(),
                 name: Some("Al\nice\u{7}".into()),

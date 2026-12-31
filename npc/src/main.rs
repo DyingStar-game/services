@@ -109,6 +109,8 @@ async fn main() -> anyhow::Result<()> {
             ("inventory", &config.inventory_url),
             ("market", &config.market_url),
             ("mission", &config.mission_url),
+            ("weather", &config.weather_url),
+            ("universesimulator", &config.universesimulator_url),
         ]
         .into_iter()
         .map(|(s, u)| (s.to_string(), u.clone()))

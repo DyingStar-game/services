@@ -31,6 +31,8 @@ pub struct Overrides {
     pub timeout_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_concurrency: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_free: Option<usize>,
     /// Other servers, by name (over those of `LLM_PROVIDERS` by the same name).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub providers: BTreeMap<String, Provider>,
@@ -69,6 +71,8 @@ pub struct Change {
     pub timeout_ms: Option<u64>,
     #[serde(default)]
     pub max_concurrency: Option<usize>,
+    #[serde(default)]
+    pub max_free: Option<usize>,
     #[serde(default)]
     pub providers: BTreeMap<String, ProviderChange>,
     /// Given whole: a model left out has no declared size.
@@ -128,6 +132,9 @@ impl Overrides {
         if change.max_concurrency.is_some_and(|n| !(1..=MAX_CONCURRENCY).contains(&n)) {
             return bad(format!("maxConcurrency must be within 1..={MAX_CONCURRENCY}"));
         }
+        if change.max_free.is_some_and(|n| n > MAX_CONCURRENCY * 4) {
+            return bad(format!("maxFree must be within 0..={}", MAX_CONCURRENCY * 4));
+        }
         let mut providers = BTreeMap::new();
         for (name, p) in change.providers {
             if !name_ok(&name) {
@@ -168,6 +175,7 @@ impl Overrides {
             model: text(change.model),
             timeout_ms: change.timeout_ms,
             max_concurrency: change.max_concurrency,
+            max_free: change.max_free,
             providers,
             model_tiers,
         })
@@ -193,6 +201,9 @@ impl Overrides {
         }
         if let Some(n) = self.max_concurrency {
             s.max_concurrency = n;
+        }
+        if let Some(n) = self.max_free {
+            s.max_free = n;
         }
         s.tiers.extend(self.model_tiers.iter().map(|(m, t)| (m.clone(), *t)));
         for (name, p) in &self.providers {
@@ -236,6 +247,7 @@ impl Overrides {
                 "model": self.model,
                 "timeoutMs": self.timeout_ms,
                 "maxConcurrency": self.max_concurrency,
+                "maxFree": self.max_free,
                 "providers": providers,
                 "modelTiers": self.model_tiers,
             },
@@ -246,6 +258,7 @@ impl Overrides {
                 "model": (!env.default_model.is_empty()).then(|| env.default_model.clone()),
                 "timeoutMs": env.timeout.as_millis() as u64,
                 "maxConcurrency": env.max_concurrency,
+                "maxFree": env.max_free,
                 "providers": env_providers,
                 "modelTiers": env.tiers,
             },

@@ -8,6 +8,13 @@ use super::order::WorldCheck;
 use crate::{actions::vehicle_access, horizon::messages::Vec3, world::view::WorldView};
 
 const MAX_SAY: usize = 300;
+/// A look is 58 bytes plus 2 per slider moved and 3 per garment worn, in base64url: well under this.
+pub const MAX_APPEARANCE: usize = 2048;
+/// The emotes of the game's wheel (`EmoteCatalog`) an NPC may play: gestures that say a feeling. Not those that
+/// change its posture (`sit`, `lay`), not the gag ones (`tpose`, `zombie`), not the gameplay ones.
+/// The hand raised to who arrives.
+pub const WAVE: &str = "wave";
+pub const EMOTES: [&str; 9] = [WAVE, "yes", "no", "surprise", "celebration", "crying", "rage", "dance", "drink"];
 /// Within reach of a hand (a box, a shelf), with slack for the view's lag.
 pub const REACH_M: f64 = 6.0;
 /// A kiosk is pressed from within its garage.
@@ -62,6 +69,20 @@ pub enum Act {
     Invite {
         to: String,
     },
+    /// Wear a look (`CharacterAppearance.encode()`, base64url): how a notable the game knows takes its face when
+    /// it is embodied. The game validates it and replicates it; the gateway only bounds its shape.
+    SetAppearance {
+        appearance: String,
+    },
+    /// Be this citizen of the village's crowd for good, in their place (the game decides, `CrowdBorrowServer.settle`).
+    CrowdSettle {
+        village: String,
+        citizen: i64,
+    },
+    /// Play an emote of the game's wheel, seen by everyone around (`key`: one of [`EMOTES`]).
+    Emote {
+        key: String,
+    },
 }
 
 impl Act {
@@ -92,6 +113,9 @@ impl Act {
             "npc_invite" => Self::Invite { to: text("to") },
             "claim_reception" => Self::ClaimReception { depot: text("uuid") },
             "release_reception" => Self::ReleaseReception { depot: text("uuid") },
+            "set_appearance" => Self::SetAppearance { appearance: text("appearance") },
+            "crowd_settle" => Self::CrowdSettle { village: text("village"), citizen: d["citizen"].as_i64()? },
+            "emote" => Self::Emote { key: text("key") },
             _ => return None,
         })
     }
@@ -119,6 +143,11 @@ impl Act {
             }
             Self::ClaimReception { depot } => json!({ "action": "claim_reception", "uuid": depot }),
             Self::ReleaseReception { depot } => json!({ "action": "release_reception", "uuid": depot }),
+            Self::SetAppearance { appearance } => json!({ "action": "set_appearance", "appearance": appearance }),
+            Self::CrowdSettle { village, citizen } => {
+                json!({ "action": "crowd_settle", "village": village, "citizen": citizen })
+            }
+            Self::Emote { key } => json!({ "action": "emote", "key": key }),
             // Never sent to the game.
             Self::Invite { to } => json!({ "action": "npc_invite", "to": to }),
         }
@@ -181,6 +210,22 @@ impl Act {
                     return Err("depot");
                 }
             }
+            Self::Emote { key } => {
+                if !EMOTES.contains(&key.as_str()) {
+                    return Err("emote");
+                }
+            }
+            Self::CrowdSettle { village, citizen } => {
+                if uuid::Uuid::parse_str(village).is_err() || !(0..1_000_000).contains(citizen) {
+                    return Err("citizen");
+                }
+            }
+            Self::SetAppearance { appearance } => {
+                let url_safe = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+                if appearance.is_empty() || appearance.len() > MAX_APPEARANCE || !appearance.chars().all(url_safe) {
+                    return Err("appearance");
+                }
+            }
             Self::KioskSpawn { garage, kiosk } => {
                 if kiosk.is_empty() || kiosk.len() > 200 || kiosk.chars().any(char::is_control) {
                     return Err("kiosk");
@@ -233,6 +278,8 @@ mod tests {
             json!({"action": "kiosk_spawn", "target_uuid": "garage", "kiosk": "Kiosk"}),
             json!({"action": "claim_reception", "uuid": "depot"}),
             json!({"action": "release_reception", "uuid": "depot"}),
+            json!({"action": "set_appearance", "appearance": "B2-_x"}),
+            json!({"action": "emote", "key": "dance"}),
         ] {
             let m = json!({"namespace": "player", "event": "client_action", "data": d});
             assert_eq!(Act::from_message(&m).unwrap().to_message("me"), d);
@@ -256,6 +303,13 @@ mod tests {
         assert!(say("alice", "hi").is_ok());
         assert!(say("alice", "  ").is_err() && say("alice", "a\u{7}").is_err());
         assert!(say("alice", &"x".repeat(MAX_SAY + 1)).is_err());
+        let settle = |v: &str, citizen| Act::CrowdSettle { village: v.into(), citizen }.check(&w, &Anywhere);
+        assert!(settle("4d4cd92f-75c1-49d7-9aa9-462b4b486e2f", 3826).is_ok());
+        assert!(settle("M0001", 3826).is_err() && settle("4d4cd92f-75c1-49d7-9aa9-462b4b486e2f", -1).is_err());
+        let look = |a: &str| Act::SetAppearance { appearance: a.into() }.check(&w, &Anywhere);
+        assert!(look("B2-_xyZ09").is_ok());
+        assert!(look("").is_err() && look("a b").is_err() && look("a=").is_err() && look("é").is_err());
+        assert!(look(&"A".repeat(MAX_APPEARANCE)).is_ok() && look(&"A".repeat(MAX_APPEARANCE + 1)).is_err());
         let go = |x| Act::GoTo { frame: "f".into(), position: Vec3 { x, y: 0.0, z: 0.0 } }.check(&w, &Anywhere);
         assert!(go(1.0).is_ok() && go(500.0).is_err() && go(f64::NAN).is_err());
 

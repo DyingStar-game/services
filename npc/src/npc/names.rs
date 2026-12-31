@@ -38,6 +38,8 @@ impl NameGenerator {
         self.generate_with(&mut fake::rand::rng())
     }
 
+    /// Among the first names whose sex is known (`sex::of_name`): what the NPC looks like and how it speaks of itself
+    /// go with it.
     pub fn generate_with<R: RngExt + ?Sized>(&self, rng: &mut R) -> (String, String) {
         let total: u32 = LOCALES.iter().map(|(_, w)| w).sum();
         let mut pick = rng.random_range(0..total);
@@ -52,6 +54,17 @@ impl NameGenerator {
                 }
             })
             .map_or(Locale::Fr, |(l, _)| *l);
+        let mut drawn = Self::draw(locale, rng);
+        for _ in 0..100 {
+            if super::sex::of_name(&drawn.0).is_some() {
+                break;
+            }
+            drawn = Self::draw(locale, rng);
+        }
+        drawn
+    }
+
+    fn draw<R: RngExt + ?Sized>(locale: Locale, rng: &mut R) -> (String, String) {
         let (first, last): (String, String) = match locale {
             Locale::Fr => (FirstName(FR_FR).fake_with_rng(rng), LastName(FR_FR).fake_with_rng(rng)),
             Locale::En => (FirstName(EN).fake_with_rng(rng), LastName(EN).fake_with_rng(rng)),
@@ -101,7 +114,7 @@ mod tests {
                 format!("{f} {l}").to_lowercase()
             })
             .collect();
-        assert!(names.len() >= 1_990, "only {} distinct names out of 2000", names.len());
+        assert!(names.len() >= 1_980, "only {} distinct names out of 2000", names.len());
     }
 
     #[test]

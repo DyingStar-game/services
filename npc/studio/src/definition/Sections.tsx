@@ -76,6 +76,12 @@ export function Personality({ d, set, catalog }: { d: DefinitionForm; set: (patc
               onChange={(e) => setLlm({ persona: e.target.value || undefined })}
             />
             <small>{t('definition.threeFiveTraitsTone')}</small>
+            <small className="warn">{t('definition.personaIsTold')}</small>
+          </label>
+          <label>
+            {t('definition.onlyLanguage')}
+            <input value={d.llm.language ?? ''} placeholder={t('definition.onlyLanguageHint')} onChange={(e) => setLlm({ language: e.target.value || undefined })} />
+            <small>{t('definition.onlyLanguageHelp')}</small>
           </label>
           <SuggestPersona name={d.name} current={d.llm.persona ?? ''} onPick={(persona) => setLlm({ persona: persona || undefined })} />
           {advanced && (
