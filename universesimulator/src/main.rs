@@ -6,6 +6,7 @@ mod error;
 mod graph;
 mod import;
 mod metrics;
+mod population;
 mod pricing;
 mod routes;
 mod simulation;

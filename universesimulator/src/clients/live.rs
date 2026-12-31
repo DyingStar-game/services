@@ -78,6 +78,27 @@ impl SocialClient for HttpSocial {
         Ok(())
     }
 
+    async fn adopt_offices(&self, id: Uuid, offices: &[Office]) -> Result<bool> {
+        let answer: Option<Value> = optional(self.0.put(&format!("/politics/{id}/offices"), &json!({ "offices": offices })).await)?;
+        // No such route in a social from before the offices: the usual titles stay.
+        Ok(answer.is_some_and(|a| a["adopted"] == true))
+    }
+
+    async fn set_npc_only(&self, id: Uuid, npc_only: bool) -> Result<()> {
+        // No such route in a social from before it: left as it was.
+        let _: Option<Value> = optional(self.0.put(&format!("/politics/{id}/npc-only"), &json!({ "npcOnly": npc_only })).await)?;
+        Ok(())
+    }
+
+    async fn ensure_company(&self, company: &WorldCompany) -> Result<Uuid> {
+        #[derive(Deserialize)]
+        struct Created {
+            id: Uuid,
+        }
+        let created: Created = self.0.put(&format!("/corporations/by-ticker/{}", enc(&company.ticker)), &json!(company)).await?;
+        Ok(created.id)
+    }
+
     async fn ancestors(&self, id: Uuid) -> Result<Vec<PoliticalEntity>> {
         self.0.get(&format!("/politics/{id}/ancestors")).await
     }

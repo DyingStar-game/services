@@ -27,6 +27,16 @@ pub struct FakeMission {
 #[derive(Default)]
 pub struct FakeState {
     pub entities: HashMap<Uuid, PoliticalEntity>,
+    /// By ticker.
+    pub companies: HashMap<String, (Uuid, WorldCompany)>,
+    /// The account has not the role to found them.
+    pub refuses_companies: bool,
+    /// The powers whose offices are kept for NPCs.
+    pub npc_only: std::collections::HashSet<Uuid>,
+    /// Tickers players took first.
+    pub players_tickers: Vec<String>,
+    /// Offices given to an entity (the usual ones otherwise).
+    pub offices: HashMap<Uuid, Vec<Office>>,
     pub stacks: HashMap<(Holder, String), i64>,
     pub holds: HashMap<Uuid, FakeHold>,
     pub missions: HashMap<Uuid, FakeMission>,
@@ -161,6 +171,25 @@ impl SocialClient for FakeWorld {
             e.parent_id = parent_id;
             Ok(())
         })
+    }
+
+    async fn adopt_offices(&self, id: Uuid, offices: &[Office]) -> Result<bool> {
+        Ok(self.with(|s| s.offices.insert(id, offices.to_vec()).is_none()))
+    }
+
+    async fn set_npc_only(&self, id: Uuid, npc_only: bool) -> Result<()> {
+        self.with(|s| if npc_only { s.npc_only.insert(id) } else { s.npc_only.remove(&id) });
+        Ok(())
+    }
+
+    async fn ensure_company(&self, company: &WorldCompany) -> Result<Uuid> {
+        if self.with(|s| s.refuses_companies) {
+            return Err(err("social", 403, "FORBIDDEN"));
+        }
+        if self.with(|s| s.players_tickers.contains(&company.ticker)) {
+            return Err(err("social", 409, "CONFLICT"));
+        }
+        Ok(self.with(|s| s.companies.entry(company.ticker.clone()).or_insert_with(|| (Uuid::new_v4(), company.clone())).0))
     }
 
     async fn ancestors(&self, id: Uuid) -> Result<Vec<PoliticalEntity>> {

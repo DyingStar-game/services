@@ -1017,6 +1017,479 @@ paths:
           description: Cancelled
         '409':
           $ref: '#/components/responses/Error'
+  /api/villages/{id}/population:
+    get:
+      tags:
+      - Reads
+      operationId: getVillagePopulation
+      summary: What the game reads to draw a village's crowd (numbers and a seed, never a list of people)
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: Facts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VillageFacts'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/internal/population/presence:
+    put:
+      tags:
+      - Internal
+      operationId: putPopulationPresence
+      summary: The game server says in which villages players are (replaces the previous list; unknown villages are skipped)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - villages
+              properties:
+                villages:
+                  type: array
+                  maxItems: 5000
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required:
+                    - villageId
+                    - players
+                    properties:
+                      villageId:
+                        $ref: '#/components/schemas/Uuid'
+                      players:
+                        type: integer
+                        minimum: 0
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - saved
+                properties:
+                  saved:
+                    type: integer
+        '400':
+          $ref: '#/components/responses/Error'
+  /api/internal/population/kept:
+    put:
+      tags:
+      - Internal
+      operationId: putPopulationKept
+      summary: The NPC client says which citizens count for players; the monthly transfers spare them (replaces the previous list; unknown villages are skipped)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [villages]
+              properties:
+                villages:
+                  type: array
+                  maxItems: 5000
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [villageId, citizens]
+                    properties:
+                      villageId:
+                        $ref: '#/components/schemas/Uuid'
+                      citizens:
+                        type: array
+                        maxItems: 200
+                        items:
+                          type: integer
+                          minimum: 0
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [saved]
+                properties:
+                  saved:
+                    type: integer
+        '400':
+          $ref: '#/components/responses/Error'
+  /api/internal/population/embodiments:
+    get:
+      tags:
+      - Internal
+      operationId: listEmbodiments
+      summary: The characters the game should have a body for (holders of a post) and how far each one is
+      parameters:
+      - name: village
+        in: query
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: Embodiments
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Embodiment'
+  /api/internal/population/embodiments/{id}:
+    put:
+      tags:
+      - Internal
+      operationId: putEmbodiment
+      summary: 'Moves an embodiment on: requested, arriving, embodied, released (released can be requested again)'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: The notable
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - state
+              properties:
+                state:
+                  type: string
+                  enum:
+                  - requested
+                  - arriving
+                  - embodied
+                  - released
+                npcId:
+                  $ref: '#/components/schemas/Uuid'
+                arrivalVillageId:
+                  $ref: '#/components/schemas/Uuid'
+                  description: The village Horizon chose for the NPC, noted after its arrival
+      responses:
+        '200':
+          description: The embodiment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Embodiment'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/admin/population/notables:
+    get:
+      tags:
+      - Admin
+      operationId: listNotables
+      parameters:
+      - name: village
+        in: query
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      - name: alive
+        in: query
+        schema:
+          type: boolean
+          default: true
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          default: 500
+      responses:
+        '200':
+          description: Notables, oldest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Notable'
+  /api/admin/population/reset:
+    post:
+      tags:
+      - Admin
+      operationId: resetPopulation
+      summary: Start the population over at a given size per village (the tiers of a performance test)
+      description: Empties the cohorts, the notables with their funds, posts and embodiments, puts the clock back to zero and, with perVillage, gives every village that many inhabitants. The engine founds its cohorts again at the next tick. History and settings stay. Admin only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                perVillage: { type: integer, minimum: 1, maximum: 10000000 }
+                villageId: { type: string, format: uuid, description: Only this village starts over (a tier on one village, e.g. M0001); absent, all of them and the clock too }
+                confirm: { type: boolean, description: Must be true }
+      responses:
+        '200':
+          description: The engine state after the reset
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/admin/population/posts:
+    get:
+      tags:
+      - Admin
+      operationId: listPosts
+      summary: Posts (mayor, merchant, storekeeper...) of the villages and who holds them
+      parameters:
+      - name: village
+        in: query
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: Posts
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        villageId: { $ref: '#/components/schemas/Uuid' }
+                        post: { type: string }
+                        holder: { type: string, format: uuid, nullable: true }
+                        vacantSinceYears: { type: number, nullable: true }
+  /api/admin/villages/{id}/posts/{post}:
+    put:
+      tags:
+      - Admin
+      operationId: putPostHolder
+      summary: Name the holder of a post by hand (admin), whatever its filling rule; null leaves it vacant
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      - name: post
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [notableId]
+              properties:
+                notableId: { type: string, format: uuid, nullable: true }
+      responses:
+        '200':
+          description: The village's posts after the change
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/admin/population:
+    get:
+      tags:
+      - Admin
+      operationId: getPopulation
+      summary: Population engine clock and the neutral defaults of every setting
+      responses:
+        '200':
+          description: State
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - state
+                - defaults
+                properties:
+                  state:
+                    $ref: '#/components/schemas/PopulationState'
+                  defaults:
+                    type: object
+                    additionalProperties:
+                      type: number
+    put:
+      tags:
+      - Admin
+      operationId: updatePopulation
+      summary: Starts or stops the engine (observation mode) and sets its seed
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled:
+                  type: boolean
+                  description: Starting again does not replay the time it was stopped
+                seed:
+                  type: integer
+                  format: int64
+      responses:
+        '200':
+          description: State
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - state
+                properties:
+                  state:
+                    $ref: '#/components/schemas/PopulationState'
+  /api/admin/population/settings:
+    get:
+      tags:
+      - Admin
+      operationId: listPopulationSettings
+      summary: The overrides stored (the code's neutral default applies to the rest)
+      responses:
+        '200':
+          description: Overrides
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PopulationSetting'
+    put:
+      tags:
+      - Admin
+      operationId: putPopulationSetting
+      summary: Sets or removes (value null) one setting, live; layers are default, type, village
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - scope
+              - key
+              properties:
+                scope:
+                  type: string
+                  enum:
+                  - default
+                  - type
+                  - village
+                scopeKey:
+                  type: string
+                  description: Village type, or village id; empty for default
+                key:
+                  type: string
+                value:
+                  type:
+                  - number
+                  - 'null'
+      responses:
+        '204':
+          description: Saved
+        '400':
+          $ref: '#/components/responses/Error'
+  /api/admin/population/history:
+    get:
+      tags:
+      - Admin
+      operationId: getPopulationHistory
+      summary: Cohorts and flows per village and demographic day, latest first
+      parameters:
+      - name: village
+        in: query
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          default: 500
+      responses:
+        '200':
+          description: History
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PopulationDay'
+  /api/admin/population/economy:
+    get:
+      tags:
+      - Admin
+      operationId: getPopulationEconomy
+      summary: What the crowd of each village earned and spent (setting crowd_economy; in observation, no economie account)
+      parameters:
+      - name: village
+        in: query
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: One row per village that has a fund
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                - powers
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/VillageEconomy'
+                  powers:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PowerBooks'
   /api/admin/simulation:
     get:
       tags:
@@ -1857,6 +2330,8 @@ components:
       - villageId
       - resourceId
       - ratePerHour
+      - storedRatePerHour
+      - perThousand
       - carry
       - source
       properties:
@@ -1868,7 +2343,13 @@ components:
           $ref: '#/components/schemas/Uuid'
         ratePerHour:
           type: number
-          description: 'Positive: production; negative: consumption (units per game hour)'
+          description: 'Positive: production; negative: consumption (units per game hour). Effective rate: for a per-thousand flow, the stored rate times the village population / 1000'
+        storedRatePerHour:
+          type: number
+          description: Rate as stored (for 1000 inhabitants when perThousand)
+        perThousand:
+          type: boolean
+          description: The stored rate is for 1000 inhabitants and follows the village population
         carry:
           type: number
         source:
@@ -1895,6 +2376,10 @@ components:
           $ref: '#/components/schemas/Uuid'
         ratePerHour:
           type: number
+        perThousand:
+          type: boolean
+          default: false
+          description: ratePerHour is for 1000 inhabitants and follows the village population
         source:
           type: string
           enum:
@@ -2467,6 +2952,365 @@ components:
           enum:
           - live
           - dryrun
+    Embodiment:
+      type: object
+      required:
+      - notableId
+      - villageId
+      - appearanceUuid
+      - traits
+      - bornYears
+      - wealthShare
+      - state
+      properties:
+        notableId:
+          $ref: '#/components/schemas/Uuid'
+        villageId:
+          $ref: '#/components/schemas/Uuid'
+        post:
+          type:
+          - string
+          - 'null'
+        appearanceUuid:
+          $ref: '#/components/schemas/Uuid'
+        traits:
+          type: object
+          additionalProperties: true
+        bornYears:
+          type: number
+        wealthShare:
+          type: integer
+        state:
+          type: string
+        npcId:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        arrivalVillageId:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+    VillageFacts:
+      type: object
+      required:
+      - villageId
+      - children
+      - adults
+      - elders
+      - total
+      - notables
+      - crowd
+      - drawCap
+      - statuses
+      - heads
+      - officers
+      - workIsShort
+      - transferDays
+      - kept
+      - curfewHour
+      - hourShift
+      - events
+      - revision
+      - identitySeed
+      - playersPresent
+      - live
+      properties:
+        villageId:
+          $ref: '#/components/schemas/Uuid'
+        children:
+          type: integer
+        adults:
+          type: integer
+        elders:
+          type: integer
+        total:
+          type: integer
+        notables:
+          type: integer
+        crowd:
+          type: integer
+          description: Background citizens to draw, numbered 0..crowd (the inhabitants that are not notables, on a fixed grid so the figure only moves when the village really changed)
+        drawCap:
+          type: integer
+          description: The most citizens a client draws (setting crowd_draw_cap of the village; 0 = the client's own default)
+        statuses:
+          type: object
+          description: Shares (0..1) of the statuses among those who work at the village's production (settings status_*_share of the village); the rest are itinerant workers
+          required:
+          - refugee
+          - worker
+          - foreman
+          properties:
+            refugee:
+              type: number
+            worker:
+              type: number
+            foreman:
+              type: number
+        heads:
+          type: array
+          description: Heads of the power's companies who live here, by ticker; the game gives each a citizen
+          items:
+            type: object
+            required: [corporationId, name, title]
+            properties:
+              corporationId:
+                $ref: '#/components/schemas/Uuid'
+              name:
+                type: string
+              title:
+                type: string
+        officers:
+          type: array
+          description: Offices of the village its citizens hold; the game gives each a citizen
+          items:
+            type: object
+            required: [entityId, name, title]
+            properties:
+              entityId:
+                $ref: '#/components/schemas/Uuid'
+              name:
+                type: string
+              title:
+                type: string
+        workIsShort:
+          type: boolean
+          description: The village lacks goods to work (only with crowd_economy)
+        transferDays:
+          type: number
+          description: Real days an itinerant worker stays at most before another takes their place (0 = never)
+        kept:
+          type: array
+          description: Citizens the transfers spare (they count for players)
+          items:
+            type: integer
+        curfewHour:
+          type: number
+          description: Hour of the village's day (0..24) the itinerant workers are in by (0 = no curfew)
+        hourShift:
+          type: number
+          description: Hours the village's day is moved on by, to look at another hour (setting crowd_hour_shift; 0 otherwise)
+        events:
+          type: object
+          required: [inspection, convoy]
+          properties:
+            inspection:
+              type: [array, 'null']
+              description: An officer of the power's police visits, from and to (unix seconds; told two hours ahead)
+              items:
+                type: integer
+              minItems: 2
+              maxItems: 2
+            convoy:
+              type: [object, 'null']
+              description: >-
+                The last convoy of refugees, or the next one from two days before it. It brings people and takes away those
+                who came with the one before (counted in statuses.refugee)
+              required: [at, number, share, until]
+              properties:
+                at:
+                  type: integer
+                  description: Unix seconds; the game has it pass at a fixed hour of the village's day this moment is in
+                number:
+                  type: integer
+                  description: Its rank since the epoch; whom it brought are known by it
+                share:
+                  type: number
+                  description: The share of the production's posts it changes the people of
+                until:
+                  type: integer
+                  description: The village talks of it until then (unix seconds)
+        revision:
+          type: integer
+          description: The simulation step these figures belong to (0 while not live). The same revision means the same figures for everyone; the figures and the revision are read in one snapshot
+        identitySeed:
+          type: string
+          description: The game draws the same crowd from it on every machine
+        playersPresent:
+          type: integer
+          description: Players the game server reported in the last 5 minutes
+        live:
+          type: boolean
+          description: False while the engine is off or has not reached the village; the figures are then the world file's
+    Notable:
+      type: object
+      required:
+      - id
+      - villageId
+      - bornYears
+      - appearanceUuid
+      - traits
+      - wealthShare
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        villageId:
+          $ref: '#/components/schemas/Uuid'
+        bornYears:
+          type: number
+          description: Demographic years of the engine's clock, negative when born before it started
+        diedYears:
+          type:
+          - number
+          - 'null'
+        appearanceUuid:
+          $ref: '#/components/schemas/Uuid'
+        traits:
+          type: object
+          additionalProperties: true
+        parentA:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        parentB:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        wealthShare:
+          type: integer
+    PopulationState:
+      type: object
+      required:
+      - enabled
+      - seed
+      - years
+      properties:
+        enabled:
+          type: boolean
+        seed:
+          type: integer
+          format: int64
+        years:
+          type: number
+          description: Demographic age of the world
+        lastStepAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+    PopulationSetting:
+      type: object
+      required:
+      - scope
+      - scopeKey
+      - key
+      - value
+      properties:
+        scope:
+          type: string
+        scopeKey:
+          type: string
+        key:
+          type: string
+        value:
+          type: number
+    VillageEconomy:
+      type: object
+      description: fund + spent + imported - wagesPaid only moves with the estates of notables. Totals since the switch was turned on.
+      required: [villageId, fund, coupons, wagesPaid, spent, imported, convoys, couponsIssued, couponsSpent, activity, hardship]
+      properties:
+        villageId:
+          $ref: '#/components/schemas/Uuid'
+        fund:
+          type: integer
+          format: int64
+          description: What everybody but the notables holds together
+        coupons:
+          type: integer
+          format: int64
+        wagesPaid:
+          type: integer
+          format: int64
+        spent:
+          type: integer
+          format: int64
+          description: Went back to the sovereign power (lodging, shops)
+        imported:
+          type: integer
+          format: int64
+          description: Left the planet (goods executives import)
+        convoys:
+          type: integer
+          format: int64
+          description: What the power bought off the planet for the work nobody supplied (crowd_activity_floor)
+        couponsIssued:
+          type: integer
+          format: int64
+        couponsSpent:
+          type: integer
+          format: int64
+        activity:
+          type: number
+          description: Share of its work the village could do at the last step (0 to 1)
+        hardship:
+          type: number
+          description: Share of their lodging that those paid by the task could not pay at the last step (0 to 1)
+    PowerBooks:
+      type: object
+      description: A power's accounts with its crowd; toIssue = wagesPaid + convoys - returned = abroad + held.
+      required: [federationId, code, wagesPaid, convoys, returned, toIssue, abroad, held, unaccounted]
+      properties:
+        federationId:
+          $ref: '#/components/schemas/Uuid'
+        code:
+          type: string
+        wagesPaid:
+          type: integer
+          format: int64
+        convoys:
+          type: integer
+          format: int64
+        returned:
+          type: integer
+          format: int64
+          description: Lodging and shops
+        toIssue:
+          type: integer
+          format: int64
+          description: What the power must issue or earn elsewhere
+        abroad:
+          type: integer
+          format: int64
+        held:
+          type: integer
+          format: int64
+          description: With the inhabitants, or left to their village
+        unaccounted:
+          type: integer
+          format: int64
+          description: 0, or money was made or lost
+    PopulationDay:
+      type: object
+      required:
+      - day
+      - villageId
+      - children
+      - adults
+      - elders
+      - births
+      - deaths
+      - arrivals
+      - departures
+      properties:
+        day:
+          type: string
+          format: date
+        villageId:
+          $ref: '#/components/schemas/Uuid'
+        children:
+          type: integer
+        adults:
+          type: integer
+        elders:
+          type: integer
+        births:
+          type: integer
+        deaths:
+          type: integer
+        arrivals:
+          type: integer
+        departures:
+          type: integer
     TickReport:
       type: object
       required:
@@ -2506,6 +3350,12 @@ components:
           type: integer
         minted:
           type: integer
+        populationSteps:
+          type: integer
+          description: Hourly steps of the population engine replayed by this tick
+        populationTotal:
+          type: integer
+          description: Living total after them (0 when the engine is off)
         errors:
           type: array
           items:
@@ -2609,6 +3459,8 @@ components:
       - politicalEntityId
       - entitiesCreated
       - entitiesFound
+      - officesAdopted
+      - companies
       - resources
       - villages
       - warehouses
@@ -2628,6 +3480,15 @@ components:
           $ref: '#/components/schemas/Uuid'
         entitiesCreated:
           type: integer
+        companies:
+          type: integer
+          description: Companies of the world file (`federation.companies`), corporations in social.
+        companiesRefused:
+          type: [string, 'null']
+          description: Why social did not take them; the rest of the world is imported all the same.
+        officesAdopted:
+          type: integer
+          description: Entities that took the offices of the world file (`federation.offices`).
         entitiesFound:
           type: integer
         resources:

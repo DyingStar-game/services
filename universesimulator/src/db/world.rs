@@ -619,7 +619,11 @@ pub struct Flow {
     pub id: Uuid,
     pub village_id: Uuid,
     pub resource_id: Uuid,
+    /// Effective rate: for a per-thousand flow, the stored rate times the village's population / 1000.
     pub rate_per_hour: f64,
+    /// Rate as stored (for 1000 people when `per_thousand`).
+    pub stored_rate_per_hour: f64,
+    pub per_thousand: bool,
     pub carry: f64,
     pub source: String,
     pub label: Option<String>,
@@ -631,6 +635,9 @@ pub struct FlowInput {
     pub village_id: Uuid,
     pub resource_id: Uuid,
     pub rate_per_hour: f64,
+    /// `rate_per_hour` is for 1000 inhabitants and follows the village's population.
+    #[serde(default)]
+    pub per_thousand: bool,
     #[serde(default = "manual")]
     pub source: String,
     pub label: Option<String>,
@@ -640,14 +647,24 @@ fn manual() -> String {
     "manual".into()
 }
 
-const FLOW_COLS: &str = "id, village_id, resource_id, rate_per_hour, carry, source, label";
+/// Flow columns, read through the village for the effective rate. The population read here is the one place
+/// where the living population (cohorts) replaces `villages.population`: only when the default setting
+/// `couple_economy` is 1 (off at the start: the population does not act on prices and missions until asked)
+/// and the village has cohorts. A per-village or per-type override of that setting does not apply here.
+const FLOW_SELECT: &str = "SELECT f.id, f.village_id, f.resource_id,
+        CASE WHEN f.per_thousand THEN f.rate_per_hour * COALESCE(
+            (SELECT sum(c.count) FROM population_cohorts c WHERE c.village_id = v.id
+               AND COALESCE((SELECT s.value FROM population_settings s WHERE s.scope = 'default' AND s.key = 'couple_economy'), 0) >= 1),
+            v.population) / 1000.0 ELSE f.rate_per_hour END AS rate_per_hour,
+        f.rate_per_hour AS stored_rate_per_hour, f.per_thousand, f.carry, f.source, f.label
+     FROM village_flows f JOIN villages v ON v.id = f.village_id";
 
 pub async fn list_flows(pool: &PgPool, village: Option<Uuid>, federation: Option<Uuid>) -> Result<Vec<Flow>> {
     Ok(sqlx::query_as(&format!(
-        "SELECT {FLOW_COLS} FROM village_flows f
-         WHERE ($1::UUID IS NULL OR village_id = $1)
-           AND ($2::UUID IS NULL OR EXISTS (SELECT 1 FROM villages v WHERE v.id = f.village_id AND v.federation_id = $2 AND v.active))
-         ORDER BY created_at"
+        "{FLOW_SELECT}
+         WHERE ($1::UUID IS NULL OR f.village_id = $1)
+           AND ($2::UUID IS NULL OR (v.federation_id = $2 AND v.active))
+         ORDER BY f.created_at"
     ))
     .bind(village)
     .bind(federation)
@@ -655,18 +672,24 @@ pub async fn list_flows(pool: &PgPool, village: Option<Uuid>, federation: Option
     .await?)
 }
 
+async fn get_flow(pool: &PgPool, id: Uuid) -> Result<Option<Flow>> {
+    Ok(sqlx::query_as(&format!("{FLOW_SELECT} WHERE f.id = $1")).bind(id).fetch_optional(pool).await?)
+}
+
 pub async fn create_flow(pool: &PgPool, f: &FlowInput) -> Result<Flow> {
-    Ok(sqlx::query_as(&format!(
-        "INSERT INTO village_flows (village_id, resource_id, rate_per_hour, source, label)
-         VALUES ($1, $2, $3, $4, $5) RETURNING {FLOW_COLS}"
-    ))
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO village_flows (village_id, resource_id, rate_per_hour, per_thousand, source, label)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+    )
     .bind(f.village_id)
     .bind(f.resource_id)
     .bind(f.rate_per_hour)
+    .bind(f.per_thousand)
     .bind(&f.source)
     .bind(&f.label)
     .fetch_one(pool)
-    .await?)
+    .await?;
+    Ok(get_flow(pool, id).await?.expect("flow just created"))
 }
 
 /// Import: one flow per (village, resource, source), created only when missing.
@@ -692,17 +715,22 @@ pub async fn update_flow(pool: &PgPool, id: Uuid, rate_per_hour: Option<f64>, la
         None => (false, None),
         Some(l) => (true, l.filter(|s| !s.trim().is_empty())),
     };
-    Ok(sqlx::query_as(&format!(
+    let updated = sqlx::query(
         "UPDATE village_flows SET rate_per_hour = COALESCE($2, rate_per_hour),
             label = CASE WHEN $3 THEN $4 ELSE label END, updated_at = now()
-         WHERE id = $1 RETURNING {FLOW_COLS}"
-    ))
+         WHERE id = $1",
+    )
     .bind(id)
     .bind(rate_per_hour)
     .bind(set_label)
     .bind(label)
-    .fetch_optional(pool)
-    .await?)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    if updated == 0 {
+        return Ok(None);
+    }
+    get_flow(pool, id).await
 }
 
 pub async fn set_flow_carry(tx: &mut Transaction<'_, Postgres>, id: Uuid, carry: f64) -> Result<()> {

@@ -7,6 +7,7 @@ pub mod sales;
 pub mod health;
 pub mod inspections;
 pub mod machines;
+pub mod population;
 pub mod reads;
 pub mod views;
 
@@ -29,6 +30,7 @@ fn reads() -> Router<AppState> {
         .route("/breakdowns", get(machines::broken))
         .route("/villages", get(reads::villages))
         .route("/villages/{id}", get(reads::village))
+        .route("/villages/{id}/population", get(population::village_facts))
         .route("/warehouses", get(reads::warehouses))
         .route("/warehouses/{id}", get(reads::warehouse))
         .route("/entities", get(reads::entities))
@@ -51,6 +53,10 @@ pub fn build(st: AppState) -> Router {
         .route("/machines", put(machines::list))
         .route("/breakdowns/{id}/repaired", put(machines::repaired))
         .route("/damages", put(damages::report))
+        .route("/population/presence", put(population::put_presence))
+        .route("/population/kept", put(population::put_kept))
+        .route("/population/embodiments", get(population::embodiments))
+        .route("/population/embodiments/{id}", put(population::put_embodiment))
         .route("/orders", post(admin::create_order_internal))
         .layer(middleware::from_fn_with_state(st.clone(), auth::service_layer));
 
@@ -84,6 +90,15 @@ pub fn build(st: AppState) -> Router {
         // Orders
         .route("/orders", post(admin::create_order_admin))
         .route("/orders/{id}/cancel", post(admin::cancel_order))
+        // Population engine (observation mode)
+        .route("/population", get(population::state).put(population::update_state))
+        .route("/population/settings", get(population::list_settings).put(population::put_setting))
+        .route("/population/history", get(population::history))
+        .route("/population/economy", get(population::economy))
+        .route("/population/notables", get(population::notables))
+        .route("/population/reset", post(population::reset))
+        .route("/population/posts", get(population::posts))
+        .route("/villages/{id}/posts/{post}", put(population::put_post))
         // Simulation
         .route("/simulation", get(admin::simulation_state))
         .route("/simulation/tick", post(admin::force_tick))

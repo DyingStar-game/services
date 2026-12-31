@@ -20,7 +20,59 @@
     "freightRatePerTkm": 50.0,
     "urgencyMax": 1.0,
     "minerShare": 0.6,
-    "legBaseReward": 2000
+    "legBaseReward": 2000,
+    "npcOnly": true,
+    "citizenOffices": ["Second", "Greffier"],
+    "population": {
+      "defaults": {
+        "crowd_economy": 1,
+        "crowd_activity_floor": 0.4,
+        "pay_itinerant_day": 60,
+        "pay_refugee_day": 60,
+        "pay_refugee_coupon_share": 0.5,
+        "pay_worker_hour": 12,
+        "pay_foreman_hour": 18,
+        "pay_executive_day": 900,
+        "executive_import_share": 0.6,
+        "lodging_itinerant_night": 15,
+        "lodging_refugee_month": 600,
+        "lodging_resident_month": 1200,
+        "crowd_spend_share_day": 0.25
+      },
+      "byType": { "factory": { "service_worker_share": 0.03, "service_executive_share": 0.009 } }
+    },
+    "companies": [
+      { "ticker": "ARES", "name": "ARES", "description": "La mégacorporation qui exploite Sandbox. Dix filiales, une seule direction : la Chambre." },
+      { "ticker": "AMIN", "name": "ARES Mining", "description": "Extrait et raffine le minerai.", "parent": "ARES", "headTitle": "Généralissime" },
+      { "ticker": "AHAU", "name": "ARES Hauling", "description": "Transporte les marchandises et les gens.", "parent": "ARES", "headTitle": "Généralissime" },
+      { "ticker": "AMAC", "name": "ARES Machinery", "description": "Construit et répare les machines et les véhicules.", "parent": "ARES", "headTitle": "Généralissime" },
+      { "ticker": "AENE", "name": "ARES Energy", "description": "Fournit l'électricité.", "parent": "ARES", "headTitle": "Généralissime" },
+      { "ticker": "APHA", "name": "ARES Pharma", "description": "Fabrique les médicaments.", "parent": "ARES", "headTitle": "Généralissime" },
+      { "ticker": "ALIV", "name": "ARES Living", "description": "Fournit la nourriture et les vêtements.", "parent": "ARES", "headTitle": "Généralissime" },
+      { "ticker": "ASEC", "name": "ARES Security", "description": "Garde les sites et surveille les convois.", "parent": "ARES", "headTitle": "Généralissime" },
+      { "ticker": "ASCI", "name": "ARES Science", "description": "Fait la recherche.", "parent": "ARES", "headTitle": "Généralissime" },
+      { "ticker": "ACOR", "name": "ARES Corp", "description": "Gère l'argent et le personnel.", "parent": "ARES", "headTitle": "Généralissime" },
+      { "ticker": "AINF", "name": "ARES Infra", "description": "Bâtit les villages, les villes et les routes.", "parent": "ARES", "headTitle": "Généralissime" }
+    ],
+    "offices": {
+      "commune": [
+        { "name": "Directeur de site", "isHead": true },
+        { "name": "Second", "priority": 50, "permissions": ["manage_members"] },
+        { "name": "Géomètre", "priority": 20 },
+        { "name": "Technologiste", "priority": 20 },
+        { "name": "Logisticien", "priority": 20 },
+        { "name": "Greffier", "priority": 20 },
+        { "name": "Résident", "isDefault": true }
+      ],
+      "federation": [
+        { "name": "Secrétaire général", "isHead": true },
+        { "name": "Doyen", "priority": 80 },
+        { "name": "Directeurissime", "priority": 60 },
+        { "name": "Généralissime", "priority": 50 },
+        { "name": "Maréchal", "priority": 40 },
+        { "name": "Employé", "isDefault": true }
+      ]
+    }
   },
   "resources": [
     {

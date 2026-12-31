@@ -14,9 +14,10 @@ use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 use uuid::Uuid;
 
-use crate::clients::{Holder, PoiItem, PoliticalEntity};
+use crate::clients::{Holder, Office, PoiItem, PoliticalEntity, WorldCompany};
 use crate::db::{catalog::{self, Federation, FederationInput, Resource, ResourceInput}, history, world::{self, CachedEntity, FlowInput, MineralSourceInput, PoiCache, VillageInput, VillagePolicy}};
 use crate::error::{AppError, Result};
+use crate::population::Settings;
 use crate::state::AppState;
 
 /// Persistence object types.
@@ -53,6 +54,62 @@ pub struct FederationFile {
     /// Minted once when the treasury is empty.
     #[serde(default)]
     pub initial_treasury: i64,
+    /// The offices of this power, by level of political entity (`commune`, `federation`…): each people names its own
+    /// (a mayor here, a « directeur de site » there). A level left out keeps social's usual ones, and an entity whose
+    /// offices somebody has changed keeps them.
+    #[serde(default)]
+    pub offices: BTreeMap<String, Vec<Office>>,
+    /// Its companies, a holding before its subsidiaries: corporations in social, their head vacant.
+    #[serde(default)]
+    pub companies: Vec<CompanyFile>,
+    /// Its offices and companies are held by NPCs alone: no player gets one.
+    #[serde(default)]
+    pub npc_only: bool,
+    /// The offices of a village its citizens hold, by the titles of `offices.commune`.
+    #[serde(default)]
+    pub citizen_offices: Vec<String>,
+    /// Settings of the population (`population::settings`) for its villages, unless somebody has set them since.
+    #[serde(default)]
+    pub population: PopulationFile,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PopulationFile {
+    #[serde(default)]
+    pub defaults: BTreeMap<String, f64>,
+    #[serde(default)]
+    pub by_type: BTreeMap<String, BTreeMap<String, f64>>,
+}
+
+impl PopulationFile {
+    fn layers(&self) -> impl Iterator<Item = (&str, &str, &BTreeMap<String, f64>)> {
+        std::iter::once(("default", "", &self.defaults)).chain(self.by_type.iter().map(|(t, s)| ("type", t.as_str(), s)))
+    }
+
+    /// A misspelt setting would be ignored in silence.
+    fn check(&self) -> Result<()> {
+        for (_, _, settings) in self.layers() {
+            if let Some(key) = settings.keys().find(|k| !Settings::known_keys().any(|known| known == *k)) {
+                return Err(AppError::BadRequest(format!("federation.population: unknown setting {key}")));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CompanyFile {
+    pub ticker: String,
+    pub name: String,
+    pub description: Option<String>,
+    /// Ticker of its holding, listed before it.
+    pub parent: Option<String>,
+    /// What its head is called. With one, a citizen of a village is that person; without, nobody on this planet is.
+    pub head_title: Option<String>,
+    /// The village its head lives in, by name; one of its own among the villages otherwise.
+    pub seat: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -187,6 +244,13 @@ pub struct ImportReport {
     pub political_entity_id: Uuid,
     pub entities_created: usize,
     pub entities_found: usize,
+    /// Entities that took the offices of the world file.
+    pub offices_adopted: usize,
+    pub companies: usize,
+    /// Settings of the population the file proposed and nobody had set.
+    pub settings_proposed: usize,
+    /// Why the companies could not be founded (social refused); the rest of the world is imported all the same.
+    pub companies_refused: Option<String>,
     pub resources: usize,
     pub villages: usize,
     pub warehouses: usize,
@@ -207,6 +271,90 @@ pub struct ImportReport {
     pub villages_gone: Vec<String>,
     /// Villages turned on again: their depots are back.
     pub villages_back: Vec<String>,
+}
+
+/// Every list has one head and one default office, or social would refuse it halfway through the import.
+fn check_offices(offices: &BTreeMap<String, Vec<Office>>) -> Result<()> {
+    for (level, list) in offices {
+        let one = |of: fn(&Office) -> bool| list.iter().filter(|o| of(o)).count() == 1;
+        if !one(|o| o.is_head) || !one(|o| o.is_default) || list.iter().any(|o| o.is_head && o.is_default) {
+            return Err(AppError::BadRequest(format!("federation.offices.{level}: exactly one head and one default office, not the same")));
+        }
+    }
+    Ok(())
+}
+
+/// A citizen holds an office the villages have, neither the head's (a notable's) nor the one everybody has.
+fn check_citizen_offices(f: &FederationFile) -> Result<()> {
+    let list = f.offices.get("commune").map(Vec::as_slice).unwrap_or_default();
+    match f.citizen_offices.iter().find(|name| !list.iter().any(|o| o.name == **name && !o.is_head && !o.is_default)) {
+        Some(name) => Err(AppError::BadRequest(format!("federation.citizenOffices: {name} is no office of offices.commune a citizen can hold"))),
+        None => Ok(()),
+    }
+}
+
+/// The companies of the power, and the village each head lives in: the file's, else the one it has, else one of its own
+/// as long as there are enough villages.
+async fn found_companies(st: &AppState, fed: &Federation, companies: &[CompanyFile], villages: &[(Uuid, String)], report: &mut ImportReport) -> Result<()> {
+    let mut ids: HashMap<&str, Uuid> = HashMap::new();
+    let mut by_name: Vec<&(Uuid, String)> = villages.iter().collect();
+    by_name.sort_by(|a, b| a.1.cmp(&b.1));
+    let headed: Vec<&str> = companies.iter().filter(|c| c.head_title.is_some()).map(|c| c.ticker.as_str()).collect();
+    for c in companies {
+        let parent_id = match &c.parent {
+            Some(p) if !companies.iter().take_while(|o| o.ticker != c.ticker).any(|o| o.ticker == *p) => {
+                return Err(AppError::BadRequest(format!("company {}: its parent {p} is not listed before it", c.ticker)));
+            }
+            // None too when players have the parent's ticker.
+            Some(p) => ids.get(p.as_str()).copied(),
+            None => None,
+        };
+        let wanted = WorldCompany {
+            ticker: c.ticker.clone(),
+            name: c.name.clone(),
+            description: c.description.clone(),
+            ceo_title: c.head_title.clone(),
+            parent_id,
+            political_entity_id: fed.political_entity_id,
+        };
+        let id = match st.clients.social.ensure_company(&wanted).await {
+            Ok(id) => id,
+            // A corporation of players has the ticker or the name: it stays theirs, the others are founded.
+            Err(e) if e.upstream_status() == Some(409) => {
+                warn!(company = %c.ticker, error = %e, "company not founded");
+                report.companies_refused = Some(format!("{}: {e}", c.ticker));
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        ids.insert(&c.ticker, id);
+        let named = c.seat.as_ref().and_then(|s| by_name.iter().find(|v| v.1 == *s)).map(|v| v.0);
+        let own = headed.iter().position(|t| *t == c.ticker).filter(|_| !by_name.is_empty()).map(|i| by_name[i * by_name.len() / headed.len().max(1)].0);
+        sqlx::query(
+            "INSERT INTO companies (corporation_id, federation_id, ticker, name, head_title, seat_village_id)
+             VALUES ($1, $2, $3, $4, $5, COALESCE($6, $7))
+             ON CONFLICT (federation_id, ticker) DO UPDATE SET corporation_id = $1, name = $4, head_title = $5,
+                seat_village_id = COALESCE($6, companies.seat_village_id, $7)",
+        )
+        .bind(id)
+        .bind(fed.id)
+        .bind(&c.ticker)
+        .bind(&c.name)
+        .bind(&c.head_title)
+        .bind(named)
+        .bind(own)
+        .execute(&st.pool)
+        .await?;
+        report.companies += 1;
+    }
+    Ok(())
+}
+
+async fn give_offices(st: &AppState, entity: &PoliticalEntity, offices: &BTreeMap<String, Vec<Office>>, report: &mut ImportReport) -> Result<()> {
+    if let Some(list) = offices.get(&entity.entity_type) {
+        report.offices_adopted += usize::from(st.clients.social.adopt_offices(entity.id, list).await?);
+    }
+    Ok(())
 }
 
 async fn find_or_create(st: &AppState, name: &str, entity_type: &str, description: Option<&str>, report: &mut ImportReport) -> Result<PoliticalEntity> {
@@ -362,6 +510,9 @@ pub async fn replay(st: &AppState, fed: &Federation) -> Result<Option<ImportRepo
 }
 
 pub async fn import(st: &AppState, file: WorldFile) -> Result<ImportReport> {
+    check_offices(&file.federation.offices)?;
+    check_citizen_offices(&file.federation)?;
+    file.federation.population.check()?;
     let mut report = ImportReport::default();
     let mut settings = file.federation.settings;
     let fed_name = settings.name.clone().ok_or_else(|| AppError::BadRequest("federation.name is required".into()))?;
@@ -383,6 +534,7 @@ pub async fn import(st: &AppState, file: WorldFile) -> Result<ImportReport> {
 
     // 1. Social and simulator: the federation.
     let fed_entity = find_or_create(st, &fed_name, "federation", None, &mut report).await?;
+    give_offices(st, &fed_entity, &file.federation.offices, &mut report).await?;
     settings.political_entity_id = Some(fed_entity.id);
     let fed = catalog::upsert_federation(&st.pool, None, &settings).await?;
     report.federation_id = fed.id;
@@ -419,6 +571,7 @@ pub async fn import(st: &AppState, file: WorldFile) -> Result<ImportReport> {
         let village_type = item.data["type"].as_str().map(str::to_string);
         let population = item.data["population"].as_i64().unwrap_or(0);
         let entity = find_or_create(st, &snap.name, "commune", None, &mut report).await?;
+        give_offices(st, &entity, &file.federation.offices, &mut report).await?;
         if entity.parent_id != Some(fed_entity.id) && entity.parent_id.is_none() {
             st.clients.social.set_parent(entity.id, Some(fed_entity.id)).await?;
         }
@@ -465,7 +618,9 @@ pub async fn import(st: &AppState, file: WorldFile) -> Result<ImportReport> {
             let flow = FlowInput {
                 village_id: item.uuid,
                 resource_id: resource(&f.resource)?.id,
-                rate_per_hour: scaled(f.rate_per_hour, f.per_thousand, population, file.economy_scale),
+                // Kept per thousand inhabitants: the tick multiplies by the village's population (it moves).
+                rate_per_hour: file.economy_scale * f.rate_per_hour,
+                per_thousand: f.per_thousand,
                 source: f.source.clone(),
                 label: f.label.clone(),
             };
@@ -527,6 +682,26 @@ pub async fn import(st: &AppState, file: WorldFile) -> Result<ImportReport> {
     if report.villages == 0 {
         warn!(federation = %fed.code, planet = %planet, "the world answers no village with a depot for this planet: nothing synced, the routes kept");
         return Ok(report);
+    }
+
+    // 5c. Who may hold its offices, and what its people live on.
+    st.clients.social.set_npc_only(fed.political_entity_id, file.federation.npc_only).await?;
+    sqlx::query("UPDATE federations SET citizen_offices = $2 WHERE id = $1").bind(fed.id).bind(&file.federation.citizen_offices).execute(&st.pool).await?;
+    for (scope, scope_key, settings) in file.federation.population.layers() {
+        for (key, value) in settings {
+            report.settings_proposed += usize::from(crate::db::population::propose_setting(&st.pool, scope, scope_key, key, *value).await?);
+        }
+    }
+
+    // 5d. The power's companies, their heads among the villagers.
+    let named: Vec<(Uuid, String)> = positions.iter().map(|(id, name, _)| (*id, name.clone())).collect();
+    match found_companies(st, &fed, &file.federation.companies, &named, &mut report).await {
+        Err(e @ AppError::BadRequest(_)) => return Err(e),
+        Err(e) => {
+            warn!(federation = %fed.code, error = %e, "companies not founded; import again once social takes them");
+            report.companies_refused = Some(e.to_string());
+        }
+        Ok(()) => {}
     }
 
     // 6. Routes: nearest neighbours and the extra ones; the automatic routes no longer wanted
@@ -608,6 +783,23 @@ mod tests {
     }
 
     #[test]
+    fn the_seed_names_the_offices_of_ares() {
+        let file: WorldFile = serde_json::from_str(include_str!("../../seeds/tarsis_3-ares.json")).unwrap();
+        let mut offices = file.federation.offices;
+        check_offices(&offices).unwrap();
+        assert!(offices["commune"].iter().any(|o| o.is_head && o.name == "Directeur de site"));
+        // Social's rules on names and tickers.
+        let companies = &file.federation.companies;
+        assert_eq!(companies.iter().filter(|c| c.parent.as_deref() == Some("ARES")).count(), 10, "the ten subsidiaries");
+        for c in companies {
+            assert!((2..=5).contains(&c.ticker.len()) && c.ticker.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()), "{}", c.ticker);
+            assert!(c.name.chars().count() <= 48);
+        }
+        offices.get_mut("commune").unwrap().retain(|o| !o.is_head);
+        assert!(check_offices(&offices).is_err(), "nobody heads it");
+    }
+
+    #[test]
     fn profile_by_type_then_name_prefix() {
         let file: VillagesFile = serde_json::from_value(serde_json::json!({
             "byType": { "mining": {}, "factory": {} },
@@ -636,7 +828,7 @@ mod initial_stock_tests {
     fn a_fresh_world_starts_just_under_the_threshold() {
         let policy = PolicyFile { resource: "ingot.gold".into(), min_threshold: 40, target_level: 120, per_thousand: true };
         let below = CapacityFile { resource: "ingot.gold".into(), capacity: Some(5000), initial_stock: 0, initial_below_threshold: Some(0.9) };
-        assert_eq!(initial_stock_of(&below, &[policy.clone()], 2000, 1.0), 72, "90 % of 80 (40 per thousand, 2 000 people)");
+        assert_eq!(initial_stock_of(&below, std::slice::from_ref(&policy), 2000, 1.0), 72, "90 % of 80 (40 per thousand, 2 000 people)");
         let fixed = CapacityFile { initial_below_threshold: None, initial_stock: 15, ..below.clone() };
         assert_eq!(initial_stock_of(&fixed, &[policy], 2000, 1.0), 15, "no share: the fixed stock");
         assert_eq!(initial_stock_of(&below, &[], 2000, 1.0), 0, "no policy for it: the fixed stock (0)");
