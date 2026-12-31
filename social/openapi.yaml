@@ -255,6 +255,32 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Sanctioned' }
 
+  /api/me/radio:
+    get:
+      tags: [me]
+      operationId: getMyRadioChannels
+      summary: Who is on my radio channels
+      description: >
+        `squad`: every member of the caller's squad. `command`: the CEO, the ranks holding
+        `manage_members` and the squad leaders of the chosen corporation. `corporation`: the channels
+        that corporation made. Only those the caller is on.
+      parameters:
+        - name: corporationId
+          in: query
+          description: Whose command; the caller's first corporation by name when absent or not theirs
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The squad's, the command's, then the corporation's own by name
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [channels]
+                properties:
+                  channels: { type: array, items: { $ref: '#/components/schemas/RadioChannel' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
   /api/me/corporation/requests:
     get:
       tags: [me]
@@ -1027,6 +1053,86 @@ paths:
       description: The CEO cannot leave; transfer leadership or disband first.
       responses:
         '204': { description: Member removed }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/corporations/{corporationId}/radio-channels:
+    parameters:
+      - $ref: '#/components/parameters/corporationId'
+    get:
+      tags: [corporations]
+      operationId: listCorporationRadioChannels
+      summary: Radio channels the corporation made, for its members
+      responses:
+        '200':
+          description: Channels by name, and whether the caller may change them
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, canManage]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/CorporationRadioChannel' } }
+                  canManage: { type: boolean }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [corporations]
+      operationId: createCorporationRadioChannel
+      summary: Create a radio channel (`manage_radio`), 20 at most
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RadioChannelInput' }
+      responses:
+        '201':
+          description: Channel created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CorporationRadioChannel' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/corporations/{corporationId}/radio-channels/{channelId}:
+    parameters:
+      - $ref: '#/components/parameters/corporationId'
+      - name: channelId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      tags: [corporations]
+      operationId: updateCorporationRadioChannel
+      summary: Rename a radio channel or change its ranks (`manage_radio`)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { name: { type: string, minLength: 1, maxLength: 32 }, ranks: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/RadioChannelRank' } } } }
+      responses:
+        '200':
+          description: Updated channel
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CorporationRadioChannel' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [corporations]
+      operationId: deleteCorporationRadioChannel
+      summary: Delete a radio channel (`manage_radio`)
+      responses:
+        '204':
+          description: Deleted
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -2246,13 +2352,34 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [refreshed, unknown]
+                required: [refreshed, unknown, silenced, barred]
                 properties:
                   refreshed: { type: integer, minimum: 0 }
                   unknown:
                     type: array
                     description: Player ids without a profile (not refreshed)
                     items: { type: string, format: uuid }
+                  silenced:
+                    type: array
+                    description: >
+                      Players of the call under an active mute, suspension or ban: the game
+                      server has their voice taken away until they are no longer listed.
+                    items: { type: string, format: uuid }
+                  barred:
+                    type: array
+                    description: >
+                      Players of the call under an active suspension or ban, with the sanction that
+                      ends last: the game server has them put out of the game.
+                    items:
+                      type: object
+                      required: [playerId, type, reason, expiresAt]
+                      properties:
+                        playerId: { type: string, format: uuid }
+                        type: { type: string, enum: [suspension, ban] }
+                        reason: { type: string }
+                        expiresAt:
+                          description: Null when it has no end
+                          oneOf: [{ type: string, format: date-time }, { type: 'null' }]
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/ServiceForbidden' }
@@ -3789,6 +3916,48 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
 
   schemas:
+    RadioChannel:
+      type: object
+      required: [id, kind, name, members, speakers]
+      properties:
+        id: { type: string, format: uuid, description: "The squad's, the corporation's (command) or its own" }
+        kind: { type: string, enum: [squad, command, corporation] }
+        name: { type: string }
+        members:
+          type: array
+          description: Players who hear it, the caller included
+          items: { type: string, format: uuid }
+        speakers:
+          type: array
+          description: Those of them who may speak on it
+          items: { type: string, format: uuid }
+
+    RadioChannelRank:
+      type: object
+      required: [rankId]
+      properties:
+        rankId: { type: integer, minimum: 1 }
+        canSpeak: { type: boolean, default: true, description: False to only hear it }
+
+    RadioChannelInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 32 }
+        ranks:
+          type: array
+          maxItems: 100
+          description: The ranks on it (the CEO always is); in a patch, in place of those it had
+          items: { $ref: '#/components/schemas/RadioChannelRank' }
+
+    CorporationRadioChannel:
+      type: object
+      required: [id, name, ranks]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        ranks: { type: array, items: { $ref: '#/components/schemas/RadioChannelRank' } }
+
     Error:
       type: object
       required: [error, message, status]
@@ -3870,7 +4039,7 @@ components:
       enum: [open, apply, closed]
     CorporationPermission:
       description: Legacy corporation permissions (kept for reference; ranks accept any `Action`).
-      enum: [manage_corporation, manage_ranks, manage_members, invite, recruit]
+      enum: [manage_corporation, manage_ranks, manage_members, invite, recruit, manage_radio]
     CorporationRequestKind:
       type: string
       enum: [invitation, application]

@@ -7,6 +7,7 @@ import { asyncHandler } from '../lib/asyncHandler.js';
 import { requirePlayer } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { listCorporationActivity } from '../services/corporationActivity.service.js';
+import * as radio from '../services/corporationRadio.service.js';
 import * as ranks from '../services/corporationRanks.service.js';
 import * as requests from '../services/corporationRequests.service.js';
 import * as corporations from '../services/corporations.service.js';
@@ -22,6 +23,9 @@ import {
   joinCorporationBody,
   limitQuery,
   memberRankBody,
+  radioChannelBody,
+  radioChannelParams,
+  radioChannelPatchBody,
   rankBody,
   rankPatchBody,
   searchQuery,
@@ -183,6 +187,47 @@ corporationsRoutes.delete(
 );
 
 // ── Ranks ───────────────────────────────────────────────────────────────────
+
+/** GET /:corporationId/radio-channels — Channels the corporation made (its members), and whether the caller may change them. */
+corporationsRoutes.get(
+  '/:corporationId/radio-channels',
+  validate(corporationIdParams, 'params'),
+  asyncHandler(async (req, res) => {
+    res.json(await radio.listRadioChannels(req.params.corporationId, requirePlayer(req).id));
+  }),
+);
+
+/** POST /:corporationId/radio-channels — Create a channel (manage_radio). */
+corporationsRoutes.post(
+  '/:corporationId/radio-channels',
+  validate(corporationIdParams, 'params'),
+  validate(radioChannelBody),
+  asyncHandler(async (req, res) => {
+    res.status(201).json(await radio.createRadioChannel(req.params.corporationId, requirePlayer(req).id, req.body));
+  }),
+);
+
+/** PATCH /:corporationId/radio-channels/:channelId — Rename it, change its ranks (manage_radio). */
+corporationsRoutes.patch(
+  '/:corporationId/radio-channels/:channelId',
+  validate(radioChannelParams, 'params'),
+  validate(radioChannelPatchBody),
+  asyncHandler(async (req, res) => {
+    res.json(
+      await radio.updateRadioChannel(req.params.corporationId, requirePlayer(req).id, req.params.channelId, req.body),
+    );
+  }),
+);
+
+/** DELETE /:corporationId/radio-channels/:channelId — Delete it (manage_radio). */
+corporationsRoutes.delete(
+  '/:corporationId/radio-channels/:channelId',
+  validate(radioChannelParams, 'params'),
+  asyncHandler(async (req, res) => {
+    await radio.deleteRadioChannel(req.params.corporationId, requirePlayer(req).id, req.params.channelId);
+    res.status(204).send();
+  }),
+);
 
 /** GET /:corporationId/ranks — Ranks, highest first. */
 corporationsRoutes.get(

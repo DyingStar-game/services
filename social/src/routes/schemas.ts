@@ -213,6 +213,8 @@ export const npcCorporationBody = z.object({
 export const corporationQueryRequired = z.object({ corporationId: uuidSchema });
 /** With `corporationId`: one membership; without: a page of them (`limit`/`offset`). */
 export const corporationQueryOptional = limitQuery.extend({ corporationId: uuidSchema.optional() });
+/** Whose command channel, for a player of several corporations. */
+export const radioQuery = z.object({ corporationId: uuidSchema.optional() });
 
 // ── Corporations ────────────────────────────────────────────────────────────
 
@@ -269,6 +271,15 @@ export const rankPatchBody = z
     permissions: z.array(actionSchema).optional(),
     isDefault: z.boolean().optional(),
   })
+  .refine((v) => Object.keys(v).length > 0, { message: 'At least one field is required' });
+
+const radioChannelName = z.string().trim().min(1).max(32);
+const radioChannelRanks = z.array(z.object({ rankId: z.number().int().positive(), canSpeak: z.boolean().default(true) })).max(100);
+
+export const radioChannelParams = corporationIdParams.extend({ channelId: uuidSchema });
+export const radioChannelBody = z.object({ name: radioChannelName, ranks: radioChannelRanks.default([]) });
+export const radioChannelPatchBody = z
+  .object({ name: radioChannelName.optional(), ranks: radioChannelRanks.optional() })
   .refine((v) => Object.keys(v).length > 0, { message: 'At least one field is required' });
 
 export const memberRankBody = z.object({ rankId: z.number().int().positive() });

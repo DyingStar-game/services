@@ -1,7 +1,7 @@
 /**
  * Sanctions: issue (manual or automatic), revoke, and query active ones.
  */
-import { and, count, desc, eq, gt, isNull, or } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNull, or } from 'drizzle-orm';
 import { t } from '../i18n/index.js';
 
 import { db } from '../db/connection.js';
@@ -15,12 +15,52 @@ import { requireNotNpc, requireProfile } from './profiles.service.js';
 /** Sanction types that close the social API for the player. */
 const BLOCKING: SanctionType[] = ['suspension', 'ban'];
 
+/** Sanction types that take the player's voice away: a mute, and all that closes more than it. */
+const SILENCING: SanctionType[] = ['mute', ...BLOCKING];
+
 function activeCondition(playerId: string) {
   return and(
     eq(sanctions.playerId, playerId),
     isNull(sanctions.revokedAt),
     or(isNull(sanctions.expiresAt), gt(sanctions.expiresAt, new Date())),
   );
+}
+
+/** A player shut out of the game, and the sanction that keeps them out the longest. */
+export interface BarredPlayer {
+  playerId: string;
+  type: SanctionType;
+  reason: string;
+  /** Null when it has no end. */
+  expiresAt: Date | null;
+}
+
+/**
+ * What the active sanctions of these players take from them in game, in one query.
+ * @param playerIds - Players to look at.
+ * @returns `silenced`: may not speak (a mute, a suspension, a ban), sorted; `barred`: may not play.
+ */
+export async function listRestrictions(playerIds: string[]): Promise<{ silenced: string[]; barred: BarredPlayer[] }> {
+  if (playerIds.length === 0) return { silenced: [], barred: [] };
+  const rows = await db
+    .select()
+    .from(sanctions)
+    .where(
+      and(
+        inArray(sanctions.playerId, playerIds),
+        inArray(sanctions.type, SILENCING),
+        isNull(sanctions.revokedAt),
+        or(isNull(sanctions.expiresAt), gt(sanctions.expiresAt, new Date())),
+      ),
+    );
+  const end = (expiresAt: Date | null) => expiresAt?.getTime() ?? Infinity;
+  const barred = new Map<string, BarredPlayer>();
+  for (const { playerId, type, reason, expiresAt } of rows) {
+    if (!BLOCKING.includes(type)) continue;
+    const known = barred.get(playerId);
+    if (!known || end(expiresAt) > end(known.expiresAt)) barred.set(playerId, { playerId, type, reason, expiresAt });
+  }
+  return { silenced: [...new Set(rows.map((row) => row.playerId))].sort(), barred: [...barred.values()] };
 }
 
 /**

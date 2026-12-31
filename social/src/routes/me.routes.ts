@@ -16,9 +16,12 @@ import { getPoliticalRefMap, listPoliticalMemberships } from '../services/politi
 import { getPresence } from '../services/presence.service.js';
 import { ensureProfile, entityTypeOf, updateProfile } from '../services/profiles.service.js';
 import { withLivePlaytime } from '../services/playtime.service.js';
+import { getRadioChannels } from '../services/radio.service.js';
 import { listReputationEvents } from '../services/reputation.service.js';
 import { listActiveSanctions } from '../services/sanctions.service.js';
-import { acquaintanceBody, acquaintanceParams, limitQuery, profilePatchBody, requestIdParams } from './schemas.js';
+import {
+  acquaintanceBody, acquaintanceParams, limitQuery, profilePatchBody, radioQuery, requestIdParams,
+} from './schemas.js';
 
 /** Router for the current player's profile and history. */
 export const meRoutes: IRouter = Router();
@@ -107,6 +110,15 @@ meRoutes.get(
       ...memberships,
       items: memberships.items.map((m) => ({ ...m.corporation, joinedAt: m.member.joinedAt, rank: m.rank })),
     });
+  }),
+);
+
+/** GET /radio — Radio channels the player is on: their squad's, the command's, the corporation's own. */
+meRoutes.get(
+  '/radio',
+  validate(radioQuery, 'query'),
+  asyncHandler(async (req, res) => {
+    res.json({ channels: await getRadioChannels(requirePlayer(req).id, req.query.corporationId as string | undefined) });
   }),
 );
 
