@@ -1,0 +1,1 @@
+CREATE INDEX "political_tax_debts_due_idx" ON "political_tax_debts" USING btree ("entity_id","debtor_type","debtor_id") WHERE status = 'due';

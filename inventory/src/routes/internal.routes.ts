@@ -16,6 +16,7 @@ import {
   debitStack,
   getHolderInventory,
   getStack,
+  getStacksOf,
   registerInstance,
   releaseHold,
   setInstanceStatus,
@@ -41,6 +42,7 @@ import {
   creditBody,
   holderParams,
   holderStackParams,
+  holderTypeParams,
   holdIdParams,
   instanceParams,
   instanceStatusBody,
@@ -51,6 +53,7 @@ import {
   poisByOwnerTypeQuery,
   registerInstanceBody,
   resolvePoisBody,
+  stacksOfBody,
   transferInstanceBody,
   transferStackBody,
   updatePoiBody,
@@ -74,6 +77,18 @@ internalRoutes.get(
   validate(limitQuery, 'query'),
   asyncHandler(async (req, res) => {
     res.json(await getHolderInventory(holderFrom(req), Number(req.query.limit), Number(req.query.offset)));
+  }),
+);
+
+/** POST /holders/:holderType/stacks — Stacks of up to 1000 holders at once; changes nothing. */
+internalRoutes.post(
+  '/holders/:holderType/stacks',
+  requireServiceRole(SERVICE_ROLES.read),
+  validate(holderTypeParams, 'params'),
+  validate(stacksOfBody),
+  asyncHandler(async (req, res) => {
+    const { holderType } = req.params as { holderType: Holder['holderType'] };
+    res.json({ stacks: await getStacksOf(holderType, req.body.holderIds) });
   }),
 );
 

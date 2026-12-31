@@ -5,7 +5,9 @@
 pub mod fake;
 pub mod http;
 pub mod live;
+pub mod terrain;
 pub mod token;
+pub mod weather;
 
 use std::sync::Arc;
 
@@ -15,6 +17,7 @@ use uuid::Uuid;
 
 use crate::config::{Config, ExternalMode};
 use crate::error::Result;
+use crate::roads::Direction;
 
 // ── Social ───────────────────────────────────────────────────────────────────
 
@@ -139,7 +142,8 @@ pub struct NewPoi {
 
 #[async_trait]
 pub trait InventoryClient: Send + Sync {
-    async fn stacks(&self, holder: Holder) -> Result<Vec<StackView>>;
+    /// The stacks of many warehouses, whatever their number; one that holds nothing has none.
+    async fn warehouse_stacks(&self, warehouses: &[Uuid]) -> Result<Vec<(Uuid, StackView)>>;
     async fn stack(&self, holder: Holder, good_type: &str) -> Result<Option<StackView>>;
     async fn credit(&self, holder: Holder, good_type: &str, quantity: i64) -> Result<()>;
     /// Fails with upstream 409 `INSUFFICIENT_GOODS` when the available quantity is too low.
@@ -193,6 +197,9 @@ pub struct NewMission {
     /// Hours an assignment has to finish it, from its acceptance (its tier).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assignment_deadline_hours: Option<i32>,
+    /// Hours it stays on offer; None: until it is cancelled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_in_hours: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -280,6 +287,11 @@ mod mission_tests {
 pub trait EconomieClient: Send + Sync {
     async fn ensure_political_wallet(&self, entity_id: Uuid) -> Result<()>;
     async fn political_balance(&self, entity_id: Uuid, currency: &str) -> Result<i64>;
+    /// What a treasury has: `politics` or `corporation`.
+    async fn treasury_balance(&self, holder_type: &str, id: Uuid, currency: &str) -> Result<i64>;
+    /// A power sends money of its treasury to another treasury; the same [key] does it once.
+    #[allow(clippy::too_many_arguments)]
+    async fn fund(&self, power: Uuid, to_type: &str, to: Uuid, amount: i64, currency: &str, key: &str, reference: &str) -> Result<()>;
     async fn set_minting(&self, entity_id: Uuid, allow: bool, ceiling: Option<i64>) -> Result<()>;
     async fn mint(&self, entity_id: Uuid, amount: i64, currency: &str, reason: &str) -> Result<()>;
     /// Takes [amount] out of [entity_id]'s treasury, once per [key]: done already is Ok, a treasury that
@@ -373,6 +385,8 @@ pub trait PersistenceClient: Send + Sync {
     /// The planet whose scene is [internal_name] (`tarsis_3`), None when the world holds none: each
     /// environment gives its planets its own uuids, their scenes are the same everywhere.
     async fn find_planet(&self, internal_name: &str) -> Result<Option<Uuid>>;
+    /// Makes an object of the game.
+    async fn create_item(&self, item: &PoiItem) -> Result<()>;
 }
 
 /// The persistence type of a planet (and of a moon).
@@ -382,6 +396,26 @@ pub const PLANET_TYPE: &str = "planet";
 pub fn scene_name(scenename: &str) -> &str {
     let file = scenename.rsplit(['/', '\\']).next().unwrap_or(scenename);
     file.strip_suffix(".tscn").unwrap_or(file)
+}
+
+// ── Terrain ──────────────────────────────────────────────────────────────────
+
+/// The ground the game publishes; `ground` is a body's internal name (`tarsis_3`).
+#[async_trait]
+pub trait TerrainClient: Send + Sync {
+    /// Version of the roads of a body; None when none are published, or without a terrain service.
+    async fn roads_version(&self, ground: &str) -> Result<Option<String>>;
+    /// The pieces of road around some places; no railway.
+    async fn roads_near(&self, ground: &str, places: &[Direction]) -> Result<Vec<Vec<Direction>>>;
+}
+
+// ── Weather ──────────────────────────────────────────────────────────────────
+
+#[async_trait]
+pub trait WeatherClient: Send + Sync {
+    /// Metres a second to the east and to the north at a place of a body (degrees, as the game counts them); None
+    /// where there is no air.
+    async fn wind(&self, body: Uuid, lat: f64, lon: f64) -> Result<Option<[f64; 2]>>;
 }
 
 // ── Bundle ───────────────────────────────────────────────────────────────────
@@ -394,6 +428,8 @@ pub struct Clients {
     pub economie: Arc<dyn EconomieClient>,
     pub persistence: Arc<dyn PersistenceClient>,
     pub law: Arc<dyn LawClient>,
+    pub terrain: Arc<dyn TerrainClient>,
+    pub weather: Arc<dyn WeatherClient>,
 }
 
 impl Clients {
@@ -411,7 +447,9 @@ impl Clients {
             mission: world.clone(),
             economie: world.clone(),
             persistence: world.clone(),
-            law: world,
+            law: world.clone(),
+            terrain: world.clone(),
+            weather: world,
         }
     }
 }

@@ -12,12 +12,10 @@ use crate::{auth, state::AppState};
 pub fn build_router(st: AppState) -> Router {
     let admin = Router::new()
         .route("/settings", get(misc::settings).put(misc::set_settings))
-        .route("/npcs", get(npcs::list))
         .route("/npcs/bulk-delete", post(npcs::bulk_delete))
-        .route("/npcs/{id}", get(npcs::get).patch(npcs::patch).delete(npcs::delete))
+        .route("/npcs/{id}", patch(npcs::patch).delete(npcs::delete))
         .route("/npcs/{id}/reset-credentials", post(npcs::reset_credentials))
         .route("/npcs/{id}/events", get(npcs::npc_events))
-        .route("/npcs/{id}/names", get(npcs::names))
         .route("/npcs/{id}/moderation", get(moderation::status))
         .route("/npcs/{id}/quiet", post(moderation::quiet).delete(moderation::unquiet))
         .route("/npcs/{id}/move", post(moderation::move_npc))
@@ -32,7 +30,6 @@ pub fn build_router(st: AppState) -> Router {
         .route("/npcs/{id}/remote/dialogue", post(moderation::dialogue))
         .route("/remote-npcs/dialogue", post(moderation::dialogue_to_many))
         .route("/npcs/{id}/remote/memories", get(moderation::remote_memories))
-        .route("/remote-npcs", get(moderation::remotes))
         .route("/reports", get(reports::list))
         .route("/reports/{id}/handle", post(reports::handle))
         .route("/speech-blocklist", get(speech::list).post(speech::add))
@@ -44,6 +41,14 @@ pub fn build_router(st: AppState) -> Router {
         .route("/health/keycloak", get(misc::keycloak_health))
         .layer(middleware::from_fn_with_state(st.clone(), auth::admin_layer));
 
+    // The narration teams read these as well.
+    let reads = Router::new()
+        .route("/npcs", get(npcs::list))
+        .route("/npcs/{id}", get(npcs::get))
+        .route("/npcs/{id}/names", get(npcs::names))
+        .route("/remote-npcs", get(moderation::remotes))
+        .layer(middleware::from_fn_with_state(st.clone(), auth::reading_layer));
+
     Router::new()
         .route("/healthz", get(misc::healthz))
         // A player reports an NPC: any signed-in player, rate-limited.
@@ -52,7 +57,7 @@ pub fn build_router(st: AppState) -> Router {
         .route("/gateway/control", get(crate::gateway::remote::control))
         // The cluster client takes over what the service knew of its NPCs, once.
         .route("/gateway/legacy", get(super::legacy::read).delete(super::legacy::done))
-        .nest("/api/admin", admin)
+        .nest("/api/admin", admin.merge(reads))
         .layer(TraceLayer::new_for_http())
         .with_state(st)
 }

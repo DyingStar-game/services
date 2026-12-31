@@ -110,8 +110,8 @@ pub async fn run(st: &AppState, fed: &Federation, report: &mut TickReport) -> Re
 
     let mut open = rows.iter().filter(|r| r.repaired_at.is_none()).count();
     let villages_seen = machines::villages_with_machines(&st.pool, fed.id).await?;
-    let cap = open_cap(st.cfg.sim_breakdowns_open, st.cfg.sim_breakdowns_share, villages_seen);
     let mut broke = false;
+    let cap = open_cap(st.cfg.sim_breakdowns_open, st.cfg.sim_breakdowns_share, villages_seen);
     while open < cap {
         let Some(machine) = machines::next_to_break(&st.pool, fed.id).await? else { break };
         machines::break_machine(&st.pool, machine).await?;
@@ -223,6 +223,7 @@ pub fn build_mission(fed: &Federation, village: &Village, row: &Breakdown, poi: 
         zones: Vec::new(),
         max_assignees: 1,
         assignment_deadline_hours: Some(REPAIR_HOURS),
+        expires_in_hours: None,
     }
 }
 

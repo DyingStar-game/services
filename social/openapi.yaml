@@ -2310,6 +2310,33 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '403': { $ref: '#/components/responses/ServiceForbidden' }
 
+  /api/internal/players/online:
+    get:
+      tags: [internal]
+      operationId: internalListOnline
+      summary: Everybody in game now; who is missing is offline
+      description: Requires the `social:profile:read` capability role.
+      security: [{ serviceAuth: [] }]
+      responses:
+        '200':
+          description: Players in game, with their status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [players]
+                properties:
+                  players:
+                    type: array
+                    items:
+                      type: object
+                      required: [playerId, status]
+                      properties:
+                        playerId: { type: string, format: uuid }
+                        status: { $ref: '#/components/schemas/PresenceStatus' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ServiceForbidden' }
+
   /api/internal/players/presence/batch:
     put:
       tags: [internal]
@@ -2380,6 +2407,71 @@ paths:
                         expiresAt:
                           description: Null when it has no end
                           oneOf: [{ type: string, format: date-time }, { type: 'null' }]
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ServiceForbidden' }
+
+  /api/internal/announcements:
+    post:
+      tags: [internal]
+      operationId: internalAnnounce
+      summary: One ephemeral notification for everybody in game, or for those around a place
+      description: >
+        Best-effort push on each player's own channel, nothing stored; the same envelope for
+        all. Requires the `social:notify:write` capability role.
+      security: [{ serviceAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type]
+              properties:
+                type: { type: string, minLength: 1, maxLength: 64 }
+                title: { type: string, maxLength: 120 }
+                body: { type: string, maxLength: 500 }
+                data: { type: object, additionalProperties: true }
+                area: { $ref: '#/components/schemas/AnnouncementArea' }
+      responses:
+        '200':
+          description: How many it was for, and how many messages the broker took
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [audience, delivered]
+                properties:
+                  audience: { type: integer, minimum: 0 }
+                  delivered: { type: integer, minimum: 0 }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ServiceForbidden' }
+
+  /api/internal/announcements/preview:
+    post:
+      tags: [internal]
+      operationId: internalPreviewAnnouncement
+      summary: How many players would get an announcement now; nothing is sent
+      security: [{ serviceAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                area: { $ref: '#/components/schemas/AnnouncementArea' }
+      responses:
+        '200':
+          description: Players in game now, in the area when one is given
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [audience]
+                properties:
+                  audience: { type: integer, minimum: 0 }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/ServiceForbidden' }
@@ -3916,6 +4008,21 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
 
   schemas:
+    AnnouncementArea:
+      type: object
+      description: A point in the frame of a body, and how far around along the ground; heights are ignored
+      required: [scene, position, radiusM]
+      properties:
+        scene: { type: string, minLength: 1, maxLength: 128 }
+        position:
+          type: object
+          required: [x, y, z]
+          properties:
+            x: { type: number }
+            y: { type: number }
+            z: { type: number }
+        radiusM: { type: number, exclusiveMinimum: 0, maximum: 100000000 }
+
     RadioChannel:
       type: object
       required: [id, kind, name, members, speakers]

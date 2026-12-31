@@ -4,12 +4,17 @@ pub mod admin;
 pub mod damages;
 pub mod deliveries;
 pub mod sales;
+pub mod events;
+pub mod forecast;
 pub mod health;
 pub mod inspections;
 pub mod machines;
 pub mod population;
 pub mod reads;
 pub mod views;
+pub mod issuers;
+pub mod steps;
+pub mod written;
 
 use axum::{
     middleware,
@@ -64,6 +69,8 @@ pub fn build(st: AppState) -> Router {
         // Supervision views (adminpanel)
         .route("/dashboard", get(views::dashboard))
         .route("/network", get(views::network))
+        .route("/roads", get(views::roads))
+        .route("/past", get(views::past))
         .route("/stock-history", get(views::stock_history))
         .route("/price-history", get(views::price_history))
         .route("/local-prices", get(views::local_prices))
@@ -80,6 +87,7 @@ pub fn build(st: AppState) -> Router {
         .route("/travel-routes", get(admin::list_routes).post(admin::upsert_route))
         .route("/travel-routes/{id}", delete(admin::delete_route))
         .route("/village-policies", get(admin::list_policies).put(admin::upsert_policy))
+        .route("/village-policies/many", put(admin::set_policies))
         .route("/village-policies/{village}/{resource}", delete(admin::delete_policy))
         .route("/warehouse-capacities", get(admin::list_capacities).put(admin::upsert_capacity))
         .route("/warehouse-capacities/{warehouse}/{resource}", delete(admin::delete_capacity))
@@ -89,6 +97,7 @@ pub fn build(st: AppState) -> Router {
         .route("/mineral-sources/{id}", delete(admin::delete_mineral_source))
         // Orders
         .route("/orders", post(admin::create_order_admin))
+        .route("/orders/preview", post(admin::preview_order))
         .route("/orders/{id}/cancel", post(admin::cancel_order))
         // Population engine (observation mode)
         .route("/population", get(population::state).put(population::update_state))
@@ -107,11 +116,32 @@ pub fn build(st: AppState) -> Router {
         .route("/import", post(admin::import))
         .layer(middleware::from_fn_with_state(st.clone(), auth::admin_layer));
 
+    // What players did, one by one: the moderation's.
+    let players = Router::new()
+        .route("/doings", get(views::doings))
+        .layer(middleware::from_fn_with_state(st.clone(), auth::moderation_layer));
+
+    // The narration teams write these (ADR 0028); a forecast only reads.
+    let events = Router::new()
+        .route("/events", get(events::list).post(events::plan))
+        .route("/events/{id}", delete(events::cancel))
+        .route("/event-runs", post(events::play))
+        .route("/event-runs/{id}", delete(events::stop))
+        .route("/written-missions", get(written::list).post(written::write))
+        .route("/written-missions/issuers", get(issuers::list))
+        .route("/written-missions/issuers/{id}", get(issuers::purse))
+        .route("/written-missions/issuers/{id}/funds", post(issuers::fund))
+        .route("/written-missions/{id}", delete(written::withdraw))
+        .route("/villages/{id}/forecast", post(forecast::forecast))
+        .route("/scenarios", get(events::list_scenarios).post(events::create_scenario))
+        .route("/scenarios/{id}", put(events::change_scenario).delete(events::delete_scenario))
+        .layer(middleware::from_fn_with_state(st.clone(), auth::events_layer));
+
     Router::new()
         .route("/healthz", get(health::healthz))
         .route("/openapi.yaml", get(health::openapi))
         .nest("/api/internal", internal)
-        .nest("/api/admin", admin)
+        .nest("/api/admin", admin.merge(events).merge(players))
         .nest("/api", player)
         .with_state(st)
 }

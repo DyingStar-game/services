@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::clients::Holder;
-use crate::db::{catalog::{self, Federation}, world::{self, CachedEntity, Warehouse}};
+use crate::db::{catalog::{self, Federation, Resource}, world::{self, CachedEntity, Warehouse}};
 use crate::error::Result;
 use crate::state::AppState;
 
@@ -23,32 +23,38 @@ impl Level {
     }
 }
 
-/// Stocks of a federation: per warehouse, and the village each warehouse belongs to.
+/// Stocks of a federation: per warehouse, and the warehouses of each village.
 #[derive(Debug, Default, Clone)]
 pub struct Stocks {
     /// (warehouse, resource) → level.
-    pub warehouses: HashMap<(Uuid, Uuid), Level>,
-    /// warehouse → village.
-    pub village_of: HashMap<Uuid, Uuid>,
+    warehouses: HashMap<(Uuid, Uuid), Level>,
+    /// village → warehouses.
+    of_village: HashMap<Uuid, Vec<Uuid>>,
 }
 
 impl Stocks {
+    fn levels_of(&self, village: Uuid, resource: Uuid) -> impl Iterator<Item = (Uuid, Level)> + '_ {
+        let warehouses = self.of_village.get(&village).into_iter().flatten();
+        warehouses.map(move |w| (*w, self.warehouses.get(&(*w, resource)).copied().unwrap_or_default()))
+    }
+
+    /// resource → what the whole federation has available of it.
+    pub fn supplies(&self) -> HashMap<Uuid, i64> {
+        self.warehouses.iter().fold(HashMap::new(), |mut sums, ((_, r), l)| {
+            *sums.entry(*r).or_default() += l.available().max(0);
+            sums
+        })
+    }
+
     /// Sum over the warehouses of a village.
     pub fn village(&self, village: Uuid, resource: Uuid) -> Level {
-        self.warehouses
-            .iter()
-            .filter(|((w, r), _)| *r == resource && self.village_of.get(w) == Some(&village))
+        self.levels_of(village, resource)
             .fold(Level::default(), |acc, (_, l)| Level { quantity: acc.quantity + l.quantity, held: acc.held + l.held })
     }
 
     /// Warehouses of a village with their available quantity of a resource, most stocked first.
     pub fn by_availability(&self, village: Uuid, resource: Uuid) -> Vec<(Uuid, i64)> {
-        let mut out: Vec<(Uuid, i64)> = self
-            .village_of
-            .iter()
-            .filter(|(_, v)| **v == village)
-            .map(|(w, _)| (*w, self.warehouses.get(&(*w, resource)).map(|l| l.available()).unwrap_or(0)))
-            .collect();
+        let mut out: Vec<(Uuid, i64)> = self.levels_of(village, resource).map(|(w, l)| (w, l.available())).collect();
         out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         out
     }
@@ -64,18 +70,38 @@ pub async fn refresh(st: &AppState, fed: &Federation) -> Result<Stocks> {
     let resources = catalog::list_resources(&st.pool).await?;
     let by_good: HashMap<&str, Uuid> = resources.iter().map(|r| (r.inventory_good_type.as_str(), r.id)).collect();
     let mut stocks = Stocks::default();
+    let mut ids = Vec::new();
     for w in world::active_warehouses(&st.pool, fed.id).await? {
-        stocks.village_of.insert(w.id, w.village_id);
-        for s in st.clients.inventory.stacks(Holder::warehouse(w.id)).await? {
-            if let Some(r) = by_good.get(s.good_type.as_str()) {
-                stocks.warehouses.insert((w.id, *r), Level { quantity: s.quantity, held: s.held });
-            }
+        stocks.of_village.entry(w.village_id).or_default().push(w.id);
+        ids.push(w.id);
+    }
+    for (w, s) in st.clients.inventory.warehouse_stacks(&ids).await? {
+        if let Some(r) = by_good.get(s.good_type.as_str()) {
+            stocks.warehouses.insert((w, *r), Level { quantity: s.quantity, held: s.held });
         }
     }
-    for ((w, r), l) in &stocks.warehouses {
-        world::set_stock_level(&st.pool, *w, *r, l.quantity, l.held).await?;
-    }
+    write(st, stocks.warehouses.iter().map(|(of, l)| (*of, *l))).await?;
     Ok(stocks)
+}
+
+/// Stores levels in `stock_levels`, all in one go.
+pub async fn write(st: &AppState, levels: impl IntoIterator<Item = ((Uuid, Uuid), Level)>) -> Result<()> {
+    let rows: Vec<_> = levels.into_iter().map(|((w, r), l)| (w, r, l.quantity, l.held)).collect();
+    world::set_stock_levels(&st.pool, &rows).await
+}
+
+/// Reads every resource in some warehouses and stores them; what they do not hold is at zero.
+pub async fn refresh_warehouses(st: &AppState, warehouses: &[Uuid], resources: &[Resource]) -> Result<HashMap<(Uuid, Uuid), Level>> {
+    let mut levels: HashMap<_, _> =
+        warehouses.iter().flat_map(|w| resources.iter().map(|r| ((*w, r.id), Level::default()))).collect();
+    let by_good: HashMap<&str, Uuid> = resources.iter().map(|r| (r.inventory_good_type.as_str(), r.id)).collect();
+    for (w, s) in st.clients.inventory.warehouse_stacks(warehouses).await? {
+        if let Some(r) = by_good.get(s.good_type.as_str()) {
+            levels.insert((w, *r), Level { quantity: s.quantity, held: s.held });
+        }
+    }
+    write(st, levels.iter().map(|(of, l)| (*of, *l))).await?;
+    Ok(levels)
 }
 
 /// Reads one stock from inventory and stores it in `stock_levels`.
@@ -87,7 +113,7 @@ pub async fn refresh_one(st: &AppState, warehouse: Uuid, resource: Uuid, good_ty
         .await?
         .map(|s| Level { quantity: s.quantity, held: s.held })
         .unwrap_or_default();
-    world::set_stock_level(&st.pool, warehouse, resource, level.quantity, level.held).await?;
+    write(st, [((warehouse, resource), level)]).await?;
     Ok(level)
 }
 
@@ -134,7 +160,7 @@ mod tests {
     fn aggregates_per_village() {
         let (v1, v2, w1, w2, w3, r) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(11), Uuid::from_u128(12), Uuid::from_u128(13), Uuid::from_u128(99));
         let mut s = Stocks::default();
-        s.village_of.extend([(w1, v1), (w2, v1), (w3, v2)]);
+        s.of_village.extend([(v1, vec![w1, w2]), (v2, vec![w3])]);
         s.warehouses.insert((w1, r), Level { quantity: 100, held: 10 });
         s.warehouses.insert((w2, r), Level { quantity: 50, held: 0 });
         s.warehouses.insert((w3, r), Level { quantity: 7, held: 0 });

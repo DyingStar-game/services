@@ -136,6 +136,9 @@ async fn run_locked(st: &AppState, force: bool) -> Result<TickReport> {
     if let Err(e) = population::run(st, &federations, now, &mut report).await {
         report.error("population", e);
     }
+    if let Err(e) = crate::routes::written::settle(st).await {
+        report.error("written missions", e);
+    }
     for fed in &federations {
         if refresh_political {
             if let Err(e) = stocks::refresh_political_cache(st, fed).await {
@@ -180,6 +183,9 @@ async fn run_locked(st: &AppState, force: bool) -> Result<TickReport> {
         match stocks::refresh(st, fed).await {
             Ok(l) => levels = l,
             Err(e) => report.error("stocks", e),
+        }
+        if let Err(e) = crate::db::planned::end_shortages(&st.pool, fed.id).await {
+            report.error("shortages", e);
         }
         if let Err(e) = prices::run(st, fed, &levels).await {
             report.error("prices", e);
@@ -239,7 +245,9 @@ async fn run_locked(st: &AppState, force: bool) -> Result<TickReport> {
     if refresh_political {
         history::record_political_refresh(&st.pool).await?;
     }
-    history::purge_history(&st.pool, st.cfg.sim_history_days).await?;
+    if state.last_tick_at.is_none_or(|t| (t.date(), t.hour()) != (now.date(), now.hour())) {
+        history::purge_history(&st.pool, st.cfg.sim_history_days).await?;
+    }
     let error = (!report.errors.is_empty()).then(|| report.errors.join("; "));
     history::record_tick(&st.pool, now, started.elapsed().as_millis() as i64, error.as_deref()).await?;
     Ok(report)

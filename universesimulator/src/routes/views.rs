@@ -9,7 +9,7 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use uuid::Uuid;
 
 use super::reads::{federation, village_stocks, FederationQuery};
-use crate::db::{history, orders, world};
+use crate::db::{doings, history, orders, world};
 use crate::error::{AppError, Result};
 use crate::state::AppState;
 
@@ -89,6 +89,26 @@ pub async fn network(State(st): State<AppState>, Query(q): Query<FederationQuery
     })))
 }
 
+/// The road of the game each active route follows; `ways: null` when nothing is known of the roads.
+pub async fn roads(State(st): State<AppState>, Query(q): Query<FederationQuery>) -> Result<Json<Value>> {
+    let fed = federation(&st, q.federation).await?;
+    Ok(Json(json!({ "ways": crate::db::roads::list(&st.pool, fed.id).await? })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PastQuery {
+    pub federation: Option<Uuid>,
+    pub village: Option<Uuid>,
+    pub days: Option<i64>,
+}
+
+/// The villages over the last days, at round instants (ADR 0026); no further than the history kept.
+pub async fn past(State(st): State<AppState>, Query(q): Query<PastQuery>) -> Result<Json<crate::db::past::Past>> {
+    let fed = federation(&st, q.federation).await?;
+    let days = q.days.unwrap_or(7).clamp(1, st.cfg.sim_history_days.max(1));
+    Ok(Json(crate::db::past::read(&st.pool, fed.id, q.village, OffsetDateTime::now_utc(), days).await?))
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StockHistoryQuery {
@@ -158,4 +178,35 @@ pub struct MintQuery {
 pub async fn mint_events(State(st): State<AppState>, Query(q): Query<MintQuery>) -> Result<Json<Value>> {
     let fed = federation(&st, q.federation).await?;
     Ok(Json(json!({ "items": history::mint_events(&st.pool, fed.id, q.limit.unwrap_or(100)).await? })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DoingsQuery {
+    pub federation: Option<Uuid>,
+    pub village: Option<Uuid>,
+    pub player: Option<Uuid>,
+    pub kind: Option<String>,
+    pub before: Option<String>,
+    pub limit: Option<i64>,
+}
+
+/// What players sold, delivered, damaged and repaired, the latest first (ADR 0030).
+pub async fn doings(State(st): State<AppState>, Query(q): Query<DoingsQuery>) -> Result<Json<Value>> {
+    let fed = federation(&st, q.federation).await?;
+    if q.kind.as_deref().is_some_and(|k| !doings::is_kind(k)) {
+        return Err(AppError::BadRequest("kind must be sale, delivery, damage or repair".into()));
+    }
+    let before = match q.before.as_deref() {
+        Some(s) => Some(OffsetDateTime::parse(s, &Rfc3339).map_err(|_| AppError::BadRequest("before must be RFC 3339".into()))?),
+        None => None,
+    };
+    let filter = doings::Filter {
+        federation: fed.id,
+        village: q.village,
+        player: q.player,
+        kind: q.kind.as_deref(),
+        before,
+        limit: q.limit.unwrap_or(50).clamp(1, 200),
+    };
+    Ok(Json(json!({ "items": doings::list(&st.pool, &filter).await?, "currency": fed.currency })))
 }

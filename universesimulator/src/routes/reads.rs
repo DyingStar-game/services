@@ -173,12 +173,13 @@ pub async fn village(State(st): State<AppState>, Path(id): Path<Uuid>) -> Result
     let capacities = world::list_capacities(&st.pool, None, Some(id), None).await?;
     let policies = world::list_policies(&st.pool, Some(id), None).await?;
     let flows = world::list_flows(&st.pool, Some(id), None).await?;
+    let observed = stocks::refresh_warehouses(&st, &warehouses.iter().map(|w| w.id).collect::<Vec<_>>(), &resources).await?;
     let mut levels = Vec::new();
     let mut per_warehouse = Vec::new();
     for w in &warehouses {
         let mut rows = Vec::new();
         for r in &resources {
-            let level = stocks::refresh_one(&st, w.id, r.id, &r.inventory_good_type).await?;
+            let level = observed[&(w.id, r.id)];
             let capacity = capacities.iter().find(|c| c.warehouse_id == w.id && c.resource_id == r.id).and_then(|c| c.capacity);
             if level.quantity != 0 || capacity.is_some() {
                 rows.push(json!({ "resourceId": r.id, "quantity": level.quantity, "held": level.held, "available": level.available(), "capacity": capacity }));
@@ -211,8 +212,10 @@ pub async fn warehouse(State(st): State<AppState>, Path(id): Path<Uuid>) -> Resu
     let w = world::get_warehouse(&st.pool, id).await?.ok_or_else(|| AppError::NotFound(format!("warehouse {id}")))?;
     let capacities = world::list_capacities(&st.pool, Some(id), None, None).await?;
     let mut rows = Vec::new();
-    for r in catalog::list_resources(&st.pool).await? {
-        let level = stocks::refresh_one(&st, id, r.id, &r.inventory_good_type).await?;
+    let resources = catalog::list_resources(&st.pool).await?;
+    let observed = stocks::refresh_warehouses(&st, &[id], &resources).await?;
+    for r in &resources {
+        let level = observed[&(id, r.id)];
         let capacity = capacities.iter().find(|c| c.resource_id == r.id).and_then(|c| c.capacity);
         if level.quantity != 0 || capacity.is_some() {
             // `goodType`: the name the game knows the good by, to tell a player what is bought no more.

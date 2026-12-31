@@ -72,6 +72,13 @@ pub struct Config {
     pub persistence_api_url: String,
     /// The law service (ADR 0023). None: the simulator fines for damage itself, as before it.
     pub law_api_url: Option<String>,
+    /// The tile service the game streams its ground from: the roads are read there (ADR 0025). None:
+    /// distances are straight lines.
+    pub terrain_url: Option<String>,
+    /// The versions it serves for an environment: `dev`, `preprod`, `prod`.
+    pub terrain_channel: String,
+    /// The weather of the game: the wind a wall of dust comes with (ADR 0029).
+    pub weather_url: String,
     /// Check that warehouses exist in persistence on creation.
     pub persistence_validate: bool,
     pub http_timeout_ms: u64,
@@ -138,6 +145,9 @@ impl Config {
             persistence_api_url: env::var("PERSISTENCE_API_URL")
                 .unwrap_or_else(|_| "http://service-persistence:3001".into()),
             law_api_url: optional("LAW_API_URL"),
+            terrain_url: optional("TERRAIN_URL"),
+            weather_url: env::var("WEATHER_URL").unwrap_or_else(|_| "http://service-weather:9400".into()),
+            terrain_channel: env::var("TERRAIN_CHANNEL").unwrap_or_else(|_| "dev".into()),
             persistence_validate: flag("PERSISTENCE_VALIDATE", true),
             http_timeout_ms: parsed("HTTP_TIMEOUT_MS", 5000),
         };

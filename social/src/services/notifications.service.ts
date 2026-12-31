@@ -37,6 +37,12 @@ export async function notifyPlayer(playerId: string, input: NotificationInput): 
   const presence = await getPresence(playerId);
   if (presence.status === 'offline') return { delivered: false, reason: 'offline' };
 
+  const delivered = await publishNotification(playerId, envelopeOf(input));
+  return delivered ? { delivered } : { delivered: false, reason: 'unreachable' };
+}
+
+/** The published envelope. @throws 413 when it is too large for the broker. */
+export function envelopeOf(input: NotificationInput): string {
   const payload = JSON.stringify({
     id: randomUUID(),
     type: input.type,
@@ -48,7 +54,5 @@ export async function notifyPlayer(playerId: string, input: NotificationInput): 
   if (Buffer.byteLength(payload, 'utf8') > NOTIFICATION_MAX_BYTES) {
     throw new HttpError(413, 'NOTIFICATION_TOO_LARGE', `Notification exceeds ${NOTIFICATION_MAX_BYTES} bytes`);
   }
-
-  const delivered = await publishNotification(playerId, payload);
-  return delivered ? { delivered } : { delivered: false, reason: 'unreachable' };
+  return payload;
 }

@@ -52,6 +52,17 @@ export const movementBody = z.object({
 });
 export type MovementBody = z.infer<typeof movementBody>;
 
+/** From a political treasury to another treasury: never to a person. */
+export const treasuryTransferBody = z
+  .object({
+    to: z.object({ type: z.enum(['political', 'corporation']), id: uuidSchema }).strict(),
+    amount,
+    currency,
+    reference: z.string().trim().max(128).optional(),
+    externalId: z.string().trim().min(1).max(128).optional(),
+  })
+  .strict();
+
 export const donationBody = z.object({
   amount,
   memo: z.string().trim().max(256).optional(),
@@ -114,6 +125,9 @@ export const playerSearchQuery = limitQuery.extend({
 // ── Politics, taxes & minting ───────────────────────────────────────────────
 
 export const politicalEntityIdParams = z.object({ entityId: uuidSchema });
+
+/** `GET /api/internal/taxes/outstanding`. */
+export const outstandingTaxesQuery = limitQuery.extend({ entityId: uuidSchema.optional() });
 
 export const politicalMemberParams = politicalEntityIdParams.extend({ playerId: uuidSchema });
 

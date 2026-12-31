@@ -10,7 +10,7 @@
  */
 import { randomUUID } from 'crypto';
 import { t } from '../i18n/index.js';
-import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, inArray, min, sql } from 'drizzle-orm';
 
 import { db } from '../db/connection.js';
 import {
@@ -25,6 +25,7 @@ import {
   type TaxDebtorType,
 } from '../db/schema/index.js';
 import { HttpError, notFound } from '../lib/httpError.js';
+import { page } from '../lib/pagination.js';
 import { ensureAccount, ensurePoliticalAccount, requireActiveAccount } from './accounts.service.js';
 import { getPoliticalSettings } from './politics.service.js';
 
@@ -277,4 +278,52 @@ export async function payTaxDebts(
   }
 
   return { debtorType, debtorId, paid, paidTotal, remaining };
+}
+
+/** What one taxpayer still owes to one entity. */
+export interface OutstandingTax {
+  entityId: string;
+  debtorType: TaxDebtorType;
+  debtorId: string;
+  currency: string;
+  amount: number;
+  /** Debts it is made of. */
+  debts: number;
+  /** When the oldest of them was booked. */
+  since: string;
+}
+
+/**
+ * The taxes nobody has paid yet, a line for each taxpayer and entity, the largest first.
+ * @param opts - Optional entity, and the page.
+ * @returns A page, and what is owed in all by currency.
+ */
+export async function listOutstandingTaxes(opts: { entityId?: string; limit: number; offset: number }) {
+  const due = and(
+    eq(politicalTaxDebts.status, 'due'),
+    opts.entityId ? eq(politicalTaxDebts.entityId, opts.entityId) : undefined,
+  );
+  const { entityId, debtorType, debtorId, currency, amount, createdAt } = politicalTaxDebts;
+  const owed = sql<string>`sum(${amount})::bigint`;
+  const [rows, totals, lines] = await Promise.all([
+    db
+      .select({ entityId, debtorType, debtorId, currency, amount: owed, debts: count(), since: min(createdAt) })
+      .from(politicalTaxDebts)
+      .where(due)
+      .groupBy(entityId, debtorType, debtorId, currency)
+      .orderBy(desc(owed), asc(debtorId), asc(entityId))
+      .limit(opts.limit)
+      .offset(opts.offset),
+    db.select({ currency, amount: owed }).from(politicalTaxDebts).where(due).groupBy(currency).orderBy(asc(currency)),
+    db.select({ total: sql<string>`count(distinct (${entityId}, ${debtorType}, ${debtorId}, ${currency}))` }).from(politicalTaxDebts).where(due),
+  ]);
+  const items: OutstandingTax[] = rows.map((row) => ({
+    ...row,
+    amount: Number(row.amount),
+    since: (row.since ?? new Date(0)).toISOString(),
+  }));
+  return {
+    ...page(items, Number(lines[0]?.total ?? 0), opts.limit, opts.offset),
+    owed: totals.map((row) => ({ ...row, amount: Number(row.amount) })),
+  };
 }

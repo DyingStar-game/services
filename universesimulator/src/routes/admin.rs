@@ -127,6 +127,30 @@ pub async fn upsert_policy(State(st): State<AppState>, Extension(c): Extension<C
     Ok(Json(world::upsert_policy(&st.pool, &body).await?))
 }
 
+/// The same thresholds of one good in many villages.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ManyPolicies {
+    pub village_ids: Vec<Uuid>,
+    pub resource_id: Uuid,
+    pub min_threshold: i64,
+    pub target_level: i64,
+}
+
+const MOST_VILLAGES: usize = 5000;
+
+pub async fn set_policies(State(st): State<AppState>, Extension(c): Extension<Caller>, Json(b): Json<ManyPolicies>) -> Result<Json<Value>> {
+    c.require_admin()?;
+    if b.min_threshold < 0 || b.target_level < b.min_threshold {
+        return Err(AppError::BadRequest("expected 0 <= minThreshold <= targetLevel".into()));
+    }
+    if b.village_ids.is_empty() || b.village_ids.len() > MOST_VILLAGES {
+        return Err(AppError::BadRequest(format!("1 to {MOST_VILLAGES} villages")));
+    }
+    let changed = world::set_policies(&st.pool, &b.village_ids, b.resource_id, b.min_threshold, b.target_level).await?;
+    Ok(Json(json!({ "changed": changed })))
+}
+
 pub async fn delete_policy(State(st): State<AppState>, Extension(c): Extension<Caller>, Path((v, r)): Path<(Uuid, Uuid)>) -> Result<StatusCode> {
     c.require_admin()?;
     not_found("village policy", world::delete_policy(&st.pool, v, r).await?)
@@ -214,6 +238,15 @@ async fn create_order(st: &AppState, c: &Caller, body: OrderInput) -> Result<(St
     catalog::get_resource(&st.pool, body.resource_id).await?.ok_or_else(|| AppError::BadRequest("unknown resourceId".into()))?;
     let order = planner::manual_order(st, body.resource_id, body.quantity, body.destination_village_id, body.origin_village_id, c.label()).await?;
     Ok((StatusCode::CREATED, Json(order)))
+}
+
+/// What an order would be and cost, without making it.
+pub async fn preview_order(State(st): State<AppState>, Extension(c): Extension<Caller>, Json(body): Json<OrderInput>) -> Result<Json<planner::OrderPreview>> {
+    c.require_admin()?;
+    if body.quantity <= 0 {
+        return Err(AppError::BadRequest("quantity must be positive".into()));
+    }
+    Ok(Json(planner::preview_order(&st, body.resource_id, body.quantity, body.destination_village_id, body.origin_village_id).await?))
 }
 
 pub async fn create_order_admin(State(st): State<AppState>, Extension(c): Extension<Caller>, Json(body): Json<OrderInput>) -> Result<(StatusCode, Json<SupplyOrder>)> {

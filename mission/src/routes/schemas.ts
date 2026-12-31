@@ -201,10 +201,10 @@ export const objectiveInput = z.object({
   payload: jsonObject.optional(),
 });
 
-/** Treasury funding a service-created mission (only political entities for now). */
+/** Treasury funding a service-created mission: a political entity's or a corporation's, never a person's. */
 export const missionEscrowSchema = z
   .object({
-    payerType: z.literal('politics'),
+    payerType: z.enum(['politics', 'corporation']),
     payerId: uuidSchema,
   })
   .strict();

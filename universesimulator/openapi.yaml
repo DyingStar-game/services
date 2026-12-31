@@ -5,7 +5,7 @@ info:
   description: "Simulates the physical economy (stocks, flows, supply missions, prices) of a federation by\norchestrating\
     \ social, inventory, persistence, mission and economie. See `docs/adr`.\n\nAuthentication (Keycloak):\n- `/api/*`: player\
     \ bearer token (dev: `X-Player-Id`, optional `X-Player-Roles`).\n- `/api/admin/*`: player token with a moderation role\
-    \ (`moderator`, `admin`, `supervisor`);\n  writes need `admin` or `supervisor`.\n- `/api/internal/*`: service-account\
+    \ (`moderator`, `admin`, `supervisor`);\n  writes need `admin` or `supervisor`; `narrator` and `narration_lead` read all but `doings`.\n- `/api/internal/*`: service-account\
     \ token with `aud=universesimulator-api`, `azp` in\n  `INTERNAL_SERVICE_CLIENTS`; `GET` needs `usim:read`, `POST /orders`\
     \ `usim:write`,\n  `POST /warehouse-deliveries` and
   `POST /warehouse-sales` `usim:deliver` (dev: `X-Internal-Key`).\n\nErrors: `{ \"error\": \"<CODE>\"\
@@ -625,6 +625,240 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Network'
+  /api/admin/roads:
+    get:
+      tags:
+      - Admin views
+      operationId: getRoads
+      summary: The road of the game each active route follows (ADR 0025)
+      parameters:
+      - $ref: '#/components/parameters/federation'
+      responses:
+        '200':
+          description: Roads
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Roads'
+  /api/admin/events:
+    get:
+      tags:
+      - Admin views
+      operationId: getEvents
+      summary: What the villages live through now and in the days to come (ADR 0027)
+      parameters:
+      - $ref: '#/components/parameters/federation'
+      - name: village
+        in: query
+        description: That one only
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      - name: days
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 30
+          default: 7
+      responses:
+        '200':
+          description: Events
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Events'
+    post:
+      tags:
+      - Admin views
+      operationId: planEvent
+      summary: Plans an event in a village (ADR 0028); what each kind asks for is in its `plan`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewEvent'
+      responses:
+        '201':
+          description: Planned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VillageEvent'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/admin/events/{id}:
+    delete:
+      tags:
+      - Admin views
+      operationId: cancelEvent
+      summary: Calls off a planned event that has not begun (ADR 0028)
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '204':
+          description: Called off
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/admin/event-runs:
+    post:
+      tags:
+      - Admin views
+      operationId: playEvents
+      summary: Plans several events in a village under one name, all or none (ADR 0029)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewRun'
+      responses:
+        '201':
+          description: Planned
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/VillageEvent'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/admin/event-runs/{id}:
+    delete:
+      tags:
+      - Admin views
+      operationId: stopEvents
+      summary: Calls off what has not begun of a run (ADR 0029)
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '204':
+          description: Done
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/admin/scenarios:
+    get:
+      tags:
+      - Admin views
+      operationId: listScenarios
+      summary: The scenarios, by name (ADR 0029)
+      responses:
+        '200':
+          description: Scenarios
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenarios'
+    post:
+      tags:
+      - Admin views
+      operationId: createScenario
+      summary: Writes a scenario with kinds the caller may plan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewScenario'
+      responses:
+        '201':
+          description: Written
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenario'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/admin/scenarios/{id}:
+    put:
+      tags:
+      - Admin views
+      operationId: changeScenario
+      summary: Changes one
+      parameters:
+      - $ref: '#/components/parameters/id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewScenario'
+      responses:
+        '200':
+          description: Changed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scenario'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - Admin views
+      operationId: deleteScenario
+      summary: Deletes one; what it already had happen stays
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '204':
+          description: Done
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/admin/past:
+    get:
+      tags:
+      - Admin views
+      operationId: getPast
+      summary: The villages over the last days, at round instants (ADR 0026)
+      parameters:
+      - $ref: '#/components/parameters/federation'
+      - name: village
+        in: query
+        description: That one only
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      - name: days
+        in: query
+        description: No further than the history kept (`SIM_HISTORY_DAYS`)
+        schema:
+          type: integer
+          minimum: 1
+          default: 7
+      responses:
+        '200':
+          description: The past
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Past'
   /api/admin/stock-history:
     get:
       tags:
@@ -735,6 +969,45 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MintEventList'
+  /api/admin/doings:
+    get:
+      tags:
+      - Admin views
+      operationId: listDoings
+      summary: What players sold, delivered, damaged and repaired, the latest first (ADR 0030)
+      parameters:
+      - $ref: '#/components/parameters/federation'
+      - name: village
+        in: query
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      - name: player
+        in: query
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      - name: kind
+        in: query
+        schema:
+          $ref: '#/components/schemas/DoingKind'
+      - name: before
+        in: query
+        description: Older than this, for the next page
+        schema:
+          $ref: '#/components/schemas/Timestamp'
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      responses:
+        '200':
+          description: What players did
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DoingList'
   /api/admin/federations:
     post:
       tags:
@@ -1002,6 +1275,27 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Order'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/admin/orders/preview:
+    post:
+      tags:
+      - Admin
+      operationId: previewOrder
+      summary: What a manual order would be and cost, without making it
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderInput'
+      responses:
+        '200':
+          description: Preview
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderPreview'
         '409':
           $ref: '#/components/responses/Error'
   /api/admin/orders/{id}/cancel:
@@ -1281,12 +1575,36 @@ paths:
                   items:
                     type: array
                     items:
-                      type: object
-                      properties:
-                        villageId: { $ref: '#/components/schemas/Uuid' }
-                        post: { type: string }
-                        holder: { type: string, format: uuid, nullable: true }
-                        vacantSinceYears: { type: number, nullable: true }
+                      $ref: '#/components/schemas/VillagePost'
+  /api/admin/villages/{id}/forecast:
+    post:
+      tags:
+      - Admin views
+      operationId: forecastVillage
+      summary: The village over the days to come, as it is set and as it could be; writes nothing
+      description: The engine's own steps played ahead in memory (ADR 0024). Migrations, notables' wealth and missions under way are left out; what players bring is the caller's assumption.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForecastInput'
+      responses:
+        '200':
+          description: The curves
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VillageForecast'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
   /api/admin/villages/{id}/posts/{post}:
     put:
       tags:
@@ -1312,10 +1630,23 @@ paths:
               type: object
               required: [notableId]
               properties:
-                notableId: { type: string, format: uuid, nullable: true }
+                notableId:
+                  anyOf:
+                  - $ref: '#/components/schemas/Uuid'
+                  - type: 'null'
       responses:
         '200':
           description: The village's posts after the change
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/VillagePost'
         '400':
           $ref: '#/components/responses/Error'
         '404':
@@ -1665,6 +1996,155 @@ paths:
                 $ref: '#/components/schemas/VillagePolicy'
         '400':
           $ref: '#/components/responses/Error'
+  /api/admin/village-policies/many:
+    put:
+      tags:
+      - Admin
+      operationId: setManyVillagePolicies
+      summary: The same thresholds of one good in many villages, all or none (ADR 0032)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManyPolicies'
+      responses:
+        '200':
+          description: How many villages have them now
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [changed]
+                properties:
+                  changed: { type: integer }
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/admin/written-missions:
+    get:
+      tags:
+      - Admin views
+      operationId: listWrittenMissions
+      summary: The missions people wrote that are on offer or taken (ADR 0032)
+      responses:
+        '200':
+          description: Missions, the newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [missions]
+                properties:
+                  missions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/WrittenMission'
+    post:
+      tags:
+      - Admin views
+      operationId: writeMission
+      summary: A mission of one to five steps (ADR 0032); who offers it pays
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewWrittenMission'
+      responses:
+        '201':
+          description: On offer (`taken` is not said)
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/admin/written-missions/issuers:
+    get:
+      tags:
+      - Admin views
+      operationId: listIssuers
+      summary: Who may offer a mission (ADR 0032), powers and companies of the world and villages
+      responses:
+        '200':
+          description: The powers first, then the companies, then the villages
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [issuers]
+                properties:
+                  issuers:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Issuer'
+  /api/admin/written-missions/issuers/{id}:
+    get:
+      tags:
+      - Admin views
+      operationId: getIssuerPurse
+      summary: What one has to pay a mission, and who may fund it
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '200':
+          description: Its purse
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssuerPurse'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/admin/written-missions/issuers/{id}/funds:
+    post:
+      tags:
+      - Admin views
+      operationId: fundIssuer
+      summary: Its power sends it money of its own treasury; nothing is created
+      parameters:
+      - $ref: '#/components/parameters/id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewFunding'
+      responses:
+        '201':
+          description: Its purse, once funded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssuerPurse'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/admin/written-missions/{id}:
+    delete:
+      tags:
+      - Admin views
+      operationId: withdrawWrittenMission
+      summary: Takes a written mission back; its credits return to who offered it (ADR 0032)
+      parameters:
+      - $ref: '#/components/parameters/id'
+      responses:
+        '204':
+          description: Done
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
   /api/admin/village-policies/{village}/{resource}:
     delete:
       tags:
@@ -1780,6 +2260,116 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
   schemas:
+    ManyPolicies:
+      type: object
+      additionalProperties: false
+      required: [villageIds, resourceId, minThreshold, targetLevel]
+      properties:
+        villageIds: { type: array, minItems: 1, maxItems: 5000, items: { $ref: '#/components/schemas/Uuid' } }
+        resourceId: { $ref: '#/components/schemas/Uuid' }
+        minThreshold: { type: integer, minimum: 0 }
+        targetLevel: { type: integer, minimum: 0 }
+    Issuer:
+      type: object
+      required: [id, name, type, nature]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        name: { type: string }
+        type: { type: string, enum: [politics, corporation] }
+        nature: { type: string, enum: [power, company, village] }
+    IssuerPurse:
+      type: object
+      required: [balance, funder]
+      properties:
+        balance: { type: integer }
+        funder:
+          type: [object, 'null']
+          description: The power it depends on; null for the power itself
+          required: [id, name, balance]
+          properties:
+            id: { $ref: '#/components/schemas/Uuid' }
+            name: { type: string }
+            balance: { type: integer }
+    NewFunding:
+      type: object
+      additionalProperties: false
+      required: [amount, requestId]
+      properties:
+        amount: { type: integer, minimum: 1, maximum: 100000 }
+        requestId: { $ref: '#/components/schemas/Uuid' }
+    MissionStep:
+      description: What a written mission asks for; quantities are in the unit of the good
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required: [kind, villageId]
+        properties:
+          kind: { type: string, enum: [visit] }
+          villageId: { $ref: '#/components/schemas/Uuid' }
+      - type: object
+        description: A good to shelve in the warehouse of a village, wherever it comes from
+        additionalProperties: false
+        required: [kind, villageId, resourceId, quantity]
+        properties:
+          kind: { type: string, enum: [deliver] }
+          villageId: { $ref: '#/components/schemas/Uuid' }
+          resourceId: { $ref: '#/components/schemas/Uuid' }
+          quantity: { type: integer, minimum: 1, maximum: 100000 }
+      - type: object
+        description: A good to take off the warehouse of a village, which has it, for another's
+        additionalProperties: false
+        required: [kind, fromVillageId, villageId, resourceId, quantity]
+        properties:
+          kind: { type: string, enum: [transport] }
+          fromVillageId: { $ref: '#/components/schemas/Uuid' }
+          villageId: { $ref: '#/components/schemas/Uuid' }
+          resourceId: { $ref: '#/components/schemas/Uuid' }
+          quantity: { type: integer, minimum: 1, maximum: 100000 }
+    NewWrittenMission:
+      type: object
+      additionalProperties: false
+      required: [issuerId, steps, title, text, players, hours]
+      properties:
+        issuerId: { $ref: '#/components/schemas/Uuid' }
+        steps:
+          type: array
+          description: Done in this order
+          minItems: 1
+          maxItems: 5
+          items: { $ref: '#/components/schemas/MissionStep' }
+        title:
+          type: object
+          required: [en, fr]
+          properties:
+            en: { type: string, minLength: 1, maxLength: 120 }
+            fr: { type: string, minLength: 1, maxLength: 120 }
+        text:
+          type: object
+          required: [en, fr]
+          properties:
+            en: { type: string, minLength: 1, maxLength: 2000 }
+            fr: { type: string, minLength: 1, maxLength: 2000 }
+        players: { type: integer, minimum: 1, maximum: 100 }
+        hours: { type: integer, minimum: 1, maximum: 720 }
+        credits: { type: integer, minimum: 0, maximum: 100000, description: 'Paid by who offers it; 0: for the story' }
+    WrittenMission:
+      type: object
+      required: [missionId, villageId, steps, issuerId, issuerType, issuerName, titleEn, titleFr, credits, writtenAt, expiresAt, taken]
+      properties:
+        missionId: { $ref: '#/components/schemas/Uuid' }
+        villageId: { $ref: '#/components/schemas/Uuid' }
+        steps:
+          type: array
+          items: { $ref: '#/components/schemas/MissionStep' }
+        issuerId: { $ref: '#/components/schemas/Uuid' }
+        issuerType: { type: string, enum: [politics, corporation] }
+        issuerName: { type: string }
+        titleEn: { type: string }
+        titleFr: { type: string }
+        credits: { type: integer }
+        writtenAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        taken: { type: boolean }
     Point:
       type: object
       description: A place from its planet's centre (m).
@@ -2241,6 +2831,7 @@ components:
           $ref: '#/components/schemas/Uuid'
         distanceM:
           type: number
+          description: By the road of the game, or in a straight line where it has none; as written for an admin route
         cost:
           type: number
         bidirectional:
@@ -2251,6 +2842,276 @@ components:
           type: boolean
           description: Created by the import and recomputed by it (nearest neighbours); false for an admin route, never removed
             by the import
+    Roads:
+      type: object
+      required:
+      - ways
+      properties:
+        ways:
+          type: [array, 'null']
+          description: Null when nothing is known of the roads; a route missing from the list has none
+          items:
+            $ref: '#/components/schemas/Road'
+    Road:
+      type: object
+      required:
+      - routeId
+      - metres
+      - line
+      properties:
+        routeId:
+          $ref: '#/components/schemas/Uuid'
+        metres:
+          type: number
+        line:
+          type: array
+          description: lat, lon, lat, lon… in degrees, from the route's first village to its second
+          items:
+            type: number
+    Events:
+      type: object
+      description: A kind of event is known by what is said of it here; one more needs nothing of who shows them
+      required: [kinds, events]
+      properties:
+        kinds:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventKind'
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/VillageEvent'
+    EventText:
+      type: object
+      required: [en, fr]
+      properties:
+        en:
+          type: string
+        fr:
+          type: string
+    EventKind:
+      type: object
+      required: [id, family, name, foreseen, plan]
+      properties:
+        id:
+          type: string
+        family:
+          type: string
+          description: 'What it is about, among a few: `nature`, `security`, `people`, `technical`; more may come'
+        name:
+          $ref: '#/components/schemas/EventText'
+        foreseen:
+          type: boolean
+          description: Its events are known days ahead
+        plan:
+          oneOf:
+          - $ref: '#/components/schemas/EventPlan'
+          - type: 'null'
+          description: How people may plan one; null when they may not
+    EventPlan:
+      type: object
+      required: [allowed, ahead, apart, farthest, villageHour, effect]
+      properties:
+        allowed:
+          type: boolean
+          description: Whether the caller may
+        ahead:
+          type: integer
+          description: Seconds from now it may come at the soonest
+        apart:
+          type: integer
+          description: Seconds between two of them in a village; one without an end leaves no room for another
+        farthest:
+          type: integer
+          description: Seconds from now it may come at the latest
+        villageHour:
+          type: [number, 'null']
+          description: The hour (0 to 24) of the village's own day it comes at, when it has one
+        effect:
+          $ref: '#/components/schemas/EventText'
+    NewEvent:
+      type: object
+      additionalProperties: false
+      required: [villageId, kind]
+      properties:
+        villageId:
+          $ref: '#/components/schemas/Uuid'
+        kind:
+          type: string
+        from:
+          type: integer
+          description: Unix seconds; as soon as it may be when absent. Of a kind that comes at an hour of the village's day, the moment that hour comes
+    VillageEvent:
+      type: object
+      required: [id, kind, villageId, from, to, villageHour, subject, planned, run]
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+        villageId:
+          $ref: '#/components/schemas/Uuid'
+        from:
+          type: integer
+          description: Unix seconds; with a `villageHour`, a moment of the village's day it happens on
+        to:
+          type: [integer, 'null']
+          description: Null until someone puts an end to it
+        villageHour:
+          oneOf:
+          - type: object
+            required: [at, lasts]
+            description: It happens at that hour (0 to 24) of the village's own day, for so many of its hours
+            properties:
+              at:
+                type: number
+              lasts:
+                type: number
+          - type: 'null'
+        subject:
+          oneOf:
+          - $ref: '#/components/schemas/EventText'
+          - type: 'null'
+          description: What it bears on (a machine), when its kind does not say it all
+        planned:
+          oneOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+          description: The plan it comes from, to call it off by; null when nobody planned it
+        run:
+          oneOf:
+          - $ref: '#/components/schemas/EventRun'
+          - type: 'null'
+          description: What it was planned together with; null when it was planned alone, or by nobody
+    EventRun:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+    NewRun:
+      type: object
+      additionalProperties: false
+      required: [villageId, name, events]
+      properties:
+        villageId:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        events:
+          type: array
+          minItems: 1
+          maxItems: 12
+          items:
+            type: object
+            additionalProperties: false
+            required: [kind]
+            properties:
+              kind:
+                type: string
+              from:
+                type: integer
+                description: As in `NewEvent`
+    ScenarioStep:
+      type: object
+      additionalProperties: false
+      required: [kind, after]
+      properties:
+        kind:
+          type: string
+        after:
+          type: integer
+          minimum: 0
+          maximum: 2592000
+          description: Seconds after the step before it; after it is played, for the first
+    NewScenario:
+      type: object
+      additionalProperties: false
+      required: [name, steps]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        steps:
+          type: array
+          minItems: 1
+          maxItems: 12
+          items:
+            $ref: '#/components/schemas/ScenarioStep'
+    Scenario:
+      type: object
+      required: [id, name, steps]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScenarioStep'
+    Scenarios:
+      type: object
+      required: [scenarios]
+      properties:
+        scenarios:
+          type: array
+          items:
+            $ref: '#/components/schemas/Scenario'
+    Past:
+      type: object
+      required:
+      - stepMinutes
+      - times
+      - villages
+      properties:
+        stepMinutes:
+          type: integer
+        times:
+          type: array
+          description: Oldest first, from the first thing written down; empty when there is none
+          items:
+            type: string
+            format: date-time
+        villages:
+          type: array
+          items:
+            $ref: '#/components/schemas/PastVillage'
+    PastVillage:
+      type: object
+      description: One value for each instant; null when nothing was written down around it
+      required:
+      - villageId
+      - population
+      - stocks
+      properties:
+        villageId:
+          $ref: '#/components/schemas/Uuid'
+        population:
+          type: array
+          description: The count of the instant's day
+          items:
+            type: [integer, 'null']
+        stocks:
+          type: array
+          items:
+            type: object
+            required:
+            - resourceId
+            - available
+            properties:
+              resourceId:
+                $ref: '#/components/schemas/Uuid'
+              available:
+                type: array
+                description: Quantity less what was held for deliveries, over its active warehouses
+                items:
+                  type: [integer, 'null']
     TravelRouteInput:
       type: object
       additionalProperties: false
@@ -2607,6 +3468,28 @@ components:
           type: integer
         offset:
           type: integer
+    OrderPreview:
+      type: object
+      required: [originVillageId, destinationVillageId, path, distanceM, available, reward, currency]
+      properties:
+        originVillageId:
+          $ref: '#/components/schemas/Uuid'
+        destinationVillageId:
+          $ref: '#/components/schemas/Uuid'
+        path:
+          type: array
+          items:
+            $ref: '#/components/schemas/Uuid'
+        distanceM:
+          type: number
+        available:
+          type: integer
+          description: What the origin holds of it now
+        reward:
+          type: integer
+          description: What the treasury would pay, at today's price
+        currency:
+          type: string
     OrderInput:
       type: object
       additionalProperties: false
@@ -2893,6 +3776,73 @@ components:
           type: string
         createdAt:
           $ref: '#/components/schemas/Timestamp'
+    DoingKind:
+      type: string
+      enum:
+      - sale
+      - delivery
+      - damage
+      - repair
+    Doing:
+      type: object
+      required:
+      - kind
+      - id
+      - at
+      - villageId
+      - settled
+      properties:
+        kind:
+          $ref: '#/components/schemas/DoingKind'
+        id:
+          type: string
+          description: Unique among its kind
+        at:
+          $ref: '#/components/schemas/Timestamp'
+        playerId:
+          type: [string, 'null']
+          description: Who did it; null for a damage nobody is known to have done
+        villageId:
+          $ref: '#/components/schemas/Uuid'
+        resourceId:
+          type: [string, 'null']
+        quantity:
+          type: [integer, 'null']
+          description: What was brought
+        accepted:
+          type: [integer, 'null']
+          description: What of it was taken
+        amount:
+          type: [integer, 'null']
+          description: Paid to the player; the fine they owe, for a damage
+        objectId:
+          type: [string, 'null']
+        objectKind:
+          type: [string, 'null']
+        health:
+          type: [number, 'null']
+          description: The worst zone of what is damaged, 0 to 1
+        x:
+          type: [number, 'null']
+        y:
+          type: [number, 'null']
+        z:
+          type: [number, 'null']
+        settled:
+          type: boolean
+          description: Nothing is left to do about it (paid, taken in, repaired)
+    DoingList:
+      type: object
+      required:
+      - items
+      - currency
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Doing'
+        currency:
+          type: string
     MintEventList:
       type: object
       required:
@@ -3132,6 +4082,23 @@ components:
         live:
           type: boolean
           description: False while the engine is off or has not reached the village; the figures are then the world file's
+    VillagePost:
+      type: object
+      required: [villageId, post]
+      properties:
+        villageId:
+          $ref: '#/components/schemas/Uuid'
+        post:
+          type: string
+          description: mayor, merchant, storekeeper, storekeeper_2...
+        holder:
+          description: The notable who holds it; null when vacant
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        vacantSinceYears:
+          description: On the engine's clock
+          type: [number, 'null']
     Notable:
       type: object
       required:
@@ -3163,6 +4130,11 @@ components:
           - $ref: '#/components/schemas/Uuid'
           - type: 'null'
         parentB:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        npcId:
+          description: The character of the game that is them, once they have a body there
           anyOf:
           - $ref: '#/components/schemas/Uuid'
           - type: 'null'
@@ -3204,6 +4176,106 @@ components:
           type: string
         value:
           type: number
+    VillageLever:
+      type: string
+      description: A setting of a village's economy that a forecast can try
+      enum:
+      - crowd_activity_floor
+      - crowd_fund_days
+      - crowd_spend_share_day
+      - executive_import_share
+      - lodging_itinerant_night
+      - lodging_refugee_month
+      - lodging_resident_month
+      - pay_executive_day
+      - pay_foreman_hour
+      - pay_itinerant_day
+      - pay_refugee_coupon_share
+      - pay_refugee_day
+      - pay_worker_hour
+      - work_hours_per_day
+    ForecastInput:
+      type: object
+      additionalProperties: false
+      properties:
+        days:
+          type: integer
+          minimum: 1
+          maximum: 30
+          default: 7
+        settings:
+          type: object
+          description: Settings to try, by VillageLever
+          additionalProperties:
+            type: number
+            minimum: 0
+        deliveries:
+          type: object
+          description: What players would bring, in units a day, by resource id (goods of the village only)
+          additionalProperties:
+            type: number
+            minimum: 0
+    ForecastPoint:
+      type: object
+      required: [hour, population, fund, activity, hardship, stocks]
+      properties:
+        hour:
+          type: number
+          description: Real hours from now
+        population:
+          type: integer
+        fund:
+          type: integer
+        activity:
+          type: number
+          description: Share of its work the village can do (0 to 1)
+        hardship:
+          type: number
+          description: Share of their lodging that those paid by the task cannot pay (0 to 1)
+        stocks:
+          type: array
+          description: In the order of goods
+          items:
+            type: integer
+    VillageForecast:
+      type: object
+      required: [villageId, days, paid, levers, goods, current, tried]
+      properties:
+        villageId:
+          $ref: '#/components/schemas/Uuid'
+        days:
+          type: integer
+        paid:
+          type: boolean
+          description: Whether the crowd earns and spends here (crowd_economy)
+        levers:
+          type: object
+          description: Every VillageLever and its value in this village today
+          additionalProperties:
+            type: number
+        goods:
+          type: array
+          items:
+            type: object
+            required: [resourceId, ratePerHour, available, capacity]
+            properties:
+              resourceId:
+                $ref: '#/components/schemas/Uuid'
+              ratePerHour:
+                type: number
+              available:
+                type: integer
+              capacity:
+                type: [integer, 'null']
+        current:
+          type: array
+          items:
+            $ref: '#/components/schemas/ForecastPoint'
+        tried:
+          type: [array, 'null']
+          description: The same village with what was asked; null when nothing was
+          items:
+            $ref: '#/components/schemas/ForecastPoint'
     VillageEconomy:
       type: object
       description: fund + spent + imported - wagesPaid only moves with the estates of notables. Totals since the switch was turned on.
@@ -3515,6 +4587,9 @@ components:
           type: integer
         routesCreated:
           type: integer
+        roads:
+          type: integer
+          description: Automatic routes that follow a road of the game (ADR 0025); the others are straight lines
         initialStocksApplied:
           type: integer
         minted:

@@ -27,6 +27,9 @@ pub use jwks::Jwks;
 /// Moderation roles, lowest first.
 const MODERATION: [&str; 3] = ["moderator", "admin", "supervisor"];
 
+/// Roles of the narration teams, the same as `law`'s and `universesimulator`'s.
+const NARRATION: [&str; 2] = ["narrator", "narration_lead"];
+
 /// The authenticated staff member, inserted in the request extensions.
 #[derive(Debug, Clone)]
 pub struct Caller {
@@ -44,6 +47,10 @@ impl Caller {
     /// A moderation role at least (`moderator`, `admin`, `supervisor`): may read.
     pub fn is_staff(&self) -> bool {
         self.moderation_level().is_some()
+    }
+
+    fn narrates(&self) -> bool {
+        NARRATION.iter().any(|r| self.roles.contains(*r))
     }
 
     fn moderation_level(&self) -> Option<usize> {
@@ -148,12 +155,26 @@ fn bearer(headers: &HeaderMap) -> Result<&str> {
 
 /// `/api/admin/*`: a staff member with a moderation role. Writes also call
 /// [`Caller::require_admin`].
-pub async fn admin_layer(State(st): State<AppState>, mut req: Request, next: Next) -> Response {
+pub async fn admin_layer(st: State<AppState>, req: Request, next: Next) -> Response {
+    staff_layer(st, req, next, |c| c.moderation_level().is_some()).await
+}
+
+/// Who the NPCs are and what they do now: the narration teams read it as well.
+pub async fn reading_layer(st: State<AppState>, req: Request, next: Next) -> Response {
+    staff_layer(st, req, next, |c| c.moderation_level().is_some() || c.narrates()).await
+}
+
+async fn staff_layer(
+    State(st): State<AppState>,
+    mut req: Request,
+    next: Next,
+    allowed: fn(&Caller) -> bool,
+) -> Response {
     let caller = match st.auth.caller(req.headers()).await {
         Ok(c) => c,
         Err(e) => return e.into_response(),
     };
-    if caller.moderation_level().is_none() {
+    if !allowed(&caller) {
         return NpcError::Forbidden("moderation role required".into()).into_response();
     }
     req.extensions_mut().insert(caller);
@@ -174,5 +195,14 @@ mod tests {
         assert!(caller(&["admin"]).require_admin().is_ok());
         assert!(caller(&["supervisor"]).require_admin().is_ok());
         assert!(caller(&["player", "npc"]).moderation_level().is_none());
+    }
+
+    #[test]
+    fn narrators_read_and_moderate_nothing() {
+        for role in NARRATION {
+            let c = caller(&[role]);
+            assert!(c.narrates() && c.moderation_level().is_none() && c.require_admin().is_err());
+        }
+        assert!(!caller(&["player"]).narrates());
     }
 }

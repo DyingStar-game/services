@@ -34,10 +34,12 @@ pub fn build(cfg: &Config) -> Clients {
         economie: Arc::new(HttpEconomie(api("economie", &cfg.economie_api_url))),
         persistence: Arc::new(HttpPersistence(Upstream::new("persistence", &cfg.persistence_api_url, http.clone(), None))),
         law: Arc::new(HttpLaw(api("law", cfg.law_api_url.as_deref().unwrap_or_default()))),
+        terrain: Arc::new(terrain::HttpTerrain::new(cfg.terrain_url.as_deref(), &cfg.terrain_channel, http.clone())),
+        weather: Arc::new(weather::HttpWeather::new(&cfg.weather_url, http.clone())),
     }
 }
 
-fn enc(s: &str) -> String {
+pub(super) fn enc(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
@@ -119,9 +121,20 @@ impl SocialClient for HttpSocial {
 
 struct HttpInventory(Upstream);
 
+/// The most `inventory` reads in one request.
+const HOLDERS_AT_ONCE: usize = 1000;
+
 #[derive(Deserialize)]
-struct HolderInventory {
-    stacks: Vec<StackView>,
+struct StacksOf {
+    stacks: Vec<HeldStack>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HeldStack {
+    holder_id: Uuid,
+    #[serde(flatten)]
+    stack: StackView,
 }
 
 #[derive(Deserialize)]
@@ -136,9 +149,13 @@ struct PoiCreated {
 
 #[async_trait]
 impl InventoryClient for HttpInventory {
-    async fn stacks(&self, h: Holder) -> Result<Vec<StackView>> {
-        let inv: HolderInventory = self.0.get(&format!("/holders/{}/{}?limit=1", h.holder_type, h.holder_id)).await?;
-        Ok(inv.stacks)
+    async fn warehouse_stacks(&self, warehouses: &[Uuid]) -> Result<Vec<(Uuid, StackView)>> {
+        let mut out = Vec::new();
+        for ids in warehouses.chunks(HOLDERS_AT_ONCE) {
+            let read: StacksOf = self.0.post("/holders/warehouse/stacks", &json!({ "holderIds": ids })).await?;
+            out.extend(read.stacks.into_iter().map(|s| (s.holder_id, s.stack)));
+        }
+        Ok(out)
     }
 
     async fn stack(&self, h: Holder, good_type: &str) -> Result<Option<StackView>> {
@@ -280,8 +297,19 @@ impl EconomieClient for HttpEconomie {
     }
 
     async fn political_balance(&self, entity_id: Uuid, currency: &str) -> Result<i64> {
-        let acc: Accounts = self.0.get(&format!("/politics/{entity_id}/wallet")).await?;
+        self.treasury_balance("politics", entity_id, currency).await
+    }
+
+    async fn treasury_balance(&self, holder_type: &str, id: Uuid, currency: &str) -> Result<i64> {
+        let holders = if holder_type == "corporation" { "corporations" } else { "politics" };
+        let acc: Accounts = self.0.get(&format!("/{holders}/{id}/wallet")).await?;
         Ok(acc.accounts.into_iter().find(|a| a.currency == currency).map(|a| a.balance).unwrap_or(0))
+    }
+
+    async fn fund(&self, power: Uuid, to_type: &str, to: Uuid, amount: i64, currency: &str, key: &str, reference: &str) -> Result<()> {
+        let to = json!({ "type": if to_type == "corporation" { "corporation" } else { "political" }, "id": to });
+        let body = json!({ "to": to, "amount": amount, "currency": currency, "externalId": key, "reference": reference });
+        once(self.0.post(&format!("/politics/{power}/wallet/transfer"), &body).await)
     }
 
     async fn set_minting(&self, entity_id: Uuid, allow: bool, ceiling: Option<i64>) -> Result<()> {
@@ -391,6 +419,11 @@ impl PersistenceClient for HttpPersistence {
             }
         }
         Ok(out)
+    }
+
+    async fn create_item(&self, item: &PoiItem) -> Result<()> {
+        let body = json!({ "object_type": item.object_type, "object_uuid": item.uuid, "object_data": item.data });
+        self.0.post::<_, Value>("/items", &body).await.map(|_| ())
     }
 
     async fn find_planet(&self, internal_name: &str) -> Result<Option<Uuid>> {

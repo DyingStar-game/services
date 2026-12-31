@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::tiers::{self, Tier};
 use super::{stocks, TickReport};
 use crate::clients::{MissionSummary, NewMission, NewPoi, INSUFFICIENT_FUNDS_CODES};
-use crate::db::{catalog::{self, Federation, Resource}, history, orders::{self, Leg, SupplyOrder}, world::{self, Warehouse}};
+use crate::db::{catalog::{self, Federation, Resource}, history, orders::{self, Leg, SupplyOrder}, world::{self, Warehouse}, written};
 use crate::error::{AppError, Result};
 use crate::pricing;
 use crate::state::AppState;
@@ -130,7 +130,7 @@ async fn publish(st: &AppState, fed: &Federation, leg: &Leg) -> Result<bool> {
         // 2026-12-09: 24 kg of 80 on the shelves).
         let Some(from_village) = leg.from_village_id else { return Ok(false) };
         let still = match leg.from_warehouse_id {
-            Some(w) if free_at(st, w, leg, &input).await? >= leg.quantity => Some(w),
+            Some(w) if free_at(st, w, leg.id, &input).await? >= leg.quantity => Some(w),
             _ => source_warehouse(st, &order, leg, from_village, &input).await?,
         };
         let Some(from) = still else {
@@ -188,7 +188,7 @@ async fn source_warehouse(st: &AppState, order: &SupplyOrder, leg: &Leg, village
     }
     let mut best: Option<(Uuid, i64)> = None;
     for w in stocks::village_warehouses(st, village, None).await? {
-        let free = free_at(st, w.id, leg, resource).await?;
+        let free = free_at(st, w.id, leg.id, resource).await?;
         if free >= leg.quantity && best.is_none_or(|(_, b)| free > b) {
             best = Some((w.id, free));
         }
@@ -196,11 +196,13 @@ async fn source_warehouse(st: &AppState, order: &SupplyOrder, leg: &Leg, village
     Ok(best.map(|(w, _)| w))
 }
 
-/// What [warehouse] holds of [resource] that no other open transport leg than [leg] is to take: two
-/// missions must not count on the same crates (nothing holds them in `inventory`).
-async fn free_at(st: &AppState, warehouse: Uuid, leg: &Leg, resource: &Resource) -> Result<i64> {
+/// What [warehouse] holds of [resource] that no open transport is to take, a leg other than [leg] or a
+/// mission written by hand: two missions must not count on the same crates (nothing holds them in
+/// `inventory`).
+pub async fn free_at(st: &AppState, warehouse: Uuid, leg: Uuid, resource: &Resource) -> Result<i64> {
     let available = stocks::refresh_one(st, warehouse, resource.id, &resource.inventory_good_type).await?.available();
-    Ok(available - orders::promised_from_warehouse(&st.pool, warehouse, resource.id, leg.id).await?)
+    let legs = orders::promised_from_warehouse(&st.pool, warehouse, resource.id, leg).await?;
+    Ok(available - legs - written::promised(&st.pool, warehouse, resource.id).await?)
 }
 
 /// Village names of a leg, for mission texts: (from, to, refinery) -- the refinery, asked for only when
@@ -243,40 +245,56 @@ pub(super) async fn find_by_script(st: &AppState, fed: &Federation, script: &str
 }
 
 async fn reward(st: &AppState, fed: &Federation, order: &SupplyOrder, leg: &Leg, resource: &Resource) -> Result<i64> {
-    let params = fed.pricing();
-    let unit_price = history::price_indices(&st.pool, fed.id)
-        .await?
-        .into_iter()
-        .find(|p| p.resource_id == resource.id)
-        .map(|p| p.unit_price)
-        .unwrap_or(resource.base_price);
-    let dest = order.destination_village_id;
-    let urgency = match world::get_policy(&st.pool, dest, resource.id).await? {
-        Some(p) => {
-            let available: i64 = world::list_stock_levels(&st.pool, Some(fed.id), Some(dest))
-                .await?
-                .into_iter()
-                .filter(|l| l.resource_id == resource.id)
-                .map(|l| l.available())
-                .sum();
-            pricing::urgency(&params, available, p.min_threshold)
+    let pay = Pay::of(st, fed, order.destination_village_id, resource).await?;
+    Ok(pay.leg(&order.kind, leg.quantity, leg.distance_m, resource))
+}
+
+/// What sets the pay of a delivery of a resource to a village now: its price, and how badly it is needed.
+pub(crate) struct Pay {
+    params: pricing::Params,
+    unit_price: f64,
+    urgency: f64,
+}
+
+impl Pay {
+    pub(crate) async fn of(st: &AppState, fed: &Federation, destination: Uuid, resource: &Resource) -> Result<Pay> {
+        let params = fed.pricing();
+        let unit_price = history::price_indices(&st.pool, fed.id)
+            .await?
+            .into_iter()
+            .find(|p| p.resource_id == resource.id)
+            .map(|p| p.unit_price)
+            .unwrap_or(resource.base_price);
+        let urgency = match world::get_policy(&st.pool, destination, resource.id).await? {
+            Some(p) => {
+                let available: i64 = world::list_stock_levels(&st.pool, Some(fed.id), Some(destination))
+                    .await?
+                    .into_iter()
+                    .filter(|l| l.resource_id == resource.id)
+                    .map(|l| l.available())
+                    .sum();
+                pricing::urgency(&params, available, p.min_threshold)
+            }
+            None => 1.0,
+        };
+        Ok(Pay { params, unit_price, urgency })
+    }
+
+    pub(crate) fn leg(&self, kind: &str, quantity: i64, distance_m: f64, resource: &Resource) -> i64 {
+        let mining = || pricing::mining_reward(&self.params, quantity, self.unit_price, self.urgency);
+        let transport = || pricing::transport_reward(&self.params, quantity, resource.mass_per_unit_kg, distance_m, self.unit_price, self.urgency);
+        match kind {
+            "mining" => mining(),
+            // Mining it, then carrying it the whole way: both rewards.
+            "mining_transport" => mining() + transport(),
+            _ => transport(),
         }
-        None => 1.0,
-    };
-    Ok(match order.kind.as_str() {
-        "mining" => pricing::mining_reward(&params, leg.quantity, unit_price, urgency),
-        // Mining it, then carrying it the whole way: both rewards.
-        "mining_transport" => {
-            pricing::mining_reward(&params, leg.quantity, unit_price, urgency)
-                + pricing::transport_reward(&params, leg.quantity, resource.mass_per_unit_kg, leg.distance_m, unit_price, urgency)
-        }
-        _ => pricing::transport_reward(&params, leg.quantity, resource.mass_per_unit_kg, leg.distance_m, unit_price, urgency),
-    })
+    }
 }
 
 /// The POI `inventory` holds for a warehouse, created the first time a mission points at it:
 /// `mission` resolves its objectives' places there, and `inventory` makes up its own ids.
-async fn warehouse_poi(st: &AppState, fed: &Federation, w: &Warehouse) -> Result<Uuid> {
+pub async fn warehouse_poi(st: &AppState, fed: &Federation, w: &Warehouse) -> Result<Uuid> {
     if let Some(id) = w.inventory_poi_id {
         return Ok(id);
     }
@@ -308,7 +326,7 @@ const WAREHOUSE_POI_RADIUS_M: f64 = 40.0;
 /// The POI of a village in `inventory` (its `metadata.persistence` the village's uuid), created over the
 /// village's radius when there is none yet: a mission zoned on it shows to the players in the village,
 /// at its town hall. None when the village has no position (its missions then show everywhere).
-pub(super) async fn village_poi(st: &AppState, fed: &Federation, village_id: Uuid) -> Result<Option<Uuid>> {
+pub async fn village_poi(st: &AppState, fed: &Federation, village_id: Uuid) -> Result<Option<Uuid>> {
     if let Some(id) = st.clients.inventory.find_poi_by_persistence(village_id).await? {
         return Ok(Some(id));
     }
@@ -362,7 +380,7 @@ pub fn quantity_text(quantity: i64, unit: &str) -> String {
     }
 }
 
-fn location(w: &Warehouse, village: &str) -> Value {
+pub fn location(w: &Warehouse, village: &str) -> Value {
     json!({
         "warehouseId": w.id,
         "villageId": w.village_id,
@@ -543,6 +561,7 @@ pub fn build_mission(
         zones: Vec::new(),
         max_assignees: tier.max_assignees(),
         assignment_deadline_hours: Some(hours),
+        expires_in_hours: None,
     }
 }
 

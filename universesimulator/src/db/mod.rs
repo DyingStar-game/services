@@ -3,9 +3,16 @@
 pub mod catalog;
 pub mod connection;
 pub mod damages;
+pub mod doings;
 pub mod history;
+pub mod issuers;
 pub mod inspections;
 pub mod machines;
 pub mod orders;
+pub mod planned;
 pub mod population;
+pub mod past;
+pub mod roads;
+pub mod scenarios;
 pub mod world;
+pub mod written;

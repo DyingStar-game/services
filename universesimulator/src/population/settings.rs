@@ -140,6 +140,13 @@ impl Settings {
         self.values.get(key).copied().unwrap_or_else(|| panic!("unknown population setting {key}"))
     }
 
+    /// These settings with [changes] over them.
+    pub fn with(&self, changes: &HashMap<String, f64>) -> Self {
+        let mut out = self.clone();
+        out.values.extend(changes.iter().map(|(k, v)| (k.clone(), *v)));
+        out
+    }
+
     pub fn known_keys() -> impl Iterator<Item = &'static str> {
         DEFAULTS.iter().map(|(k, _)| *k)
     }

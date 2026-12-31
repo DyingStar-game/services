@@ -8,7 +8,7 @@
 //! Re-running the import never overwrites what an admin changed, except explicit per-village
 //! overrides of the world file.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
@@ -18,6 +18,7 @@ use crate::clients::{Holder, Office, PoiItem, PoliticalEntity, WorldCompany};
 use crate::db::{catalog::{self, Federation, FederationInput, Resource, ResourceInput}, history, world::{self, CachedEntity, FlowInput, MineralSourceInput, PoiCache, VillageInput, VillagePolicy}};
 use crate::error::{AppError, Result};
 use crate::population::Settings;
+use crate::roads;
 use crate::state::AppState;
 
 /// Persistence object types.
@@ -265,6 +266,8 @@ pub struct ImportReport {
     pub routes_created: usize,
     /// Automatic routes no longer wanted (admin routes are never removed).
     pub routes_removed: usize,
+    /// Automatic routes that follow a road of the game (ADR 0025).
+    pub roads: usize,
     pub initial_stocks_applied: usize,
     pub minted: i64,
     /// Villages turned off: the world no longer holds a depot of theirs.
@@ -707,7 +710,9 @@ pub async fn import(st: &AppState, file: WorldFile) -> Result<ImportReport> {
     // 6. Routes: nearest neighbours and the extra ones; the automatic routes no longer wanted
     //    (e.g. a long link made obsolete by a new village in between) are removed.
     let pair = |a: Uuid, b: Uuid| if a < b { (a, b) } else { (b, a) };
-    let mut wanted: HashMap<(Uuid, Uuid), (f64, Option<f64>)> = HashMap::new();
+    let mut wanted: HashMap<roads::Pair, (f64, Option<f64>)> = HashMap::new();
+    // Lengths the file gives itself: no road changes them.
+    let mut given: HashSet<roads::Pair> = HashSet::new();
     for (id, _, pos) in &positions {
         let mut near: Vec<(f64, Uuid)> = positions
             .iter()
@@ -733,6 +738,16 @@ pub async fn import(st: &AppState, file: WorldFile) -> Result<ImportReport> {
         let (to, tp) = *by_name.get(r.to.as_str()).ok_or_else(|| AppError::BadRequest(format!("unknown village {}", r.to)))?;
         let distance_m = r.distance_m.or_else(|| distance(fp, tp)).ok_or_else(|| AppError::BadRequest(format!("distance of {} → {} unknown", r.from, r.to)))?;
         wanted.insert(pair(from, to), (distance_m.max(1.0), r.cost));
+        if r.distance_m.is_some() {
+            given.insert(pair(from, to));
+        }
+    }
+    // 7. How far they are by the roads of the game; in a straight line where it has none.
+    let places = villages.iter().filter_map(|v| Some((v.uuid, position(v)?))).collect();
+    let linked = world::list_routes(&st.pool, Some(fed.id)).await?.into_iter().map(|r| pair(r.from_village_id, r.to_village_id));
+    let known = roads::between(st, &fed, &places, &linked.chain(wanted.keys().copied()).collect()).await?;
+    for (pair, (distance_m, _)) in wanted.iter_mut().filter(|(pair, _)| !given.contains(pair)) {
+        *distance_m = known.metres.get(pair).copied().unwrap_or(*distance_m);
     }
     for ((a, b), (distance_m, cost)) in &wanted {
         if world::ensure_auto_route(&st.pool, *a, *b, *distance_m, *cost).await? {
@@ -740,6 +755,8 @@ pub async fn import(st: &AppState, file: WorldFile) -> Result<ImportReport> {
         }
     }
     report.routes_removed = world::prune_auto_routes(&st.pool, fed.id, &wanted.keys().copied().collect()).await?;
+    report.roads = wanted.keys().filter(|pair| known.metres.contains_key(pair)).count();
+    roads::keep(st, &fed, known).await?;
     info!(federation = %fed.code, villages = report.villages, warehouses = report.warehouses, "world imported");
     Ok(report)
 }

@@ -3,11 +3,13 @@ mod clients;
 mod config;
 mod db;
 mod error;
+mod events;
 mod graph;
 mod import;
 mod metrics;
 mod population;
 mod pricing;
+mod roads;
 mod routes;
 mod simulation;
 mod state;
@@ -82,6 +84,7 @@ async fn main() -> anyhow::Result<()> {
 
     if cfg.sim_enabled {
         tokio::spawn(simulation::run_loop(st.clone()));
+        tokio::spawn(events::begin::run_loop(st.clone()));
     }
 
     let app = routes::build(st)

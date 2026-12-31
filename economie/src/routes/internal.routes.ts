@@ -35,7 +35,7 @@ import {
   setPoliticalMember,
   updatePoliticalSettings,
 } from '../services/politics.service.js';
-import { assessTaxes, payTaxDebts } from '../services/taxation.service.js';
+import { assessTaxes, listOutstandingTaxes, payTaxDebts } from '../services/taxation.service.js';
 import {
   creditAccount,
   debitAccount,
@@ -43,6 +43,7 @@ import {
   listNpcTransactions,
   listPlayerTransactions,
   listPoliticalTransactions,
+  transfer,
 } from '../services/transactions.service.js';
 import {
   affiliationBody,
@@ -51,6 +52,7 @@ import {
   corporationMemberParams,
   corporationSettingsBody,
   limitQuery,
+  outstandingTaxesQuery,
   memberRoleBody,
   mintBody,
   movementBody,
@@ -61,6 +63,7 @@ import {
   politicalMemberParams,
   politicalMemberRoleBody,
   politicalSettingsBody,
+  treasuryTransferBody,
 } from './schemas.js';
 
 /** Router for game-server driven updates. */
@@ -423,6 +426,35 @@ internalRoutes.post(
   }),
 );
 
+/**
+ * POST /politics/:entityId/wallet/transfer — From this treasury to another power's or a corporation's,
+ * in one movement and untaxed: nothing is created, both ledgers show it.
+ */
+internalRoutes.post(
+  '/politics/:entityId/wallet/transfer',
+  requireServiceRole(SERVICE_ROLES.politicsManage),
+  validate(politicalEntityIdParams, 'params'),
+  validate(treasuryTransferBody),
+  asyncHandler(async (req, res) => {
+    const { to, amount, currency = 'credits', reference, externalId } = req.body;
+    const from = await ensurePoliticalAccount(req.params.entityId, currency);
+    const target =
+      to.type === 'political' ? await ensurePoliticalAccount(to.id, currency) : await ensureCorporationAccount(to.id, currency);
+    res.status(201).json(
+      await transfer({
+        fromAccountId: from.id,
+        toAccountId: target.id,
+        amount,
+        currency,
+        taxBps: 0,
+        reference,
+        externalId,
+        caller: requireService(req).clientId,
+      }),
+    );
+  }),
+);
+
 /** POST /politics/:entityId/mint — Create currency and credit the entity's treasury. */
 internalRoutes.post(
   '/politics/:entityId/mint',
@@ -502,6 +534,22 @@ internalRoutes.get(
   validate(limitQuery, 'query'),
   asyncHandler(async (req, res) => {
     res.json(await listPoliticalMembers(req.params.entityId, Number(req.query.limit), Number(req.query.offset)));
+  }),
+);
+
+/** GET /taxes/outstanding?entityId=&limit=&offset= — Who still owes taxes, the largest first. */
+internalRoutes.get(
+  '/taxes/outstanding',
+  requireServiceRole(SERVICE_ROLES.politicsRead),
+  validate(outstandingTaxesQuery, 'query'),
+  asyncHandler(async (req, res) => {
+    res.json(
+      await listOutstandingTaxes({
+        entityId: req.query.entityId as string | undefined,
+        limit: Number(req.query.limit),
+        offset: Number(req.query.offset),
+      }),
+    );
   }),
 );
 

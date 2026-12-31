@@ -61,6 +61,14 @@ pub struct FakeState {
     pub pois: HashMap<Uuid, NewPoi>,
     /// The places each power governs.
     pub places: HashMap<Uuid, Vec<GovernedPlace>>,
+    /// The roads of the ground and their version, when it has some.
+    pub roads: Option<(String, Vec<Vec<Direction>>)>,
+    /// Times the roads were read.
+    pub roads_read: usize,
+    pub terrain_down: bool,
+    /// The wind everywhere; None: no air.
+    pub wind: Option<[f64; 2]>,
+    pub weather_down: bool,
     /// What the laws were asked to judge, once per key.
     pub facts: Vec<DamageFact>,
     pub law_down: bool,
@@ -246,14 +254,17 @@ impl SocialClient for FakeWorld {
 
 #[async_trait]
 impl InventoryClient for FakeWorld {
-    async fn stacks(&self, holder: Holder) -> Result<Vec<StackView>> {
+    async fn warehouse_stacks(&self, warehouses: &[Uuid]) -> Result<Vec<(Uuid, StackView)>> {
         Ok(self.with(|s| {
-            s.stacks
+            warehouses
                 .iter()
-                .filter(|((h, _), _)| *h == holder)
-                .map(|((_, g), q)| {
+                .flat_map(|w| {
+                    let holder = Holder::warehouse(*w);
+                    s.stacks.iter().filter(move |((h, _), _)| *h == holder).map(move |((_, g), q)| (*w, holder, g, *q))
+                })
+                .map(|(w, holder, g, q)| {
                     let held = Self::held(s, holder, g);
-                    StackView { good_type: g.clone(), quantity: *q, held, available: q - held }
+                    (w, StackView { good_type: g.clone(), quantity: q, held, available: q - held })
                 })
                 .collect()
         }))
@@ -406,6 +417,15 @@ impl EconomieClient for FakeWorld {
         Ok(self.with(|s| s.wallets.get(&entity_id).copied().unwrap_or(0)))
     }
 
+    async fn treasury_balance(&self, _holder_type: &str, id: Uuid, currency: &str) -> Result<i64> {
+        self.political_balance(id, currency).await
+    }
+
+    async fn fund(&self, power: Uuid, _to_type: &str, to: Uuid, amount: i64, currency: &str, key: &str, reference: &str) -> Result<()> {
+        self.debit_treasury(power, amount, currency, key, reference).await?;
+        self.credit_treasury(to, amount, currency, key, reference).await
+    }
+
     async fn set_minting(&self, _entity_id: Uuid, _allow: bool, _ceiling: Option<i64>) -> Result<()> {
         Ok(())
     }
@@ -505,6 +525,11 @@ impl PersistenceClient for FakeWorld {
         }))
     }
 
+    async fn create_item(&self, item: &PoiItem) -> Result<()> {
+        self.with(|s| s.items.insert(item.uuid, item.clone()));
+        Ok(())
+    }
+
     async fn find_planet(&self, internal_name: &str) -> Result<Option<Uuid>> {
         Ok(self.with(|s| {
             s.items
@@ -519,4 +544,28 @@ impl PersistenceClient for FakeWorld {
 /// An error as the economy answers it.
 fn upstream(status: u16, code: &str) -> crate::error::AppError {
     crate::error::AppError::Upstream { service: "economie", status, code: code.into(), message: String::new() }
+}
+
+#[async_trait]
+impl TerrainClient for FakeWorld {
+    async fn roads_version(&self, _ground: &str) -> Result<Option<String>> {
+        self.with(|s| if s.terrain_down { Err(err("terrain", 502, "UPSTREAM_FAILED")) } else { Ok(s.roads.as_ref().map(|(version, _)| version.clone())) })
+    }
+
+    async fn roads_near(&self, _ground: &str, _places: &[Direction]) -> Result<Vec<Vec<Direction>>> {
+        self.with(|s| {
+            s.roads_read += 1;
+            Ok(s.roads.as_ref().map(|(_, roads)| roads.clone()).unwrap_or_default())
+        })
+    }
+}
+
+#[async_trait]
+impl WeatherClient for FakeWorld {
+    async fn wind(&self, _: Uuid, _: f64, _: f64) -> Result<Option<[f64; 2]>> {
+        if self.with(|s| s.weather_down) {
+            return Err(AppError::Upstream { service: "weather", status: 0, code: "UNREACHABLE".into(), message: "down".into() });
+        }
+        Ok(self.with(|s| s.wind))
+    }
 }

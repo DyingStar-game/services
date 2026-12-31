@@ -11,7 +11,7 @@ use crate::error::Result;
 use crate::population::{economy::{self, Need, Purse, Staff}, Cohorts, Settings};
 
 /// The flows that are work (the world file's `source`): without their goods, nothing is produced.
-const WORK_SOURCE: &str = "industry";
+pub const WORK_SOURCE: &str = "industry";
 
 #[derive(Default)]
 pub struct Ledgers {

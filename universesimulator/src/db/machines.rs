@@ -60,6 +60,26 @@ pub async fn open_on(pool: &PgPool, scene: &str) -> Result<Vec<(Uuid, Uuid, Opti
     .await?)
 }
 
+/// An open breakdown, as shown to who watches the villages.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct OpenBreakdown {
+    pub id: Uuid,
+    pub village_id: Uuid,
+    pub kind: String,
+    pub broken_at: time::OffsetDateTime,
+}
+
+/// The open breakdowns of a federation, the oldest first.
+pub async fn open_in(pool: &PgPool, federation: Uuid) -> Result<Vec<OpenBreakdown>> {
+    Ok(sqlx::query_as(
+        "SELECT b.id, m.village_id, m.kind, b.broken_at FROM machine_breakdowns b
+         JOIN machines m ON m.id = b.machine_id WHERE m.federation_id = $1 AND b.repaired_at IS NULL ORDER BY b.broken_at, b.id",
+    )
+    .bind(federation)
+    .fetch_all(pool)
+    .await?)
+}
+
 /// Every open breakdown: (machine, its kind).
 pub async fn open_all(pool: &PgPool) -> Result<Vec<(Uuid, String)>> {
     Ok(sqlx::query_as(
@@ -83,6 +103,21 @@ pub async fn next_to_break(pool: &PgPool, federation: Uuid) -> Result<Option<Uui
          ORDER BY m.last_repaired_at NULLS FIRST, md5(m.id::text) LIMIT 1",
     )
     .bind(federation)
+    .fetch_optional(pool)
+    .await?)
+}
+
+/// The machine a planned breakdown breaks: as `next_to_break`, in that village.
+pub async fn to_break_in(pool: &PgPool, village: Uuid) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "SELECT m.id FROM machines m
+         WHERE m.village_id = $1 AND m.seen_at > now() - INTERVAL '1 day'
+           AND NOT EXISTS (
+               SELECT 1 FROM machine_breakdowns b JOIN machines o ON o.id = b.machine_id
+               WHERE o.village_id = m.village_id AND b.repaired_at IS NULL)
+         ORDER BY m.last_repaired_at NULLS FIRST, md5(m.id::text) LIMIT 1",
+    )
+    .bind(village)
     .fetch_optional(pool)
     .await?)
 }

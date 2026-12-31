@@ -13,11 +13,12 @@ pub async fn run(st: &AppState, fed: &Federation, stocks: &Stocks) -> Result<()>
     let policies = world::list_policies(&st.pool, None, Some(fed.id)).await?;
     let flows = world::list_flows(&st.pool, None, Some(fed.id)).await?;
     let mut prices = HashMap::new();
+    let supplies = stocks.supplies();
     for r in catalog::list_resources(&st.pool).await? {
         if !fed.managed_categories.contains(&r.category) {
             continue;
         }
-        let supply: i64 = stocks.warehouses.iter().filter(|((_, res), _)| *res == r.id).map(|(_, l)| l.available().max(0)).sum();
+        let supply = supplies.get(&r.id).copied().unwrap_or(0);
         let targets: i64 = policies.iter().filter(|p| p.resource_id == r.id).map(|p| p.target_level).sum();
         let consumption: f64 = flows.iter().filter(|f| f.resource_id == r.id && f.rate_per_hour < 0.0).map(|f| -f.rate_per_hour).sum();
         let demand = targets + (consumption * pricing::DEMAND_HORIZON_H).round() as i64;
