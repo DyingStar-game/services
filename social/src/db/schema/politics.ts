@@ -71,6 +71,8 @@ export const politicalEntities = pgTable(
     parentId: uuid('parent_id').references((): AnyPgColumn => politicalEntities.id, {
       onDelete: 'set null',
     }),
+    /** Its offices, those of the entities under it and its companies are held by NPCs alone (a power not open to players). */
+    npcOnly: boolean('npc_only').notNull().default(false),
     /** Profile (player or NPC) holding the head office. */
     headId: uuid('head_id').references(() => playerProfiles.playerId, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

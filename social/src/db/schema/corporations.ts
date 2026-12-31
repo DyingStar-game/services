@@ -56,9 +56,10 @@ export const corporations = pgTable(
     politicalEntityId: uuid('political_entity_id').references(() => politicalEntities.id, {
       onDelete: 'set null',
     }),
-    ceoId: uuid('ceo_id')
-      .notNull()
-      .references(() => playerProfiles.playerId),
+    /** Null = vacant: a company of the world (ARES's subsidiaries) whose head nobody has met yet. */
+    ceoId: uuid('ceo_id').references(() => playerProfiles.playerId, { onDelete: 'set null' }),
+    /** Founded by the world, not by a player: only these may be given an NPC as their head. */
+    world: boolean('world').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

@@ -168,6 +168,58 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+  /api/me/acquaintances:
+    get:
+      tags: [me]
+      operationId: listMyAcquaintances
+      summary: People whose name the player knows (latest met first)
+      responses:
+        '200':
+          description: Acquaintances
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [person, name, metAt]
+                      properties:
+                        person: { type: string, description: 'A uuid, or `citizen:<village uuid>:<number>`' }
+                        name: { type: string }
+                        metAt: { type: string, format: date-time }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Sanctioned' }
+
+  /api/me/acquaintances/{person}:
+    put:
+      tags: [me]
+      operationId: rememberAcquaintance
+      summary: Someone gave the player their name
+      parameters:
+        - name: person
+          in: path
+          required: true
+          description: A uuid, or `citizen:<village uuid>:<number>`
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        '204': { description: Remembered }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Sanctioned' }
+
   /api/me/activity:
     get:
       tags: [me]
@@ -2772,6 +2824,13 @@ paths:
               required: [playerId]
               properties:
                 playerId: { type: string, format: uuid }
+                appointedBy:
+                  type: string
+                  format: uuid
+                  description: Political entity in whose name the head is named (a federation); kept in the entity's activity.
+                replaceNpc:
+                  type: boolean
+                  description: A sitting NPC head gives way (never a player head, which answers 409). Naming the sitting head again changes nothing.
       responses:
         '200':
           description: Updated entity
@@ -2970,6 +3029,102 @@ paths:
         '403': { $ref: '#/components/responses/ServiceForbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
 
+  /api/internal/corporations/by-ticker/{ticker}:
+    put:
+      tags: [internal]
+      operationId: internalEnsureWorldCorporation
+      summary: A company of the world, found by its ticker or created with a vacant head (social:corporation:write)
+      description: The existing one comes back untouched. A new one is closed to recruitment. 409 when a players' corporation has the ticker.
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - { name: ticker, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                description: { type: [string, 'null'], maxLength: 2000 }
+                ceoTitle: { type: string, maxLength: 32, default: CEO }
+                parentId: { type: [string, 'null'], format: uuid }
+                politicalEntityId: { type: [string, 'null'], format: uuid }
+      responses:
+        '200':
+          description: The existing corporation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Corporation' }
+        '201':
+          description: Corporation created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Corporation' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ServiceForbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/internal/corporations/{corporationId}/appoint-ceo:
+    post:
+      tags: [internal]
+      operationId: internalAppointNpcCeo
+      summary: An NPC takes the vacant (or NPC-held) head of a company of the world, never of a players' corporation (409)
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/corporationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [playerId]
+              properties:
+                playerId: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Updated corporation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Corporation' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ServiceForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/internal/corporations/{corporationId}/revoke-ceo:
+    post:
+      tags: [internal]
+      operationId: internalRevokeNpcCeo
+      summary: The NPC leaves the head vacant
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/corporationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [playerId]
+              properties:
+                playerId: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Updated corporation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Corporation' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ServiceForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
   /api/internal/corporations/{corporationId}:
     parameters:
       - $ref: '#/components/parameters/corporationId'
@@ -3009,7 +3164,7 @@ paths:
     post:
       tags: [internal]
       operationId: internalTransferCorporationCeo
-      summary: Transfer the CEO, acting as the current CEO
+      summary: Transfer the CEO, acting as the current CEO; a players' corporation never to an NPC (409)
       security: [{ serviceAuth: [] }]
       parameters:
         - $ref: '#/components/parameters/corporationId'
@@ -3032,6 +3187,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/ServiceForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
 
   /api/internal/corporations/{corporationId}/members/{playerId}:
     parameters:
@@ -3246,6 +3402,82 @@ paths:
         '403': { $ref: '#/components/responses/ServiceForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /api/internal/politics/{entityId}/offices:
+    put:
+      tags: [internal]
+      operationId: internalAdoptPoliticalOffices
+      summary: Give an entity the offices of a power that has its own titles (social:politics:write)
+      description: >
+        Only while its offices are still the usual ones of its level: once somebody has changed them nothing is
+        touched (`adopted: false`). Members keep their place. Exactly one head office (it gets every permission) and one default office, unique names.
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/politicalEntityId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [offices]
+              properties:
+                offices:
+                  type: array
+                  minItems: 2
+                  maxItems: 20
+                  items:
+                    type: object
+                    required: [name]
+                    properties:
+                      name: { type: string, maxLength: 48 }
+                      priority: { type: integer, minimum: 0, maximum: 100, default: 0 }
+                      permissions: { type: array, items: { type: string } }
+                      isHead: { type: boolean, default: false }
+                      isDefault: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Whether the offices were replaced
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [adopted]
+                properties:
+                  adopted: { type: boolean }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ServiceForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/internal/politics/{entityId}/npc-only:
+    parameters:
+      - $ref: '#/components/parameters/politicalEntityId'
+    put:
+      tags: [internal]
+      operationId: internalSetPoliticsNpcOnly
+      summary: Keep the offices and world companies of an entity, and of all under it, for NPCs
+      description: Players may still live there (default office); any other office, the head or a company answers 403.
+      security: [{ serviceAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [npcOnly]
+              properties:
+                npcOnly: { type: boolean }
+      responses:
+        '200':
+          description: The entity
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PoliticalEntity' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ServiceForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /api/internal/politics/{entityId}/parent:
     put:
       tags: [internal]
@@ -3309,6 +3541,65 @@ paths:
         '403': { $ref: '#/components/responses/ServiceForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /api/internal/politics/{entityId}/appoint-head:
+    post:
+      tags: [internal]
+      operationId: internalAppointPoliticalHead
+      summary: Give a vacant head office to an NPC member (the village chose a new head)
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/politicalEntityId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [playerId]
+              properties:
+                playerId: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Updated entity
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PoliticalEntity' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ServiceForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/internal/politics/{entityId}/revoke-head:
+    post:
+      tags: [internal]
+      operationId: internalRevokePoliticalHead
+      summary: Take the head office away from an NPC head (died, lost the post); never a player
+      security: [{ serviceAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/politicalEntityId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [playerId]
+              properties:
+                playerId: { type: string, format: uuid, description: The NPC expected to be the head; another head is a 409 }
+                revokedBy: { type: string, format: uuid, description: Political entity in whose name the head is revoked }
+      responses:
+        '200':
+          description: Updated entity, without a head
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PoliticalEntity' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ServiceForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
   /api/internal/players/{playerId}/politics:
     parameters:
       - $ref: '#/components/parameters/playerId'
@@ -3316,7 +3607,7 @@ paths:
       tags: [internal]
       operationId: internalAddNpcToPolitics
       summary: Add an NPC to a political entity
-      description: NPC-only. Uses `officeId` when given, otherwise the entity's default office.
+      description: NPC-only. Uses `officeId` or `office` (its title) when given, otherwise the entity's default office.
       security: [{ serviceAuth: [] }]
       requestBody:
         required: true
@@ -3764,7 +4055,7 @@ components:
         recruitment: { $ref: '#/components/schemas/CorporationRecruitmentMode' }
         parentId: { type: [string, 'null'], format: uuid, description: "Holding company this corporation is a subsidiary of" }
         politicalEntityId: { type: [string, 'null'], format: uuid, description: "Political entity (fiscal home) this corporation is attached to" }
-        ceoId: { type: string, format: uuid }
+        ceoId: { type: [string, 'null'], format: uuid, description: "Null = vacant (a company of the world nobody leads yet)" }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
 
