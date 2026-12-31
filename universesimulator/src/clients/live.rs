@@ -32,7 +32,8 @@ pub fn build(cfg: &Config) -> Clients {
         inventory: Arc::new(HttpInventory(api("inventory", &cfg.inventory_api_url))),
         mission: Arc::new(HttpMission(api("mission", &cfg.mission_api_url))),
         economie: Arc::new(HttpEconomie(api("economie", &cfg.economie_api_url))),
-        persistence: Arc::new(HttpPersistence(Upstream::new("persistence", &cfg.persistence_api_url, http, None))),
+        persistence: Arc::new(HttpPersistence(Upstream::new("persistence", &cfg.persistence_api_url, http.clone(), None))),
+        law: Arc::new(HttpLaw(api("law", cfg.law_api_url.as_deref().unwrap_or_default()))),
     }
 }
 
@@ -321,6 +322,29 @@ impl EconomieClient for HttpEconomie {
     async fn debit_player(&self, player: Uuid, amount: i64, currency: &str, key: &str, reference: &str) -> Result<()> {
         let body = json!({ "amount": amount, "currency": currency, "reference": reference, "externalId": format!("{key}:debit"), "type": "fee" });
         once(self.0.post(&format!("/players/{player}/wallet/debit"), &body).await)
+    }
+}
+
+// ── Law ──────────────────────────────────────────────────────────────────────
+
+struct HttpLaw(Upstream);
+
+#[async_trait]
+impl LawClient for HttpLaw {
+    async fn set_places(&self, authority: Uuid, name: &str, places: &[GovernedPlace]) -> Result<()> {
+        let places: Vec<Value> = places.iter().map(|p| json!({ "id": p.id, "name": p.name, "localId": p.own_power })).collect();
+        let _: Value = self.0.put(&format!("/authorities/{authority}/places"), &json!({ "name": name, "places": places })).await?;
+        Ok(())
+    }
+
+    async fn report_damage(&self, f: &DamageFact) -> Result<()> {
+        let at = f.at.format(&time::format_description::well_known::Rfc3339).unwrap_or_default();
+        let body = json!({
+            "key": f.key, "act": "damage", "placeId": f.village, "playerId": f.player, "objectId": f.object,
+            "detection": "auto", "occurredAt": at, "measures": { "cost": f.cost, "object": f.kind },
+        });
+        let _: Value = self.0.post("/offences", &body).await?;
+        Ok(())
     }
 }
 

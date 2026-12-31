@@ -145,6 +145,7 @@ Langue : envoyez **`Accept-Language: fr`** (ou `en`, **défaut `en`**) — les m
 | POST | `/api/internal/holds/:holdId/release` | `inventory:hold` | Libérer un hold |
 | POST | `/api/internal/holds/:holdId/consume` `{to}` | `inventory:transfer` | Consommer un hold (transfert) |
 | POST | `/api/internal/pois/resolve` `{ids}` | `inventory:read` | Résolution batch de géométrie POI (zones de mission) |
+| GET | `/api/internal/pois?ownerType=` | `inventory:read` | Tous les POI d'un type de détenteur (`political` : les zones des lois) |
 | GET | `/api/internal/pois/:poiId` | `inventory:read` | Un POI avec ses shares |
 | GET | `/api/internal/holders/:holderType/:holderId/pois` | `inventory:read` | POI d'un détenteur (dont `political`) |
 | POST | `/api/internal/pois` | `inventory:poi:manage` | Créer un POI pour n'importe quel propriétaire |

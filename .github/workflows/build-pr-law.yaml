@@ -1,0 +1,18 @@
+name: "PR Build Check: law"
+
+on:
+  pull_request:
+    paths:
+      - "law/**"
+
+jobs:
+  build:
+    name: Build law (PR check)
+    uses: ./.github/workflows/_build-push.yaml
+    with:
+      service_name: law
+      context_path: law
+      dockerfile_path: law/docker/Dockerfile
+      image_name: local/law
+      image_tag: pr-check
+      push: false

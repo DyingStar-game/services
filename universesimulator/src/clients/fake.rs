@@ -59,6 +59,11 @@ pub struct FakeState {
     pub standing: Vec<(Uuid, String, i64)>,
     pub items: HashMap<Uuid, PoiItem>,
     pub pois: HashMap<Uuid, NewPoi>,
+    /// The places each power governs.
+    pub places: HashMap<Uuid, Vec<GovernedPlace>>,
+    /// What the laws were asked to judge, once per key.
+    pub facts: Vec<DamageFact>,
+    pub law_down: bool,
 }
 
 pub struct FakeWorld {
@@ -142,6 +147,26 @@ impl Default for FakeWorld {
 
 fn err(service: &'static str, status: u16, code: &str) -> AppError {
     AppError::Upstream { service, status, code: code.into(), message: code.to_lowercase() }
+}
+
+#[async_trait]
+impl LawClient for FakeWorld {
+    async fn set_places(&self, authority: Uuid, _name: &str, places: &[GovernedPlace]) -> Result<()> {
+        self.with(|s| s.places.insert(authority, places.to_vec()));
+        Ok(())
+    }
+
+    async fn report_damage(&self, fact: &DamageFact) -> Result<()> {
+        self.with(|s| {
+            if s.law_down {
+                return Err(err("law", 502, "UPSTREAM_FAILED"));
+            }
+            if !s.facts.iter().any(|f| f.key == fact.key) {
+                s.facts.push(fact.clone());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[async_trait]

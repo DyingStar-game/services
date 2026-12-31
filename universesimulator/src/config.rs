@@ -70,6 +70,8 @@ pub struct Config {
     pub mission_api_url: String,
     pub economie_api_url: String,
     pub persistence_api_url: String,
+    /// The law service (ADR 0023). None: the simulator fines for damage itself, as before it.
+    pub law_api_url: Option<String>,
     /// Check that warehouses exist in persistence on creation.
     pub persistence_validate: bool,
     pub http_timeout_ms: u64,
@@ -135,6 +137,7 @@ impl Config {
                 .unwrap_or_else(|_| "http://economie:3000".into()),
             persistence_api_url: env::var("PERSISTENCE_API_URL")
                 .unwrap_or_else(|_| "http://service-persistence:3001".into()),
+            law_api_url: optional("LAW_API_URL"),
             persistence_validate: flag("PERSISTENCE_VALIDATE", true),
             http_timeout_ms: parsed("HTTP_TIMEOUT_MS", 5000),
         };

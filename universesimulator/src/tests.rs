@@ -71,6 +71,7 @@ fn config() -> Config {
         mission_api_url: String::new(),
         economie_api_url: String::new(),
         persistence_api_url: String::new(),
+        law_api_url: None,
         persistence_validate: true,
         http_timeout_ms: 1000,
     }
@@ -734,6 +735,50 @@ async fn a_damaged_object_is_repaired_on_mission_and_its_culprit_pays_the_reward
     put_damages(&st, damaged(crate_id, -8_000.0, None, json!({}))).await;
     let r = simulation::tick(&st, true).await.unwrap();
     assert_eq!(r.infra_repairs_published, 1);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn with_a_law_service_the_damage_is_judged_there_once_and_nothing_is_taken_here(pool: PgPool) {
+    let (st, fake) = setup(pool, 1_000_000).await;
+    let st = AppState { cfg: Arc::new(Config { law_api_url: Some("http://law".into()), ..config() }), ..st };
+    let fed = catalog::list_federations(&st.pool).await.unwrap().remove(0);
+    let (crate_id, culprit) = (id(CRATE), id(CULPRIT));
+    fake.with(|s| s.player_wallets.insert(culprit, 10_000));
+    put_damages(&st, damaged(crate_id, -8_000.0, Some(culprit), json!({}))).await;
+    simulation::tick(&st, true).await.unwrap();
+    let places = fake.with(|s| s.places[&fed.political_entity_id].clone());
+    let village = crate::db::world::get_village(&st.pool, id(V1)).await.unwrap().unwrap();
+    let said = places.iter().find(|p| p.id == village.id).expect("the village is said");
+    assert_eq!(said.own_power, village.political_entity_id, "the laws of the commune apply too");
+
+    fake.complete_mission(infra_mission(&st, crate_id).await.unwrap());
+    fake.with(|s| s.law_down = true);
+    let r = simulation::tick(&st, true).await.unwrap();
+    assert_eq!((r.fines_settled, r.errors.len()), (0, 1), "tried again at the next tick: {:?}", r.errors);
+    fake.with(|s| s.law_down = false);
+    let r = simulation::tick(&st, true).await.unwrap();
+    assert_eq!(r.fines_settled, 1);
+    simulation::tick(&st, true).await.unwrap();
+    let facts = fake.with(|s| s.facts.clone());
+    assert_eq!(facts.len(), 1);
+    assert_eq!((facts[0].village, facts[0].player, facts[0].cost), (id(V1), culprit, 3_600));
+    assert!(facts[0].at < time::OffsetDateTime::now_utc(), "judged on the day of the blow");
+    assert!(fake.with(|s| s.fees.is_empty()), "the money is the law service's affair");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_fine_begun_before_the_law_service_is_finished_here(pool: PgPool) {
+    let (st, fake) = setup(pool, 1_000_000).await;
+    let st = AppState { cfg: Arc::new(Config { law_api_url: Some("http://law".into()), ..config() }), ..st };
+    let (crate_id, culprit) = (id(CRATE), id(CULPRIT));
+    fake.with(|s| s.player_wallets.insert(culprit, 10_000));
+    put_damages(&st, damaged(crate_id, -8_000.0, Some(culprit), json!({}))).await;
+    simulation::tick(&st, true).await.unwrap();
+    fake.complete_mission(infra_mission(&st, crate_id).await.unwrap());
+    sqlx::query("UPDATE damage_reports SET fine_planned = 3600").execute(&st.pool).await.unwrap();
+    simulation::tick(&st, true).await.unwrap();
+    assert_eq!(fake.with(|s| s.fees.clone()), vec![(culprit, 3_600)]);
+    assert!(fake.with(|s| s.facts.is_empty()));
 }
 
 #[sqlx::test(migrations = "./migrations")]

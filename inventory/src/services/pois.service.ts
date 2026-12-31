@@ -219,6 +219,19 @@ export async function listHolderPois(
   return page(rows, totalRow[0].total, limit, offset);
 }
 
+/**
+ * Every POI of one kind of owner, whoever it is (the law service reads the zones of all powers at once).
+ * @returns Page of POIs, in a stable order.
+ */
+export async function listPoisByOwnerType(ownerType: PoiOwnerType, limit: number, offset: number): Promise<Page<InventoryPoi>> {
+  const condition = eq(inventoryPois.ownerType, ownerType);
+  const [totalRow, rows] = await Promise.all([
+    db.select({ total: count() }).from(inventoryPois).where(condition),
+    db.select().from(inventoryPois).where(condition).orderBy(inventoryPois.id).limit(limit).offset(offset),
+  ]);
+  return page(rows, totalRow[0].total, limit, offset);
+}
+
 /** Reserved owner UUID for mission POIs (the creator is recorded in `createdBy`). */
 export const MISSION_POI_OWNER_ID = '00000000-0000-0000-0000-000000000000';
 
