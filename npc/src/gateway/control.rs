@@ -24,6 +24,10 @@ pub const MIN_PROTOCOL_VERSION: u32 = 7;
 /// (`view::DELTA_BUDGET`).
 pub const MAX_FRAME: usize = 256 * 1024;
 
+/// Capability a client announces on its management channel when it reads a
+/// `Roster` sent in several messages (`more`).
+pub const ROSTER_PAGES: &str = "roster_pages";
+
 /// Longest free text accepted in `report` / `state` (bounded, §8).
 pub const MAX_TEXT: usize = 2000;
 
@@ -133,10 +137,13 @@ pub enum ServerMessage {
     Refused {
         reason: String,
     },
-    /// The NPCs this token holds, and how many at most.
+    /// The NPCs this token holds, and how many at most. In several messages when
+    /// one would pass [`MAX_FRAME`]: `more` says another follows.
     Roster {
         npcs: Vec<RosterNpc>,
         max_npcs: u32,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        more: bool,
     },
     /// To `Declare`, `Release`, `Export`, `Claim`: the NPC concerned, the
     /// transfer code, or why not (`refusal`: `bad_request`, `not_found`,
@@ -233,6 +240,25 @@ impl GameClock {
     }
 }
 
+/// `npcs` in as many `Roster` messages as [`MAX_FRAME`] asks for: one, nearly always.
+pub fn roster_pages(npcs: Vec<RosterNpc>, max_npcs: u32) -> Vec<ServerMessage> {
+    // What a message holds besides its NPCs.
+    const ENVELOPE: usize = 1024;
+    let mut pages = vec![Vec::new()];
+    let mut size = ENVELOPE;
+    for npc in npcs {
+        let n = serde_json::to_string(&npc).map_or(0, |s| s.len() + 1);
+        if size + n > MAX_FRAME {
+            pages.push(Vec::new());
+            size = ENVELOPE;
+        }
+        size += n;
+        pages.last_mut().expect("never empty").push(npc);
+    }
+    let last = pages.len() - 1;
+    pages.into_iter().enumerate().map(|(i, npcs)| ServerMessage::Roster { npcs, max_npcs, more: i < last }).collect()
+}
+
 impl Lossy for ClientMessage {
     fn lossy(&self) -> bool {
         false
@@ -307,6 +333,34 @@ mod tests {
         let news =
             ServerMessage::Welcome { player_id: "p".into(), vehicles: true, latest_client: Some("1.2.0".into()) };
         assert_eq!(serde_json::to_value(&news).unwrap()["latest_client"], "1.2.0");
+    }
+
+    #[test]
+    fn a_roster_too_large_for_one_frame_is_cut_and_a_small_one_is_as_before() {
+        let clock = GameClock { day: 3, hour: 12.123_456_789, rotation_h: 27.5, rota_days: 7, rate: 1.0 };
+        let npc = |i: usize| RosterNpc { id: Uuid::new_v4(), name: format!("Prénom Nom-{i}"), clock, may_play: true };
+        let npcs: Vec<RosterNpc> = (0..2500).map(npc).collect();
+        let whole = ServerMessage::Roster { npcs: npcs.clone(), max_npcs: 500, more: false };
+        assert!(serde_json::to_string(&whole).unwrap().len() > MAX_FRAME, "the case at hand");
+
+        let pages = roster_pages(npcs.clone(), 500);
+        let mut got = Vec::new();
+        for (i, p) in pages.iter().enumerate() {
+            assert!(serde_json::to_string(p).unwrap().len() <= MAX_FRAME);
+            let ServerMessage::Roster { npcs, max_npcs: 500, more } = p else { panic!() };
+            assert_eq!(*more, i + 1 < pages.len());
+            got.extend(npcs.clone());
+        }
+        assert_eq!(got, npcs, "all of them, in order");
+
+        // One message, and nothing in it an older client does not know.
+        for few in [Vec::new(), npcs[..500].to_vec()] {
+            let one = roster_pages(few, 500);
+            assert_eq!(one.len(), 1);
+            assert!(serde_json::to_value(&one[0]).unwrap().get("more").is_none());
+        }
+        let old = serde_json::json!({ "type": "roster", "npcs": [], "max_npcs": 3 });
+        assert!(matches!(serde_json::from_value(old).unwrap(), ServerMessage::Roster { more: false, .. }));
     }
 
     #[test]

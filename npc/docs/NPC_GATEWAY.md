@@ -12,7 +12,9 @@ migrations `0003` à `0006`), au 2026-11-25.
 > - **les PNJ sont déclarés par les clients** (décision du 2026-11-29, protocole 7) :
 >   un jeton tient **jusqu'à `maxNpcs`** PNJ (1 à 500), que son client crée sur le
 >   canal de gestion (`Hello` sans PNJ : la liste, puis `Declare`, `Release`,
->   `Export`, `Claim`). La gateway ne garde d'un PNJ que son compte (id, login, mot
+>   `Export`, `Claim`). Une liste trop grosse pour un message (256 Kio, un millier de
+>   PNJ) arrive en plusieurs, `more` annonçant la suite ; un client qui n'annonce pas
+>   la capacité `roster_pages` est alors refusé. La gateway ne garde d'un PNJ que son compte (id, login, mot
 >   de passe chiffré), son nom, sa planète, son jeton et sa modération ; son nom est
 >   celui que choisit le client (lettres, unique) ou généré. Le client décide quand
 >   ses PNJ jouent ; l'admin garde l'interrupteur global et la modération.
