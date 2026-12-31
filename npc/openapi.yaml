@@ -936,7 +936,7 @@ components:
       properties:
         id: { $ref: '#/components/schemas/Uuid' }
         label: { type: string }
-        maxNpcs: { type: integer, description: How many NPCs its client may declare (1 to 500) }
+        maxNpcs: { type: integer, description: "How many NPCs its client may declare (1 to 500; the cluster's own token, `provisioned`: up to 5000)" }
         vehicles: { type: boolean, description: Vehicle skills granted }
         provisioned: { type: boolean, description: 'The cluster client''s token: its key is set at start' }
         services: { $ref: '#/components/schemas/ServiceGrants' }
@@ -968,7 +968,7 @@ components:
       type: object
       additionalProperties: false
       properties:
-        maxNpcs: { type: integer, minimum: 1, maximum: 500 }
+        maxNpcs: { type: integer, minimum: 1, maximum: 5000, description: "Above 500: the cluster's own token only (`provisioned`)" }
         vehicles: { type: boolean }
         services: { $ref: '#/components/schemas/ServiceGrants' }
         writesPerHour: { type: [integer, 'null'], minimum: 0, maximum: 100000, description: 'null: back to the default' }

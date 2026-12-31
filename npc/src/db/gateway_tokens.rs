@@ -13,6 +13,8 @@ use crate::error::{NpcError, Result};
 
 const PREFIX: &str = "npcgw_";
 pub const MAX_NPCS: i32 = 500;
+/// The cluster client's own (`provisioned`): it holds the project's NPCs.
+pub const CLUSTER_MAX_NPCS: i32 = 5000;
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
@@ -50,9 +52,10 @@ fn new_key() -> String {
     format!("{PREFIX}{}", URL_SAFE_NO_PAD.encode(raw))
 }
 
-fn checked(max_npcs: i32) -> Result<i32> {
-    if !(1..=MAX_NPCS).contains(&max_npcs) {
-        return Err(NpcError::BadRequest(format!("maxNpcs must be within 1..={MAX_NPCS}")));
+fn checked(max_npcs: i32, provisioned: bool) -> Result<i32> {
+    let most = if provisioned { CLUSTER_MAX_NPCS } else { MAX_NPCS };
+    if !(1..=most).contains(&max_npcs) {
+        return Err(NpcError::BadRequest(format!("maxNpcs must be within 1..={most}")));
     }
     Ok(max_npcs)
 }
@@ -81,7 +84,7 @@ pub async fn create(
     ))
     .bind(label)
     .bind(hash(&key))
-    .bind(checked(max_npcs)?)
+    .bind(checked(max_npcs, false)?)
     .bind(vehicles)
     .bind(sqlx::types::Json(services))
     .bind(by)
@@ -121,7 +124,7 @@ pub async fn update(
 ) -> Result<Token> {
     let mut tx = pool.begin().await?;
     let t = lock(&mut tx, id).await?;
-    let max = checked(max_npcs.unwrap_or(t.max_npcs))?;
+    let max = checked(max_npcs.unwrap_or(t.max_npcs), t.provisioned)?;
     let attached = count(&mut tx, id).await?;
     if attached > i64::from(max) {
         return Err(NpcError::Conflict(format!(
@@ -174,7 +177,7 @@ pub async fn ensure_provisioned(pool: &PgPool, key: &str) -> Result<Token> {
          RETURNING {COLS}"
     ))
     .bind(hash(key))
-    .bind(MAX_NPCS)
+    .bind(CLUSTER_MAX_NPCS)
     .bind(sqlx::types::Json(crate::gateway::services::all()))
     .fetch_one(&mut *tx)
     .await?;
@@ -379,6 +382,14 @@ mod tests {
         let h = ensure_provisioned(&pool, &key).await.unwrap();
         assert_eq!((h.label.as_str(), h.provisioned), ("cluster", true));
         assert_eq!(h.services.0, crate::gateway::services::all());
+        // It holds the project's NPCs: more than a player's token ever may.
+        assert_eq!(h.max_npcs, CLUSTER_MAX_NPCS);
+        let set = |id, max| update(&pool, id, Some(max), None, None, Rates::default());
+        assert!(set(h.id, CLUSTER_MAX_NPCS + 1).await.is_err());
+        assert_eq!(set(h.id, MAX_NPCS + 1).await.unwrap().max_npcs, MAX_NPCS + 1);
+        let (player, _) = create(&pool, "player", 2, false, &Default::default(), "adm").await.unwrap();
+        assert!(set(player.id, MAX_NPCS + 1).await.is_err());
+        assert!(create(&pool, "player 2", MAX_NPCS + 1, false, &Default::default(), "adm").await.is_err());
         assert_eq!(ensure_provisioned(&pool, &key).await.unwrap().id, h.id, "idempotent");
         let a = npc(&pool, "a").await;
         assert!(!plays(&pool, &key, a).await.unwrap(), "only what its client declared");
