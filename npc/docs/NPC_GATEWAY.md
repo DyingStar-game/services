@@ -10,7 +10,7 @@ migrations `0003` à `0006`), au 2026-11-25.
 >   **jeton de gateway** (`/api/admin/gateway-tokens`, admin, clé affichée une fois,
 >   renouvelable, révocable), inutilisable ailleurs ;
 > - **les PNJ sont déclarés par les clients** (décision du 2026-11-29, protocole 7) :
->   un jeton tient **jusqu'à `maxNpcs`** PNJ (1 à 500), que son client crée sur le
+>   un jeton tient **jusqu'à `maxNpcs`** PNJ (1 à 500 ; 5000 pour le client du cluster), que son client crée sur le
 >   canal de gestion (`Hello` sans PNJ : la liste, puis `Declare`, `Release`,
 >   `Export`, `Claim`). Une liste trop grosse pour un message (256 Kio, un millier de
 >   PNJ) arrive en plusieurs, `more` annonçant la suite ; un client qui n'annonce pas
