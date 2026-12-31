@@ -219,12 +219,47 @@ ouvre le canal de gestion, lit la liste des PNJ de son jeton, puis :
 
 - une définition avec `npc:` joue ce PNJ-là (déjà au jeton, réclamé par exemple) ;
 - une définition sans `npc:` garde `count` PNJ (1 par défaut) : le client déclare ceux
-  qui manquent, sous son `name` s'il n'y en a qu'un, avec des noms générés sinon, et
+  qui manquent, sous son `name` s'il n'y en a qu'un, avec des noms générés sinon (ou
+  `numbered: true` : `name` suivi d'une lettre, « Parleur A », « Parleur B »…), et
   retient dans son SQLite lesquels sont à elle ;
 - avec des gabarits de rôles (`NPC_ROLES`), `NPC_POPULATION` dit combien de PNJ il garde
   pour les rôles (magasiniers, villageois) : le client du cluster ;
+- avec `NPC_USIM_URL` et `NPC_USIM_CLIENT_SECRET` (compte de service `NPC_USIM_CLIENT_ID`, `svc-npc-client` par
+  défaut ; jeton via `NPC_USIM_TOKEN_URL`), il lit les **notables** que universesimulator veut incarnés (les titulaires
+  d'un poste : maire, marchand) : un PNJ déclaré par notable, retenu dans le store sous `notable:<uuid>`, joué sur
+  une définition bâtie du caractère du notable (`client/embodiment.rs`), puis rendu à sa mort. Le PNJ garde son nom ;
+  le notable prend son visage (le simulateur met son `appearance_uuid` à l'id du PNJ). La gateway ne porte rien de
+  cela. Le village où Horizon a fait apparaître le PNJ n'est pas encore relevé (`arrivalVillageId` reste vide) ;
+- les **citoyens à qui on parle souvent** (`client/settlers.rs`, `NPC_SETTLERS`, 4 par défaut, `0` : aucun) : un citoyen
+  de la foule qui a répondu à au moins 10 phrases de joueurs reçoit un PNJ à lui (`citizen:<id>` dans le store), avec
+  son nom, son visage et ses souvenirs. Le client le demande (`crowd_settle`), le serveur de jeu le met à la place du
+  citoyen, hors de la vue des joueurs. Leur nombre ne dépasse jamais `NPC_SETTLERS` : quand tout est pris, celui à qui
+  personne n'a parlé depuis le plus longtemps (un jour au moins) laisse sa place à un nouveau ; après sept jours sans un
+  mot il la quitte de toute façon. Il redevient alors un citoyen de la foule, même nom, même visage, mêmes souvenirs,
+  jamais à moins de 40 m d'un joueur. Les souvenirs sont au citoyen, pas au corps qu'on lui prête : il reconnaît un
+  joueur dès la deuxième fois. Sa journée est celle du plan de la foule (`lent` : `h`, `w`, `t`) : au travail, puis en
+  promenade le soir ; la nuit, rentré chez lui, il quitte le jeu et la foule le reprend jusqu'au matin ;
+- les **noms** : un PNJ ne connaît le nom d'un joueur que si celui-ci l'a dit devant lui (`WorldView::meet`, table
+  `names`) ; avant, le modèle ne le reçoit pas. Un citoyen qu'on aborde se tourne, fait signe et laisse parler. Sans
+  modèle, il répond par écrit à ce qu'on demande à n'importe qui (`npc/small_talk.rs` : nom, métier, nouvelles, bonjour, au revoir) ;
+- **suivre un joueur** (`actions/follow_player.rs`) : jamais le premier venu. Un PNJ dont la définition a l'outil `follow` (un guide)
+  vient toujours ; un citoyen promu, seulement hors travail et avec qui il apprécie (affinité d'au moins 10) ; tout autre
+  PNJ refuse, un citoyen prêté aussi. On sème un citoyen (plus de 12 m pendant 5 s) ; il s'en retourne après
+  une minute sans un mot, ou à la sirène. Un sur deux fait quelques pas derrière qui part sans répondre à sa question ;
+- le **bouche-à-oreille** (`mind/rumor.rs`, `Kind::Word`) : ce qu'un PNJ note d'important sur un joueur est répété aux
+  autres du village après deux minutes, et n'est jamais redit qu'à ce joueur ; en mémoire du client, perdu s'il redémarre ;
+- l'**apparence** (`client/looks.rs`) : le champ `appearance` de la définition (un aspect tel que le créateur de
+  personnage l'écrit) ; sinon un aspect préparé pour le rôle (`mayor`, `merchant` : âge et tenue) ; sinon, si le corps
+  que le jeu tire de l'id ne va pas avec le prénom (`npc/sex.rs`), un aspect du bon sexe. Envoyée en début de session
+  (`set_appearance`), gardée par le jeu. Les aspects préparés (`client/looks.yaml`) sont écrits par
+  `DyingStar/tools/npc/npc_looks.tscn`. Le modèle sait aussi par le prénom s'il parle au féminin ou au masculin ;
 - un PNJ qui n'est plus à son jeton (cédé, supprimé) est oublié ; seuls ceux que la
   gateway laisse jouer (interrupteur global, modération) entrent en jeu.
+- **Qui est qui** (`client/who.rs`) : chaque habitant connaît de nom le directeur du village, ses offices (Second,
+  Greffier…) et les dirigeants qui y vivent, et sait lequel il est lui-même. Le modèle le reçoit dans le persona ; « qui est
+  le Second ? », « où est le directeur ? », « tu connais Lena Novak ? » ont une réponse écrite, en français et en anglais,
+  sans modèle. Le serveur de jeu donne les titulaires (`lent` : `p`) et le garde tout proche (`u`), universesimulator le
+  directeur. Un dialogue ou une esquive écrits par la narration passent avant.
 
 **Distribution aux joueurs** (2026-11-29) : une archive par système (Linux, Windows, macOS
 Intel et Apple), publiée par `.github/workflows/release-npc-client.yaml` sur une étiquette
@@ -349,6 +384,29 @@ mêmes validateurs (`validate.rs`, `LlmConfig::validate`).
 
 ---
 
+### 5.4 Les parleurs : prêter un corps aux citoyens de la foule
+
+Le jeu prête un PNJ dont le nom commence par `Parleur` au citoyen à qui un joueur parle (`DyingStar/docs/CROWD.md`).
+La définition, à donner au client du cluster (N = conversations à la fois) :
+
+```yaml
+format_version: 1
+name: Parleur
+count: 6
+numbered: true          # « Parleur A »… : sans cela, les noms sont générés et le jeu ne les reconnaît pas
+action_profile: [llm_turn]
+llm:
+  tools: [say, no_op]
+  persona: "Habitant du village, de passage. Parle peu."
+```
+
+Prêté, il prend le nom, le caractère et le métier du citoyen (`client/citizen.rs`), ne fait que parler, et n'écrit ni ne
+relit de souvenirs : ils passeraient d'un citoyen à l'autre. Il faut un modèle actif sur le client, N places de plus au
+jeton (`max_npcs`), aucun droit de véhicule ni de service.
+
+**Reste à faire hors de ce dépôt** : `lent` et `crowd_talk` manquent dans `player_def.json` (jeu et Horizon). Horizon
+écarte ces propriétés : le PNJ ne sait pas qu'il est prêté et le joueur ne reçoit pas la réponse.
+
 ## 6. Studio : l'interface graphique
 
 ### 6.1 Technologie
@@ -418,9 +476,11 @@ en trois étapes : *Qui* (le nom en jeu, tapé ou proposé par la gateway — `G
 message `suggest_name` —, vérifié dès « Suivant » : prénom et nom, libre dans tout le jeu),
 *Quoi* (un modèle, ou rien), *Comment* (une phrase de caractère, et pour chaque trait de son
 esprit : au hasard, plutôt bas, plutôt haut, avec les mots de l'esprit). Dans l'éditeur du
-personnage, un onglet « Parler à lui » (`POST /api/characters/talk`) fait répondre son modèle à
-une réplique, avec le personnage tel qu'il est à l'écran (enregistré ou non), sans l'envoyer en
-jeu ; rien n'est gardé ; 409 si aucun modèle n'est activé (Réglages).
+personnage, un onglet « Parler à lui » (`POST /api/characters/talk`) lui dit une réplique comme un
+joueur, sans l'envoyer en jeu : ses dialogues écrits (enregistrés) répondent d'abord, puis son modèle
+avec son ton, sa langue et le lore qu'il connaît, le personnage étant celui de l'écran. Chaque réponse
+dit d'où elle vient (`source`) ; « Sans modèle » montre ce que les joueurs entendent quand il est
+éteint. Rien n'est gardé : la conversation est renvoyée à chaque réplique et rejouée.
 
 Quatorzième lot (fait, 2026-12-01) : **confort du studio**. Mes PNJ : recherche (nom, rôle,
 village, sans tenir compte des accents) et filtres (actifs / désactivés, en jeu / hors jeu,
@@ -459,7 +519,7 @@ rôle de modération, modification avec `admin` / `supervisor` ; l'auteur des ch
 celui qui s'est connecté (`X-Npc-Actor` réécrit). Le jeton technique reste pour le BFF du
 panneau. `GET /api/auth` dit comment se connecter ; le studio fait code + PKCE sur le client
 public `npc-studio` (créé par le job de bootstrap Keycloak, section 5b), garde ses jetons pour
-l'onglet et les renouvelle. En dev, le studio du cluster est à http://npc-studio.dyingstar.local.
+l'onglet et les renouvelle. En dev, le studio du cluster est à http://admin.dyingstar.local/studio-pnj/.
 Côté joueur : l'exemple d'adresse du premier lancement est en `https://…`, et Réglages ›
 Connexion au jeu garde après coup une connexion non mémorisée (`POST /api/settings/connection`).
 

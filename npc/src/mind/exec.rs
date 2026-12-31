@@ -72,7 +72,7 @@ pub fn place(
 }
 
 /// How far the NPC is from a point of `frame`.
-fn distance_to(world: &WorldView, frame: &str, at: Vec3) -> Option<f64> {
+pub fn distance_to(world: &WorldView, frame: &str, at: Vec3) -> Option<f64> {
     let me = world.my_global_position()?;
     let target = world.resolve_global(at, (!frame.is_empty()).then_some(frame))?;
     Some(dist(me, target))
@@ -105,7 +105,7 @@ pub fn senses(
         i.extend(super::knowledge::inputs(&k));
     }
     // What it promised (`want.<goal>`), as strong as the promise.
-    for p in super::promise::pending(state) {
+    for p in super::promise::pending(state).into_iter().filter(|p| p.due()) {
         i.insert(format!("want.{}", p.goal), p.strength);
     }
     // What its conversations settled (`has.*`, set by a dialogue's node).
@@ -219,7 +219,10 @@ pub async fn run(
             let stand = match (here, there) {
                 (Some(h), Some(t)) if dist(h, t) > MEET_STAND_M => {
                     let k = MEET_STAND_M / dist(h, t);
-                    Vec3 { x: at.x + (h.x - t.x) * k, y: at.y + (h.y - t.y) * k, z: at.z + (h.z - t.z) * k }
+                    let back = Vec3 { x: (h.x - t.x) * k, y: (h.y - t.y) * k, z: (h.z - t.z) * k };
+                    let d =
+                        ctx.world.along_axes_of(back, (!frame.is_empty()).then_some(frame.as_str())).unwrap_or(back);
+                    Vec3 { x: at.x + d.x, y: at.y + d.y, z: at.z + d.z }
                 }
                 _ => at,
             };
@@ -245,7 +248,8 @@ pub async fn run(
             if has_voice && !spoken_to {
                 ctx.state.set(super::social::OPEN_KEY, json!(who));
                 let deadline = Instant::now() + OPEN_WAIT;
-                while Instant::now() < deadline && ctx.state.get(super::social::OPEN_KEY).is_some() {
+                while Instant::now() < deadline && ctx.state.get(super::social::OPEN_KEY).is_some_and(|v| v.is_string())
+                {
                     time::sleep(POLL).await;
                 }
                 opened = ctx.state.remove(super::social::OPEN_KEY).is_none();
@@ -318,7 +322,7 @@ fn someone_to_meet(world: &WorldView, state: &crate::npc::state::NpcState) -> Op
     world
         .players
         .iter()
-        .filter(|p| p.is_npc && p.uuid != world.my_uuid)
+        .filter(|p| p.is_npc && p.uuid != world.my_uuid && !p.is_parleur())
         .filter_map(|p| {
             let d = dist(world.resolve_global(p.position, p.parent_id.as_deref())?, me);
             let bonus = if super::knowledge::is_friend(state, &p.uuid) { FRIEND_BONUS_M } else { 0.0 };

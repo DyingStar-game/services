@@ -23,10 +23,24 @@ export type LlmSettingsChange = Schemas['LlmSettingsChange'];
 export type Definition = Schemas['DefinitionSummary'];
 export type ContentItem = Schemas['BehaviourItem'];
 export type Version = Schemas['Version'];
+export type Proposal = Schemas['Proposal'];
+type ProposalKey = Schemas['ProposalKey'];
 export type Bench = Schemas['Bench'];
 export type MindCatalog = Schemas['MindCatalog'];
 export type DefinitionCatalog = Schemas['DefinitionCatalog'];
 export type TryStep = Schemas['TryStep'];
+/** The talk so far, as sent with each line (nothing is kept by the client). */
+export type TalkPast = { history: [string, string][]; choices: (number | null)[]; lang: string; proposalsOf?: string; story?: Record<string, number> };
+export type Secret = Schemas['Secret'];
+export type WorldFact = Schemas['WorldFact'];
+export type JournalEntry = Schemas['JournalEntry'];
+export type LorePage = Reply<'lore'>['items'][number];
+export type TalkAnswer = Reply<'talkToCharacter'>;
+export type CharacterPrompt = Reply<'characterPrompt'>;
+export type CharacterBench = Reply<'characterBench'>;
+/** One case of the bench written by an author (the format of `config/eval/cases.yaml`). */
+export type BenchCase = { id: string; family: string; heard: string; tools_ok: string[]; facts?: string[][]; forbid?: string[] };
+export type DialogueTranslations = Reply<'dialogueTranslations'>;
 export type Task = Schemas['Task'];
 export type NewTask = Schemas['NewTask'];
 export type LogLine = Schemas['LogLine'];
@@ -71,6 +85,12 @@ export function setToken(t: string | null) {
   }
 }
 
+/**
+ * An address of the API, beside the page: at the root of a player's client, under a path in
+ * the cluster (`/studio-pnj/`), whose prefix the gateway takes off.
+ */
+const beside = (path: string) => location.pathname.replace(/[^/]*$/, '') + path.slice(1);
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = {};
   const t = token();
@@ -78,7 +98,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   let res: Response;
   try {
-    res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    res = await fetch(beside(path), { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   } catch (e) {
     throw new ApiError(0, e instanceof Error ? e.message : String(e));
   }
@@ -107,8 +127,13 @@ export const api = {
   dashboard: () => call<Reply<'dashboard'>>('GET', '/api/dashboard'),
   auth: () => call<Reply<'authInfo'>>('GET', '/api/auth'),
   renameCharacter: (key: string, name: string) => call<Reply<'renameCharacter'>>('POST', `/api/characters/${enc(key)}/rename`, { name }),
-  talk: (form: unknown, text: string, history: [string, string][]) =>
-    call<Reply<'talkToCharacter'>>('POST', '/api/characters/talk', { form, text, history }),
+  talk: (form: unknown, text: string, how: TalkPast & { withoutModel: boolean }) =>
+    call<TalkAnswer>('POST', '/api/characters/talk', { form, text, ...how }),
+  speedLlm: () => call<Reply<'speedLlm'>>('POST', '/api/settings/llm/speed', {}),
+  characterBench: (form: unknown, families: string[], cases: BenchCase[]) =>
+    call<Reply<'characterBench'>>('POST', '/api/characters/bench', { form, families, cases }),
+  characterPrompt: (form: unknown, text: string, past: TalkPast) =>
+    call<Reply<'characterPrompt'>>('POST', '/api/characters/prompt', { form, text, ...past }),
   suggestPersona: (b: Body<'suggestPersona'>) => call<Reply<'suggestPersona'>>('POST', '/api/characters/persona', b),
   suggestName: () => call<Reply<'suggestName'>>('GET', '/api/names/suggest'),
   checkName: (name: string) => call<Reply<'checkName'>>('GET', `/api/names/check?name=${enc(name)}`),
@@ -121,6 +146,7 @@ export const api = {
   unheard: (id: string) => call<Reply<'unheard'>>('GET', `/api/npcs/${enc(id)}/unheard`),
   forgetUnheard: (id: string, key: string) => call<void>('DELETE', `/api/npcs/${enc(id)}/unheard/${enc(key)}`),
   definitions: () => call<Reply<'definitions'>>('GET', '/api/definitions'),
+  measures: (id: string) => call<Reply<'getNpcMeasures'>>('GET', `/api/npcs/${enc(id)}/measures`),
   npc: (id: string) => call<Reply<'getNpc'>>('GET', `/api/npcs/${enc(id)}`),
   declare: (b: Body<'declareNpc'>) => call<Npc>('POST', '/api/npcs', b),
   release: (id: string) => call<void>('DELETE', `/api/npcs/${enc(id)}`),
@@ -131,12 +157,21 @@ export const api = {
   content: (kind: string) => call<Reply<'listBehaviours'>>('GET', `/api/content/${kind}`),
   get: <F>(kind: string, name: string, version?: number) =>
     call<BehaviourText<F>>('GET', `${content(kind, name)}${version ? `?version=${version}` : ''}`),
-  save: (kind: string, name: string, body: { yaml?: string; form?: unknown; note?: string }) =>
+  save: (kind: string, name: string, body: { yaml?: string; form?: unknown; note?: string; base?: number }) =>
     call<Reply<'saveBehaviour'>>('PUT', content(kind, name), body),
   remove: (kind: string, name: string) => call<void>('DELETE', content(kind, name)),
   history: (kind: string, name: string) => call<Reply<'behaviourHistory'>>('GET', `${content(kind, name)}/history`),
   restore: (kind: string, name: string, version: number) =>
     call<Reply<'restoreBehaviour'>>('POST', `${content(kind, name)}/restore`, { version }),
+  proposals: () => call<Reply<'listProposals'>>('GET', '/api/proposals'),
+  publish: (items: ProposalKey[], over: boolean) => call<Reply<'publishProposals'>>('POST', '/api/proposals/publish', { items, over }),
+  returnProposal: (b: ProposalKey & { comment: string }) => call<void>('POST', '/api/proposals/return', b),
+  withdrawProposal: (b: ProposalKey) => call<void>('POST', '/api/proposals/withdraw', b),
+  story: () => call<Reply<'story'>>('GET', '/api/story'),
+  tellTheWorld: (id: string, b: Body<'tellTheWorld'>) => call<WorldFact>('PUT', `/api/story/world/${enc(id)}`, b),
+  untellTheWorld: (id: string) => call<void>('DELETE', `/api/story/world/${enc(id)}`),
+  lore: () => call<Reply<'lore'>>('GET', '/api/lore'),
+  searchLore: (text: string, knowledge: string[]) => call<Reply<'searchLore'>>('POST', '/api/lore/search', { text, knowledge }),
   backup: () => call<Reply<'backup'>>('GET', '/api/backup'),
   restoreBackup: (file: unknown) => call<Reply<'restoreBackup'>>('POST', '/api/backup/restore', file),
   exportYaml: (kind: string, name: string) => call<string>('GET', `${content(kind, name)}/export`),
@@ -148,6 +183,10 @@ export const api = {
   definitionCatalog: () => call<DefinitionCatalog>('GET', '/api/definitions/catalog'),
   tryDialogue: (dialogue: unknown, lines: { text: string; pick?: number }[], facts: Record<string, number>) =>
     call<Reply<'tryDialogue'>>('POST', '/api/dialogues/try', { dialogue, lines, facts }),
+  translateDialogue: (dialogue: unknown, language: string) =>
+    call<Reply<'translateDialogue'>>('POST', '/api/dialogues/translate', { dialogue, language }),
+  dialogueTranslations: (dialogue: unknown) =>
+    call<Reply<'dialogueTranslations'>>('POST', '/api/dialogues/translations', { dialogue }),
   // What its NPCs do by hand, and what they log (the operator's routes).
   taskKinds: () => call<TaskKinds>('GET', '/api/task-kinds'),
   tasks: (id: string) => call<Reply<'listTasks'>>('GET', `/api/npcs/${enc(id)}/tasks`),
@@ -183,7 +222,7 @@ export function live(onNpcs: (npcs: Npc[]) => void, onLost: () => void): () => v
       }
     }
     if (stopped) return;
-    source = new EventSource(`/api/live${query}`);
+    source = new EventSource(beside(`/api/live${query}`));
     source.addEventListener('npcs', (e) => {
       const data = JSON.parse((e as MessageEvent).data);
       if (Array.isArray(data.items)) onNpcs(data.items);

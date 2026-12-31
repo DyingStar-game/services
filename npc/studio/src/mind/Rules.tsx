@@ -1,4 +1,5 @@
 // The rules of a mind: when something happens, what it does at once.
+import { splitWords, WordsInput } from '../ui/WordsInput';
 import { t } from '../i18n';
 import { Conditions } from '../ui/Conditions';
 import { NameField, Slider, rename } from './fields';
@@ -18,11 +19,7 @@ import {
 
 // ─── Rules ───────────────────────────────────────────────────────────────────
 
-export const list = (s: string) =>
-  s
-    .split(',')
-    .map((w) => w.trim())
-    .filter(Boolean);
+export const list = splitWords;
 
 export function Rules({ m, onChange }: { m: MindForm; onChange: (m: MindForm) => void }) {
   const rules = m.rules ?? {};
@@ -56,7 +53,7 @@ export function Rules({ m, onChange }: { m: MindForm; onChange: (m: MindForm) =>
                   ))}
                 </select>
                 {'hears' in r.on && (
-                  <input value={r.on.hears.join(', ')} placeholder={t('mind.workMission')} onChange={(e) => set(n, { on: { hears: list(e.target.value) } })} />
+                  <WordsInput value={r.on.hears} placeholder={t('mind.workMission')} onChange={(hears) => set(n, { on: { hears } })} />
                 )}
                 {'becomes' in r.on && (
                   <input value={r.on.becomes} placeholder={t('mind.urgentExample')} onChange={(e) => set(n, { on: { becomes: e.target.value } })} />

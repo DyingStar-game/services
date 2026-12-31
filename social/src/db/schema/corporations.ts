@@ -36,6 +36,8 @@ export const CORPORATION_PERMISSIONS = [
   'invite',
   /** Accept or decline applications. */
   'recruit',
+  /** Create, edit and delete the corporation's radio channels. */
+  'manage_radio',
 ] as const;
 export type CorporationPermission = (typeof CORPORATION_PERMISSIONS)[number];
 
@@ -56,9 +58,10 @@ export const corporations = pgTable(
     politicalEntityId: uuid('political_entity_id').references(() => politicalEntities.id, {
       onDelete: 'set null',
     }),
-    ceoId: uuid('ceo_id')
-      .notNull()
-      .references(() => playerProfiles.playerId),
+    /** Null = vacant: a company of the world (ARES's subsidiaries) whose head nobody has met yet. */
+    ceoId: uuid('ceo_id').references(() => playerProfiles.playerId, { onDelete: 'set null' }),
+    /** Founded by the world, not by a player: only these may be given an NPC as their head. */
+    world: boolean('world').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -116,6 +119,37 @@ export const corporationMembers = pgTable(
 );
 
 export type CorporationMember = typeof corporationMembers.$inferSelect;
+
+/** Radio channels a corporation made for itself (a service, between services…). */
+export const corporationRadioChannels = pgTable(
+  'corporation_radio_channels',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    corporationId: uuid('corporation_id')
+      .notNull()
+      .references(() => corporations.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [unique('corporation_radio_channels_name_unique').on(t.corporationId, t.name)],
+);
+
+export type CorporationRadioChannel = typeof corporationRadioChannels.$inferSelect;
+
+/** The ranks on a channel: all of them hear it, those that `canSpeak` speak on it. The CEO is on all. */
+export const corporationRadioChannelRanks = pgTable(
+  'corporation_radio_channel_ranks',
+  {
+    channelId: uuid('channel_id')
+      .notNull()
+      .references(() => corporationRadioChannels.id, { onDelete: 'cascade' }),
+    rankId: integer('rank_id')
+      .notNull()
+      .references(() => corporationRanks.id, { onDelete: 'cascade' }),
+    canSpeak: boolean('can_speak').notNull().default(true),
+  },
+  (t) => [primaryKey({ columns: [t.channelId, t.rankId] })],
+);
 
 export const CORPORATION_REQUEST_KINDS = ['invitation', 'application'] as const;
 export type CorporationRequestKind = (typeof CORPORATION_REQUEST_KINDS)[number];

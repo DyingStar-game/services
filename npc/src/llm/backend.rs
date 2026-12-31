@@ -41,6 +41,8 @@ pub struct ModelRequest {
     pub reasoning_effort: Option<String>,
     /// Schéma JSON imposé à la sortie (décodage contraint).
     pub schema: Value,
+    /// Who waits for it (`gate::HIGH`, `NORMAL`, `LOW`): the order of the queue in front of the model.
+    pub priority: u8,
 }
 
 /// La réponse brute du modèle (à valider, jamais à croire).
@@ -57,13 +59,40 @@ pub trait ModelBackend: Send + Sync {
     async fn complete(&self, req: &ModelRequest) -> Result<ModelOutput, LlmError>;
 }
 
+/// LM Studio keeps the prompts it has read and takes 2 to 3 s to resume one after another was played in between,
+/// where it reads one it never saw in 0.4 s (measured 2026-12-26, qwen3-4b on a GPU). An NPC alternates two prompts at
+/// every line (understand, then answer), so each paid that twice. A prompt that follows a different one gets a first
+/// line of its own, which leaves nothing to resume; the same prompt again keeps its line, and the cache in use.
+/// LM Studio only (it signs its answers with `stats`): elsewhere the cache is a gain and nothing is added.
+#[derive(Default)]
+struct Slot {
+    lm_studio: std::sync::atomic::AtomicBool,
+    /// The system prompt last sent, and its first line.
+    last: std::sync::Mutex<(String, String)>,
+}
+
+impl Slot {
+    fn mark(&self, body: &mut Value) {
+        if !self.lm_studio.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        let Some(system) = body["messages"][0]["content"].as_str().map(str::to_string) else { return };
+        let mut last = self.last.lock().unwrap();
+        if last.0 != system {
+            *last = (system, format!("[{:08x}]", rand::random::<u32>()));
+        }
+        body["messages"][0]["content"] = json!(format!("{}\n{}", last.1, last.0));
+    }
+}
+
 /// Client HTTP d'un serveur compatible OpenAI.
 pub struct OpenAiBackend {
     client: Client,
     url: String,
     api_key: Option<String>,
     /// File d'attente : au plus `LLM_MAX_CONCURRENCY` requêtes en vol vers le serveur de modèle.
-    gate: tokio::sync::Semaphore,
+    gate: super::gate::Gate,
+    slot: Slot,
 }
 
 impl OpenAiBackend {
@@ -87,7 +116,8 @@ impl OpenAiBackend {
             client,
             url: format!("{}/chat/completions", base_url.trim_end_matches('/')),
             api_key,
-            gate: tokio::sync::Semaphore::new(max_concurrency.max(1)),
+            gate: super::gate::Gate::new(max_concurrency),
+            slot: Slot::default(),
         })
     }
 
@@ -142,6 +172,9 @@ struct ChatResponse {
     choices: Vec<Choice>,
     #[serde(default)]
     usage: Option<Usage>,
+    /// Sent by LM Studio alone.
+    #[serde(default)]
+    stats: Option<Value>,
 }
 #[derive(Deserialize)]
 struct Choice {
@@ -162,9 +195,11 @@ struct Usage {
 impl ModelBackend for OpenAiBackend {
     async fn complete(&self, req: &ModelRequest) -> Result<ModelOutput, LlmError> {
         // Le permis se rend aussi quand l'appelant abandonne (délai) : la file ne se bloque pas.
-        let _slot = self.gate.acquire().await.map_err(|_| LlmError::Disabled)?;
+        let _slot = self.gate.acquire(req.priority).await;
         let started = Instant::now();
-        let mut http = self.client.post(&self.url).json(&Self::body(req));
+        let mut body = Self::body(req);
+        self.slot.mark(&mut body);
+        let mut http = self.client.post(&self.url).json(&body);
         if let Some(key) = &self.api_key {
             http = http.bearer_auth(key);
         }
@@ -183,6 +218,9 @@ impl ModelBackend for OpenAiBackend {
             return Err(LlmError::Status { status: status.as_u16(), body: body.chars().take(300).collect() });
         }
         let parsed: ChatResponse = resp.json().await.map_err(|e| LlmError::BadResponse(e.without_url().to_string()))?;
+        if parsed.stats.is_some() {
+            self.slot.lm_studio.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         let content = parsed
             .choices
             .into_iter()
@@ -442,6 +480,7 @@ mod tests {
 
     fn request() -> ModelRequest {
         ModelRequest {
+            priority: crate::llm::gate::NORMAL,
             model: "qwen2.5:3b".into(),
             provider: None,
             messages: vec![ChatMessage::system("sys"), ChatMessage::user("usr")],
@@ -480,6 +519,35 @@ mod tests {
         assert_eq!(body["messages"][1], json!({"role": "user", "content": "usr"}));
         assert_eq!(body["response_format"]["type"], "json_schema");
         assert_eq!(body["response_format"]["json_schema"]["schema"], json!({"type": "object"}));
+    }
+
+    #[tokio::test]
+    async fn only_lm_studio_gets_a_first_line_of_its_own_when_the_prompt_changes() {
+        let reply = |extra: Value| {
+            let mut v = json!({"choices": [{"message": {"content": "{}"}}]});
+            v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            v
+        };
+        let prompts = |seen: &Captured| -> Vec<String> {
+            let seen = seen.lock().unwrap();
+            seen.iter().map(|(_, b)| b["messages"][0]["content"].as_str().unwrap().to_string()).collect()
+        };
+        for lm_studio in [false, true] {
+            let (base, seen) = serve(200, reply(if lm_studio { json!({"stats": {}}) } else { json!({}) })).await;
+            let backend = OpenAiBackend::new(&settings(base)).unwrap();
+            for system in ["a", "a", "a", "b", "a"] {
+                let messages = vec![ChatMessage::system(system), ChatMessage::user("usr")];
+                backend.complete(&ModelRequest { messages, ..request() }).await.unwrap();
+            }
+            let p = prompts(&seen);
+            assert_eq!(p[0], "a", "the first answer tells who serves");
+            if !lm_studio {
+                assert_eq!(p, ["a", "a", "a", "b", "a"]);
+                continue;
+            }
+            assert!(p[1].ends_with("]\na") && p[1] == p[2], "the same prompt keeps its cache: {p:?}");
+            assert!(p[3].ends_with("]\nb") && p[4].ends_with("]\na") && p[4] != p[1], "{p:?}");
+        }
     }
 
     #[tokio::test]

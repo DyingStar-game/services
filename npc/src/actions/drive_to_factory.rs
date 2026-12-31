@@ -82,7 +82,9 @@ const GARAGE_SEARCH_M: f64 = 1_500.0;
 /// A truck this close to the kiosk's spawn spot is the one it handed out.
 const SPAWN_MATCH_M: f64 = 6.0;
 /// Walking legs (to the kiosk, to the door).
-const WALK_TIMEOUT: Duration = Duration::from_secs(120);
+const WALK_TIMEOUT: Duration = Duration::from_secs(900);
+/// And given up when it gets no nearer for this long: stuck.
+const WALK_STUCK: Duration = Duration::from_secs(45);
 /// Close enough to a walk target when the server never says `npc_arrived`.
 const WALK_ARRIVED_M: f64 = 1.2;
 /// How long the truck may take to appear after a press.
@@ -252,7 +254,10 @@ impl DriveToFactory {
             return None;
         }
 
-        let garage = nearest_object(ctx, GARAGE_SCENE, me, radius, GARAGE_SEARCH_M)?;
+        let Some(garage) = nearest_object(ctx, GARAGE_SCENE, me, radius, GARAGE_SEARCH_M) else {
+            debug!(npc = %npc, origin = %origin.name, seen = ctx.world.objects.len(), "no garage in sight; later");
+            return None;
+        };
         Some(Plan {
             radius,
             origin,
@@ -438,7 +443,7 @@ async fn get_truck(ctx: &mut ActionContext, plan: &Plan) -> Result<Option<String
         if let Some(t) = free_truck_near(ctx, spawn_pos, plan.radius) {
             return Ok(Some(t));
         }
-        if !walk_to(ctx, &plan.garage, kiosk.approach(), plan.radius).await? {
+        if !walk_to_kiosk(ctx, plan, kiosk).await? {
             return Ok(None);
         }
         face(ctx, &plan.garage, kiosk.position()).await?;
@@ -466,6 +471,20 @@ async fn get_truck(ctx: &mut ActionContext, plan: &Plan) -> Result<Option<String
         time::sleep(wait).await;
     }
     Ok(None)
+}
+
+/// How far (m) from the spawn spot, the way the truck leaves, one is out of the building.
+const BAY_OUT_M: f64 = 10.0;
+/// In by the bay's own door, the way the trucks leave: the straight way to a kiosk from behind ends at the building's
+/// back wall. One stands out of the bay to press it: whoever is in the bay keeps the truck from being delivered.
+async fn walk_to_kiosk(ctx: &ActionContext, plan: &Plan, kiosk: &KioskLayout) -> Result<bool> {
+    let Some(spawn) = kiosk.spawn.as_ref() else {
+        return walk_to(ctx, &plan.garage, kiosk.approach(), plan.radius).await;
+    };
+    let out = geo::normalized(spawn.forward());
+    let door = geo::add(spawn.position(), geo::scale(out, BAY_OUT_M));
+    Ok(walk_to(ctx, &plan.garage, door, plan.radius).await?
+        && walk_to(ctx, &plan.garage, kiosk.approach(), plan.radius).await?)
 }
 
 /// A truck nobody drives standing on the kiosk's spawn spot.
@@ -528,27 +547,44 @@ async fn walk_to(ctx: &ActionContext, frame: &str, target: Vec3, radius: f64) ->
     ctx.world.clear_arrived();
     send(ctx, json!({"action": "npc_go_to_position", "uuid": frame, "position": target})).await?;
     let deadline = Instant::now() + WALK_TIMEOUT;
-    while Instant::now() < deadline {
+    let (mut nearest, mut nearer_at) = (f64::MAX, Instant::now());
+    while Instant::now() < deadline && nearer_at.elapsed() < WALK_STUCK {
         if ctx.world.npc_arrived() {
             send(ctx, json!({"action": "npc_arrived_ack", "uuid": frame})).await?;
             ctx.world.clear_arrived();
             return Ok(true);
         }
-        let close = driving::object_point_to_planet(&ctx.world, frame, target, radius)
+        let left = driving::object_point_to_planet(&ctx.world, frame, target, radius)
             .zip(driving::my_planet_position(&ctx.world, radius))
-            .is_some_and(|(t, me)| {
+            .map(|(t, me)| {
                 // Ground distance: drop the component along the local vertical.
                 let d = geo::sub(t, me);
                 let up = geo::normalized(me);
                 let h = geo::sub(d, geo::scale(up, geo::dot(d, up)));
-                geo::length(h) <= WALK_ARRIVED_M
+                geo::length(h)
             });
-        if close {
-            return Ok(true);
+        if let Some(left) = left {
+            if left <= WALK_ARRIVED_M {
+                return Ok(true);
+            }
+            if left < nearest - 1.0 {
+                (nearest, nearer_at) = (left, Instant::now());
+            }
         }
         time::sleep(Duration::from_millis(200)).await;
     }
+    let at = my_place_in(ctx, frame, radius).map(|p| format!("{:.1} {:.1} {:.1}", p.x, p.y, p.z));
+    info!(npc = %ctx.npc_name, left_m = nearest.round(), ?at, ?target, "gave up walking there");
     Ok(false)
+}
+
+/// Where the NPC stands, local to object `frame`.
+fn my_place_in(ctx: &ActionContext, frame: &str, radius: f64) -> Option<Vec3> {
+    let point = |x, y, z| driving::object_point_to_planet(&ctx.world, frame, Vec3 { x, y, z }, radius);
+    let origin = point(0.0, 0.0, 0.0)?;
+    let from = geo::sub(driving::my_planet_position(&ctx.world, radius)?, origin);
+    let along = |axis: Vec3| geo::dot(from, geo::sub(axis, origin));
+    Some(Vec3 { x: along(point(1.0, 0.0, 0.0)?), y: along(point(0.0, 1.0, 0.0)?), z: along(point(0.0, 0.0, 1.0)?) })
 }
 
 /// Open (`open = true`) or close a door, from `side` ("outdoor" on foot,

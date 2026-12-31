@@ -13,6 +13,7 @@ use serde_json::{json, Map, Value};
 use crate::{
     horizon::messages::{GorcFrame, GorcKind, Vec3},
     world::{
+        alarm,
         state::{ObjectState, PlayerState},
         view::WorldView,
     },
@@ -35,7 +36,9 @@ const NOT_PLACES: [&str; 6] = ["player", "GorcPlayer", "vehicle", "planet", "sta
 /// Street furniture: neither a landmark nor worth the bytes.
 const SMALL_PROPS: [&str; 2] = ["/props/furniture/", "/urban/streets/"];
 /// What a client needs of a structure: what it is, its name and its size.
-const PLACE_PROPS: [&str; 8] = ["scenename", "name", "type", "population", "radius_m", "size", "available", "total"];
+/// `alarm`: a village's storm siren, which everyone there hears.
+const PLACE_PROPS: [&str; 9] =
+    ["scenename", "name", "type", "population", "radius_m", "size", "available", "total", alarm::PROP];
 /// A delta is cut under this; what does not fit goes in the next one.
 pub const DELTA_BUDGET: usize = 96 * 1024;
 /// What an NPC sees of an object within reach (`RADIUS_M`), as a player there
@@ -66,6 +69,10 @@ pub struct Me {
     pub position: Vec3,
     pub parent: Option<String>,
     pub arrived: bool,
+    /// Set by the game server while this NPC's body stands for a citizen of the background crowd (the `lent` player
+    /// property: citizen, village, seed). Relayed as it came: the gateway reads nothing of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lent: Option<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -82,6 +89,14 @@ pub struct Entity {
     pub said_ms_ago: u64,
     /// Changes with each line, even one with the same words.
     pub said_id: u64,
+    /// The language of the line, and who it is said to, when the game told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said_lang: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said_to: Option<String>,
+    /// The line was shouted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shouted: bool,
     /// Vehicles only.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub props: Map<String, Value>,
@@ -163,9 +178,13 @@ impl Tracker {
         let mut items = Vec::new();
 
         if let Some(position) = world.my_position() {
-            let me = Me { position, parent: world.my_parent(), arrived: world.npc_arrived() };
+            let lent = world.my_property("lent").filter(|v| !v.is_null() && v.as_str() != Some(""));
+            let me = Me { position, parent: world.my_parent(), arrived: world.npc_arrived(), lent };
             let changed = self.me.as_ref().is_none_or(|m| {
-                m.parent != me.parent || m.arrived != me.arrived || (settle && dist(m.position, position) > MOVED_M)
+                m.parent != me.parent
+                    || m.arrived != me.arrived
+                    || m.lent != me.lent
+                    || (settle && dist(m.position, position) > MOVED_M)
             });
             if changed {
                 delta.me = Some(me.clone());
@@ -202,6 +221,9 @@ impl Tracker {
                         .map(|t| now.saturating_duration_since(t).as_millis() as u64)
                         .unwrap_or(0),
                     said_id: 0,
+                    said_lang: p.conversation_lang.clone().filter(|_| p.conversation.is_some()),
+                    said_to: p.conversation_to.clone().filter(|_| p.conversation.is_some()),
+                    shouted: p.shouted && p.conversation.is_some(),
                     props: Map::new(),
                 }
             });
@@ -229,6 +251,9 @@ impl Tracker {
                     said: None,
                     said_ms_ago: 0,
                     said_id: 0,
+                    said_lang: None,
+                    said_to: None,
+                    shouted: false,
                     props,
                 }
             });
@@ -256,6 +281,9 @@ impl Tracker {
                     said: None,
                     said_ms_ago: 0,
                     said_id: 0,
+                    said_lang: None,
+                    said_to: None,
+                    shouted: false,
                     props,
                 }
             });
@@ -393,11 +421,16 @@ fn visible(world: &WorldView, vehicles: bool) -> (Vec<PlayerState>, Vec<ObjectSt
         for o in world.objects.iter().filter(|o| is_place(o)) {
             let Some(g) = world.resolve_global(o.position, o.parent_id.as_deref()) else { continue };
             let d = dist(me, g);
-            if d <= PLACE_RADIUS_M {
+            let village = o.object_type == alarm::VILLAGE;
+            if d <= PLACE_RADIUS_M || (village && d <= alarm::reach_m(&o)) {
                 places.push((d, o.value().clone()));
             }
         }
-        places.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Villages first: the one the NPC is in may have its centre further than all the buildings around.
+        places.sort_by(|a, b| {
+            let rank = |o: &ObjectState| o.object_type != alarm::VILLAGE;
+            rank(&a.1).cmp(&rank(&b.1)).then(a.0.total_cmp(&b.0))
+        });
         places.truncate(MAX_PLACES);
     }
     let starts: Vec<Option<String>> = people
@@ -439,6 +472,12 @@ impl Mirror {
             } else {
                 world.clear_arrived();
             }
+            match me.lent {
+                Some(lent) => {
+                    world.apply(&self_frame(world, json!({ "lent": lent })));
+                }
+                None => world.forget_my_property("lent"),
+            }
         }
         for e in d.seen {
             self.seq.insert(e.id.clone(), d.seq);
@@ -459,11 +498,15 @@ impl Mirror {
                 p.conversation_since = e.said.as_ref().map(|_| since);
                 p.conversation_at = p.conversation_since;
                 p.conversation = e.said;
+                p.conversation_lang = e.said_lang;
+                p.conversation_to = e.said_to;
+                p.shouted = e.shouted;
             }
             p.parent_id = e.parent;
             p.position = e.position;
             p.rotation = e.rotation;
-            p.name = e.name;
+            p.name = e.name.clone().filter(|_| e.is_npc || world.is_acquainted(&p.uuid));
+            p.real_name = e.name;
             p.is_npc = e.is_npc;
             p.last_seen = now;
         }
@@ -537,6 +580,61 @@ mod tests {
     }
 
     #[test]
+    fn a_lent_body_tells_its_client_who_it_stands_for_and_when_it_is_over() {
+        let (w, c) = (world(), WorldView::new("me".into()));
+        let (mut t, mut m) = (Tracker::default(), Mirror::default());
+        let now = Instant::now();
+        m.delta(&c, t.step(&w, now).0.unwrap());
+        assert_eq!(c.my_property("lent"), None);
+        // The game server lends the body to a citizen of the crowd.
+        w.apply(&self_frame(&w, json!({ "lent": { "c": 17, "v": "village-1", "s": 4242 } })));
+        let delta = t.step(&w, now).0.expect("a change is sent");
+        assert_eq!(
+            delta.me.as_ref().and_then(|me| me.lent.clone()),
+            Some(json!({ "c": 17, "v": "village-1", "s": 4242 }))
+        );
+        m.delta(&c, delta);
+        assert_eq!(c.my_property("lent"), Some(json!({ "c": 17, "v": "village-1", "s": 4242 })));
+        // Nothing new: nothing sent.
+        assert!(t.step(&w, now).0.is_none());
+        // Handed back (null): the client forgets it.
+        w.apply(&self_frame(&w, json!({ "lent": null })));
+        m.delta(&c, t.step(&w, now).0.expect("the end is sent"));
+        assert_eq!(c.my_property("lent"), None);
+    }
+
+    fn says(w: &WorldView, id: &str, x: f64, text: &str, to: Option<&str>) {
+        w.apply(&GorcFrame {
+            kind: GorcKind::UpdateProperty,
+            channel: 3,
+            object_id: id.into(),
+            object_type: "player".into(),
+            player_id: None,
+            timestamp: None,
+            sub_event: None,
+            data: json!({ "conversation": text, "conversation_lang": "fr", "conversation_to": to.unwrap_or("") }),
+        });
+        w.players.get_mut(id).unwrap().position = at(x);
+    }
+
+    #[test]
+    fn a_line_travels_with_its_addressee_and_its_language() {
+        let (w, c) = (world(), WorldView::new("me".into()));
+        let (mut t, mut m) = (Tracker::default(), Mirror::default());
+        says(&w, "near", 5.0, "Salut", Some("me"));
+        m.delta(&c, t.step(&w, Instant::now()).0.unwrap());
+        let p = c.players.get("near").unwrap().value().clone();
+        assert_eq!((p.conversation.as_deref(), p.conversation_lang.as_deref()), (Some("Salut"), Some("fr")));
+        assert_eq!(p.conversation_to.as_deref(), Some("me"));
+        assert!(p.speaks_to("me") && !p.speaks_to("other") && !p.shouted);
+        w.players.get_mut("near").unwrap().shouted = true;
+        says(&w, "near", 5.0, "Au feu !", None);
+        w.players.get_mut("near").unwrap().shouted = true;
+        m.delta(&c, t.step(&w, Instant::now()).0.unwrap());
+        assert!(c.players.get("near").unwrap().shouted);
+    }
+
+    #[test]
     fn only_what_is_near_is_sent_and_only_once() {
         let (w, c) = (world(), WorldView::new("me".into()));
         let (mut t, mut m) = (Tracker::default(), Mirror::default());
@@ -573,6 +671,38 @@ mod tests {
         let c = WorldView::new("me".into());
         Mirror::default().delta(&c, Tracker::new(false).step(&w, now).0.unwrap());
         assert!(!c.objects.contains_key("truck"));
+    }
+
+    #[test]
+    fn the_storm_alarm_of_its_village_reaches_every_npc() {
+        let w = world();
+        let mut v = ObjectState::new("village".into(), alarm::VILLAGE.into());
+        // The edge of a large village: its centre is further than the structures sent.
+        v.position = at(2_100.0);
+        v.props.insert("radius_m".into(), json!(2_000.0));
+        v.props.insert("alarm".into(), json!("off"));
+        v.props.insert("alarm_since".into(), json!(12));
+        v.props.insert("crowd_held".into(), json!("3,17"));
+        w.objects.insert("village".into(), v);
+        for i in 0..MAX_PLACES + 20 {
+            let mut o = ObjectState::new(format!("b{i}"), "simple_building".into());
+            o.position = at(10.0 + i as f64);
+            w.objects.insert(format!("b{i}"), o);
+        }
+        let (c, mut m, mut t) = (WorldView::new("me".into()), Mirror::default(), Tracker::default());
+        let mut now = Instant::now();
+        m.delta(&c, t.step(&w, now).0.unwrap());
+        assert_eq!(alarm::here(&c), None);
+        let seen = c.objects.get("village").expect("sent before the buildings").props.clone();
+        assert!(seen.get("alarm_since").is_none() && seen.get("crowd_held").is_none(), "only what is used");
+        for (state, heard) in
+            [("warning", Some(alarm::Alarm::Warning)), ("during", Some(alarm::Alarm::During)), ("off", None)]
+        {
+            w.objects.get_mut("village").unwrap().props.insert("alarm".into(), json!(state));
+            now += SETTLE;
+            m.delta(&c, t.step(&w, now).0.expect("told when it changes"));
+            assert_eq!(alarm::here(&c), heard, "{state}");
+        }
     }
 
     #[test]

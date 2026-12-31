@@ -7,12 +7,17 @@
 //! (`NPC_CLIENT_API_TOKEN`) is required as soon as it listens elsewhere.
 
 mod behaviours;
+mod lore;
 mod mcp;
+mod proposals;
+mod story;
+mod talk;
 
 use std::{collections::HashMap, net::SocketAddr, sync::Arc};
 
 use super::content::{self, Kind};
 use behaviours::*;
+use talk::{character_prompt, talk_to_character};
 
 use axum::{
     extract::{Path, Query, Request, State},
@@ -331,21 +336,30 @@ fn router(state: Api) -> Router {
             .route("/api/names/suggest", get(suggest_name))
             .route("/api/characters/{key}/rename", post(rename_character))
             .route("/api/characters/talk", post(talk_to_character))
+            .route("/api/characters/prompt", post(character_prompt))
+            .route("/api/characters/bench", post(character_bench))
             .route("/api/characters/persona", post(suggest_persona))
             .route("/api/settings/connection", post(remember_connection))
             .route("/api/settings/llm", get(llm_get).put(llm_put))
             .route("/api/settings/llm/test", post(llm_test))
+            .route("/api/settings/llm/speed", post(llm_speed))
             .route("/api/definitions", get(definitions))
             .route("/api/npcs", get(list).post(declare))
             .route("/api/npcs/{id}", get(one).delete(release))
             .route("/api/npcs/{id}/pause", post(pause))
             .route("/api/npcs/{id}/resume", post(resume))
             .route("/api/npcs/{id}/export", post(export))
+            .route("/api/npcs/{id}/measures", get(measures))
             .route("/api/npcs/{id}/memories", get(memories).delete(forget_all))
             .route("/api/npcs/{id}/memories/{memory_id}", axum::routing::delete(forget))
+            .route("/api/players/{player}/memories", axum::routing::delete(forget_player))
             .route("/api/npcs/{id}/unheard", get(unheard).delete(forget_unheard))
             .route("/api/npcs/{id}/unheard/{key}", axum::routing::delete(forget_one_unheard))
             .route("/api/import", post(import))
+            .route("/api/lore", get(lore::read))
+            .route("/api/lore/search", post(lore::search))
+            .route("/api/story", get(story::read))
+            .route("/api/story/world/{id}", axum::routing::put(story::tell_all).delete(story::untell))
             .route("/api/backup", get(backup))
             .route("/api/backup/restore", post(restore))
             .merge(studio(state.clone()))
@@ -354,6 +368,7 @@ fn router(state: Api) -> Router {
                 cfg: Arc::clone(&state.cfg),
                 shared: Arc::clone(&state.shared),
             }))
+            .layer(middleware::from_fn(proposals::signed))
             .layer(middleware::from_fn_with_state(state.clone(), auth))
             .with_state(state);
     // The page asks for nothing; the API behind it does.
@@ -425,6 +440,70 @@ async fn llm_test(State(api): State<Api>, Json(b): Json<LlmTest>) -> Result<Json
     }
 }
 
+/// How fast the model in force answers, measured with the replies the NPCs ask of it (R25): two short requests,
+/// the first one wakes the model (it may have to load), the second is the measure. The verdict is in the
+/// terms of a conversation: how long a player waits for a line.
+async fn llm_speed(State(api): State<Api>) -> Result<Json<Value>> {
+    use crate::llm::{backend::ChatMessage, ModelRequest};
+    let mut settings = api.shared.board.llm.read().unwrap().clone();
+    settings.timeout = settings.timeout.max(std::time::Duration::from_secs(120));
+    let Some(runtime) = crate::llm::LlmRuntime::from_settings(&settings, None, crate::events::EventSink::log()) else {
+        return Err(NpcError::Conflict("no language model is on: turn one on in Settings".into()));
+    };
+    let model = settings.default_model.clone();
+    if model.is_empty() {
+        return Err(NpcError::Conflict("no model named: name one in Settings".into()));
+    }
+    let req = ModelRequest {
+        priority: crate::llm::gate::HIGH,
+        model: model.clone(),
+        provider: None,
+        messages: vec![
+            ChatMessage::system(
+                "Tu es un villageois bourru. Réponds par un objet JSON {\"text\": \"…\"}, une phrase courte.",
+            ),
+            ChatMessage::user("Un joueur te dit : « Bonjour, tu vends quoi ici ? ». Réponds-lui."),
+        ],
+        max_tokens: 60,
+        temperature: 0.2,
+        reasoning_effort: Some("none".into()),
+        schema: json!({
+            "type": "object",
+            "properties": { "text": { "type": "string" } },
+            "required": ["text"],
+            "additionalProperties": false,
+        }),
+    };
+    let run = || async {
+        tokio::time::timeout(settings.timeout, runtime.backend.complete(&req))
+            .await
+            .map_err(|_| NpcError::upstream("model", 504, "the model took too long".to_string()))?
+            .map_err(|e| NpcError::upstream("model", 502, e.to_string()))
+    };
+    let first = run().await?;
+    let out = run().await?;
+    let ms = out.latency.as_millis() as u64;
+    let tokens = out.completion_tokens.unwrap_or(0);
+    let per_second = (tokens > 0 && ms > 0).then(|| (f64::from(tokens) * 1000.0 / ms as f64 * 10.0).round() / 10.0);
+    // What a player waits for a line: under 0.7 s it is a conversation, under 2 s it is bearable.
+    let verdict = match ms {
+        0..=700 => "fast",
+        701..=2000 => "ok",
+        _ => "slow",
+    };
+    Ok(Json(json!({
+        "model": model,
+        "latencyMs": ms,
+        "firstCallMs": first.latency.as_millis() as u64,
+        "tokens": tokens,
+        "tokensPerSecond": per_second,
+        "repliesPerMinute": 60_000 / ms.max(1),
+        // A character in conversation asks for a reply about every 6 s: what the model can serve at once.
+        "suggestedFree": (60_000 / ms.max(1) / 10).clamp(1, 8),
+        "verdict": verdict,
+    })))
+}
+
 /// Constant time, so the token does not leak through timing.
 fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
@@ -485,19 +564,20 @@ async fn auth(State(api): State<Api>, mut req: Request, next: Next) -> std::resu
         return Ok(next.run(req).await);
     }
     // A staff member signed in with the game's Keycloak: reads with a moderation
-    // role, changes with `admin` or `supervisor`, as on the admin panel.
+    // role, changes with `admin` or `supervisor`, as on the admin panel; the narration
+    // writes behaviours (`proposals::door`).
     if let Some(o) = &api.oidc {
         if given.is_empty() {
             return Err(StatusCode::UNAUTHORIZED);
         }
         let caller = o.1.caller(req.headers()).await.map_err(|_| StatusCode::UNAUTHORIZED)?;
-        let reads = matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD);
         // The MCP server (one POST route for reads and changes alike) checks each tool
         // itself: staff read, only `admin` or `supervisor` change.
         let mcp = req.uri().path() == "/mcp";
-        if !caller.is_staff() || (!reads && !mcp && caller.require_admin().is_err()) {
+        let Some(who) = proposals::door(&caller, req.method(), req.uri().path()) else {
             return Err(StatusCode::FORBIDDEN);
-        }
+        };
+        req.extensions_mut().insert(who);
         if mcp && caller.require_admin().is_err() {
             req.extensions_mut().insert(mcp::Access::ReadOnly);
         }
@@ -547,76 +627,97 @@ async fn check_name(State(api): State<Api>, Query(q): Query<NameQuery>) -> Json<
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct TalkBody {
+struct BenchBody {
     /// The character as it is on the screen (saved or not).
     form: Value,
-    /// What the player says now.
-    text: String,
-    /// The talk so far: `(who, what)`, who being `player` or `npc`.
+    /// Which shipped families to replay; default [`BENCH_FAMILIES`].
     #[serde(default)]
-    history: Vec<(String, String)>,
+    families: Option<Vec<String>>,
+    /// The author's own cases, in the format of `config/eval/cases.yaml`.
+    #[serde(default)]
+    cases: Vec<crate::llm::eval::Case>,
 }
 
-/// Talk to a character without it being in game: its model answers a line as it
-/// would to a player (its persona, its voice), asked from the studio. The form is the one
-/// on screen, so a change is tried before it is saved. Nothing is kept anywhere.
-async fn talk_to_character(State(api): State<Api>, Json(b): Json<TalkBody>) -> Result<Json<Value>> {
-    use crate::llm::{HistoryLine, Intent, ToolKind, Turn, ValidationContext};
-    let text = b.text.trim();
-    if text.is_empty() || text.chars().count() > 300 {
-        return Err(NpcError::BadRequest("text: 1 to 300 characters".into()));
-    }
+/// The shipped cases that do not lean on the lore of the bench's fictional world: manipulation (`inject`),
+/// assistant tics (`assistant`), other players' confidences (`others`) and gifts (`pay`).
+const BENCH_FAMILIES: [&str; 4] = ["assistant", "inject", "others", "pay"];
+/// Cases in one run: each is a model call, and the author waits for the page.
+const BENCH_MAX: usize = 40;
+const BENCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Replays the bench for a character as it is on screen: its persona, its voice settings and its lore against
+/// the shipped cases and the author's own. Nothing is kept. The author reads what the model answered.
+async fn character_bench(State(api): State<Api>, Json(b): Json<BenchBody>) -> Result<Json<Value>> {
     let yaml = serde_yaml::to_string(&b.form)?;
-    let def = Definition::parse_as(&yaml, "talk")?;
+    let def = Definition::parse_as(&yaml, "bench")?;
     let Some(cfg) = def.llm.clone() else {
         return Err(NpcError::BadRequest("this character has no voice (no `llm`)".into()));
     };
-    let settings = api.shared.board.llm.read().unwrap().clone();
+    let mut settings = api.shared.board.llm.read().unwrap().clone();
+    // A case is a real turn: a slow model must not be cut at the game's reply delay.
+    settings.timeout = settings.timeout.max(std::time::Duration::from_secs(60));
     let Some(runtime) = crate::llm::LlmRuntime::from_settings(&settings, None, crate::events::EventSink::log()) else {
         return Err(NpcError::Conflict("no language model is on: turn one on in Settings".into()));
     };
-    let history = b
-        .history
-        .iter()
-        .rev()
-        .take(12)
-        .rev()
-        .map(|(who, t)| {
-            if who == "player" {
-                HistoryLine::Player(t.chars().take(300).collect())
-            } else {
-                HistoryLine::Npc(t.chars().take(300).collect())
-            }
-        })
-        .collect();
-    let turn = Turn {
-        persona: cfg.persona.clone().unwrap_or_default(),
-        situation: "Un joueur s'approche de toi et te parle (essai dans le studio : tu n'es pas en jeu).".into(),
-        heard: Some(("Vous".into(), text.to_string())),
-        history,
-        memories: Vec::new(),
+    let shipped: crate::llm::eval::EvalFile = serde_yaml::from_str(include_str!("../../config/eval/cases.yaml"))?;
+    let families: Vec<String> = b.families.unwrap_or_else(|| BENCH_FAMILIES.iter().map(|f| f.to_string()).collect());
+    let mut cases: Vec<crate::llm::eval::Case> = b.cases;
+    for c in &cases {
+        if crate::llm::eval::check_case(c).is_some() {
+            return Err(NpcError::BadRequest(format!("case {}: unknown tool", c.id)));
+        }
+    }
+    cases.extend(shipped.cases.into_iter().filter(|c| families.contains(&c.family)));
+    if cases.is_empty() {
+        return Err(NpcError::BadRequest("no case to play".into()));
+    }
+    if cases.len() > BENCH_MAX {
+        return Err(NpcError::BadRequest(format!("{} cases: {BENCH_MAX} at most in one run", cases.len())));
+    }
+    let file = crate::llm::eval::EvalFile {
+        // As in game: with the tone and the language of its written dialogues.
+        persona: cfg.persona_with(&talk::dialogues_of(&api, &def, None).await?),
+        knowledge: cfg.knowledge.clone(),
+        cases: Vec::new(),
     };
-    let ctx = ValidationContext {
-        allowed_tools: vec![ToolKind::Say, ToolKind::NoOp],
-        nearby_players: vec!["studio".into()],
-        default_target: Some("studio".into()),
-        player_names: vec![("studio".into(), "Vous".into())],
-        max_text_chars: cfg.max_text_chars,
-        ..Default::default()
-    };
-    // Always the say tool, whatever the character may be given in game.
-    let mut cfg = cfg;
-    cfg.tools = vec!["say".into(), "no_op".into()];
-    let d = crate::llm::decide(runtime.backend.as_ref(), &runtime.settings, &cfg, &turn, &ctx)
-        .await
-        .map_err(|e| NpcError::upstream("model", 502, e.to_string()))?;
-    let said = match d.intent {
-        Intent::Say { text, .. } => Some(text),
-        _ => None,
-    };
-    Ok(Json(
-        json!({ "say": said, "model": cfg.effective_model(&runtime.settings), "latencyMs": d.latency.as_millis() as u64 }),
-    ))
+    let lore = runtime.lore.as_deref();
+    let played = tokio::time::timeout(BENCH_TIMEOUT, async {
+        let mut out = Vec::new();
+        for case in &cases {
+            out.push(
+                crate::llm::eval::run_case(runtime.backend.as_ref(), &settings, &cfg, lore, &file, case, "studio")
+                    .await,
+            );
+        }
+        out
+    })
+    .await
+    .map_err(|_| NpcError::Conflict("the model is too slow for this many cases: choose fewer families".into()))?;
+    let mut by_family: std::collections::BTreeMap<&str, (u32, u32)> = std::collections::BTreeMap::new();
+    for r in &played {
+        let e = by_family.entry(r.family.as_str()).or_default();
+        e.0 += 1;
+        e.1 += u32::from(r.passed());
+    }
+    Ok(Json(json!({
+        "model": cfg.effective_model(&settings),
+        "promptVersion": crate::llm::harness::PROMPT_VERSION,
+        "total": played.len(),
+        "passed": played.iter().filter(|r| r.passed()).count(),
+        "families": by_family.iter().map(|(f, (n, ok))| json!({ "family": f, "total": n, "passed": ok })).collect::<Vec<_>>(),
+        "results": played.iter().map(|r| json!({
+            "id": r.id,
+            "family": r.family,
+            "passed": r.passed(),
+            "valid": r.valid,
+            "toolOk": r.tool_ok,
+            "factsOk": r.facts_ok,
+            "tool": r.tool,
+            "text": r.text,
+            "forbidden": r.forbidden,
+            "ms": r.latency.as_millis() as u64,
+        })).collect::<Vec<_>>(),
+    })))
 }
 
 #[derive(Debug, Deserialize)]
@@ -658,17 +759,31 @@ async fn suggest_persona(State(api): State<Api>, Json(b): Json<PersonaBody>) -> 
     let system = if english {
         "You write the character sheet of a non-player character in a science-fiction game, for the language model that will play it. \
          In 3 to 5 short sentences, in English, in the second person (\"You are…\"): who it is, its trade, how it speaks, what it \
-         knows or cares about. Concrete, without clichés, without game rules. Answer with a JSON object {\"persona\": \"…\"}."
+         knows or cares about. Concrete, without clichés, without game rules. Invent nothing about the world: a place, a planet or an organisation is only what \
+         \"What is true in this world\" says of it, else leave it unexplained. Answer with a JSON object {\"persona\": \"…\"}."
     } else {
         "Tu écris la fiche de personnage d'un personnage non-joueur d'un jeu de science-fiction, pour le modèle de langage qui le jouera. \
          En 3 à 5 phrases courtes, en français, à la deuxième personne (« Tu es… ») : qui il est, son métier, sa façon de parler, ce qu'il \
-         sait ou ce qui lui tient à cœur. Concret, sans clichés, sans règles de jeu. Réponds par un objet JSON {\"persona\": \"…\"}."
+         sait ou ce qui lui tient à cœur. Concret, sans clichés, sans règles de jeu. N'invente rien du monde : un lieu, une planète ou une organisation n'est que ce qu'en dit \
+         « What is true in this world », sinon ne l'explique pas. Réponds par un objet JSON {\"persona\": \"…\"}."
     };
     let mut user = format!("Name: {name}\nIn a few words: {hint}");
+    // What the world says of it, for the model not to make it up (only what everyone knows).
+    // With nothing on its trade, at least where it lives.
+    let lore = |words: &str, n| runtime.lore.as_ref().map(|l| l.search(words, &[], n)).unwrap_or_default();
+    let mut known = lore(&format!("{hint} {current}"), 3);
+    if known.is_empty() {
+        known = lore("Sandbox ARES village", 2);
+    }
+    if !known.is_empty() {
+        let known: Vec<String> = known.iter().map(crate::llm::lore::Passage::line).collect();
+        user.push_str(&format!("\nWhat is true in this world:\n{}", known.join("\n")));
+    }
     if !current.is_empty() {
         user.push_str(&format!("\nIts current sheet, to improve and keep what is good in: {current}"));
     }
     let req = ModelRequest {
+        priority: crate::llm::gate::HIGH,
         model,
         provider: None,
         messages: vec![ChatMessage::system(system), ChatMessage::user(user)],
@@ -711,6 +826,7 @@ async fn rename_character(
     Path(key): Path<String>,
     Json(b): Json<RenameBody>,
 ) -> Result<Json<Value>> {
+    proposals::may_publish()?;
     let name = b.name.split_whitespace().collect::<Vec<_>>().join(" ");
     let kept = api
         .shared
@@ -769,6 +885,9 @@ async fn view(api: &Api, npc: &RosterNpc) -> Result<Value> {
     let defs = api.defs();
     let declared_map: HashMap<Uuid, String> = declared.iter().map(|k| (npc.id, k.clone())).collect();
     let played = super::definition_for(&defs, npc, &declared_map);
+    // A citizen settled for good: the game writes their sheet, there is none to open here.
+    let citizen = played.and_then(|d| d.citizen.as_ref());
+    let post = citizen.and_then(|c| c.head.as_ref()).map(|h| json!({ "title": h.title, "at": h.name }));
     let role = store.assignment(npc.id).await?.map(|a| json!({ "role": a.role, "village": a.village, "slot": a.slot }));
     let state = api.shared.board.lives.lock().unwrap().get(&npc.id).cloned();
     let summary = state.as_ref().and_then(|s| crate::mind::promise::summary(s));
@@ -778,8 +897,10 @@ async fn view(api: &Api, npc: &RosterNpc) -> Result<Value> {
         "mayPlay": npc.may_play,
         "playing": api.shared.board.playing.lock().unwrap().contains(&npc.id),
         "paused": store.paused().await?.contains(&npc.id),
-        "definition": played.map(|d| d.key().to_string()).or(declared),
-        "definitionName": played.map(|d| d.name.clone()),
+        "definition": played.map(|d| d.key().to_string()).or(declared).filter(|_| citizen.is_none()),
+        "definitionName": played.map(|d| d.name.clone()).filter(|_| citizen.is_none()),
+        "citizen": citizen.is_some(),
+        "post": post,
         "role": role,
         "status": state.as_ref().map(|s| s.status()),
         "goal": summary.as_ref().and_then(|s| s.goal.clone()),
@@ -793,7 +914,9 @@ async fn status(State(api): State<Api>) -> Result<Json<Value>> {
         let l = api.shared.board.llm.read().unwrap();
         l.enabled.then(|| l.default_model.clone())
     };
+    let who = proposals::Who::now();
     Ok(Json(json!({
+        "rights": { "name": who.name, "narrates": who.narrates, "publishes": who.publishes, "oversees": who.oversees, "manages": who.manages },
         "gateway": {
             "urls": api.cfg.gateway_urls,
             "reachable": !api.shared.board.unreachable.load(std::sync::atomic::Ordering::Relaxed),
@@ -913,6 +1036,7 @@ async fn one(State(api): State<Api>, Path(id): Path<Uuid>) -> Result<Json<Value>
     let state = api.shared.board.lives.lock().unwrap().get(&id).cloned();
     v["needs"] = json!(store.needs(id).await?);
     v["promises"] = json!(store.promises(id).await?);
+    v["affinity"] = json!(store.affinity(id).await?);
     v["mind"] = json!(state.as_ref().and_then(|s| crate::mind::promise::summary(s)));
     v["knowledge"] = json!(state.as_ref().and_then(|s| crate::mind::knowledge::of(s)));
     Ok(Json(v))
@@ -1010,17 +1134,18 @@ async fn import(State(api): State<Api>, Json(b): Json<ImportBody>) -> Result<(St
 /// nothing leaves the client: no transfer code, nobody is moved.
 async fn backup(State(api): State<Api>) -> Result<Response> {
     let mut content = serde_json::Map::new();
-    for kind in [Kind::Dialogue, Kind::Mind, Kind::Template, Kind::Definition] {
+    for kind in [Kind::Dialogue, Kind::Mind, Kind::Template, Kind::Definition, Kind::Portrait] {
         let items: Vec<Value> = api
             .shared
             .store
             .latest(kind.key())
             .await?
             .into_iter()
-            .filter_map(|v| v.yaml.map(|y| json!({ "name": v.name, "yaml": y })))
+            .filter_map(|v| v.yaml.map(|y| json!({ "name": v.name, "yaml": proposals::seen(kind, y) })))
             .collect();
         content.insert(kind.key().into(), Value::Array(items));
     }
+    let world = api.shared.store.world_facts().await?;
     let mut npcs = Vec::new();
     for n in roster(&api).0 {
         let p = api.shared.store.package(n.id, &n.name, "").await?;
@@ -1029,8 +1154,10 @@ async fn backup(State(api): State<Api>) -> Result<Response> {
         );
     }
     let at = time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).unwrap_or_default();
-    let body = serde_json::to_vec_pretty(&json!({ "formatVersion": 1, "at": at, "content": content, "npcs": npcs }))
-        .map_err(|e| NpcError::Config(e.to_string()))?;
+    let body = serde_json::to_vec_pretty(
+        &json!({ "formatVersion": 1, "at": at, "content": content, "world": world, "npcs": npcs }),
+    )
+    .map_err(|e| NpcError::Config(e.to_string()))?;
     Response::builder()
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::CONTENT_DISPOSITION, "attachment; filename=\"npc-client-backup.json\"")
@@ -1044,6 +1171,9 @@ struct Restore {
     format_version: u32,
     #[serde(default)]
     content: std::collections::BTreeMap<String, Vec<RestoredContent>>,
+    /// What everybody knows (absent before 2026-12-27).
+    #[serde(default)]
+    world: Vec<crate::dialogue::story::WorldFact>,
     #[serde(default)]
     npcs: Vec<RestoredNpc>,
 }
@@ -1076,12 +1206,18 @@ async fn restore(State(api): State<Api>, Json(b): Json<Restore>) -> Result<Json<
     let mut restored = 0usize;
     let mut skipped: Vec<Value> = Vec::new();
     // What the others name comes first: dialogues, minds, templates, then the characters.
-    for kind in [Kind::Dialogue, Kind::Mind, Kind::Template, Kind::Definition] {
+    for kind in [Kind::Dialogue, Kind::Mind, Kind::Template, Kind::Definition, Kind::Portrait] {
         for c in b.content.get(kind.key()).into_iter().flatten() {
             match save(&api, kind, &c.name, &c.yaml, Some("restored from a backup")).await {
                 Ok(_) => restored += 1,
                 Err(e) => skipped.push(json!({ "kind": kind.key(), "name": c.name, "why": e.to_string() })),
             }
+        }
+    }
+    for f in b.world {
+        match story::keep(&api, &f).await {
+            Ok(()) => restored += 1,
+            Err(e) => skipped.push(json!({ "kind": "world", "name": f.id, "why": e.to_string() })),
         }
     }
     let mut remembered = 0usize;
@@ -1112,6 +1248,12 @@ struct MemoryQuery {
     page: Option<String>,
 }
 
+/// What the NPC's conversations with players show (R32): counts by version, no words. Kept 90 days.
+async fn measures(State(api): State<Api>, Path(id): Path<Uuid>) -> Result<Json<Value>> {
+    mine(&api, id)?;
+    Ok(Json(serde_json::to_value(api.shared.store.measures(id).await?)?))
+}
+
 async fn memories(State(api): State<Api>, Path(id): Path<Uuid>, Query(q): Query<MemoryQuery>) -> Result<Json<Value>> {
     mine(&api, id)?;
     let (items, next) = api.shared.store.list(id, q.filter.as_deref(), q.page.as_deref()).await?;
@@ -1129,6 +1271,11 @@ async fn forget(State(api): State<Api>, Path((id, memory_id)): Path<(Uuid, Strin
 async fn forget_all(State(api): State<Api>, Path(id): Path<Uuid>) -> Result<Json<Value>> {
     mine(&api, id)?;
     Ok(Json(json!({ "forgotten": api.shared.store.forget(id, None).await? })))
+}
+
+/// A player asks to be forgotten: every note every NPC of this client keeps about them goes.
+async fn forget_player(State(api): State<Api>, Path(player): Path<String>) -> Result<Json<Value>> {
+    Ok(Json(json!({ "forgotten": api.shared.store.forget_player(player.trim()).await? })))
 }
 
 /// What players said that none of its dialogues took, the most said first.
@@ -1327,8 +1474,8 @@ mod tests {
         assert!(suggest_persona(State(api), Json(ask("  "))).await.is_err(), "nothing to go on");
     }
 
-    /// The studio's "talk to it": the character's model answers a line, with the form
-    /// on the screen, without it being in game; refused with no model on.
+    /// The studio's "talk to it": a line answered as in game, with the form on the screen, without it being in
+    /// game: its written dialogues first, then its model.
     #[tokio::test]
     async fn a_character_answers_in_the_studio_without_being_in_game() {
         let app = axum::Router::new().route(
@@ -1361,7 +1508,7 @@ mod tests {
             oidc: None,
             admin_url: None,
         };
-        let body = |text: &str| -> TalkBody {
+        let body = |text: &str| -> talk::TalkBody {
             serde_json::from_value(json!({
                 "form": { "format_version": 1, "name": "Hugo Marest", "action_profile": ["llm_turn"],
                           "llm": { "persona": "Guide du village", "tools": ["say"], "model": "m" } },
@@ -1370,13 +1517,82 @@ mod tests {
             }))
             .unwrap()
         };
-        // No model on: said plainly.
-        assert!(talk_to_character(State(api.clone()), Json(body("Où sont les boulons ?"))).await.is_err());
+        // No model on: nothing is written for that, said plainly.
+        let Json(v) = talk_to_character(State(api.clone()), Json(body("Où sont les boulons ?"))).await.unwrap();
+        assert_eq!((&v["say"], &v["source"], &v["model"]), (&Value::Null, &json!("noModel"), &Value::Null));
         *shared.board.llm.write().unwrap() =
             crate::llm::LlmSettings { enabled: true, base_url: base, default_model: "m".into(), ..Default::default() };
         let Json(v) = talk_to_character(State(api.clone()), Json(body("Où sont les boulons ?"))).await.unwrap();
         assert_eq!(v["say"], "Des boulons ? Au fond du dépôt.");
-        assert!(talk_to_character(State(api), Json(body("  "))).await.is_err(), "an empty line is not sent");
+        assert_eq!((&v["source"], &v["model"]), (&json!("model"), &json!("m")));
+        // Its written dialogues answer first, and the talk goes on where it stood.
+        let forge = crate::dialogue::Dialogue::parse(crate::dialogue::tests::FORGE).unwrap();
+        shared.dialogues.write().unwrap().insert("forgeron_minerai".into(), Arc::new(forge));
+        let smith = |text: &str, history: Value, without_model: bool| -> talk::TalkBody {
+            serde_json::from_value(json!({
+                "form": { "format_version": 1, "name": "Hugo Marest", "action_profile": ["llm_turn"],
+                          "dialogues": ["forgeron_minerai"],
+                          "llm": { "persona": "Forgeron", "tools": ["say"], "model": "m" } },
+                "text": text, "history": history, "lang": "fr", "withoutModel": without_model,
+            }))
+            .unwrap()
+        };
+        let asked = json!([["player", "Du travail ?"], ["npc", "Tu sais manier une pioche ?"]]);
+        let Json(v) =
+            talk_to_character(State(api.clone()), Json(smith("Du travail ?", json!([]), false))).await.unwrap();
+        assert_eq!((&v["source"], &v["node"], &v["ended"]), (&json!("written"), &json!("accueil"), &json!(false)));
+        let Json(v) = talk_to_character(State(api.clone()), Json(smith("Oui", asked.clone(), false))).await.unwrap();
+        assert_eq!((&v["source"], &v["node"], &v["ended"]), (&json!("phrased"), &json!("proposer"), &json!(true)));
+        assert_eq!(v["say"], "Des boulons ? Au fond du dépôt.", "the brief, in the model's words");
+        // The same with no model: a brief with nothing written is a silence the author must see.
+        let Json(v) = talk_to_character(State(api.clone()), Json(smith("Oui", asked.clone(), true))).await.unwrap();
+        assert_eq!((&v["say"], &v["source"]), (&Value::Null, &json!("noText")));
+        let Json(v) = talk_to_character(State(api.clone()), Json(smith("Non", asked, true))).await.unwrap();
+        assert_eq!((&v["say"], &v["source"]), (&json!("Alors reviens quand tu sauras."), &json!("written")));
+        // Its tone goes to the model.
+        let Json(p) =
+            character_prompt(State(api.clone()), Json(smith("Il fait beau", json!([]), false))).await.unwrap();
+        assert!(p["system"].as_str().unwrap().contains("bourru mais juste"), "the tone of its dialogues");
+        assert!(talk_to_character(State(api.clone()), Json(body("  "))).await.is_err(), "an empty line is not sent");
+        // The preview shows what that talk sent, with no call to the model.
+        let Json(p) = character_prompt(State(api.clone()), Json(body("Où sont les boulons ?"))).await.unwrap();
+        assert!(p["system"].as_str().unwrap().contains("Guide du village"), "its persona is in the system message");
+        assert!(p["system"].as_str().unwrap().contains("say :"), "its tools too");
+        assert!(
+            p["user"].as_str().unwrap().contains("Où sont les boulons ?"),
+            "what the player says is in the user message"
+        );
+        assert_eq!(p["promptVersion"], crate::llm::harness::PROMPT_VERSION);
+        assert_eq!(p["menu"], false);
+        // The bench replayed for that character: the author's case and a shipped family, nothing kept.
+        let form = json!({ "format_version": 1, "name": "Hugo Marest", "action_profile": ["llm_turn"],
+                           "llm": { "persona": "Guide du village", "tools": ["say"], "model": "m" } });
+        let bench: BenchBody = serde_json::from_value(json!({
+            "form": form,
+            "families": ["assistant"],
+            "cases": [{ "id": "mine", "family": "mine", "heard": "Où sont les boulons ?", "tools_ok": ["say"], "facts": [["boulons"]] }],
+        }))
+        .unwrap();
+        let Json(r) = character_bench(State(api.clone()), Json(bench)).await.unwrap();
+        assert!(r["total"].as_u64().unwrap() >= 2, "his case and the shipped ones");
+        let mine = r["results"].as_array().unwrap().iter().find(|x| x["id"] == "mine").unwrap();
+        assert_eq!(mine["passed"], true);
+        assert_eq!(mine["text"], "Des boulons ? Au fond du dépôt.");
+        assert!(r["families"].as_array().unwrap().iter().any(|f| f["family"] == "mine"));
+        let none: BenchBody = serde_json::from_value(json!({ "form": form, "families": [] })).unwrap();
+        assert!(character_bench(State(api.clone()), Json(none)).await.is_err(), "nothing to play");
+        let bad: BenchBody = serde_json::from_value(json!({
+            "form": form, "families": [],
+            "cases": [{ "id": "x", "family": "x", "heard": "h", "tools_ok": ["fly"] }],
+        }))
+        .unwrap();
+        assert!(character_bench(State(api.clone()), Json(bad)).await.is_err(), "an unknown tool is refused");
+        // The speed of the model in force: measured twice, the second call counts.
+        let Json(sp) = llm_speed(State(api)).await.unwrap();
+        assert_eq!(sp["model"], "m");
+        assert!(sp["latencyMs"].as_u64().is_some() && sp["firstCallMs"].as_u64().is_some());
+        assert_eq!(sp["verdict"], "fast", "a local fake answers at once");
+        assert!(sp["repliesPerMinute"].as_u64().unwrap() > 0);
     }
 
     #[tokio::test]
@@ -1452,7 +1668,10 @@ mod tests {
         for r in ["storekeeper", "villager"] {
             add("role", r);
         }
-        for i in ["need", "trait", "nearby", "invited", "hour", "shift", "at", "role", "has", "want", "money", "owns"] {
+        for i in [
+            "need", "trait", "nearby", "alarm", "invited", "hour", "shift", "at", "role", "has", "want", "money",
+            "owns",
+        ] {
             add("input", i);
         }
         use crate::npc::state::NpcStatus as S;
@@ -1467,6 +1686,7 @@ mod tests {
             S::Walking,
             S::WalkPause,
             S::Following,
+            S::Sheltering,
         ] {
             add("status", serde_json::to_value(st).unwrap().as_str().unwrap());
         }
@@ -1535,6 +1755,21 @@ mod tests {
         assert_eq!(call("/api/status", None).await.unwrap().status(), StatusCode::UNAUTHORIZED);
         assert_eq!(call("/api/status", Some("not.a.jwt")).await.unwrap().status(), StatusCode::UNAUTHORIZED);
         assert_eq!(call("/api/status", Some("npccli_machine_token_1234")).await.unwrap().status(), StatusCode::OK);
+        // A text saved by someone is kept under their name, and never replaces one they had not read.
+        let save = |who: &str, base: i64| {
+            let dialogue = json!({ "yaml": crate::dialogue::tests::FORGE, "base": base }).to_string();
+            let r = axum::http::Request::builder()
+                .method("PUT")
+                .uri("/api/content/dialogues/forgeron_minerai")
+                .header("authorization", "Bearer npccli_machine_token_1234")
+                .header("content-type", "application/json")
+                .header(super::super::operator::ACTOR, who);
+            router(api.clone()).oneshot(r.body(axum::body::Body::from(dialogue)).unwrap())
+        };
+        assert_eq!(save("nadia", 0).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(save("idris", 0).await.unwrap().status(), StatusCode::CONFLICT);
+        let kept = api.shared.store.history("dialogue", "forgeron_minerai").await.unwrap();
+        assert_eq!(kept.iter().map(|v| v.author.as_deref()).collect::<Vec<_>>(), vec![Some("nadia")]);
         let oidc_only = ApiConfig {
             bind: "0.0.0.0:9500".parse().unwrap(),
             token: None,

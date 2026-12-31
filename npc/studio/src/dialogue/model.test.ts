@@ -27,6 +27,14 @@ describe('a dialogue on the canvas', () => {
     expect(check({ ...blank('a b') }).some((i) => i.blocking)).toBe(true);
   });
 
+  it('warns of what stays silent without a language model', () => {
+    const d = blank('a');
+    d.nodes.accueil = { llm: 'Salue-le', choices: [{ intent: 'il part', to: 'fin' }] };
+    d.nodes.fin = { llm: 'Dis au revoir', say: 'Salut.', end: true };
+    const issues = check(d).filter((i) => /Sans modèle|sans modèle/.test(i.text));
+    expect(issues.map((i) => [i.node, i.blocking])).toEqual([['accueil', false], ['accueil', false]]);
+  });
+
   it('removes and renames a line everywhere', () => {
     const d = blank('a');
     d.nodes.accueil = { say: 'x', choices: [{ match: ['y'], to: 'suite' }] };

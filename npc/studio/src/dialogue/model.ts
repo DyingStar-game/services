@@ -11,14 +11,25 @@ export type NodeDef = {
   llm?: string;
   facts?: string[];
   effects?: Record<string, unknown>;
+  /** A gesture of the game's emote wheel played with the line. */
+  emote?: string;
   choices?: Choice[];
   otherwise?: Otherwise;
   end?: boolean;
 };
+/** One text of a translation (or the words of a `match`), with the fingerprint of the source it was made from. */
+export type TranslationEntry = { src: string; text?: string; words?: string[] };
+export type Translation = { reviewed?: boolean; entries: Record<string, TranslationEntry> };
 export type DialogueFile = {
   format_version: number;
   id: string;
-  style?: { tone?: string; examples?: { player: string; npc: string }[] };
+  /** Names kept as they are when it is translated (places, corporations). */
+  glossary?: string[];
+  /** The same tree in other languages, by language; read by the author before it is played. */
+  translations?: Record<string, Translation>;
+  /** Lines said with no model and no tree, by occasion (`greeting`, `busy`). */
+  barks?: Record<string, string[]>;
+  style?: { tone?: string; language?: string; examples?: { player: string; npc: string }[] };
   start: { match?: string[]; intent?: string; node: string; when?: string[]; once?: boolean };
   nodes: Record<string, NodeDef>;
   layout?: Record<string, [number, number]>;
@@ -97,6 +108,11 @@ export function check(d: DialogueFile): Issue[] {
     out.push({ node: null, text: t('dialogue.nothingOpensAddWord'), blocking: false });
   for (const [id, n] of Object.entries(d.nodes)) {
     if (!n.say?.trim() && !n.llm?.trim()) out.push({ node: id, text: t('dialogue.lineEmptyWriteWhat'), blocking: true });
+    if (Object.keys(n.effects ?? {}).some((k) => /^(has|knows)\.$/.test(k))) out.push({ node: id, text: t('dialogue.effectNoName'), blocking: true });
+    // What needs a model: with none on, the player gets a silence, or is not understood.
+    if (n.llm?.trim() && !n.say?.trim()) out.push({ node: id, text: t('dialogue.lineMuteWithoutModel'), blocking: false });
+    if ((n.choices ?? []).some((c) => c.intent && !c.match?.length))
+      out.push({ node: id, text: t('dialogue.answerNeedsModel'), blocking: false });
     for (const c of n.choices ?? []) {
       if (!d.nodes[c.to]) out.push({ node: id, text: t('dialogue.answerLeadsLineNo'), blocking: true });
       if (!c.match?.length && !c.intent) out.push({ node: id, text: t('dialogue.answerHasNeitherKeyword'), blocking: true });
@@ -161,10 +177,17 @@ export function clean(d: DialogueFile): DialogueFile {
     if (n.llm?.trim()) c.llm = n.llm.trim();
     if (n.facts?.length) c.facts = n.facts.filter((f) => f.trim());
     if (n.effects && Object.keys(n.effects).length) c.effects = n.effects;
+    if (n.emote) c.emote = n.emote;
     if (n.choices?.length) c.choices = n.choices.map((x) => ({ ...x, match: x.match?.filter((w) => w.trim()), when: x.when?.filter((w) => w.trim()) }));
     if (n.otherwise && (n.otherwise.say || n.otherwise.llm || n.otherwise.to)) c.otherwise = n.otherwise;
     if (n.end) c.end = true;
     nodes[k] = c;
   }
-  return { ...d, nodes };
+  const barks = Object.fromEntries(
+    Object.entries(d.barks ?? {})
+      .map(([k, v]) => [k, v.map((l) => l.trim()).filter(Boolean)] as const)
+      .filter(([, v]) => v.length),
+  );
+  const { barks: _drop, ...rest } = d;
+  return { ...rest, ...(Object.keys(barks).length ? { barks } : {}), nodes };
 }

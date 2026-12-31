@@ -75,6 +75,15 @@ export async function isNpc(playerId: string): Promise<boolean> {
 }
 
 /**
+ * Rejects the call when the target profile is not an NPC (the game server acts only for its NPCs).
+ * @param playerId - Profile id.
+ * @param message - i18n key of the refusal (`npc.add_only`, `npc.remove_only`).
+ */
+export async function requireNpc(playerId: string, message: 'npc.add_only' | 'npc.remove_only'): Promise<void> {
+  if (!(await isNpc(playerId))) throw new HttpError(400, 'NOT_AN_NPC', t(message));
+}
+
+/**
  * Rejects the call when the target profile is an NPC.
  * @param playerId - Profile id.
  */
@@ -85,21 +94,44 @@ export async function requireNotNpc(playerId: string): Promise<void> {
 }
 
 /**
+ * What the holder of a verified token is: the game's NPCs have accounts of their own, with the realm role `npc`.
+ * @param roles - Realm roles of the token.
+ * @returns The entity type of its profile.
+ */
+export function entityTypeOf(roles: string[]): EntityType {
+  return roles.includes('npc') ? 'npc' : 'player';
+}
+
+/**
  * Returns the existing profile or creates one from the token identity.
  * On display-name collision a short suffix is appended.
  * @param playerId - Player id.
  * @param username - Preferred display name.
+ * @param entityType - `npc` when the caller's verified token has the realm role `npc` (`entityTypeOf`): an NPC
+ *   first met as a player becomes one. Never the other way round.
  * @returns Existing or freshly created profile.
  */
-export async function ensureProfile(playerId: string, username: string): Promise<PlayerProfile> {
+export async function ensureProfile(
+  playerId: string,
+  username: string,
+  entityType: EntityType = 'player',
+): Promise<PlayerProfile> {
   const existing = await getProfile(playerId);
-  if (existing) return existing;
+  if (existing) {
+    if (entityType !== 'npc' || existing.entityType === 'npc') return existing;
+    const [updated] = await db
+      .update(playerProfiles)
+      .set({ entityType, updatedAt: new Date() })
+      .where(eq(playerProfiles.playerId, playerId))
+      .returning();
+    return updated;
+  }
 
   for (let attempt = 0; attempt < 5; attempt++) {
     const displayName = attempt === 0 ? username : `${username}#${playerId.slice(0, 4 + attempt)}`;
     try {
-      const [created] = await db.insert(playerProfiles).values({ playerId, displayName }).returning();
-      await recordActivity(playerId, 'profile_created');
+      const [created] = await db.insert(playerProfiles).values({ playerId, displayName, entityType }).returning();
+      await recordActivity(playerId, entityType === 'npc' ? 'npc_profile_created' : 'profile_created');
       return created;
     } catch (err) {
       if (!isUniqueViolation(err)) throw err;

@@ -15,6 +15,41 @@
       "when": 1791928598312,
       "tag": "0001_powerful_bloodaxe",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798370042872,
+      "tag": "0002_acquaintances",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798378570419,
+      "tag": "0003_world_corporations",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798380279745,
+      "tag": "0004_players_corporations",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798380986507,
+      "tag": "0005_npc_only_power",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798491449578,
+      "tag": "0006_radio_channels",
+      "breakpoints": true
     }
   ]
 }

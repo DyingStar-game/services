@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type LogLevel, type LogLine, type NewTask, type Task, type TaskKinds } from '../api';
-import { explain, goal, role, status as statusLabel, label } from '../labels';
+import { explain, goal, role, status as statusLabel, label, postLabel } from '../labels';
 import { fallbackReason, parseWhy, whySentences } from '../why';
 import { t, tx, type Key } from '../i18n';
+import { feelingOf, useDefinitionCatalog } from '../lib/catalog';
 import { href, navigate } from '../router';
 import { useDialogs } from '../ui/dialogs';
 import { Notice, type Message } from '../ui/Notice';
 import { Tabs } from '../ui/Tabs';
 import { moderationLink } from '../admin';
 
-type Tab = 'logs' | 'tasks';
+type Tab = 'logs' | 'tasks' | 'relations' | 'measures';
 type Detail = Awaited<ReturnType<typeof api.npc>>;
 
 /** One NPC (`#/npcs/<id>`): what it does now, what it logs, the tasks given by hand. */
@@ -62,6 +63,8 @@ export default function NpcPage({ id }: { id: string }) {
         </button>
         <h1 id="npc-title">{npc.name}</h1>
         {npc.role && <span className="tag">{role(npc.role.role)}</span>}
+        {npc.post && <span className="tag mine">{postLabel(npc.post)}</span>}
+        {npc.citizen && <span className="tag">{t('npc.citizen')}</span>}
         {npc.definition && (
           <a className="tag link-tag" href={href({ page: 'characters', name: npc.definition })} title={t('hub.openCharacter')}>
             {npc.definitionName ?? npc.definition}
@@ -92,13 +95,175 @@ export default function NpcPage({ id }: { id: string }) {
         tabs={[
           ['logs', t('npc.logs')],
           ['tasks', t('npc.tasks')],
+          ['relations', t('npc.relations')],
+          ['measures', t('npc.measures')],
         ]}
         value={tab}
         onChange={setTab}
       >
-        {tab === 'logs' ? <Logs id={id} /> : <Tasks id={id} onMessage={setMessage} />}
+        {tab === 'logs' ? (
+          <Logs id={id} />
+        ) : tab === 'tasks' ? (
+          <Tasks id={id} onMessage={setMessage} />
+        ) : tab === 'relations' ? (
+          <>
+            <Relations npc={npc} />
+            <Promises npc={npc} />
+          </>
+        ) : (
+          <Measures id={id} />
+        )}
       </Tabs>
     </section>
+  );
+}
+
+/** What its conversations show (counts only, kept 90 days), by prompt version and model. */
+export function Measures({ id }: { id: string }) {
+  const [m, setM] = useState<Awaited<ReturnType<typeof api.measures>> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api.measures(id).then(setM, (e) => setError(explain(e)));
+  }, [id]);
+  if (error)
+    return (
+      <p className="notice bad" role="alert">
+        {error}
+      </p>
+    );
+  if (!m) return <p className="muted">{t('common.loading')}</p>;
+  if (m.turns === 0) return <p className="muted">{t('npc.noMeasures', { days: m.days })}</p>;
+  return (
+    <div className="measures">
+      <p className="muted small">{t('npc.measuresHelp', { days: m.days })}</p>
+      <dl className="facts">
+        <dt>{t('npc.mConversations')}</dt>
+        <dd>{m.conversations}</dd>
+        <dt>{t('npc.mPlayers')}</dt>
+        <dd>
+          {m.players} ({t('npc.mReturning', { n: m.returning })})
+        </dd>
+        <dt>{t('npc.mTurns')}</dt>
+        <dd>
+          {m.turns} ({t('npc.mFallbacks', { n: m.fallbacks })})
+        </dd>
+        <dt>{t('npc.mAverage')}</dt>
+        <dd>{m.averageSeconds} s</dd>
+      </dl>
+      <table>
+        <thead>
+          <tr>
+            <th>{t('npc.mVersion')}</th>
+            <th>{t('npc.mConversations')}</th>
+            <th>{t('npc.mTurns')}</th>
+            <th>{t('npc.mFallbacksTitle')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {m.byVersion.map((v) => (
+            <tr key={v.version}>
+              <td>{v.version}</td>
+              <td>{v.conversations}</td>
+              <td>{v.turns}</td>
+              <td>{v.fallbacks}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Below this, a meeting is « now » (the client's « dans un instant »). */
+const SOON_S = 90;
+
+/** « 10 min », « 3 h », « 2 j » for a delay in seconds: the steps and rounding of the client's `promise::delay_label`
+ *  (which words it for the model). */
+export function delayText(secs: number): string {
+  if (secs < 5400) return t('npc.delayMinutes', { n: Math.max(1, Math.round(secs / 60)) });
+  if (secs < 129_600) return t('npc.delayHours', { n: Math.round(secs / 3600) });
+  return t('npc.delayDays', { n: Math.round(secs / 86_400) });
+}
+
+/** What it has promised, and when it will keep it (a meeting « in three days » waits for its date). */
+export function Promises({ npc }: { npc: Detail }) {
+  const now = Math.floor(Date.now() / 1000);
+  const list = npc.promises ?? [];
+  return (
+    <div className="promises">
+      <h3>{t('npc.promises')}</h3>
+      {list.length === 0 ? (
+        <p className="muted">{t('npc.noPromises')}</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>{t('npc.promiseTo')}</th>
+              <th>{t('npc.promiseGoal')}</th>
+              <th>{t('npc.promiseWhen')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((p) => {
+              const wait = (p.not_before ?? 0) - now;
+              return (
+                <tr key={p.goal}>
+                  <td title={p.to}>{p.to_name ?? p.to.slice(0, 8)}</td>
+                  <td>
+                    {p.goal}
+                    {p.place ? ` (${p.place.id})` : ''}
+                  </td>
+                  <td>{wait >= SOON_S ? t('npc.promiseIn', { delay: delayText(wait) }) : t('npc.promiseNow')}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+/** What it feels for each player it has met (`affinity`), with who it knows by name. */
+export function Relations({ npc }: { npc: Detail }) {
+  const catalog = useDefinitionCatalog();
+  const now = Math.floor(Date.now() / 1000);
+  const names = new Map<string, string>();
+  const known = (npc.knowledge ?? {}) as { friends?: { id: string; name: string }[] };
+  for (const f of known.friends ?? []) names.set(f.id, f.name);
+  const rows = Object.entries(npc.affinity ?? {}).sort((a, b) => (b[1].score ?? 0) - (a[1].score ?? 0));
+  if (!catalog) return <p className="muted">{t('common.loading')}</p>;
+  const { dayCap, feelings } = catalog.affinity;
+  const feeling = (score: number) => label('feeling', feelingOf(feelings, score));
+  return (
+    <div className="relations">
+      <p className="muted small">{t('npc.relationsHelp')}</p>
+      {rows.length === 0 ? (
+        <p className="muted">{t('npc.noRelations')}</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>{t('npc.relationPlayer')}</th>
+              <th>{t('npc.relationFeeling')}</th>
+              <th>{t('npc.relationToday')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(([who, e]) => (
+              <tr key={who}>
+                <td title={who}>{names.get(who) ?? who.slice(0, 8)}</td>
+                <td>
+                  <meter min={-100} max={100} value={e.score ?? 0} aria-label={feeling(e.score ?? 0)} /> {e.score ?? 0} ·{' '}
+                  {feeling(e.score ?? 0)}
+                </td>
+                <td>{(e.gains ?? []).filter(([at]) => now - (at ?? 0) < 86_400).reduce((n, [, g]) => n + (g ?? 0), 0)} / {dayCap}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
   );
 }
 

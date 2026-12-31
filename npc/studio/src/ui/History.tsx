@@ -6,7 +6,9 @@ import { explain } from '../labels';
 import { getLang, t } from '../i18n';
 import { around, diffLines, type DiffLine } from '../lib/diff';
 import type { Kind } from '../router';
+import { useRights } from '../rights';
 import { useDialogs } from './dialogs';
+import { Diff } from './Diff';
 
 export function History(props: {
   kind: Kind;
@@ -25,6 +27,7 @@ export function History(props: {
   const [against, setAgainst] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const dialogs = useDialogs();
+  const { publishes } = useRights();
 
   useEffect(() => {
     api.history(kind, name).then(
@@ -99,6 +102,7 @@ export function History(props: {
               <strong>{t('history.version', { version: v.version })}</strong>{' '}
               <time className="muted small" dateTime={v.at}>
                 {when(v.at)}
+                {v.author && ` · ${t('history.by', { author: v.author })}`}
               </time>
               {v.note && <div className="small">{v.note}</div>}
               {v.deleted && <div className="small warn">{t('history.deleted')}</div>}
@@ -111,9 +115,11 @@ export function History(props: {
                   <button type="button" aria-pressed={comparing?.version === v.version} onClick={() => void compare(v.version)}>
                     {t('history.compare')}
                   </button>
-                  <button type="button" onClick={() => void restore(v.version)}>
-                    {t('history.restore')}
-                  </button>
+                  {publishes && (
+                    <button type="button" onClick={() => void restore(v.version)}>
+                      {t('history.restore')}
+                    </button>
+                  )}
                 </span>
               )
             )}
@@ -130,25 +136,7 @@ export function History(props: {
               {t('history.closeCompare')}
             </button>
           </figcaption>
-          {comparing.lines.length === 0 ? (
-            <p className="muted">{t('history.same')}</p>
-          ) : (
-            <pre>
-              {comparing.lines.map((l, k) =>
-                l === null ? (
-                  <div key={k} className="gap" aria-hidden="true">
-                    ⋯
-                  </div>
-                ) : (
-                  <div key={k} className={l.kind}>
-                    <span className="sr-only">{l.kind === 'added' ? t('history.srAdded') : l.kind === 'removed' ? t('history.srRemoved') : ''}</span>
-                    <span aria-hidden="true">{l.kind === 'added' ? '+ ' : l.kind === 'removed' ? '− ' : '  '}</span>
-                    {l.text}
-                  </div>
-                ),
-              )}
-            </pre>
-          )}
+          <Diff lines={comparing.lines} />
         </figure>
       )}
       <button

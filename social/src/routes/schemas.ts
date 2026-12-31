@@ -11,6 +11,7 @@ import {
   GROUP_MAX_MEMBERS,
   GROUP_MIN_MEMBERS,
   POLITICAL_ENTITY_TYPES,
+  POLITICAL_PERMISSIONS,
   PRESENCE_STATUSES,
   REPORT_REASONS,
   REPORT_STATUSES,
@@ -57,6 +58,16 @@ export const friendshipParams = playerIdParams.extend({ otherPlayerId: uuidSchem
 export const requestIdParams = z.object({ id: z.coerce.number().int().positive() });
 
 export const targetPlayerBody = z.object({ playerId: uuidSchema });
+
+/** `appointedBy`: the political entity in whose name the head is named (a federation, a sovereign power). */
+export const appointHeadBody = targetPlayerBody.extend({
+  appointedBy: uuidSchema.optional(),
+  /** A sitting NPC head gives way (never a player head). */
+  replaceNpc: z.boolean().optional(),
+});
+
+/** `revokedBy`: the political entity in whose name the head is revoked. */
+export const revokeHeadBody = targetPlayerBody.extend({ revokedBy: uuidSchema.optional() });
 
 /**
  * `?limit=&offset=` for list endpoints; the response is the envelope
@@ -185,6 +196,13 @@ export const encounterBody = z
   .object({ playerId: uuidSchema, otherPlayerId: uuidSchema })
   .refine((v) => v.playerId !== v.otherPlayerId, { message: 'playerId and otherPlayerId must differ' });
 
+/** The game's id of someone met: a uuid, or `citizen:<village uuid>:<number>`. */
+export const acquaintanceParams = z.object({
+  person: z.string().regex(/^([0-9a-f-]{36}|citizen:[0-9a-f-]{36}:\d{1,7})$/i),
+});
+
+export const acquaintanceBody = z.object({ name: z.string().trim().min(1).max(64) });
+
 export const upsertPlayerBody = z.object({
   displayName: z.string().trim().min(2).max(32),
 });
@@ -208,6 +226,8 @@ export const npcCorporationBody = z.object({
 export const corporationQueryRequired = z.object({ corporationId: uuidSchema });
 /** With `corporationId`: one membership; without: a page of them (`limit`/`offset`). */
 export const corporationQueryOptional = limitQuery.extend({ corporationId: uuidSchema.optional() });
+/** Whose command channel, for a player of several corporations. */
+export const radioQuery = z.object({ corporationId: uuidSchema.optional() });
 
 // ── Corporations ────────────────────────────────────────────────────────────
 
@@ -266,9 +286,29 @@ export const rankPatchBody = z
   })
   .refine((v) => Object.keys(v).length > 0, { message: 'At least one field is required' });
 
+const radioChannelName = z.string().trim().min(1).max(32);
+const radioChannelRanks = z.array(z.object({ rankId: z.number().int().positive(), canSpeak: z.boolean().default(true) })).max(100);
+
+export const radioChannelParams = corporationIdParams.extend({ channelId: uuidSchema });
+export const radioChannelBody = z.object({ name: radioChannelName, ranks: radioChannelRanks.default([]) });
+export const radioChannelPatchBody = z
+  .object({ name: radioChannelName.optional(), ranks: radioChannelRanks.optional() })
+  .refine((v) => Object.keys(v).length > 0, { message: 'At least one field is required' });
+
 export const memberRankBody = z.object({ rankId: z.number().int().positive() });
 
 export const joinCorporationBody = z.object({ message: z.string().trim().max(500).optional() });
+
+/** Internal: a company of the world, found by its ticker or created without a CEO. */
+export const internalWorldCorporationBody = z.object({
+  name: corporationName,
+  description: nullableText(2000),
+  /** What its head is called (« Généralissime »); « CEO » by default. */
+  ceoTitle: z.string().trim().min(1).max(32).optional(),
+  parentId: uuidSchema.nullable().optional(),
+  politicalEntityId: uuidSchema.nullable().optional(),
+});
+export const corporationTickerParams = z.object({ ticker: corporationTicker });
 
 /** Internal: create a corporation with an explicit CEO (player or NPC). */
 export const internalCreateCorporationBody = z.object({
@@ -361,6 +401,26 @@ export const politicalOfficePatchBody = z
   })
   .refine((v) => Object.keys(v).length > 0, { message: 'At least one field is required' });
 
+/** The offices of a power that has its own titles: one head (every permission), one default office, unique names. */
+export const politicalOfficesTemplate = z
+  .array(
+    z.object({
+      name: z.string().trim().min(1).max(48),
+      priority: z.number().int().min(0).max(100).default(0),
+      permissions: z.array(z.enum(POLITICAL_PERMISSIONS)).default([]),
+      isHead: z.boolean().default(false),
+      isDefault: z.boolean().default(false),
+    }),
+  )
+  .min(2)
+  .max(20)
+  .refine((l) => l.filter((o) => o.isHead).length === 1, { message: 'Exactly one head office' })
+  .refine((l) => l.filter((o) => o.isDefault).length === 1, { message: 'Exactly one default office' })
+  .refine((l) => l.every((o) => !(o.isHead && o.isDefault)), { message: 'The head office cannot be the default one' })
+  .refine((l) => l.every((o) => o.isHead || o.priority < 100), { message: 'Only the head office has priority 100' })
+  .refine((l) => new Set(l.map((o) => o.name)).size === l.length, { message: 'Office names must be unique' })
+  .transform((l) => l.map((o) => (o.isHead ? { ...o, priority: 100, permissions: [...POLITICAL_PERMISSIONS] } : o)));
+
 /**
  * Internal: create a political entity with an explicit head (player or NPC), or without one
  * (system/NPC-governed entity, head office left vacant) when `headId` is omitted or null.
@@ -369,6 +429,9 @@ export const internalCreatePoliticalEntityBody = createPoliticalEntityBody.exten
   headId: uuidSchema.nullable().optional(),
 });
 
+/** Internal: give an entity those offices. */
+export const politicalOfficesBody = z.object({ offices: politicalOfficesTemplate });
+
 /** Internal: exact-match political entity lookup (level, direct parent, exact name). */
 export const internalPoliticsListQuery = limitQuery.extend({
   type: z.enum(POLITICAL_ENTITY_TYPES).optional(),
@@ -376,10 +439,16 @@ export const internalPoliticsListQuery = limitQuery.extend({
   name: z.string().trim().min(1).max(64).optional(),
 });
 
-export const npcPoliticalBody = z.object({
-  entityId: uuidSchema,
-  officeId: z.number().int().positive().optional(),
-});
+/** The office by id or by title; the default one without. */
+export const npcPoliticalBody = z
+  .object({
+    entityId: uuidSchema,
+    officeId: z.number().int().positive().optional(),
+    office: z.string().trim().min(1).max(64).optional(),
+  })
+  .refine((b) => b.officeId === undefined || b.office === undefined, 'officeId or office, not both');
+
+export const npcOnlyBody = z.object({ npcOnly: z.boolean() });
 
 export const politicalQueryRequired = z.object({ entityId: uuidSchema });
 /** With `entityId`: one membership; without: a page of them (`limit`/`offset`). */

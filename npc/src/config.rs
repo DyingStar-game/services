@@ -57,6 +57,8 @@ pub struct Config {
     pub inventory_url: String,
     pub market_url: String,
     pub mission_url: String,
+    pub weather_url: String,
+    pub universesimulator_url: String,
 
     /// Days of NPC events kept in the database.
     pub events_retention_days: u32,
@@ -69,6 +71,8 @@ pub struct Config {
     /// Rotation period (hours) used when resourcesDynamic is unreachable or the
     /// planet is unknown.
     pub rotation_h_fallback: f64,
+    /// Longitude (degrees, `atan2(z, x)` in the planet's frame) whose sun the NPCs' clock keeps: the villages'.
+    pub colony_longitude_deg: f64,
     /// How often (seconds) to refresh the planet catalogue from resourcesDynamic.
     pub clock_refresh_secs: u64,
 
@@ -170,6 +174,8 @@ impl Config {
         let economie_url = env::var("ECONOMIE_URL").unwrap_or_default().trim_end_matches('/').to_string();
         let url = |n: &str| env::var(n).unwrap_or_default().trim_end_matches('/').to_string();
         let (inventory_url, market_url, mission_url) = (url("INVENTORY_URL"), url("MARKET_URL"), url("MISSION_URL"));
+        let weather_url = url("WEATHER_URL");
+        let universesimulator_url = url("UNIVERSESIMULATOR_URL");
 
         let events_retention_days =
             env::var("NPC_EVENTS_RETENTION_DAYS").ok().and_then(|v| v.parse().ok()).unwrap_or(7);
@@ -179,6 +185,8 @@ impl Config {
         let planet_internal_name = env::var("PLANET_INTERNAL_NAME").unwrap_or_else(|_| "tarsis_4".to_string());
 
         let rotation_h_fallback = env::var("ROTATION_H_FALLBACK").ok().and_then(|v| v.parse().ok()).unwrap_or(25.0);
+
+        let colony_longitude_deg = env::var("COLONY_LONGITUDE_DEG").ok().and_then(|v| v.parse().ok()).unwrap_or(40.4);
 
         let clock_refresh_secs = env::var("CLOCK_REFRESH_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(3_600);
 
@@ -217,10 +225,13 @@ impl Config {
             inventory_url,
             market_url,
             mission_url,
+            weather_url,
+            universesimulator_url,
             events_retention_days,
             resources_dynamic_http,
             planet_internal_name,
             rotation_h_fallback,
+            colony_longitude_deg,
             clock_refresh_secs,
             rota_days,
             rota_epoch_offset_days,

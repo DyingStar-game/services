@@ -36,6 +36,9 @@ migrations `0003` à `0006`), au 2026-11-25.
 >   emplacements du dépôt, réception, contenu d'une caisse, ce qu'une borne fait
 >   apparaître), comme un joueur sur place ; jamais le mobilier urbain ; en
 >   différences à 5 Hz ;
+> - avec le village vient sa **sirène de tempête** (`alarm` : `off`, `warning`, `during`, 2026-12-26). Le village où
+>   se trouve le PNJ est toujours envoyé (jusqu'à son rayon + 300 m), avant les bâtiments. Un client plus ancien ignore la
+>   propriété ; derrière une gateway plus ancienne, un client récent n'entend pas de sirène ;
 > - **services du jeu** (Social, Économie, Inventaire, Marché, Missions) : la gateway
 >   appelle les **routes de joueur** avec le compte du PNJ, sur une liste fermée
 >   (`gateway/services.rs`), selon les droits du jeton (`services`, lecture ou écriture

@@ -1,3 +1,5 @@
 target/
 studio/node_modules/
 studio/dist/
+# What no player may read, not even in an image.
+config/lore/**/secrets.md

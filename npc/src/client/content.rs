@@ -31,6 +31,8 @@ pub enum Kind {
     Mind,
     Definition,
     Template,
+    /// What the narration writes of a notable the game makes (`client::portrait`).
+    Portrait,
 }
 
 impl Kind {
@@ -40,8 +42,9 @@ impl Kind {
             "minds" | "mind" => Ok(Self::Mind),
             "definitions" | "definition" => Ok(Self::Definition),
             "templates" | "template" => Ok(Self::Template),
+            "portraits" | "portrait" => Ok(Self::Portrait),
             other => Err(NpcError::NotFound(format!(
-                "no behaviours of kind '{other}' (dialogues, minds, definitions, templates)"
+                "no behaviours of kind '{other}' (dialogues, minds, definitions, templates, portraits)"
             ))),
         }
     }
@@ -52,6 +55,7 @@ impl Kind {
             Self::Mind => "mind",
             Self::Definition => "definition",
             Self::Template => "template",
+            Self::Portrait => "portrait",
         }
     }
 }
@@ -87,6 +91,9 @@ pub fn check(kind: Kind, name: &str, yaml: &str) -> Result<()> {
         }
         Kind::Template => {
             TemplateFile::parse(yaml)?.check()?;
+        }
+        Kind::Portrait => {
+            super::portrait::Portrait::parse(yaml)?;
         }
     }
     Ok(())
@@ -167,31 +174,38 @@ pub fn templates(cfg: &ClientConfig, kind: Kind) -> Vec<(String, String)> {
         Kind::Dialogue => cfg.dialogues.clone(),
         Kind::Mind => cfg.minds.clone(),
         Kind::Definition => cfg.definitions.clone(),
-        // One per shipped definition, with its mind and dialogues.
+        // None is shipped: they are the narration's.
+        Kind::Portrait => return Vec::new(),
+        // One per shipped definition, with its mind and dialogues; and those written whole (`config/templates/`).
         Kind::Template => {
-            return templates(cfg, Kind::Definition)
-                .into_iter()
-                .filter_map(|(name, yaml)| {
-                    let t = TemplateFile::shipped(cfg, &yaml)?;
-                    Some((name, serde_yaml::to_string(&t).ok()?))
-                })
-                .collect();
+            let of = |(name, yaml): (String, String)| {
+                let t = TemplateFile::shipped(cfg, &yaml)?;
+                Some((name, serde_yaml::to_string(&t).ok()?))
+            };
+            let whole = yaml_files(&cfg.definitions.with_file_name("templates"));
+            let mut all: Vec<_> = templates(cfg, Kind::Definition).into_iter().filter_map(of).chain(whole).collect();
+            all.sort();
+            return all;
         }
     };
-    let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
-    let mut out: Vec<(String, String)> = entries
-        .flatten()
-        .filter_map(|e| {
-            let path = e.path();
-            (path.extension()?.to_str()? == "yaml").then_some(())?;
-            let yaml = std::fs::read_to_string(&path).ok()?;
-            let name = match kind {
-                Kind::Dialogue => Dialogue::parse(&yaml).ok()?.id,
-                Kind::Definition | Kind::Mind | Kind::Template => path.file_stem()?.to_str()?.to_string(),
-            };
-            Some((name, yaml))
-        })
-        .collect();
+    let mut out = yaml_files(&dir);
+    if kind == Kind::Dialogue {
+        // Its id names it.
+        out = out.into_iter().filter_map(|(_, y)| Some((Dialogue::parse(&y).ok()?.id, y))).collect();
+        out.sort();
+    }
+    out
+}
+
+/// The YAML files of a folder: `(name, text)`.
+fn yaml_files(dir: &std::path::Path) -> Vec<(String, String)> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let read = |e: std::fs::DirEntry| {
+        let path = e.path();
+        (path.extension()?.to_str()? == "yaml").then_some(())?;
+        Some((path.file_stem()?.to_str()?.to_string(), std::fs::read_to_string(&path).ok()?))
+    };
+    let mut out: Vec<(String, String)> = entries.flatten().filter_map(read).collect();
     out.sort();
     out
 }
@@ -221,6 +235,21 @@ pub async fn overlay(
         }
     }
     Ok(())
+}
+
+/// The portraits kept, at start.
+pub async fn portraits(store: &Store) -> Result<HashMap<String, Arc<super::portrait::Portrait>>> {
+    let mut out = HashMap::new();
+    for v in store.latest(Kind::Portrait.key()).await? {
+        match v.yaml.as_deref().map(super::portrait::Portrait::parse) {
+            Some(Ok(p)) => {
+                out.insert(v.name, Arc::new(p));
+            }
+            Some(Err(e)) => warn!(portrait = %v.name, error = %e, "kept portrait no longer valid; skipped"),
+            None => {}
+        }
+    }
+    Ok(out)
 }
 
 /// Bring a behaviour just saved (or deleted) into play. A deleted one falls
@@ -265,6 +294,14 @@ pub fn apply(shared: &Shared, cfg: &ClientConfig, kind: Kind, name: &str, yaml: 
                 None => all.remove(name),
             };
         }
+        Kind::Portrait => {
+            let p = text.as_deref().map(super::portrait::Portrait::parse).transpose()?;
+            let mut all = shared.board.portraits.write().unwrap();
+            match p {
+                Some(p) => all.insert(name.to_string(), Arc::new(p)),
+                None => all.remove(name),
+            };
+        }
         // Read at the next start; a template is never played.
         Kind::Definition | Kind::Template => {}
     }
@@ -285,13 +322,43 @@ mod tests {
         cfg.dialogues = root.join("dialogues");
         cfg.definitions = root.join("client");
         let all = templates(&cfg, Kind::Template);
-        assert_eq!(all.len(), templates(&cfg, Kind::Definition).len());
+        assert_eq!(all.len(), templates(&cfg, Kind::Definition).len() + 6, "and those written whole");
         for (name, yaml) in &all {
             check(Kind::Template, name, yaml).unwrap_or_else(|e| panic!("{name}: {e}"));
         }
         let guide = TemplateFile::parse(&all.iter().find(|(n, _)| n == "guide").unwrap().1).unwrap();
         assert_eq!(guide.dialogues.len(), 1, "its village_guide");
         assert!(guide.description.is_some());
+    }
+
+    /// Those drawn from the lore answer with no model at all, and know something of the world.
+    #[test]
+    fn the_templates_of_the_lore_talk_without_a_model() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config");
+        let lore = crate::llm::lore::load_dir(&root.join("lore")).unwrap();
+        let written = yaml_files(&root.join("templates"));
+        assert_eq!(written.len(), 6);
+        for (name, yaml) in written {
+            let t = TemplateFile::parse(&yaml).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(t.title.is_some() && t.description.is_some(), "{name}");
+            let def =
+                super::super::definition::Definition::parse(&serde_yaml::to_string(&t.definition).unwrap()).unwrap();
+            for d in &t.dialogues {
+                let f: crate::dialogue::DialogueFile = serde_yaml::from_value(d.clone()).unwrap();
+                assert!(def.dialogues.contains(&f.id), "{name}: {} is nobody's", f.id);
+                assert!(f.barks.contains_key("greeting") && f.nodes.values().all(|n| n.say.is_some()), "{name}");
+                let said = f.start.words[0].clone();
+                let mut talks = crate::dialogue::Dialogues::new(vec![Dialogue::from_file(f).unwrap()]);
+                let now = std::time::Instant::now();
+                assert!(matches!(
+                    talks.heard("p", &said, now, &Default::default()),
+                    crate::dialogue::Outcome::Reply { .. }
+                ));
+            }
+            for tag in &def.llm.unwrap().knowledge {
+                assert!(lore.iter().any(|p| p.shippable() && p.tags.contains(tag)), "{name}: no lore on « {tag} »");
+            }
+        }
     }
 
     #[test]

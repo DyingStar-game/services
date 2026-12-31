@@ -21,6 +21,7 @@ type Form = {
   model: string;
   timeoutS: string;
   concurrency: string;
+  maxFree: string;
   providers: ProviderRow[];
   /** The size declared for each model. */
   tiers: { model: string; tier: Tier }[];
@@ -42,6 +43,7 @@ function formOf(s: LlmSettings): Form {
     model: s.set.model ?? '',
     timeoutS: s.set.timeoutMs ? String(s.set.timeoutMs / 1000) : '',
     concurrency: s.set.maxConcurrency ? String(s.set.maxConcurrency) : '',
+    maxFree: s.set.maxFree != null ? String(s.set.maxFree) : '',
     tiers: Object.entries(s.set.modelTiers).map(([model, tier]) => ({ model, tier: tier as Tier })),
     providers: Object.entries(s.set.providers).map(([name, p]) => ({
       name,
@@ -66,6 +68,7 @@ function changeOf(f: Form): LlmSettingsChange {
     model: f.model.trim() || null,
     timeoutMs: num(f.timeoutS, 1000),
     maxConcurrency: num(f.concurrency),
+    maxFree: num(f.maxFree),
     providers,
     modelTiers: Object.fromEntries(f.tiers.filter((r) => r.model.trim()).map((r) => [r.model.trim(), r.tier])),
     ...(f.dropKey ? { apiKey: '' } : f.apiKey ? { apiKey: f.apiKey } : {}),
@@ -163,6 +166,26 @@ function LanguageModel() {
     }
   };
 
+  const speed = async () => {
+    setBusy(true);
+    setMessage({ text: t('settings.speedRunning') });
+    try {
+      const r = await api.speedLlm();
+      const a = { model: r.model, ms: r.latencyMs, perMinute: r.repliesPerMinute, tps: r.tokensPerSecond ?? '?' };
+      setMessage({
+        text:
+          (r.verdict === 'fast' ? t('settings.speed.fast', a) : r.verdict === 'ok' ? t('settings.speed.ok', a) : t('settings.speed.slow', a)) +
+          ' ' +
+          t('settings.speedFree', { n: r.suggestedFree }),
+        bad: r.verdict === 'slow',
+      });
+    } catch (e) {
+      setMessage({ text: explain(e), bad: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const save = async () => {
     setBusy(true);
     try {
@@ -250,6 +273,9 @@ function LanguageModel() {
           <button type="button" disabled={busy} onClick={() => void test()}>
             {t('settings.test')}
           </button>
+          <button type="button" disabled={busy} onClick={() => void speed()}>
+            {t('settings.measureSpeed')}
+          </button>
         </div>
         <details>
           <summary>{t('common.advanced')}</summary>
@@ -261,6 +287,11 @@ function LanguageModel() {
             {t('settings.concurrency')}
             <input type="number" min={1} max={32} value={f.concurrency} placeholder={String(env.maxConcurrency)} onChange={(e) => set({ concurrency: e.target.value })} />
           </label>
+          <label>
+            {t('settings.maxFree')}
+            <input type="number" min={0} max={128} value={f.maxFree} placeholder={String(env.maxFree)} onChange={(e) => set({ maxFree: e.target.value })} />
+          </label>
+          <p className="muted small">{t('settings.maxFreeHint')}</p>
           <h3>{t('settings.providers')}</h3>
           <p className="muted small">{t('settings.providersHint')}</p>
           {Object.keys(env.providers).length > 0 && (

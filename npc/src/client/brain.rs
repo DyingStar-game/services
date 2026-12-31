@@ -25,13 +25,22 @@ use tracing::{debug, info, warn, Instrument};
 use uuid::Uuid;
 
 use super::{
+    citizen::{self, Lent, Phase},
     definition::Definition,
+    journal, looks, portrait,
     routine::{Clock, Routine},
+    settlers,
+    shelter::{self, Shelter},
     store::{Assignment, Store},
+    ties, who,
 };
 use crate::{
-    actions::{ActionContext, ActionRegistry},
+    actions::{
+        follow_player::{FOLLOW_TARGET_KEY, INSIST_KEY},
+        ActionContext, ActionRegistry,
+    },
     depot::{DepotRole, DepotWorkforce},
+    dialogue::story,
     gateway::{
         act::Act,
         body::remember_home,
@@ -46,7 +55,7 @@ use crate::{
         view::Mirror,
     },
     horizon::client::HorizonSender,
-    llm::LlmRuntime,
+    llm::{LlmConfig, LlmRuntime},
     mind::{
         agent::{Agent, Next},
         plan::Planned,
@@ -58,10 +67,16 @@ use crate::{
     },
     roles::{Depot, RoleFields, RoleTemplates},
     schedule::{Activity, Schedule},
-    world::view::WorldView,
+    world::{
+        alarm::{self, Alarm},
+        view::WorldView,
+    },
     world_data::WorldData,
 };
 
+/// When an NPC is given its look, after it came in game: the game server makes its body some seconds later (at 2 s the look
+/// was lost), longer when many come together, hence twice.
+const DRESS_AT: [Duration; 2] = [Duration::from_secs(15), Duration::from_secs(120)];
 const TICK: Duration = Duration::from_millis(200);
 const STATE_EVERY: Duration = Duration::from_secs(10);
 const STATS_EVERY: Duration = Duration::from_secs(30);
@@ -79,6 +94,9 @@ const NEEDS_EVERY: Duration = Duration::from_secs(60);
 const KNOW_EVERY: Duration = Duration::from_secs(120);
 /// Friend requests are accepted from this sociability on (`trait.sociable`).
 const ACCEPTS_FRIENDS_FROM: f64 = 0.4;
+
+/// The village's siren is listened for this often.
+const ALARM_EVERY: Duration = Duration::from_secs(1);
 
 /// What the NPC is played on.
 pub enum Source {
@@ -116,6 +134,15 @@ pub struct Shared {
 }
 
 impl Shared {
+    /// Something happened in a village: news from now on, kept when it was not known.
+    pub async fn happened(&self, e: journal::Entry, now: i64) {
+        let Some(e) = self.board.journal.add(e, now) else { return };
+        info!(village = %e.village, kind = e.kind.name(), id = %e.id, "in the village's journal");
+        if let Err(e) = self.store.keep_entry(&e).await {
+            warn!(error = %e, "an entry of the journal is not kept");
+        }
+    }
+
     /// The shift patterns in force.
     pub fn schedule(&self) -> Arc<Schedule> {
         Arc::clone(&self.schedule.read().unwrap())
@@ -208,6 +235,22 @@ struct Running {
     name: &'static str,
 }
 
+/// A citizen for good asks for their place this often: refused while a player is near it.
+const ASK_PLACE_EVERY: Duration = Duration::from_secs(20);
+/// It does not leave for the crowd with a player this near (m).
+const WATCHED_M: f64 = 40.0;
+/// Its new position is told a moment after the place: its home is where it stands then.
+const STAND_FOR: Duration = Duration::from_secs(5);
+
+/// Whether a player (no NPC) is within `max` m, or somewhere unknown in view.
+fn player_within(world: &WorldView, max: f64) -> bool {
+    let me = world.my_global_position();
+    world.players.iter().filter(|p| !p.is_npc && p.uuid != world.my_uuid).any(|p| {
+        let at = world.resolve_global(p.position, p.parent_id.as_deref());
+        me.zip(at).is_none_or(|(a, b)| ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt() < max)
+    })
+}
+
 /// One game session as the brain lives it; dropping it stops what is in flight.
 struct Life {
     id: Option<Uuid>,
@@ -231,6 +274,29 @@ struct Life {
     mind: Option<MindLife>,
     /// A manual task under way (`client::tasks`): `(id, label, run)`.
     task: Option<(i64, String, JoinHandle<()>)>,
+    /// The citizen of the background crowd whose place this body holds (the game server lends it), and the language
+    /// model settings it had before, put back when it is handed back.
+    lent: Option<Lent>,
+    saved_llm: Option<Option<crate::llm::LlmConfig>>,
+    /// Its own dialogues, while it speaks a notable's (their portrait has some).
+    saved_talks: Option<crate::dialogue::Dialogues>,
+    /// A citizen for good: when the game gave it their place, and when it was last asked for.
+    placed: Option<Instant>,
+    place_asked: Option<Instant>,
+    /// Whose acquaintances its view has (`know_names`).
+    names_of: Option<Uuid>,
+    /// The look to give it (`client::looks`).
+    look: Option<String>,
+    /// How many times it was given ([`DRESS_AT`]).
+    dressed: usize,
+    /// The village's storm alarm, since when, and whether it warned the player it talked with of it.
+    alarm: Option<(Alarm, Instant)>,
+    alarm_read: Instant,
+    /// The village it is in, when the alarm was last read.
+    village: Option<String>,
+    warned: bool,
+    /// Sheltering from it (`client::shelter`).
+    shelter: Option<Shelter>,
 }
 
 /// Where a service call's answer goes: `(status, body)`, or why it failed.
@@ -294,6 +360,7 @@ impl MindLife {
 
 impl Life {
     fn halt(&mut self) {
+        self.shelter = None;
         if let Some((_, _, h)) = self.task.take() {
             h.abort();
         }
@@ -387,6 +454,7 @@ impl Brain {
         };
         let mut kept = self.shared.store.needs(npc).await.ok().flatten();
         let mut promised = self.shared.store.promises(npc).await.unwrap_or_default();
+        let mut feelings = self.shared.store.affinity(npc).await.unwrap_or_default();
         let mut clock: Option<Clock> = None;
         let mut activity = None;
         let mut life: Option<Life> = None;
@@ -427,12 +495,14 @@ impl Brain {
                                     kept = Some(m.agent.snapshot());
                                 }
                                 promised = crate::mind::promise::pending(&l.state);
+                                feelings = crate::mind::affinity::all(&l.state);
                             }
                             life = match self.begin(&player_id, vehicles, fields.as_ref(), kept.as_ref()) {
                                 Ok(l) => {
                                     self.shared.board.lives.lock().unwrap().insert(self.npc, Arc::clone(&l.state));
                                     // Its word holds across sessions.
                                     crate::mind::promise::restore(&l.state, &promised);
+                                    crate::mind::affinity::restore(&l.state, &feelings);
                                     Some(l)
                                 }
                                 Err(e) => return End::Refused(e.to_string()),
@@ -566,8 +636,45 @@ impl Brain {
                     if held {
                         continue;
                     }
+                    self.hear_alarm(l);
+                    self.know_names(l).await;
+                    self.know_stories(l).await;
+                    // Lent to a citizen of the crowd: only talks, in their name, until handed back.
+                    let lent = self.lent_tick(l);
+                    if lent && citizen::is_parleur(&self.name) {
+                        self.warn_of_storm(l, &sender).await;
+                        let talk = citizen::LENT_ACTIONS.map(String::from).into_iter().collect();
+                        self.think(l, &sender, Some(talk), DepotRole::Uncoordinated);
+                        continue;
+                    }
+                    // A citizen for good: nothing before the game put it in their place, then a moment to stand there.
+                    if let Some(c) = self.settler() {
+                        if self.wait_for_place(l, &sender, c, lent).await {
+                            continue;
+                        }
+                        // The game tells their day, which this definition was made without: played again with it.
+                        let told = l.lent.as_ref().is_some_and(|now| now.day.is_some() && now.day != c.day);
+                        if told && !l.state.in_conversation() && !player_within(&l.world, WATCHED_M) {
+                            info!("their day is known now; taken again with it");
+                            return End::Off;
+                        }
+                    } else if DRESS_AT.get(l.dressed).is_some_and(|t| l.since.elapsed() > *t) {
+                        l.dressed += 1;
+                        if let Some(appearance) = l.look.clone() {
+                            debug!("given its look");
+                            let _ = sender.act(&Act::SetAppearance { appearance }, &l.me).await;
+                        }
+                    }
                     // A task given by hand comes before its own life.
                     if self.manual_task(l, &sender).await {
+                        continue;
+                    }
+                    // The siren of the village too.
+                    if self.shelter_tick(l, &sender).await {
+                        continue;
+                    }
+                    // A parleur nobody borrows has no life of its own: two of them chatted together, for nobody.
+                    if citizen::is_parleur(&self.name) {
                         continue;
                     }
                     let now = clock.map(|c| c.now());
@@ -584,6 +691,19 @@ impl Brain {
                                 }
                                 if r.may_leave(t) && l.state.status() == NpcStatus::AtHome {
                                     info!("home and off; leaving the game");
+                                    return End::Off;
+                                }
+                            }
+                            if let Some((day, t)) = self.settler().and_then(|c| c.day).zip(clock) {
+                                let phase = day.phase(t.now().hour_f, t.rotation_h());
+                                // In talk, whatever the hour: nobody walks out on somebody.
+                                let talking = l.state.in_conversation();
+                                let busy = talking || l.state.get(FOLLOW_TARGET_KEY).is_some();
+                                let may = if busy { &["llm_turn", "follow_player"][..] } else { settlers::actions_of(phase) };
+                                allowed = Some(may.iter().map(|a| a.to_string()).collect());
+                                let home = phase == Phase::Night && l.state.status() == NpcStatus::AtHome;
+                                if home && !talking && !player_within(&l.world, WATCHED_M) {
+                                    info!("home for the night; of the crowd again");
                                     return End::Off;
                                 }
                             }
@@ -674,6 +794,7 @@ impl Brain {
                 _ = state_tick.tick() => {
                     let action = life.as_ref().map(|l| match (&l.task, &l.slot) {
                         (Some((_, label, _)), _) => label.clone(),
+                        _ if l.shelter.is_some() => "shelter".to_string(),
                         (None, Some(r)) => r.name.to_string(),
                         (None, None) => "idle".to_string(),
                     });
@@ -755,7 +876,22 @@ impl Brain {
             },
         };
         let mut spec = spec;
+        if let (Source::Defined(d), Some(llm)) = (&self.source, spec.llm.as_mut()) {
+            portrait::tell(llm, &self.portraits(d.post.as_ref(), &self.name));
+            if let Some((village, me)) = place_of(d) {
+                self.tell_who(llm, village, me);
+            }
+            if !d.ties.is_empty() {
+                llm.persona.get_or_insert_with(String::new).push_str(&ties::told_written(&d.ties));
+                let roster = self.shared.board.roster.lock().unwrap();
+                llm.close = ties::close_written(&d.ties, |who| Some(roster.0.iter().find(|n| n.name == who)?.id));
+            }
+        }
         self.shared.models.apply(player_id, &self.name, spec.llm.as_mut());
+        if let (Some(p), Some(told)) = (spec.llm.as_mut().and_then(|l| l.persona.as_mut()), looks::told(&self.name)) {
+            p.push(' ');
+            p.push_str(told);
+        }
         let mind = self.mind_for(fields);
         self.give_dialogues(&mut spec, mind.as_ref().map(|(m, _)| m.as_ref()));
         let mut l = Life {
@@ -776,6 +912,19 @@ impl Brain {
             last_action: None,
             mind: mind.map(|(m, r)| MindLife::new(m, r, kept, player_id, self.traits())),
             task: None,
+            lent: None,
+            saved_llm: None,
+            saved_talks: None,
+            placed: None,
+            place_asked: None,
+            names_of: None,
+            look: self.look_for(player_id),
+            dressed: 0,
+            alarm: None,
+            alarm_read: Instant::now(),
+            village: None,
+            warned: false,
+            shelter: None,
         };
         if matches!(self.source, Source::Assigned) {
             self.settle_in(&mut l);
@@ -809,6 +958,15 @@ impl Brain {
     }
 
     /// The traits its definition sets.
+    /// The look to give it, if the game's own does not do.
+    fn look_for(&self, player_id: &str) -> Option<String> {
+        let (role, own) = match &self.source {
+            Source::Defined(d) => (Some(d.name.as_str()), d.appearance.as_deref()),
+            Source::Assigned => (None, None),
+        };
+        looks::look_of(player_id.parse().ok()?, &self.name, role, own)
+    }
+
     fn traits(&self) -> &std::collections::BTreeMap<String, f64> {
         static NONE: std::sync::OnceLock<std::collections::BTreeMap<String, f64>> = std::sync::OnceLock::new();
         match &self.source {
@@ -817,21 +975,58 @@ impl Brain {
         }
     }
 
-    /// Its dialogue trees: its definition's and its mind's.
+    /// What the narration wrote of whoever holds `post` under this name.
+    fn portraits(&self, post: Option<&portrait::Post>, name: &str) -> Vec<Arc<portrait::Portrait>> {
+        portrait::of(self.shared.board.portraits.read().unwrap().values(), post, name)
+    }
+
+    /// Who is who in its village, for the model.
+    fn tell_who(&self, cfg: &mut LlmConfig, village: &str, me: who::Me) {
+        if let Some(v) = self.shared.board.who.read().unwrap().get(village) {
+            cfg.persona.get_or_insert_with(String::new).push_str(&v.told(me));
+        }
+    }
+
+    /// The same, answered with no model.
+    fn who_answers(&self, village: &str, me: who::Me) -> Vec<crate::dialogue::Dialogue> {
+        self.shared.board.who.read().unwrap().get(village).map(|v| v.answers(me)).unwrap_or_default()
+    }
+
+    /// Its dialogue trees: its definition's and its mind's, and first the subjects it dodges.
     fn give_dialogues(&self, spec: &mut NpcSpec, mind: Option<&Mind>) {
-        let own = match &self.source {
-            Source::Defined(d) => d.dialogues.as_slice(),
-            Source::Assigned => &[],
+        let (own, dodges, arc, post) = match &self.source {
+            Source::Defined(d) => (d.dialogues.as_slice(), &d.dodges[..], &d.arc[..], d.post.as_ref()),
+            Source::Assigned => (&[][..], &[][..], &[][..], None),
         };
         let ids = own.iter().chain(mind.map_or(&[][..], |m| m.dialogues.as_slice()));
         let all = self.shared.dialogues.read().unwrap();
-        let list: Vec<crate::dialogue::Dialogue> =
-            ids.filter_map(|id| all.get(id)).map(|d| d.as_ref().clone()).collect();
+        let written = ids.filter_map(|id| all.get(id)).map(|d| d.as_ref().clone());
+        let place = match &self.source {
+            Source::Defined(d) => place_of(d),
+            Source::Assigned => None,
+        };
+        let mut known = place.map(|(village, me)| self.who_answers(village, me)).unwrap_or_default();
+        if let Source::Defined(d) = &self.source {
+            known.extend(ties::answers_written(&d.ties));
+            known.extend(d.citizen.as_ref().map(ties::answers_of).unwrap_or_default());
+        }
+        let list = portrait::dodging(dodges, "own").into_iter().chain(written).chain(known).collect();
+        let talks = portrait::talks(&self.portraits(post, &self.name), list, (dodges, arc), |id| all.get(id).cloned());
         drop(all);
-        spec.dialogues = Arc::new(std::sync::Mutex::new(crate::dialogue::Dialogues::new(list)));
+        spec.dialogues = Arc::new(std::sync::Mutex::new(talks));
         // The studio updates them while it plays (`client::content::apply`).
         if let Ok(id) = spec.uuid.parse() {
             self.shared.board.talks.lock().unwrap().insert(id, Arc::clone(&spec.dialogues));
+        }
+    }
+
+    /// What a character of the village is besides, when it is this citizen for good (`settlers::definition_of`).
+    fn standing(&self, lent: &Lent) -> String {
+        match &self.source {
+            Source::Defined(d) if d.character && d.citizen.as_ref().is_some_and(|c| c.citizen == lent.citizen) => {
+                citizen::standing_of(lent)
+            }
+            _ => String::new(),
         }
     }
 
@@ -880,6 +1075,7 @@ impl Brain {
                 if let Some(p) = crate::mind::promise::keep(&l.state, &goal) {
                     info!(%goal, to = ?p.to_name, "promise kept");
                     self.remember_kept(&p, &goal);
+                    crate::mind::affinity::add(&l.state, &p.to, crate::mind::affinity::PROMISE_KEPT);
                 }
             }
         }
@@ -888,7 +1084,11 @@ impl Brain {
         }
         if m.saved.elapsed() >= NEEDS_EVERY {
             m.saved = Instant::now();
-            self.keep_mind(m.agent.snapshot(), crate::mind::promise::pending(&l.state));
+            self.keep_mind(
+                m.agent.snapshot(),
+                crate::mind::promise::pending(&l.state),
+                crate::mind::affinity::all(&l.state),
+            );
         }
         let hours = m.last.elapsed().as_secs_f64() * time.map_or(1.0, |(_, c)| c.rate()) / 3600.0;
         m.last = Instant::now();
@@ -928,7 +1128,11 @@ impl Brain {
         m.urges.into_inputs(&mut senses, Instant::now());
         // Off its hours and home, with nothing under way: out of the game.
         if activity == Some(Activity::Off) && senses.get("at.home") == Some(&1.0) && m.step.is_none() {
-            self.keep_mind(m.agent.snapshot(), crate::mind::promise::pending(&l.state));
+            self.keep_mind(
+                m.agent.snapshot(),
+                crate::mind::promise::pending(&l.state),
+                crate::mind::affinity::all(&l.state),
+            );
             return true;
         }
         let before = m.agent.goal().map(str::to_string);
@@ -992,7 +1196,12 @@ impl Brain {
     }
 
     /// Its needs and promises, kept in the client's store.
-    fn keep_mind(&self, needs: HashMap<String, f64>, promises: Vec<crate::mind::promise::Promise>) {
+    fn keep_mind(
+        &self,
+        needs: HashMap<String, f64>,
+        promises: Vec<crate::mind::promise::Promise>,
+        affinity: HashMap<String, crate::mind::affinity::Entry>,
+    ) {
         let (store, npc) = (Arc::clone(&self.shared.store), self.npc);
         tokio::spawn(async move {
             if let Err(e) = store.save_needs(npc, &needs).await {
@@ -1000,6 +1209,9 @@ impl Brain {
             }
             if let Err(e) = store.save_promises(npc, &promises).await {
                 warn!(error = %e, "cannot keep the NPC's promises");
+            }
+            if let Err(e) = store.save_affinity(npc, &affinity).await {
+                warn!(error = %e, "cannot keep the NPC's feelings");
             }
         });
     }
@@ -1033,7 +1245,8 @@ impl Brain {
         role: DepotRole,
     ) -> ActionContext {
         ActionContext {
-            npc_name: self.name.clone(),
+            // Lent, it answers under the citizen's name.
+            npc_name: l.lent.as_ref().map_or_else(|| self.name.clone(), |c| citizen::citizen(c).name),
             world: Arc::clone(&l.world),
             state: Arc::clone(&l.state),
             send: sender.clone(),
@@ -1113,6 +1326,283 @@ impl Brain {
                 .in_current_span(),
             ));
         }
+    }
+
+    /// Keep the NPC's identity in step with the game's `lent` property: while the game server lends its body to a citizen
+    /// of the background crowd it is that citizen (name, temper, job: [`citizen::citizen`]) and does nothing but talk;
+    /// handed back, it is itself again. True while lent.
+    fn lent_tick(&self, l: &mut Life) -> bool {
+        let wanted = l.world.my_property("lent").and_then(|v| Lent::from_value(&v));
+        if wanted == l.lent {
+            return wanted.is_some();
+        }
+        l.halt();
+        l.state.set_status(NpcStatus::Idle);
+        for led in [FOLLOW_TARGET_KEY, INSIST_KEY] {
+            l.state.remove(led);
+        }
+        match &wanted {
+            Some(lent) => {
+                let who = citizen::citizen(lent);
+                info!(citizen = lent.citizen, village = %lent.village, name = %who.name, "lent to a citizen");
+                if l.lent.is_none() {
+                    l.saved_llm = Some(l.spec.llm.clone());
+                }
+                let mut cfg = l.saved_llm.clone().flatten().unwrap_or_default();
+                cfg.enabled = true;
+                who::Village::learn(&mut self.shared.board.who.write().unwrap(), lent);
+                cfg.persona = Some(who.persona + &self.standing(lent));
+                let post = lent.head.as_ref().map(citizen::Head::post);
+                let portraits = self.portraits(post.as_ref(), &who.name);
+                portrait::tell(&mut cfg, &portraits);
+                let me = who::Me::Citizen(lent.citizen);
+                self.tell_who(&mut cfg, &lent.village, me);
+                let mut known = self.who_answers(&lent.village, me);
+                known.extend(ties::answers_of(lent));
+                known.extend(lent.around.answers(lent.citizen));
+                if let Some(own) = l.saved_talks.take() {
+                    *l.spec.dialogues.lock().unwrap() = own;
+                }
+                if !portraits.is_empty() || !known.is_empty() {
+                    // The body's own talk goes on under the citizen's, but a notable has theirs.
+                    let mut own =
+                        if portraits.is_empty() { l.spec.dialogues.lock().unwrap().list.clone() } else { Vec::new() };
+                    own.retain(|d| !d.id.starts_with("who_"));
+                    own.extend(known);
+                    let all = self.shared.dialogues.read().unwrap();
+                    let theirs = portrait::talks(&portraits, own, (&[], &[]), |id| all.get(id).cloned());
+                    l.saved_talks = Some(std::mem::replace(&mut *l.spec.dialogues.lock().unwrap(), theirs));
+                }
+                cfg.knowledge = citizen::knowledge_of(lent);
+                cfg.close = ties::close_to(lent);
+                // The notes are the citizen's, not the body's: they know who came back, the next one it stands for does not.
+                cfg.remembers_as = Some(citizen::citizen_id(lent));
+                cfg.workplace = lent.workplace.clone();
+                cfg.lets_speak_first = citizen::is_parleur(&self.name);
+                let remember = crate::llm::ToolKind::Remember.name();
+                if !cfg.tools.iter().any(|t| t == remember) {
+                    cfg.tools.push(remember.into());
+                }
+                let (store, met) = (Arc::clone(&self.shared.store), lent.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = store.meet_citizen(&met).await {
+                        warn!(error = %e, "a citizen met is not kept");
+                    }
+                });
+                l.spec.llm = Some(cfg);
+            }
+            None => {
+                info!("handed back");
+                if let Some(saved) = l.saved_llm.take() {
+                    l.spec.llm = saved;
+                }
+                if let Some(own) = l.saved_talks.take() {
+                    *l.spec.dialogues.lock().unwrap() = own;
+                }
+            }
+        }
+        l.lent = wanted;
+        l.registry = Arc::new(ActionRegistry::from_spec(&l.spec, self.llm.as_ref()));
+        l.lent.is_some()
+    }
+
+    /// Nobody wears their name: it knows the players who gave it theirs, in this session or another. A body lent to
+    /// another citizen forgets them, that citizen has their own.
+    async fn know_names(&self, l: &mut Life) {
+        let whose = l.spec.llm.as_ref().and_then(|c| c.remembers_as).or(l.id);
+        let Some(me) = whose else { return };
+        if l.names_of != whose {
+            match self.shared.store.acquainted(me).await {
+                Ok(known) => l.world.know_only(known),
+                Err(e) => {
+                    warn!(error = %e, "cannot read whom it knows");
+                    l.world.know_only(HashSet::new());
+                }
+            }
+            l.names_of = whose;
+        }
+        for player in l.world.meet() {
+            info!(%player, "somebody gave it their name");
+            if let Err(e) = self.shared.store.meet(me, &player).await {
+                warn!(error = %e, "a name learnt is not kept");
+            }
+        }
+    }
+
+    /// Its story with each player around (`dialogue::story`): read when they come, kept as it goes, forgotten from
+    /// memory when they leave. A secret told is known to be known by whoever else is with that player.
+    async fn know_stories(&self, l: &mut Life) {
+        let Some(me) = l.spec.llm.as_ref().and_then(|c| c.remembers_as).or(l.id) else { return };
+        let here: Vec<String> = l.world.players.iter().filter(|p| !p.is_npc).map(|p| p.uuid.clone()).collect();
+        let world = self.shared.board.world.read().unwrap().clone();
+        let (learnt, new) = {
+            let mut d = l.spec.dialogues.lock().unwrap();
+            let learnt = d.story.take_learnt();
+            d.story.plays(Some(me));
+            d.story.world = world;
+            d.story.news = l.village.as_deref().map(|v| self.shared.board.journal.news(v)).unwrap_or_default();
+            d.story.keep_only(|p| here.iter().any(|h| h == p));
+            for p in &here {
+                d.story.note(p, story::TRUST, crate::mind::affinity::of(&l.state, p) as f64);
+            }
+            (learnt, here.into_iter().filter(|p| !d.story.knows_of(p)).collect::<Vec<_>>())
+        };
+        for (whose, player, fact, v) in learnt {
+            if let Err(e) = self.shared.store.keep_story(whose.unwrap_or(me), &player, &fact, v).await {
+                warn!(error = %e, "a step of its story is not kept");
+            }
+            if fact.starts_with(story::KNOWS) {
+                info!(%player, %fact, "a secret is told");
+                for talks in self.shared.board.talks.lock().unwrap().values() {
+                    talks.lock().unwrap().story.note(&player, &fact, v);
+                }
+            }
+        }
+        for player in new {
+            match self.shared.store.story(me, &player).await {
+                Ok(kept) => l.spec.dialogues.lock().unwrap().story.restore(&player, kept),
+                Err(e) => warn!(error = %e, "cannot read its story with a player"),
+            }
+        }
+    }
+
+    /// The citizen of the crowd it is for good (`client::settlers`).
+    fn settler(&self) -> Option<&Lent> {
+        match &self.source {
+            Source::Defined(d) => d.citizen.as_ref(),
+            Source::Assigned => None,
+        }
+    }
+
+    /// Ask the game for the citizen's place until it is given (`lent`). True while it waits.
+    async fn wait_for_place(&self, l: &mut Life, sender: &HorizonSender, c: &Lent, given: bool) -> bool {
+        {
+            let mut watched = self.shared.board.watched.lock().unwrap();
+            if given && player_within(&l.world, WATCHED_M) {
+                watched.insert(self.npc);
+            } else {
+                watched.remove(&self.npc);
+            }
+        }
+        if given {
+            let since = *l.placed.get_or_insert_with(Instant::now);
+            return since.elapsed() < STAND_FOR;
+        }
+        l.placed = None;
+        if l.since.elapsed() > SETTLE && l.place_asked.is_none_or(|t| t.elapsed() > ASK_PLACE_EVERY) {
+            l.place_asked = Some(Instant::now());
+            let act = Act::CrowdSettle { village: c.village.clone(), citizen: c.citizen };
+            if let Err(e) = sender.act(&act, &l.me).await {
+                debug!(error = %e, "the citizen's place is not asked for");
+            }
+        }
+        true
+    }
+
+    /// Read the village's alarm, and keep it among the NPC's facts.
+    fn hear_alarm(&self, l: &mut Life) {
+        if l.alarm_read.elapsed() < ALARM_EVERY {
+            return;
+        }
+        l.alarm_read = Instant::now();
+        let (village, heard) = alarm::village_here(&l.world).unzip();
+        let heard = heard.flatten();
+        if let (Some(v), Some(Alarm::During)) = (&village, heard) {
+            if l.alarm.map(|(a, _)| a) != heard {
+                let now = crate::clock::unix_s() as i64;
+                let shared = Arc::clone(&self.shared);
+                let storm = journal::Entry::storm(v, now);
+                tokio::spawn(async move { shared.happened(storm, now).await });
+            }
+        }
+        l.village = village;
+        if heard == l.alarm.map(|(a, _)| a) {
+            return;
+        }
+        info!(alarm = ?heard, "storm alarm");
+        alarm::note(&l.state, heard);
+        if heard.is_some() {
+            l.state.remove(FOLLOW_TARGET_KEY); // everyone for themselves
+        }
+        l.alarm = heard.map(|a| (a, l.alarm.map_or_else(Instant::now, |(_, since)| since)));
+        l.warned &= heard.is_some();
+    }
+
+    /// Tell the player it talks with, once by alarm. True if it did.
+    async fn warn_of_storm(&self, l: &mut Life, sender: &HorizonSender) -> bool {
+        let Some((alarm, _)) = l.alarm.filter(|_| !l.warned && l.state.in_conversation()) else { return false };
+        let Some(to) = nearest_player(&l.world) else { return false };
+        l.warned = true;
+        let lang = l.world.players.get(&to).and_then(|p| p.conversation_lang.clone());
+        let text = shelter::warning(alarm, lang.as_deref());
+        sender
+            .send("player", "client_action", json!({ "action": "dialog", "to": to, "text": text, "uuid": l.me }))
+            .await
+            .is_ok()
+    }
+
+    /// Shelter from the storm (`client::shelter`): true while that holds the NPC, so its own life waits.
+    async fn shelter_tick(&self, l: &mut Life, sender: &HorizonSender) -> bool {
+        let now = Instant::now();
+        if l.shelter.is_none() {
+            let Some((_, since)) = l.alarm else { return false };
+            if l.since.elapsed() < SETTLE || l.world.my_position().is_none() {
+                return false;
+            }
+            remember_home(&l.world, &l.state);
+            if !shelter::free_to_go(&l.world, &l.state, since, now)
+                || shelter::refuges(&l.spec, &l.world, &l.state).is_empty()
+            {
+                return false;
+            }
+            // What it was doing stops; its mind chooses afresh after.
+            l.halt();
+            if let Some(m) = l.mind.as_mut() {
+                m.agent.interrupt();
+                if let Some(s) = crate::mind::promise::summary(&l.state) {
+                    let doing = Some(shelter::DOING.to_string());
+                    let s = crate::mind::promise::Summary { goal: None, doing, ..s };
+                    crate::mind::promise::set_summary(&l.state, &s);
+                }
+            }
+            let warned = self.warn_of_storm(l, sender).await;
+            info!(warned, "taking shelter");
+            l.shelter = Some(Shelter::new(warned, now));
+        }
+        let refuges = shelter::refuges(&l.spec, &l.world, &l.state);
+        let alarm = l.alarm.map(|(a, _)| a);
+        let Some(s) = l.shelter.as_mut() else { return false };
+        match s.step(&l.me, alarm, &refuges, now) {
+            shelter::Step::Hold => {}
+            shelter::Step::Walk(to, from_m) => {
+                let mut ctx = self.context(l, sender, None, DepotRole::Uncoordinated);
+                let (frame, at) = to.clone();
+                let walk = tokio::spawn(
+                    async move {
+                        crate::mind::exec::walk(&mut ctx, &frame, at).await.unwrap_or_else(|e| {
+                            warn!(error = %e, "cannot walk to shelter");
+                            false
+                        })
+                    }
+                    .in_current_span(),
+                );
+                if let Some(s) = l.shelter.as_mut() {
+                    s.going(walk, to, from_m);
+                }
+            }
+            shelter::Step::Over => {
+                info!("the storm is over; out of shelter");
+                l.halt();
+                l.state.set_status(NpcStatus::Idle);
+                return false;
+            }
+        }
+        l.state.set_status(NpcStatus::Sheltering);
+        // Still answers aloud; a parleur nobody borrows has nothing to say.
+        if !citizen::is_parleur(&self.name) {
+            self.chat_aside(l, sender, None);
+        }
+        true
     }
 
     fn think(&self, l: &mut Life, sender: &HorizonSender, allowed: Option<HashSet<String>>, role: DepotRole) {
@@ -1307,7 +1797,7 @@ fn rule_events(world: &WorldView, heard_at: &mut HashMap<String, Instant>) -> cr
             continue;
         }
         ev.players.push(p.uuid.clone());
-        if let (Some(text), Some(at)) = (&p.conversation, p.conversation_at) {
+        if let (Some(text), Some(at), true) = (&p.conversation, p.conversation_at, p.speaks_to(&world.my_uuid)) {
             // A line said before it looked (an old one, at its first look) is not news.
             if heard_at.get(&p.uuid).is_none_or(|t| *t < at) {
                 heard_at.insert(p.uuid.clone(), at);
@@ -1334,4 +1824,202 @@ fn nearest_player(world: &WorldView) -> Option<String> {
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, u)| u)
+}
+
+/// The village it is known in, and who it is there.
+fn place_of(d: &Definition) -> Option<(&str, who::Me)> {
+    let citizen = d.citizen.as_ref().map(|c| (c.village.as_str(), who::Me::Citizen(c.citizen)));
+    citizen.or_else(|| Some((d.post.as_ref()?.heads.as_deref()?, who::Me::Head)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{horizon::messages::Vec3, world::alarm::tests as world};
+
+    async fn brain(id: Uuid) -> (Brain, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("npc-brain-{id}"));
+        let shared = Shared {
+            store: Arc::new(Store::open(&dir.join("client.sqlite")).await.unwrap()),
+            roles: None,
+            schedule: std::sync::RwLock::new(Arc::new(Schedule::empty())),
+            workforce: Default::default(),
+            minds: Default::default(),
+            dialogues: Default::default(),
+            social: Default::default(),
+            models: Default::default(),
+            board: Default::default(),
+            overrides: Default::default(),
+        };
+        let def = Definition::parse(
+            "format_version: 1\nname: Zoé Vernier\naction_profile: [take_a_walk]\n\
+             home: {uuid: '', position: {x: 100.0, y: 0.0, z: 0.0}}\n",
+        )
+        .unwrap();
+        let source = Source::Defined(Box::new(def));
+        (Brain { npc: id, name: "Zoé Vernier".into(), source, llm: None, shared: Arc::new(shared) }, dir)
+    }
+
+    /// The acts sent since the last look, by name.
+    async fn sent(rx: &mut mpsc::Receiver<Value>) -> Vec<Value> {
+        // The walk is a task of its own.
+        time::sleep(Duration::from_millis(50)).await;
+        std::iter::from_fn(|| rx.try_recv().ok()).map(|m| m["data"].clone()).collect()
+    }
+
+    fn act(sent: &[Value], name: &str) -> Option<Value> {
+        sent.iter().find(|a| a["action"] == name).cloned()
+    }
+
+    /// Decided on 2026-12-26: the work of the warehouse stops for a storm too, the box in hands put down first.
+    #[tokio::test]
+    async fn the_siren_stops_a_warehouse_worker_once_its_box_is_down() {
+        use crate::actions::depot_store_item::SHELF_BOX_IN_HANDS_KEY;
+        let id = Uuid::new_v4();
+        let (b, dir) = brain(id).await;
+        let (tx, _rx) = mpsc::channel(64);
+        let sender = HorizonSender::__test_new(tx);
+        let mut l = b.begin("me", false, None, None).unwrap();
+        l.world = Arc::new(world::standing());
+        l.since = Instant::now() - SETTLE;
+        l.slot = Some(Running { handle: tokio::spawn(std::future::pending()), name: "depot_store_item" });
+        l.state.set(SHELF_BOX_IN_HANDS_KEY, json!("box"));
+        world::village(&l.world, "village", 50.0, 1_000.0, "warning");
+        l.alarm_read = Instant::now() - ALARM_EVERY;
+        b.hear_alarm(&mut l);
+        assert!(!b.shelter_tick(&mut l, &sender).await, "it puts its box down first");
+        assert!(l.slot.is_some());
+
+        l.state.remove(SHELF_BOX_IN_HANDS_KEY);
+        assert!(b.shelter_tick(&mut l, &sender).await);
+        assert!(l.slot.is_none(), "its work stops");
+        assert_eq!(l.state.status(), NpcStatus::Sheltering);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn the_siren_interrupts_a_talk_sends_it_home_and_lets_it_out_after() {
+        let id = Uuid::new_v4();
+        let (b, dir) = brain(id).await;
+        let (tx, mut rx) = mpsc::channel(64);
+        let sender = HorizonSender::__test_new(tx);
+        let mut l = b.begin("me", false, None, None).unwrap();
+        l.world = Arc::new(world::standing());
+        l.since = Instant::now() - SETTLE;
+        let ring = |l: &mut Life, state: &str| {
+            world::village(&l.world, "village", 50.0, 1_000.0, state);
+            l.alarm_read = Instant::now() - ALARM_EVERY;
+            b.hear_alarm(l);
+        };
+        ring(&mut l, "off");
+        assert!(!b.shelter_tick(&mut l, &sender).await, "its own life");
+
+        // It strolls and talks with a player when the siren sounds.
+        let mut alice = crate::world::state::PlayerState::new("alice".into());
+        alice.position = Vec3 { x: 2.0, y: 0.0, z: 0.0 };
+        l.world.players.insert("alice".into(), alice);
+        l.state.talk_for(Duration::from_secs(20));
+        l.slot = Some(Running { handle: tokio::spawn(std::future::pending()), name: "take_a_walk" });
+        ring(&mut l, "warning");
+        assert!(b.shelter_tick(&mut l, &sender).await);
+        assert!(l.slot.is_none(), "its stroll stops");
+        let told = sent(&mut rx).await;
+        assert_eq!(act(&told, "dialog").expect("it warns")["to"], "alice");
+        assert!(act(&told, "npc_go_to_position").is_none(), "and lets it be heard");
+        assert_eq!(l.state.status(), NpcStatus::Sheltering);
+
+        l.shelter = Some(Shelter::new(false, Instant::now() - SETTLE));
+        assert!(b.shelter_tick(&mut l, &sender).await);
+        let way = act(&sent(&mut rx).await, "npc_go_to_position").expect("it goes home");
+        assert_eq!(way["position"]["x"], 100.0);
+        // A task given by hand wins, then the siren again, without a second warning.
+        l.halt();
+        assert!(l.shelter.is_none());
+        assert!(b.shelter_tick(&mut l, &sender).await);
+        assert!(act(&sent(&mut rx).await, "dialog").is_none());
+
+        ring(&mut l, "off");
+        assert!(b.shelter_tick(&mut l, &sender).await, "not out at once");
+        let s = l.shelter.as_mut().unwrap();
+        assert!(matches!(s.stage, shelter::Stage::ComingOut(_)));
+        s.stage = shelter::Stage::ComingOut(Instant::now());
+        assert!(!b.shelter_tick(&mut l, &sender).await, "its own life again");
+        assert_eq!((l.state.status(), l.shelter.is_none(), l.warned), (NpcStatus::Idle, true, false));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_lent_body_warns_and_answers_under_the_citizen_s_name() {
+        let id = Uuid::new_v4();
+        let (b, dir) = brain(id).await;
+        let (tx, _rx) = mpsc::channel(64);
+        let sender = HorizonSender::__test_new(tx);
+        let mut l = b.begin("me", false, None, None).unwrap();
+        assert_eq!(b.context(&l, &sender, None, DepotRole::Uncoordinated).npc_name, "Zoé Vernier");
+        l.lent = Lent::from_value(&json!({ "c": 3, "v": "village", "s": 7, "g": "f" }));
+        let who = citizen::citizen(l.lent.as_ref().unwrap());
+        assert_eq!(b.context(&l, &sender, None, DepotRole::Uncoordinated).npc_name, who.name);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A notable's portrait is theirs, not the body's: told while it is lent to them, taken back after.
+    #[tokio::test]
+    async fn a_body_lent_to_a_notable_speaks_as_their_portrait_and_then_as_itself() {
+        let (b, dir) = brain(Uuid::from_u128(12)).await;
+        let yaml = "format_version: 1\nof: { title: Greffier, at: M0001 }\ntold: Tu connais chacun par son numéro.\n\
+                    dodges: [{ about: [registre], say: Le registre ne sort pas d'ici. }]\nbackstage: { secrets: Il le falsifie. }";
+        let p = Arc::new(portrait::Portrait::parse(yaml).unwrap());
+        b.shared.board.portraits.write().unwrap().insert("greffier".into(), p);
+        let mut l = b.begin("me", false, None, None).unwrap();
+        let own = l.spec.llm.as_ref().and_then(|c| c.persona.clone());
+        let lent = |v: Value| {
+            let f = json!({ "position": { "x": 1.0, "y": 0.0, "z": 0.0 }, "lent": v });
+            crate::horizon::messages::GorcFrame {
+                kind: crate::horizon::messages::GorcKind::ZoneEnter,
+                channel: 0,
+                object_id: "me".into(),
+                object_type: "player".into(),
+                player_id: None,
+                timestamp: None,
+                sub_event: None,
+                data: f,
+            }
+        };
+        l.world.apply(&lent(json!({ "c": 3, "v": "v", "s": 7,
+            "o": { "id": Uuid::from_u128(9), "n": "M0001", "t": "Greffier", "f": true } })));
+        assert!(b.lent_tick(&mut l), "lent");
+        let told = format!("{:?}", l.spec.llm);
+        assert!(told.contains("par son numéro") && !told.contains("falsifie"), "{told}");
+        assert!(l.spec.dialogues.lock().unwrap().has("dodge_portrait0_0"));
+        l.world.apply(&lent(json!({ "c": 4, "v": "v", "s": 7,
+            "p": [{ "c": 3, "g": "m", "t": "Greffier", "k": "town_hall" }] })));
+        assert!(b.lent_tick(&mut l), "lent to a neighbour of theirs");
+        let clerk = citizen::name_of(7, 3, false);
+        assert!(format!("{:?}", l.spec.llm).contains(&format!("{clerk} (Greffier")), "whom the neighbour knows");
+        assert!(l.spec.dialogues.lock().unwrap().has("who_0"), "and names with no model");
+        assert!(!l.spec.dialogues.lock().unwrap().has("dodge_portrait0_0"));
+        // What it lives with a player is kept for that citizen, and read again when the player comes back.
+        let player = "3f1c0000-0000-4000-8000-000000000001";
+        let mut near = lent(Value::Null);
+        near.object_id = player.into();
+        near.data = json!({ "position": { "x": 2.0, "y": 0.0, "z": 0.0 } });
+        l.world.apply(&near);
+        b.know_stories(&mut l).await;
+        assert!(l.spec.dialogues.lock().unwrap().story.knows_of(player));
+        let _ = l.spec.dialogues.lock().unwrap().heard(player, "bonjour", Instant::now(), &Default::default());
+        b.know_stories(&mut l).await;
+        let whose = l.spec.llm.as_ref().and_then(|c| c.remembers_as).unwrap();
+        assert_eq!(b.shared.store.story(whose, player).await.unwrap()["days"], 1.0);
+        l.world.apply(&lent(Value::Null));
+        assert!(!b.lent_tick(&mut l), "handed back");
+        b.know_stories(&mut l).await;
+        assert!(
+            !l.spec.dialogues.lock().unwrap().story.of(player).contains_key("days"),
+            "that citizen's, not the body's"
+        );
+        assert_eq!(l.spec.llm.as_ref().and_then(|c| c.persona.clone()), own);
+        assert!(!l.spec.dialogues.lock().unwrap().has("dodge_portrait0_0"));
+        assert!(!l.spec.dialogues.lock().unwrap().has("who_0"));
+        std::fs::remove_dir_all(dir).ok();
+    }
 }

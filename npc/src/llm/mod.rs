@@ -12,17 +12,25 @@
 //! État : lots 1, 3 et 4 du dossier de reprise (types, outils + validateur,
 //! backend). Rien n'est encore branché dans le scheduler (lot 5, `llm_turn`).
 
+pub mod alias;
 pub mod backend;
+pub mod eval;
+pub mod gate;
 pub mod geography;
 pub mod harness;
 pub mod intent;
+pub mod language;
+pub mod lore;
 pub mod memory;
+pub mod menu;
 pub mod perception;
+pub mod simulate;
 pub mod stats;
 pub mod summary;
 pub mod tier;
 pub mod tools;
 pub mod validate;
+pub mod world;
 
 use std::{env, time::Duration};
 
@@ -45,16 +53,115 @@ pub struct LlmRuntime {
     /// Journal des décisions (`npc_events`).
     pub events: crate::events::EventSink,
     pub stats: stats::LlmStats,
+    /// The characters in conversation with the model, and when each last had its turn (`try_free`).
+    free: std::sync::Mutex<std::collections::HashMap<uuid::Uuid, std::time::Instant>>,
+    /// What the characters of a village say among themselves of the players (`mind::rumor`).
+    pub rumors: crate::mind::rumor::Rumors,
+    /// What the characters may know of the world (`LLM_LORE_DIR`); `None` = no lore.
+    pub lore: Option<std::sync::Arc<dyn lore::LoreStore>>,
+    /// Fingerprint of that lore, for the journal (`lore::version`).
+    pub lore_version: Option<String>,
+    /// Passages found with a translation of the phrase (a model call), kept a few minutes by phrase and scope (R4).
+    lore_cache: std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Vec<lore::Passage>)>>,
 }
 
+/// How long a translated lore search is reused, and how many are kept.
+const LORE_CACHE_TTL: Duration = Duration::from_secs(600);
+const LORE_CACHE_MAX: usize = 200;
+
+/// A character keeps its place in the free mode this long after its last turn with the model.
+pub const FREE_HOLD: Duration = Duration::from_secs(90);
+
 impl LlmRuntime {
+    /// Takes (or keeps) a place in the free mode for `npc`: `false` when `max_free` characters are already
+    /// in conversation, the character then answers from its written dialogues.
+    pub fn try_free(&self, npc: uuid::Uuid) -> bool {
+        self.try_free_at(npc, std::time::Instant::now())
+    }
+
+    pub fn try_free_at(&self, npc: uuid::Uuid, now: std::time::Instant) -> bool {
+        if self.settings.max_free == 0 {
+            return true;
+        }
+        let mut free = self.free.lock().unwrap();
+        free.retain(|_, at| now.saturating_duration_since(*at) < FREE_HOLD);
+        if free.contains_key(&npc) || free.len() < self.settings.max_free {
+            free.insert(npc, now);
+            return true;
+        }
+        false
+    }
+
+    /// How many characters are in conversation with the model now.
+    pub fn free_now(&self) -> usize {
+        let now = std::time::Instant::now();
+        self.free.lock().unwrap().values().filter(|at| now.saturating_duration_since(**at) < FREE_HOLD).count()
+    }
+
+    /// The lore lines for what a character just heard: its own scope, the size of its model.
+    /// `lang`: the game language of the player who spoke, when its client said it. The lore is written in one
+    /// language: a player in that language is searched as he wrote (no model call to translate him).
+    pub async fn lore_for(&self, cfg: &LlmConfig, heard: &str, lang: Option<&str>) -> Vec<lore::Passage> {
+        let Some(store) = &self.lore else { return Vec::new() };
+        let (n, _) = ModelTier::lore_budget(cfg.tier(&self.settings));
+        if !cfg.lore_translate || lang.is_some_and(|l| l == self.settings.lore_lang) {
+            return store.search(heard, &cfg.knowledge, n);
+        }
+        let key = format!("{:?}|{n}|{}", cfg.knowledge, heard.trim().to_lowercase());
+        let now = std::time::Instant::now();
+        if let Some((at, found)) = self.lore_cache.lock().unwrap().get(&key) {
+            if now.saturating_duration_since(*at) < LORE_CACHE_TTL {
+                return found.clone();
+            }
+        }
+        let found = lore::find_translating(
+            store.as_ref(),
+            self.backend.as_ref(),
+            cfg.effective_model(&self.settings),
+            cfg.provider.clone(),
+            self.settings.timeout_for(cfg.provider.as_deref()),
+            &self.settings.lore_language,
+            heard,
+            &cfg.knowledge,
+            n,
+        )
+        .await;
+        let mut cache = self.lore_cache.lock().unwrap();
+        cache.retain(|_, (at, _)| now.saturating_duration_since(*at) < LORE_CACHE_TTL);
+        if cache.len() >= LORE_CACHE_MAX {
+            cache.clear();
+        }
+        // An empty answer may be a failed translation: not kept.
+        if !found.is_empty() {
+            cache.insert(key, (now, found.clone()));
+        }
+        found
+    }
+
+    /// Give the characters a lore to draw from.
+    pub fn with_lore(mut self, lore: Option<(std::sync::Arc<dyn lore::LoreStore>, String)>) -> Self {
+        (self.lore, self.lore_version) = lore.map_or((None, None), |(l, v)| (Some(l), Some(v)));
+        self
+    }
+
     pub fn new(
         settings: LlmSettings,
         backend: std::sync::Arc<dyn ModelBackend>,
         memory: Option<std::sync::Arc<dyn MemoryStore>>,
         events: crate::events::EventSink,
     ) -> Self {
-        Self { settings, backend, memory, events, stats: stats::LlmStats::default() }
+        Self {
+            settings,
+            backend,
+            memory,
+            events,
+            stats: stats::LlmStats::default(),
+            free: Default::default(),
+            rumors: Default::default(),
+            lore: None,
+            lore_version: None,
+            lore_cache: Default::default(),
+        }
     }
 
     /// `None` quand le LLM est coupé ou que le backend est inutilisable (dans ce
@@ -68,7 +175,9 @@ impl LlmRuntime {
             return None;
         }
         match Self::router(settings) {
-            Ok(b) => Some(std::sync::Arc::new(Self::new(settings.clone(), std::sync::Arc::new(b), memory, events))),
+            Ok(b) => Some(std::sync::Arc::new(
+                Self::new(settings.clone(), std::sync::Arc::new(b), memory, events).with_lore(load_lore(settings)),
+            )),
             Err(e) => {
                 tracing::warn!(error = %e, "LLM_ENABLED mais backend inutilisable : PNJ scriptés");
                 None
@@ -94,6 +203,24 @@ impl LlmRuntime {
             named.insert(name.clone(), std::sync::Arc::new(b));
         }
         Ok(backend::Router { default: std::sync::Arc::new(OpenAiBackend::new(settings)?), named })
+    }
+}
+
+/// The lore of `LLM_LORE_DIR`, if any. A broken page is said once and the characters go without:
+/// the lore is an addition, never a reason for a character to stop.
+fn load_lore(settings: &LlmSettings) -> Option<(std::sync::Arc<dyn lore::LoreStore>, String)> {
+    let dir = settings.lore_dir.as_deref()?;
+    match lore::load_dir(std::path::Path::new(dir)) {
+        Ok(all) => {
+            let version = lore::version(&all);
+            let store = lore::Bm25Lore::new(all);
+            tracing::info!(dir, passages = store.len(), %version, "lore chargé");
+            Some((std::sync::Arc::new(store), version))
+        }
+        Err(e) => {
+            tracing::warn!(dir, error = %e, "lore illisible : les PNJ n'ont que leur persona");
+            None
+        }
     }
 }
 
@@ -138,6 +265,10 @@ pub struct LlmSettings {
     /// local ralentit de plus d'un ordre de grandeur dès que deux requêtes se chevauchent
     /// (0,2 s seule, 5,5 s à deux) : le service met les appels en file plutôt que de les superposer.
     pub max_concurrency: usize,
+    /// Personnages qui peuvent parler avec le modèle **en même temps** (mode *Libre*, `LLM_MAX_FREE`, 6 par
+    /// défaut) : au-delà, un personnage de plus répond par ses dialogues écrits jusqu'à ce qu'une place se libère
+    /// (une conversation garde sa place [`FREE_HOLD`] après sa dernière réplique). `0` : sans limite.
+    pub max_free: usize,
     /// Autres serveurs, par nom (`LLM_PROVIDERS`, fichier YAML) : un PNJ en choisit un
     /// avec `llm.provider`.
     pub providers: std::collections::BTreeMap<String, ProviderSettings>,
@@ -148,6 +279,23 @@ pub struct LlmSettings {
     /// (`LLM_DAILY_TOKENS_PER_NPC`) ; au-delà, il reste scripté jusqu'à la fin de la tranche.
     /// 0 (défaut) : pas de plafond.
     pub daily_tokens_per_npc: u64,
+    /// Dossier du lore (Markdown, `LLM_LORE_DIR`) ; absent = les PNJ n'ont que leur persona.
+    pub lore_dir: Option<String>,
+    /// La langue du lore (`LLM_LORE_LANGUAGE`, défaut `français`) : une phrase du joueur dans une autre langue
+    /// y est traduite avant la recherche, si le personnage le demande (`llm.lore_translate`).
+    pub lore_language: String,
+    /// The code of that language (« fr »): a player whose game is set to it needs no translation of what he says.
+    pub lore_lang: String,
+    /// Phrases qu'un personnage ne dit jamais (`LLM_OUT_OF_CHARACTER`, un fichier, une par ligne) :
+    /// une réplique qui en contient une est refusée, le modèle a un nouvel essai, puis le PNJ se tait.
+    pub out_of_character: Vec<String>,
+    /// Sel des alias de joueurs montrés au modèle (`LLM_ALIAS_SALT`) : à garder identique d'un
+    /// redémarrage à l'autre pour qu'un joueur garde le même alias ; propre à votre déploiement
+    /// pour qu'un fournisseur ne puisse pas recouper vos joueurs avec ceux d'un autre.
+    pub alias_salt: String,
+    /// Nom de la planète dans le service `weather` (`LLM_WEATHER_BODY`, ex. `SandBox`) : sans lui,
+    /// les PNJ ne parlent pas de la météo. Un seul mot (le relais refuse les espaces).
+    pub weather_body: Option<String>,
 }
 
 /// Le nom du serveur `LLM_BASE_URL`, quand on veut le nommer.
@@ -225,9 +373,16 @@ impl Default for LlmSettings {
             default_model: String::new(),
             timeout: Duration::from_millis(6_000),
             max_concurrency: 1,
+            max_free: 0,
             providers: Default::default(),
             tiers: Default::default(),
             daily_tokens_per_npc: 0,
+            lore_dir: None,
+            lore_language: "français".into(),
+            lore_lang: "fr".into(),
+            out_of_character: Vec::new(),
+            alias_salt: String::new(),
+            weather_body: None,
         }
     }
 }
@@ -254,6 +409,15 @@ impl LlmSettings {
                 .and_then(|v| v.parse().ok())
                 .filter(|n| *n >= 1)
                 .unwrap_or(d.max_concurrency),
+            max_free: non_empty("LLM_MAX_FREE").and_then(|v| v.parse().ok()).unwrap_or(d.max_free),
+            lore_dir: non_empty("LLM_LORE_DIR"),
+            lore_language: non_empty("LLM_LORE_LANGUAGE").unwrap_or(d.lore_language),
+            lore_lang: non_empty("LLM_LORE_LANG").map(|v| v.to_lowercase()).unwrap_or(d.lore_lang),
+            weather_body: non_empty("LLM_WEATHER_BODY"),
+            alias_salt: non_empty("LLM_ALIAS_SALT").unwrap_or_default(),
+            out_of_character: non_empty("LLM_OUT_OF_CHARACTER")
+                .map(|p| validate::load_phrases(&p).unwrap_or_else(|e| panic!("LLM_OUT_OF_CHARACTER : {e}")))
+                .unwrap_or_default(),
             daily_tokens_per_npc: non_empty("LLM_DAILY_TOKENS_PER_NPC").and_then(|v| v.parse().ok()).unwrap_or(0),
             // Une erreur ici est une erreur de configuration : on refuse de démarrer.
             providers: non_empty("LLM_PROVIDERS")
@@ -329,6 +493,32 @@ pub struct LlmConfig {
     #[serde(default = "default_true")]
     pub gate_actions: bool,
 
+    /// R8 : le modèle ne choisit plus un outil dans une liste libre mais un **numéro** dans le menu
+    /// des actions faisables ce tour-ci (`llm/menu.rs`). Pour les petits modèles ; sans effet sur un
+    /// grand (taille déclarée `large`), qui garde le choix libre. `false` par défaut : à activer là
+    /// où le banc montre un gain.
+    #[serde(default)]
+    pub menu: bool,
+
+    /// Une phrase du joueur qui ne retrouve aucun passage du lore (une autre langue que la sienne) est
+    /// d'abord traduite dans la langue du lore (`LLM_LORE_LANGUAGE`), puis cherchée : un appel de plus au
+    /// modèle, **seulement quand la recherche directe ne trouve rien**. `false` par défaut.
+    #[serde(default)]
+    pub lore_translate: bool,
+
+    /// Whose notes and talks these are, when not the body's: a citizen of the crowd (`client::citizen`).
+    #[serde(skip)]
+    pub remembers_as: Option<uuid::Uuid>,
+    /// Whom they are close to in their village, and how they call them (`client::ties`): their rumours come first.
+    #[serde(skip)]
+    pub close: Vec<(uuid::Uuid, String)>,
+    /// Somebody came to talk to them: they turn and wave, and let them speak first.
+    #[serde(skip)]
+    pub lets_speak_first: bool,
+    /// Where a citizen works (scene of the building), to answer it with no model (`npc::small_talk`).
+    #[serde(skip)]
+    pub workplace: Option<String>,
+
     /// Fiche de personnage complétant celle du rôle (3–5 traits, ton, savoirs).
     #[serde(default)]
     pub persona: Option<String>,
@@ -337,6 +527,58 @@ pub struct LlmConfig {
     /// ne donne jamais d'argent, même si `pay` figure dans `tools`.
     #[serde(default)]
     pub pay_max: u64,
+
+    /// Ce qu'un même joueur peut recevoir de ce PNJ par tranche de 24 h. `0` (défaut) : `pay_max`,
+    /// soit un seul don maximal par joueur et par jour : la parole d'un joueur ne vide pas la bourse.
+    #[serde(default)]
+    pub pay_per_player_day: u64,
+
+    /// Échanges qu'un joueur doit avoir eus avec ce PNJ avant que celui-ci puisse accepter son amitié
+    /// (outil `befriend`). Le PNJ ne propose jamais l'amitié lui-même : il n'accepte qu'une demande
+    /// que le joueur a déjà envoyée par Social.
+    #[serde(default = "default_befriend_min_talks")]
+    pub befriend_min_talks: u32,
+
+    /// Affinité (`mind::affinity`, -100..100) qu'un joueur doit inspirer pour que le PNJ accepte son amitié.
+    /// Parler seul n'y mène pas (plafond 15) : il faut un geste aimable ou une promesse tenue.
+    #[serde(default = "default_befriend_min_affinity")]
+    pub befriend_min_affinity: i64,
+
+    /// Affinité à partir de laquelle le PNJ propose lui-même son amitié, sans demande du joueur.
+    #[serde(default = "default_befriend_offer_affinity")]
+    pub befriend_offer_affinity: i64,
+
+    /// Affinité requise pour qu'un don d'argent (`pay`) soit proposé, en plus de l'amitié.
+    #[serde(default = "default_pay_min_affinity")]
+    pub pay_min_affinity: i64,
+
+    /// Ce que ce PNJ connaît du monde : étiquettes et noms de rôles du lore (`config/lore/`).
+    /// Vide : seul le lore `public` sans rôle lui est accessible.
+    #[serde(default)]
+    pub knowledge: Vec<String>,
+
+    /// Le PNJ connaît ce qui se passe autour de lui (missions ouvertes), lu des services du jeu
+    /// par le relais de la gateway et gardé 5 minutes. `false` : il n'en parle pas.
+    #[serde(default = "default_true")]
+    pub world_facts: bool,
+
+    /// La seule langue qu'il parle (« français », « langue des mineurs »…) : il répond toujours dans
+    /// celle-ci, quelle que soit celle du joueur. Absent (défaut) : il répond dans la langue du joueur.
+    #[serde(default)]
+    pub language: Option<String>,
+
+    /// Quelques répliques que ce personnage dirait (2 ou 3) : un petit modèle copie un exemple.
+    #[serde(default)]
+    pub examples: Vec<String>,
+
+    /// Des répliques qu'il ne dirait jamais (1 ou 2), typiquement une formule d'assistant.
+    #[serde(default)]
+    pub counter_examples: Vec<String>,
+
+    /// Ce qu'il dit quand le modèle ne peut pas répondre (panne, délai, budget du jour dépensé) à un
+    /// joueur qui lui a parlé : jamais le silence. Une réplique après l'autre ; vide : il se tait.
+    #[serde(default)]
+    pub busy_lines: Vec<String>,
 }
 
 fn default_true() -> bool {
@@ -368,6 +610,10 @@ impl Default for LlmConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            remembers_as: None,
+            close: Vec::new(),
+            lets_speak_first: false,
+            workplace: None,
             model: None,
             provider: None,
             max_tokens: default_max_tokens(),
@@ -378,13 +624,51 @@ impl Default for LlmConfig {
             max_text_chars: default_max_text_chars(),
             reasoning_effort: default_reasoning_effort(),
             gate_actions: true,
+            menu: false,
+            lore_translate: false,
             persona: None,
             pay_max: 0,
+            pay_per_player_day: 0,
+            befriend_min_talks: default_befriend_min_talks(),
+            befriend_min_affinity: default_befriend_min_affinity(),
+            befriend_offer_affinity: default_befriend_offer_affinity(),
+            pay_min_affinity: default_pay_min_affinity(),
+            knowledge: Vec::new(),
+            world_facts: true,
+            language: None,
+            examples: Vec::new(),
+            counter_examples: Vec::new(),
+            busy_lines: Vec::new(),
         }
     }
 }
 
+fn default_befriend_min_talks() -> u32 {
+    5
+}
+
+fn default_befriend_min_affinity() -> i64 {
+    20
+}
+
+fn default_befriend_offer_affinity() -> i64 {
+    60
+}
+
+fn default_pay_min_affinity() -> i64 {
+    50
+}
+
 impl LlmConfig {
+    /// What one player may receive from this NPC per day: `pay_per_player_day`, else one maximal gift.
+    pub fn pay_cap_per_player_day(&self) -> u64 {
+        if self.pay_per_player_day > 0 {
+            self.pay_per_player_day
+        } else {
+            self.pay_max
+        }
+    }
+
     /// Refuse une configuration incohérente ; appelé avant toute écriture en base.
     pub fn validate(&self) -> Result<(), LlmError> {
         let bad = |m: String| Err(LlmError::Config(m));
@@ -441,6 +725,50 @@ impl LlmConfig {
         settings.tier_of(self.effective_model(settings))
     }
 
+    /// Its persona as the model gets it: with the tone, the examples and the language of its written dialogues
+    /// (in game and in the studio's trial).
+    pub fn persona_with(&self, dialogues: &crate::dialogue::Dialogues) -> String {
+        let mut p = self.persona.clone().unwrap_or_default();
+        if let Some(style) = dialogues.style() {
+            p.push('\n');
+            p.push_str(&style);
+        }
+        // His voice, shown by example: a small model copies what it is shown.
+        let quote = |l: &[String]| {
+            l.iter().take(3).map(|x| format!("« {} »", validate::sanitize_text(x))).collect::<Vec<_>>().join(" ; ")
+        };
+        if let Some(line) = self.language_line(dialogues.language().as_deref()) {
+            p.push('\n');
+            p.push_str(&line);
+        }
+        if !self.examples.is_empty() {
+            p.push_str(&format!("\nTa façon de parler, par exemple : {}.", quote(&self.examples)));
+        }
+        if !self.counter_examples.is_empty() {
+            p.push_str(&format!("\nTu ne dis jamais des choses comme : {}.", quote(&self.counter_examples)));
+        }
+        p
+    }
+
+    /// The line of the persona that fixes his language, when he has only one: an exception to the
+    /// rule « answer in the player's language » (a foreigner, an alien, a villager with his dialect).
+    /// `written`: the language its dialogues are written in; its own `llm.language` comes first.
+    pub fn language_line(&self, written: Option<&str>) -> Option<String> {
+        let lang = validate::sanitize_text(self.language.as_deref().or(written)?);
+        (!lang.trim().is_empty()).then(|| {
+            format!(
+                "Exception à la règle de langue : tu ne parles que {lang}. Tu réponds toujours en {lang}, \
+                 même si le joueur te parle autrement ; si tu ne le comprends pas, dis-le en {lang}."
+            )
+        })
+    }
+
+    /// Whether the model answers by a number in the menu of possible actions (R8): asked by the
+    /// character, and never for a model declared large.
+    pub fn menu_on(&self, settings: &LlmSettings) -> bool {
+        self.menu && self.tier(settings) != Some(ModelTier::Large)
+    }
+
     /// Whether the action tools wait for the phrase to ask them: the size of the model decides
     /// when it is declared, the character's `gate_actions` otherwise.
     pub fn gates_actions(&self, settings: &LlmSettings) -> bool {
@@ -459,6 +787,80 @@ impl LlmConfig {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_phrase_asked_again_reuses_its_translated_lore_search_without_a_model_call() {
+        use crate::llm::backend::testing::FakeBackend;
+        let page =
+            "---\nid: eau\nniveau: public\ntags: [x]\n---\nLe puits du village est la seule source d'eau potable.\n";
+        let store = std::sync::Arc::new(lore::Bm25Lore::new(lore::parse("t", page).unwrap()));
+        let fake =
+            std::sync::Arc::new(FakeBackend::replying(&[r#"{"text":"Où trouver de l'eau potable au puits ?"}"#]));
+        let rt = LlmRuntime::new(
+            LlmSettings { default_model: "m".into(), ..LlmSettings::default() },
+            fake.clone(),
+            None,
+            crate::events::EventSink::disabled(),
+        )
+        .with_lore(Some((store, "v".into())));
+        let cfg: LlmConfig = serde_yaml::from_str("lore_translate: true\nknowledge: [x]").unwrap();
+        let first = rt.lore_for(&cfg, "Where can I find drinking water?", None).await;
+        let again = rt.lore_for(&cfg, " where can I find drinking water? ", None).await;
+        assert_eq!(first, again);
+        assert_eq!(first.len(), 1);
+        assert_eq!(fake.seen.lock().unwrap().len(), 1, "the second search cost no model call");
+    }
+
+    #[tokio::test]
+    async fn a_player_in_the_language_of_the_lore_is_not_translated_one_in_another_is() {
+        use crate::llm::backend::testing::FakeBackend;
+        let page =
+            "---\nid: eau\nniveau: public\ntags: [x]\n---\nLe puits du village est la seule source d'eau potable.\n";
+        let store = std::sync::Arc::new(lore::Bm25Lore::new(lore::parse("t", page).unwrap()));
+        let fake =
+            std::sync::Arc::new(FakeBackend::replying(&[r#"{"text":"Où trouver de l'eau potable au puits ?"}"#]));
+        let rt = LlmRuntime::new(
+            LlmSettings { default_model: "m".into(), ..LlmSettings::default() },
+            fake.clone(),
+            None,
+            crate::events::EventSink::disabled(),
+        )
+        .with_lore(Some((store, "v".into())));
+        let cfg: LlmConfig = serde_yaml::from_str("lore_translate: true\nknowledge: [x]").unwrap();
+        // The game says French, the lore is French: nothing to translate, so no call, and nothing found.
+        assert!(rt.lore_for(&cfg, "Where can I find drinking water?", Some("fr")).await.is_empty());
+        assert_eq!(fake.seen.lock().unwrap().len(), 0);
+        // The game says English: the phrase is translated, then found.
+        assert_eq!(rt.lore_for(&cfg, "Where can I find drinking water?", Some("en")).await.len(), 1);
+        assert_eq!(fake.seen.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn only_so_many_characters_talk_with_the_model_at_once_and_a_place_frees_up_with_time() {
+        let settings = LlmSettings { max_free: 2, ..LlmSettings::default() };
+        let rt = LlmRuntime::new(
+            settings,
+            std::sync::Arc::new(backend::testing::FakeBackend::new(vec![])),
+            None,
+            crate::events::EventSink::log(),
+        );
+        let (a, b, c) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        let t0 = std::time::Instant::now();
+        assert!(rt.try_free_at(a, t0) && rt.try_free_at(b, t0));
+        assert!(!rt.try_free_at(c, t0), "a third waits");
+        assert!(rt.try_free_at(a, t0), "one in conversation keeps its place");
+        let later = t0 + FREE_HOLD + Duration::from_secs(1);
+        assert!(rt.try_free_at(c, later), "the conversations ended, a place is free");
+        let unlimited = LlmRuntime::new(
+            LlmSettings { max_free: 0, ..LlmSettings::default() },
+            std::sync::Arc::new(backend::testing::FakeBackend::new(vec![])),
+            None,
+            crate::events::EventSink::log(),
+        );
+        assert!((0..20).all(|_| unlimited.try_free(uuid::Uuid::new_v4())), "0 is no limit");
+    }
+
     #[tokio::test]
     async fn each_npc_is_sent_to_its_own_server() {
         use backend::{ChatMessage, ModelBackend, ModelOutput, ModelRequest, Router};
@@ -480,6 +882,7 @@ mod tests {
                 .into(),
         };
         let req = |p: Option<&str>| ModelRequest {
+            priority: gate::NORMAL,
             model: "m".into(),
             provider: p.map(str::to_string),
             messages: vec![ChatMessage::user("x")],
@@ -510,8 +913,6 @@ mod tests {
         assert!(lone.validate().is_err(), "a provider goes with its model");
     }
 
-    use super::*;
-
     #[test]
     fn empty_block_takes_defaults() {
         let c: LlmConfig = serde_yaml::from_str("{}").unwrap();
@@ -530,6 +931,21 @@ mod tests {
         assert_eq!(c.tool_kinds(), vec![ToolKind::Say, ToolKind::NoOp]);
         let d: LlmConfig = serde_yaml::from_str("{tools: [say, drive_to]}").unwrap();
         assert_eq!(d.tool_kinds().iter().filter(|k| **k == ToolKind::DriveTo).count(), 1, "pas de doublon");
+    }
+
+    #[test]
+    fn a_character_with_one_language_says_so_and_the_others_follow_the_player() {
+        assert_eq!(LlmConfig::default().language_line(None), None, "default: the player's language is answered");
+        let written = LlmConfig::default().language_line(Some("français")).unwrap();
+        assert!(written.contains("tu ne parles que français"), "the language of his dialogues binds him: {written}");
+        let c: LlmConfig = serde_yaml::from_str("language: la langue des mineurs").unwrap();
+        let line = c.language_line(Some("français")).unwrap();
+        assert!(
+            line.contains("tu ne parles que la langue des mineurs") && line.contains("Exception"),
+            "his own comes first: {line}"
+        );
+        let blank = LlmConfig { language: Some("  ".into()), ..Default::default() };
+        assert_eq!(blank.language_line(None), None);
     }
 
     #[test]

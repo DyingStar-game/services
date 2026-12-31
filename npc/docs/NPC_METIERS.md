@@ -27,7 +27,7 @@ contrat ; s'il reste une case que le jeu ne remplit pas, le métier attend.
 
 | Métier | Ce qui existe | Ce qui manque côté jeu |
 |---|---|---|
-| Transporteur de cargaison | Conduite du camion du garage à l'usine (`actions/drive_to_factory.rs`) | Le jeu ne laisse conduire aucun PNJ (« NPCs do not drive in the game yet », `client/definition.rs`) ; aucune action de chargement ni de déchargement d'un camion |
+| Transporteur de cargaison | Conduite du camion du garage à l'usine (`actions/drive_to_factory.rs`) | Essayé en jeu le 27 décembre 2026 (M0056) : le PNJ entre au garage par la porte de la travée et atteint la borne, qui refuse le camion tant que quelqu'un est dans la travée ; dès qu'il vise le côté de la borne, il cale au milieu de la travée, cause inconnue (le maillage de marche passe, rien autour de lui). L'action reste donc hors du registre (`actions/registry.rs`) ; aucune action de chargement ni de déchargement d'un camion |
 | Taxi | Montée comme passager (`Skill::Enter { passenger }`), conduite vers un village (`Skill::Drive`) | Même blocage : la conduite par un PNJ ; et une règle de paiement (un virement de joueur par l'économie suffirait, que le PNJ vérifie dans son solde) |
 | Mineur | — | Une action de minage |
 

@@ -83,6 +83,14 @@ Coût actuel d'un nouveau comportement : une action de 300 à 1 800 lignes
   existe déjà) ; perception avec ligne de vue / portée par type de stimulus ;
   réaction = objectif `Goal` injecté dans l'arbitrage.
 - **Dépend de** : Lot A pour exprimer la réaction (fuir, alerter, aider).
+- **Fait (2026-12-26)** : la sirène de tempête (perception, abri, dialogues, modèle) ; voir `NPC_CERVEAU.md` §3 bis A.
+- **À décider** :
+  - *véhicule qui arrive vite* : le corps du PNJ ne s'écarte pas. Conseil : l'esquive dans le serveur de jeu
+    (`player_server.gd`, détour qui garde la destination), avec la même fonction que la foule. Depuis le client, l'ordre
+    peut attendre plus d'une seconde (vue à 5 Hz, puis jusqu'à 1 s avant le calcul du chemin) ;
+  - *klaxon* : reçu par la gateway, pas transmis ;
+  - *densité de la foule* : le jeu ne la publie pas ; au besoin, un seul nombre par village suffirait ;
+  - *courir vers l'abri* : une allure dans l'ordre de marche, côté jeu, puis gateway, puis client.
 
 ### Lot E — Relations entre PNJ (priorité 5, optionnel)
 - Mémoire sociale PNJ↔PNJ, routines partagées (repas, discussions).

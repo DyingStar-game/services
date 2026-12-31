@@ -11,7 +11,7 @@ import { startTestApp } from './helpers/testApp.js';
 vi.mock('../src/db/connection.js', async () => (await import('./helpers/testDb.js')).createTestDb());
 
 const { db } = await import('../src/db/connection.js');
-const { playerProfiles, playerPresence } = await import('../src/db/schema/index.js');
+const { playerProfiles, playerPresence, sanctions } = await import('../src/db/schema/index.js');
 
 const PLAYER = '9a8b7c6d-5e4f-4a3b-b2c1-0d9e8f7a6b5c';
 const PROFILE_ROLES = 'social:profile:read,social:profile:write';
@@ -44,6 +44,7 @@ afterAll(() => {
 
 beforeEach(async () => {
   await db.delete(playerPresence);
+  await db.delete(sanctions);
   await db.delete(playerProfiles);
   // A profile must exist for a presence to be accepted.
   await db.insert(playerProfiles).values({ playerId: PLAYER, displayName: 'Tester' });
@@ -101,5 +102,36 @@ describe('PUT /api/internal/players/presence/batch — local-body frame', () => 
     expect(status).toBe(200);
     expect(body.refreshed).toBe(0);
     expect(body.unknown).toEqual(['11111111-1111-4111-8111-111111111111']);
+  });
+
+  it('says who may not speak or play, for as long as the sanction runs', async () => {
+    const batch = async () =>
+      (
+        await call('/api/internal/players/presence/batch', 'PUT', {
+          players: [{ playerId: PLAYER, status: 'online' }],
+        })
+      ).body;
+    const hour = 3_600_000;
+    expect(await batch()).toMatchObject({ silenced: [], barred: [] });
+
+    const base = { playerId: PLAYER, reason: 'insults' };
+    await db.insert(sanctions).values([
+      { ...base, type: 'warning', expiresAt: new Date() },
+      { ...base, type: 'mute', expiresAt: new Date(Date.now() - hour) },
+      { ...base, type: 'mute', revokedAt: new Date() },
+    ]);
+    expect(await batch()).toMatchObject({ silenced: [], barred: [] });
+
+    await db.insert(sanctions).values({ ...base, type: 'mute', expiresAt: new Date(Date.now() + hour) });
+    expect(await batch()).toMatchObject({ silenced: [PLAYER], barred: [] });
+
+    await db.insert(sanctions).values([
+      { ...base, type: 'ban', reason: 'cheating' },
+      { ...base, type: 'suspension', expiresAt: new Date(Date.now() + hour) },
+    ]);
+    expect(await batch()).toMatchObject({
+      silenced: [PLAYER],
+      barred: [{ playerId: PLAYER, type: 'ban', reason: 'cheating', expiresAt: null }],
+    });
   });
 });

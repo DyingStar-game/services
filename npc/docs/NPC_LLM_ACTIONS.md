@@ -47,7 +47,9 @@ un joueur ne peut pas se transformer en bot.
 | `npc_go_to_position` | `uuid` (repère optionnel), `position` {x,y,z} | Fixe `npc_go_to_position` ; le PNJ se met en route | oui | `going_to_work.rs`, `go_to_place.rs`, `take_a_walk.rs`, `depot_*` |
 | `npc_face_position` | `uuid`, `position` | Oriente le corps vers un point | oui | `depot_*`, `drive_to_factory.rs` |
 | `npc_arrived_ack` | `uuid` | Acquitte l'arrivée (`npc_arrived` remis à `false`) | oui | `going_to_work.rs`, `go_to_place.rs`, `manual.rs` |
+| `emote` | `key` | Geste de la roue d'émotes (`EmoteCatalog`) : yes, no, surprise, celebration, crying, rage, dance, drink (liste blanche de la gateway, `Act::Emote`). Outil LLM `emote`, proposé seulement quand la phrase demande un geste (intention `gesture`). **Non vérifié en jeu** : Godot valide la clé et la rediffuse (`player_server.gd`), mais on ignore si la diffusion atteint les autres joueurs pour un corps de PNJ sans client propriétaire | oui (`Act::Emote`) | `llm_turn.rs` |
 | `claim_reception` / `release_reception` | `uuid` du dépôt | Prise / rendu du comptoir (atomique côté serveur) | oui | `depot_reception_coordinator.rs` |
+| `set_appearance` | `appearance` (base64url, `CharacterAppearance.encode()`) | Prend un aspect (un notable de universesimulator qu'on incarne) ; la gateway ne borne que la forme (alphabet base64url, 2 048 caractères), le jeu valide et réplique | oui (`Act::SetAppearance`) | — |
 | `update_property` | ex. `head`, `head_yaw` | Propriété du PNJ (tête…) | à vérifier | `depot_store_*` |
 | `action` | `target_uuid` | Interaction (prendre, poser, utiliser) avec un objet ciblé ; prise si libre et atteignable | à vérifier | `depot_store_item.rs`, `depot_store_reception_to_temp_area.rs`, `manual.rs` |
 | `enter_vehicle` | `target_uuid`, `seat` | Monte dans un véhicule à un siège | à vérifier | `drive_to_factory.rs` |
@@ -58,7 +60,7 @@ un joueur ne peut pas se transformer en bot.
 | `kiosk_spawn` | (voir `drive_to_factory.rs:407`) | Création d'un kiosque | à vérifier | `drive_to_factory.rs` |
 
 Actions **présentes côté Godot mais non utilisées par le service npc** :
-`sprint`, `thrust_*`, `eva_stabilize`, `stance`, `emote`, `toggle_flashlight`,
+`sprint`, `thrust_*`, `eva_stabilize`, `stance`, `toggle_flashlight`,
 `datapad`, `screen_tap`, `furniture_use`, `carry_rotate`, `carry_free_rotate`,
 `vehicle_screen_mode`, `vehicle_chart_view`, `vehicle_lights`, `spawn_prop`,
 `delete_prop`, `perforate_rock`. Elles existent pour les joueurs humains ; un

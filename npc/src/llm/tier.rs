@@ -32,6 +32,44 @@ impl ModelTier {
         }
     }
 
+    /// Lore passages it is shown, and the characters they may take together.
+    pub fn lore_passages(self) -> usize {
+        match self {
+            Self::Small => 2,
+            Self::Medium => 4,
+            Self::Large => 8,
+        }
+    }
+
+    pub fn lore_chars(self) -> usize {
+        match self {
+            Self::Small => 800,
+            Self::Medium => 1_600,
+            Self::Large => 3_200,
+        }
+    }
+
+    /// World facts it is shown.
+    pub fn world_facts(self) -> usize {
+        match self {
+            Self::Small => 2,
+            Self::Medium => 4,
+            Self::Large => 5,
+        }
+    }
+
+    /// Lore passages and the characters they may take together, for a model of any size: an
+    /// undeclared size gets the medium budget.
+    pub fn lore_budget(tier: Option<Self>) -> (usize, usize) {
+        let t = tier.unwrap_or(Self::Medium);
+        (t.lore_passages(), t.lore_chars())
+    }
+
+    /// World facts shown to a model of any size; an undeclared size gets the large one's.
+    pub fn world_facts_for(tier: Option<Self>) -> usize {
+        tier.unwrap_or(Self::Large).world_facts()
+    }
+
     /// The least tokens it is let generate in a turn: room for a note and a reason.
     pub fn min_tokens(self) -> u32 {
         match self {
@@ -70,6 +108,8 @@ mod tests {
         let all = [ModelTier::Small, ModelTier::Medium, ModelTier::Large];
         assert!(all.windows(2).all(|w| w[0].history_lines() < w[1].history_lines()));
         assert!(all.windows(2).all(|w| w[0].memory_lines() < w[1].memory_lines()));
+        assert!(all.windows(2).all(|w| w[0].lore_passages() < w[1].lore_passages()));
+        assert!(all.windows(2).all(|w| w[0].lore_chars() < w[1].lore_chars()));
         assert!(all.windows(2).all(|w| w[0].min_tokens() <= w[1].min_tokens()));
         assert!(ModelTier::Small.gates_actions(false), "a small model is always held back");
         assert!(!ModelTier::Large.gates_actions(true), "a large one never is");

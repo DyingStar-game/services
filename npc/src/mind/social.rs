@@ -16,6 +16,8 @@ pub const INVITER: &str = "inviter";
 /// In the NPC's state: whom its model is to open a conversation with
 /// (`llm_turn`), removed once it has.
 pub const OPEN_KEY: &str = "chat:open";
+/// In place of who it is for: the model could not, a written line is said.
+pub const OPEN_FAILED: serde_json::Value = serde_json::Value::Bool(false);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Invite {

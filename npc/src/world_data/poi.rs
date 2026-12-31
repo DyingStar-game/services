@@ -108,6 +108,16 @@ impl Villages {
         self.all.iter().filter(move |v| v.kind == kind)
     }
 
+    /// The village whose circle holds `pos` (planet frame), the closest centre if several do.
+    pub fn containing(&self, pos: Vec3) -> Option<&Village> {
+        self.all
+            .iter()
+            .map(|v| (v, geo::arc_m(v.unit, pos, self.radius_m)))
+            .filter(|(v, d)| *d <= v.radius_m)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(v, _)| v)
+    }
+
     /// The village of `kind` whose centre is closest (great circle) to `pos`
     /// (planet frame; only its direction matters), with that distance.
     pub fn nearest(&self, kind: VillageKind, pos: Vec3) -> Option<(&Village, f64)> {
@@ -131,6 +141,15 @@ mod tests {
         }))
         .unwrap();
         Villages::from_file(&f)
+    }
+
+    #[test]
+    fn a_position_belongs_to_the_village_whose_circle_holds_it() {
+        let v = villages();
+        let f = v.by_name("F0002").unwrap();
+        assert_eq!(v.containing(f.unit).unwrap().name, "F0002");
+        // 0.5 degree from the first village (tens of km): in no village.
+        assert!(v.containing(geo::lonlat_to_unit(0.5, 0.0)).is_none());
     }
 
     #[test]

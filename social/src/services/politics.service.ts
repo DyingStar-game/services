@@ -3,7 +3,7 @@
  * and head transfer. Modelled on `corporations.service.ts`, but a profile (player **or** NPC) may
  * hold any office — including the head office (mayor / president / head of state).
  */
-import { and, asc, count, desc, eq, ilike, inArray, or } from 'drizzle-orm';
+import { and, asc, count, desc, eq, ilike, inArray, isNull, or } from 'drizzle-orm';
 import { t } from '../i18n/index.js';
 
 import { db } from '../db/connection.js';
@@ -28,7 +28,30 @@ import { page, type Page } from '../lib/pagination.js';
 import { recordActivity } from './activity.service.js';
 import { recordPoliticalActivity } from './politicalActivity.service.js';
 import { getPresenceMap } from './presence.service.js';
-import { isNpc, requireProfile } from './profiles.service.js';
+import { isNpc, requireNpc, requireProfile } from './profiles.service.js';
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** The head office of an entity, and the one a head who leaves it falls back to. */
+async function headOffices(entityId: string): Promise<{ head: PoliticalOffice; fallback: PoliticalOffice }> {
+  const offices = await listPoliticalOffices(entityId);
+  return {
+    head: offices.find((o) => o.isHead)!,
+    fallback: offices.find((o) => !o.isHead) ?? offices.find((o) => o.isDefault)!,
+  };
+}
+
+async function setMemberOffice(tx: Tx, entityId: string, playerId: string, officeId: number): Promise<void> {
+  await tx
+    .update(politicalMembers)
+    .set({ officeId })
+    .where(and(eq(politicalMembers.entityId, entityId), eq(politicalMembers.playerId, playerId)));
+}
+
+/** `{ [key]: entityId }` when an acting entity (a sovereign power) is named, for the activity's details. */
+function actingEntity(key: 'appointedBy' | 'revokedBy', entityId?: string): Record<string, string> {
+  return entityId ? { [key]: entityId } : {};
+}
 
 /** Political entity fields editable by members with `manage_entity`. */
 export interface PoliticalEntityPatch {
@@ -65,7 +88,7 @@ export interface PoliticalMembership {
 }
 
 /** Office seed applied when a political entity is created. */
-interface OfficeTemplate {
+export interface OfficeTemplate {
   name: string;
   priority: number;
   permissions: PoliticalPermission[];
@@ -165,6 +188,28 @@ export async function requirePoliticalEntity(entityId: string): Promise<Politica
   const rows = await db.select().from(politicalEntities).where(eq(politicalEntities.id, entityId)).limit(1);
   if (!rows[0]) throw notFound(t('not_found.political_entity', { id: entityId }));
   return rows[0];
+}
+
+/** Whether an entity, or one above it, keeps its offices for NPCs. */
+export async function isNpcOnly(entityId: string): Promise<boolean> {
+  if ((await requirePoliticalEntity(entityId)).npcOnly) return true;
+  return (await listPoliticalAncestors(entityId)).some((e) => e.npcOnly);
+}
+
+/** Refuses a player where the power keeps its offices for NPCs. */
+export async function requireOpenTo(entityId: string, playerId: string): Promise<void> {
+  if ((await isNpcOnly(entityId)) && !(await isNpc(playerId))) throw forbidden(t('forbidden.npc_only_power'));
+}
+
+/** Keeps the offices of an entity and of all under it for NPCs, or opens them. Who holds one keeps it. */
+export async function setNpcOnly(entityId: string, npcOnly: boolean): Promise<PoliticalEntity> {
+  await requirePoliticalEntity(entityId);
+  const [updated] = await db
+    .update(politicalEntities)
+    .set({ npcOnly, updatedAt: new Date() })
+    .where(eq(politicalEntities.id, entityId))
+    .returning();
+  return updated;
 }
 
 /**
@@ -343,6 +388,69 @@ export async function createPoliticalEntity(
   } catch (err) {
     rethrowUnique(err, data);
   }
+}
+
+/**
+ * Give an existing entity the offices of a power that has its own titles.
+ * Only while its offices are still the usual ones of its level: once somebody has changed them they are theirs, and
+ * nothing is touched. Members keep their place: the head's office and the default one are renamed, the others in order
+ * of priority; a usual office with no counterpart goes, unless somebody holds it.
+ * @returns Whether the offices were replaced.
+ */
+export async function adoptOffices(entityId: string, template: OfficeTemplate[]): Promise<boolean> {
+  const entity = await requirePoliticalEntity(entityId);
+  return db.transaction(async (tx) => {
+    const current = await tx.select().from(politicalOffices).where(eq(politicalOffices.entityId, entityId)).for('update');
+    const usual = defaultOfficesFor(entity.type);
+    const untouched =
+      current.length === usual.length &&
+      usual.every((u) =>
+        current.some(
+          (o) =>
+            o.name === u.name &&
+            o.priority === u.priority &&
+            o.permissions.length === u.permissions.length &&
+            u.permissions.every((p) => o.permissions.includes(p)),
+        ),
+      );
+    if (!untouched) return false;
+    const middle = <T extends { isHead?: boolean; isDefault?: boolean; priority: number }>(list: T[]): T[] =>
+      list.filter((o) => !o.isHead && !o.isDefault).sort((a, b) => b.priority - a.priority);
+    const pairs: [PoliticalOffice | undefined, OfficeTemplate | undefined][] = [
+      [current.find((o) => o.isHead), template.find((o) => o.isHead)],
+      [current.find((o) => o.isDefault), template.find((o) => o.isDefault)],
+    ];
+    const [had, wanted] = [middle(current), middle(template)];
+    for (let i = 0; i < Math.max(had.length, wanted.length); i++) pairs.push([had[i], wanted[i]]);
+    // Out of the way first: a new title may be another office's present one (unique by entity).
+    for (const [old] of pairs) {
+      if (old) await tx.update(politicalOffices).set({ name: `~${old.id}` }).where(eq(politicalOffices.id, old.id));
+    }
+    for (const [old, now] of pairs) {
+      if (old && now) {
+        const { name, priority, permissions } = now;
+        await tx.update(politicalOffices).set({ name, priority, permissions }).where(eq(politicalOffices.id, old.id));
+      } else if (now) {
+        await tx.insert(politicalOffices).values({ entityId, ...now });
+      } else if (old) {
+        const [holder] = await tx.select().from(politicalMembers).where(eq(politicalMembers.officeId, old.id)).limit(1);
+        if (holder) await tx.update(politicalOffices).set({ name: old.name }).where(eq(politicalOffices.id, old.id));
+        else await tx.delete(politicalOffices).where(eq(politicalOffices.id, old.id));
+      }
+    }
+    await recordPoliticalActivity(entityId, null, 'offices_adopted', { head: template.find((o) => o.isHead)?.name }, tx);
+    return true;
+  });
+}
+
+/** The title of an entity's head office (« Mayor », or what the power it belongs to calls it). */
+export async function headTitle(entityId: string): Promise<string | null> {
+  const [office] = await db
+    .select({ name: politicalOffices.name })
+    .from(politicalOffices)
+    .where(and(eq(politicalOffices.entityId, entityId), eq(politicalOffices.isHead, true)))
+    .limit(1);
+  return office?.name ?? null;
 }
 
 /** Exact-match filters of the internal political entity lookup. */
@@ -563,6 +671,8 @@ export async function setPoliticalEntityParent(
 ): Promise<PoliticalEntity> {
   const child = await requirePoliticalEntity(entityId);
   await requirePoliticalPermission(entityId, actorId, 'manage_hierarchy');
+  // Nobody joins such a power by themselves, with a commune of players.
+  if (parentId) await requireOpenTo(parentId, actorId);
   return linkPoliticalParent(child, actorId, parentId);
 }
 
@@ -760,6 +870,7 @@ export async function addPoliticalMember(
     throw conflict(t('conflict.profile_politics_member'));
   }
   const office = await resolveAssignableOffice(entityId, actor.office, officeId);
+  if (!office.isDefault) await requireOpenTo(entityId, playerId);
   const member = await db.transaction(async (tx) => {
     const [m] = await tx
       .insert(politicalMembers)
@@ -772,28 +883,36 @@ export async function addPoliticalMember(
   return member;
 }
 
+/** An entity's office by its title. */
+async function requireOfficeNamed(entityId: string, name: string): Promise<PoliticalOffice> {
+  const office = (await listPoliticalOffices(entityId)).find((o) => o.name === name);
+  if (!office) throw notFound(t('not_found.office', { id: name }));
+  return office;
+}
+
 /**
  * Adds an NPC to a political entity (game server via the internal API). The NPC can hold any
  * office except the head office (use a head transfer).
  * @param entityId - Entity id.
  * @param playerId - NPC profile id.
- * @param officeId - Optional office (default office when omitted).
+ * @param office - Optional office, by id or by name (default office when omitted).
  * @returns Created membership row.
  */
 export async function addNpcPoliticalMember(
   entityId: string,
   playerId: string,
-  officeId?: number,
+  wanted?: number | string,
 ): Promise<PoliticalMember> {
   await requirePoliticalEntity(entityId);
   await requireProfile(playerId);
-  if (!(await isNpc(playerId))) throw new HttpError(400, 'NOT_AN_NPC', t('npc.add_only'));
+  await requireNpc(playerId, 'npc.add_only');
   if (await getPoliticalMembership(entityId, playerId)) {
     throw conflict(t('conflict.npc_politics_member'));
   }
   let office: PoliticalOffice;
-  if (officeId !== undefined) {
-    office = await requirePoliticalOffice(entityId, officeId);
+  if (wanted !== undefined) {
+    office =
+      typeof wanted === 'number' ? await requirePoliticalOffice(entityId, wanted) : await requireOfficeNamed(entityId, wanted);
     if (office.isHead) throw forbidden(t('forbidden.use_head_transfer'));
   } else {
     office = await getDefaultPoliticalOffice(entityId);
@@ -811,6 +930,94 @@ export async function addNpcPoliticalMember(
 }
 
 /**
+ * Gives the head office to an NPC member (game server via the internal API): the village chooses a new
+ * head after the old one died, which `transferPoliticalHead` cannot do since it needs the sitting head.
+ * A sovereign power that names its heads (ARES) may also replace an NPC head: with `replaceNpc`, a sitting
+ * NPC head gives way, a player head never does (409). Naming the sitting head again changes nothing.
+ * @param entityId - Entity id.
+ * @param playerId - NPC profile id, already a member of the entity.
+ * @param appointedBy - Entity in whose name the head is named, kept in the activity.
+ * @param replaceNpc - Replace a sitting NPC head.
+ * @returns Updated entity.
+ */
+export async function appointNpcPoliticalHead(
+  entityId: string,
+  playerId: string,
+  appointedBy?: string,
+  replaceNpc = false,
+): Promise<PoliticalEntity> {
+  const entity = await requirePoliticalEntity(entityId);
+  if (appointedBy) await requirePoliticalEntity(appointedBy);
+  if (entity.headId === playerId) return entity;
+  if (entity.headId && !(replaceNpc && (await isNpc(entity.headId)))) throw conflict(t('conflict.head_not_vacant'));
+  await requireProfile(playerId);
+  await requireNpc(playerId, 'npc.add_only');
+  await requireMemberRow(entityId, playerId);
+  const offices = await headOffices(entityId);
+  const previous = entity.headId;
+  const by = actingEntity('appointedBy', appointedBy);
+  const updated = await db.transaction(async (tx) => {
+    if (previous) await setMemberOffice(tx, entityId, previous, offices.fallback.id);
+    await setMemberOffice(tx, entityId, playerId, offices.head.id);
+    const [e] = await tx
+      .update(politicalEntities)
+      .set({ headId: playerId, updatedAt: new Date() })
+      .where(
+        and(
+          eq(politicalEntities.id, entityId),
+          previous ? eq(politicalEntities.headId, previous) : isNull(politicalEntities.headId),
+        ),
+      )
+      .returning();
+    if (!e) throw conflict(t('conflict.head_not_vacant'));
+    if (previous) await recordPoliticalActivity(entityId, null, 'head_revoked', { playerId: previous, ...by }, tx);
+    await recordPoliticalActivity(entityId, null, 'head_appointed', { playerId, ...by }, tx);
+    return e;
+  });
+  await recordActivity(playerId, 'political_head_received', { entityId });
+  return updated;
+}
+
+/**
+ * Takes the head office away from an NPC head (game server via the internal API): the head died or lost
+ * the post. A player head is never revoked this way. The office goes back to the entity's usual one and the
+ * member stays a member.
+ * @param entityId - Entity id.
+ * @param playerId - The NPC expected to be the head; another head (or none) is a conflict, so a late call
+ *   cannot remove its successor.
+ * @param revokedBy - Entity in whose name the head is revoked, kept in the activity.
+ * @returns Updated entity, without a head.
+ */
+export async function revokeNpcPoliticalHead(
+  entityId: string,
+  playerId: string,
+  revokedBy?: string,
+): Promise<PoliticalEntity> {
+  const entity = await requirePoliticalEntity(entityId);
+  if (revokedBy) await requirePoliticalEntity(revokedBy);
+  if (entity.headId !== playerId) throw conflict(t('conflict.not_the_head'));
+  await requireNpc(playerId, 'npc.add_only');
+  const { fallback } = await headOffices(entityId);
+  return db.transaction(async (tx) => {
+    await setMemberOffice(tx, entityId, playerId, fallback.id);
+    const [e] = await tx
+      .update(politicalEntities)
+      .set({ headId: null, updatedAt: new Date() })
+      .where(and(eq(politicalEntities.id, entityId), eq(politicalEntities.headId, playerId)))
+      .returning();
+    if (!e) throw conflict(t('conflict.not_the_head'));
+    await recordPoliticalActivity(
+      entityId,
+      null,
+      'head_revoked',
+      { playerId, ...actingEntity('revokedBy', revokedBy) },
+      tx,
+    );
+    return e;
+  });
+}
+
+/**
  * Removes an NPC from a political entity (game server via the internal API).
  * @param entityId - Entity id.
  * @param playerId - NPC profile id.
@@ -818,7 +1025,7 @@ export async function addNpcPoliticalMember(
 export async function removeNpcPoliticalMember(entityId: string, playerId: string): Promise<void> {
   const entity = await requirePoliticalEntity(entityId);
   await requireProfile(playerId);
-  if (!(await isNpc(playerId))) throw new HttpError(400, 'NOT_AN_NPC', t('npc.remove_only'));
+  await requireNpc(playerId, 'npc.remove_only');
   if (playerId === entity.headId) throw forbidden(t('forbidden.transfer_head_office_first'));
   await requireMemberRow(entityId, playerId);
   const deleted = await db
@@ -855,6 +1062,7 @@ export async function setPoliticalMemberOffice(
   if (!actor.office.isHead && office.priority >= actor.office.priority) {
     throw forbidden(t('forbidden.office_outrank'));
   }
+  if (!office.isDefault) await requireOpenTo(entityId, playerId);
   const [updated] = await db
     .update(politicalMembers)
     .set({ officeId })
@@ -907,18 +1115,11 @@ export async function transferPoliticalHead(
   if (entity.headId !== actorId) throw forbidden(t('forbidden.head_only_transfer'));
   if (playerId === actorId) throw new HttpError(400, 'INVALID_TARGET', t('target.already_head'));
   await requireMemberRow(entityId, playerId);
-  const offices = await listPoliticalOffices(entityId);
-  const headOffice = offices.find((o) => o.isHead)!;
-  const fallback = offices.find((o) => !o.isHead) ?? offices.find((o) => o.isDefault)!;
+  await requireOpenTo(entityId, playerId);
+  const offices = await headOffices(entityId);
   const updated = await db.transaction(async (tx) => {
-    await tx
-      .update(politicalMembers)
-      .set({ officeId: headOffice.id })
-      .where(and(eq(politicalMembers.entityId, entityId), eq(politicalMembers.playerId, playerId)));
-    await tx
-      .update(politicalMembers)
-      .set({ officeId: fallback.id })
-      .where(and(eq(politicalMembers.entityId, entityId), eq(politicalMembers.playerId, actorId)));
+    await setMemberOffice(tx, entityId, playerId, offices.head.id);
+    await setMemberOffice(tx, entityId, actorId, offices.fallback.id);
     const [e] = await tx
       .update(politicalEntities)
       .set({ headId: playerId, updatedAt: new Date() })

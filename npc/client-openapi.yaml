@@ -85,10 +85,11 @@ paths:
   /api/characters/talk:
     post:
       operationId: talkToCharacter
-      summary: Talk to a character without it being in game (its model answers a line)
+      summary: Talk to a character without it being in game, as a player would hear it
       description: >-
-        With the character as it is on the screen (saved or not): its persona and voice, the
-        language model in force (Settings). Nothing is kept. Refused (409) with no model on.
+        With the character as it is on the screen (saved or not) and its written dialogues as saved. As in game: its
+        dialogues answer first, then its model, with its tone, its language and the lore it knows. With no model on,
+        only what is written is said. Nothing is kept: the talk so far is sent with each line.
       requestBody:
         required: true
         content:
@@ -104,21 +105,158 @@ paths:
                   type: array
                   description: 'The talk so far: [who, what], who being `player` or `npc`'
                   items: { type: array, minItems: 2, maxItems: 2, items: { type: string } }
+                choices:
+                  type: array
+                  description: 'For each line of the player in `history`, the `choice` of the answer it got'
+                  items: { type: [integer, 'null'] }
+                lang: { type: string, description: The language of the player's game (« fr »); absent, not known }
+                withoutModel: { type: boolean, description: As if no model were on }
+                proposalsOf: { type: string, description: With what this narrator proposes in place of what is in use (narration lead) }
+                story: { type: object, additionalProperties: { type: number }, description: 'As if the player had come this far with it (`trust`, `days`, `stage`, `knows.…`)' }
       responses:
         '200':
-          description: 'What it says (null, it keeps quiet)'
+          description: 'What it says (null, it keeps quiet) and where the line comes from'
           content:
             application/json:
               schema:
                 type: object
-                required: [say, model, latencyMs]
+                required: [say, source, dialogue, node, ended, choice, lore, model, latencyMs, story]
                 properties:
                   say: { type: [string, 'null'] }
-                  model: { type: string }
+                  source:
+                    type: string
+                    enum: [written, phrased, model, quiet, noModel, noText]
+                    description: >-
+                      `written`: word for word; `phrased`: a written brief the model put into words; `model`: free
+                      talk. It says nothing: `quiet`, the model chose to; `noModel`, nothing written answers and no
+                      model is on; `noText`, a written brief with no line to say without a model.
+                  dialogue: { type: [string, 'null'], description: The written dialogue that answered }
+                  node: { type: [string, 'null'], description: The step it is at }
+                  ended: { type: boolean, description: The written dialogue is over }
+                  story: { type: object, additionalProperties: { type: number }, description: 'Where its story with the player is: `stage`, `days`, `knows.<secret>`, `done.<dialogue>`' }
+                  choice: { type: [integer, 'null'], description: The branch the model picked; to send back in `choices` }
+                  lore:
+                    type: array
+                    description: The passages of lore the model was given (never a secret one)
+                    items:
+                      type: object
+                      required: [id, text]
+                      properties:
+                        id: { type: string }
+                        text: { type: string }
+                  model: { type: [string, 'null'], description: 'The model in force, null when none is' }
                   latencyMs: { type: integer }
-        '400': { description: No voice, or a line not 1 to 300 characters }
-        '409': { description: No language model is on }
+        '400': { description: A character that does not read, or a line not 1 to 300 characters }
         '502': { description: The model server did not answer }
+  /api/characters/prompt:
+    post:
+      operationId: characterPrompt
+      summary: The prompt a character would be sent for what a player says now (the studio's preview)
+      description: >-
+        The same turn as `/api/characters/talk`, with the character as it is on the screen, but nothing is sent to
+        the model: the system and the user message as they would be (persona, tools, lore found, size of its
+        model, menu of actions when asked). The lore is searched, which asks the model for a translation only when the
+        character has `lore_translate`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [form, text]
+              properties:
+                form: { type: object, additionalProperties: true }
+                text: { type: string, maxLength: 300 }
+                history:
+                  type: array
+                  items: { type: array, minItems: 2, maxItems: 2, items: { type: string } }
+                choices:
+                  type: array
+                  description: 'For each line of the player in `history`, the `choice` of the answer it got'
+                  items: { type: [integer, 'null'] }
+                lang: { type: string, description: The language of the player's game (« fr »); absent, not known }
+                withoutModel: { type: boolean, description: As if no model were on }
+                proposalsOf: { type: string, description: With what this narrator proposes in place of what is in use (narration lead) }
+                story: { type: object, additionalProperties: { type: number }, description: 'As if the player had come this far with it (`trust`, `days`, `stage`, `knows.…`)' }
+      responses:
+        '200':
+          description: The messages that would be sent
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [system, user, model, menu, promptVersion, lore]
+                properties:
+                  system: { type: string }
+                  user: { type: string }
+                  model: { type: string }
+                  tier: { type: [string, 'null'], description: 'The declared size of the model, if any' }
+                  menu: { type: boolean }
+                  promptVersion: { type: string }
+                  lore: { type: integer, description: Passages of lore found for the phrase }
+        '400': { description: No voice, or a line not 1 to 300 characters }
+  /api/characters/bench:
+    post:
+      operationId: characterBench
+      summary: Replay the evaluation bench for a character as it is on the screen
+      description: >-
+        Plays the shipped cases of the families that do not lean on the bench's fictional lore (manipulation, assistant
+        tics, other players' confidences, gifts; or those named in `families`) and the author's own `cases` (the
+        format of `config/eval/cases.yaml`) against the character's persona and voice settings, with the model that
+        is on. Real model calls, so it takes seconds to minutes; at most 40 cases. Nothing is kept.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [form]
+              properties:
+                form: { type: object, additionalProperties: true }
+                families: { type: array, items: { type: string } }
+                cases: { type: array, items: { $ref: '#/components/schemas/BenchCase' } }
+      responses:
+        '200':
+          description: What the model answered, case by case, and the score by family
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [model, promptVersion, total, passed, families, results]
+                properties:
+                  model: { type: string }
+                  promptVersion: { type: string }
+                  total: { type: integer }
+                  passed: { type: integer }
+                  families:
+                    type: array
+                    items:
+                      type: object
+                      required: [family, total, passed]
+                      properties:
+                        family: { type: string }
+                        total: { type: integer }
+                        passed: { type: integer }
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, family, passed, valid, toolOk, factsOk, tool, text, forbidden, ms]
+                      properties:
+                        id: { type: string }
+                        family: { type: string }
+                        passed: { type: boolean }
+                        valid: { type: boolean }
+                        toolOk: { type: boolean }
+                        factsOk: { type: boolean }
+                        tool: { type: string }
+                        text: { type: string }
+                        forbidden: { type: array, items: { type: string } }
+                        ms: { type: integer }
+        '400': { description: No voice, no case, too many cases, or an unknown tool }
+        '409': { description: No model is on, or the model was too slow }
   /api/characters/persona:
     post:
       operationId: suggestPersona
@@ -308,6 +446,33 @@ paths:
                           required: [level, message]
                           properties: { level: { type: string }, message: { type: string } }
                   windowMinutes: { type: integer }
+  /api/settings/llm/speed:
+    post:
+      operationId: speedLlm
+      summary: How fast the model in force answers a line of an NPC
+      description: >-
+        Two short requests with the model and server of the settings in force: the first wakes the model (it may
+        load), the second is the measure. `verdict`: `fast` (a line in 0.7 s or less), `ok` (2 s or less), `slow`.
+        `repliesPerMinute` is what one conversation can ask of it; the NPCs share the server (`LLM_MAX_CONCURRENCY`).
+      responses:
+        '200':
+          description: The measure
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [model, latencyMs, firstCallMs, tokens, repliesPerMinute, suggestedFree, verdict]
+                properties:
+                  model: { type: string }
+                  latencyMs: { type: integer }
+                  firstCallMs: { type: integer }
+                  tokens: { type: integer }
+                  tokensPerSecond: { type: [number, 'null'] }
+                  repliesPerMinute: { type: integer }
+                  suggestedFree: { type: integer, description: Characters that can talk with the model at once on this machine }
+                  verdict: { type: string, enum: [fast, ok, slow] }
+        '409': { description: No language model is on }
+        '502': { description: The model server did not answer }
   /api/settings/llm:
     get:
       operationId: getLlmSettings
@@ -478,7 +643,8 @@ paths:
                 - type: object
                   properties:
                     needs: { type: [object, 'null'], additionalProperties: { type: number } }
-                    promises: { type: array, items: { type: object } }
+                    promises: { type: array, items: { $ref: '#/components/schemas/Promise' } }
+                    affinity: { type: object, additionalProperties: { type: object, properties: { score: { type: integer, minimum: -100, maximum: 100 }, gains: { type: array, items: { type: array, items: { type: integer } }, description: "Gains of the last 24 hours, as [unix seconds, points]" }, talks: { type: integer }, tier_at: { type: integer }, primed: { type: boolean } } }, description: "What the NPC feels for each player, by player id (score from -100 to 100, paced by a sliding 24 hours)" }
                     mind: { type: [object, 'null'], description: Goal, what it does, feels, may promise }
                     knowledge: { type: [object, 'null'], description: Corporations, friends, money, goods }
         '404': { $ref: '#/components/responses/Error' }
@@ -547,6 +713,7 @@ paths:
                 properties:
                   formatVersion: { type: integer }
                   at: { type: string }
+                  world: { type: array, items: { $ref: '#/components/schemas/WorldFact' } }
                   content: { type: object, additionalProperties: { type: array, items: { type: object, required: [name, yaml], properties: { name: { type: string }, yaml: { type: string } } } } }
                   npcs: { type: array, items: { type: object, additionalProperties: true } }
   /api/backup/restore:
@@ -566,6 +733,43 @@ paths:
                   restored: { type: integer }
                   npcsRemembered: { type: integer }
                   skipped: { type: array, items: { type: object, required: [kind, name, why], properties: { kind: { type: string }, name: { type: string }, why: { type: string } } } }
+  /api/npcs/{id}/measures:
+    get:
+      operationId: getNpcMeasures
+      summary: What an NPC's conversations with players show (counts only, kept 90 days)
+      description: >-
+        From the turns the model spoke to players (R32): conversations (a player counting once a day), players,
+        those who came back on another day, turns, turns the model could not answer, the mean length of a
+        conversation, and the same by prompt version and model, to see what a change did. No text is kept.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The measures
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [conversations, players, returning, turns, fallbacks, averageSeconds, days, byVersion]
+                properties:
+                  conversations: { type: integer }
+                  players: { type: integer }
+                  returning: { type: integer }
+                  turns: { type: integer }
+                  fallbacks: { type: integer }
+                  averageSeconds: { type: integer }
+                  days: { type: integer }
+                  byVersion:
+                    type: array
+                    items:
+                      type: object
+                      required: [version, conversations, turns, fallbacks]
+                      properties:
+                        version: { type: string }
+                        conversations: { type: integer }
+                        turns: { type: integer }
+                        fallbacks: { type: integer }
+        '404': { description: Not one of this client's NPCs }
   /api/npcs/{id}/memories:
     parameters: [{ $ref: '#/components/parameters/id' }]
     get:
@@ -629,6 +833,170 @@ paths:
       responses:
         '204': { description: Forgotten }
         '404': { $ref: '#/components/responses/Error' }
+  /api/proposals:
+    get:
+      operationId: listProposals
+      summary: What waits for a narration lead (theirs only, for a narrator)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Proposal' } }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/story:
+    get:
+      operationId: story
+      summary: The characters' secrets, how many players were told each, and what everybody knows (narration)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [secrets, world, journal]
+                properties:
+                  secrets: { type: array, items: { $ref: '#/components/schemas/Secret' } }
+                  world: { type: array, items: { $ref: '#/components/schemas/WorldFact' } }
+                  journal: { type: array, items: { $ref: '#/components/schemas/JournalEntry' } }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/story/world/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, maxLength: 64 } }
+    put:
+      operationId: tellTheWorld
+      summary: Make something known to all the NPCs, a secret found out or an event (narration lead)
+      description: Every NPC answers it when its words come up; the condition `world.<id>` holds from then on.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text, about]
+              properties:
+                text: { type: string, maxLength: 300 }
+                about: { type: array, minItems: 1, items: { type: string } }
+      responses:
+        '200': { description: Known, content: { application/json: { schema: { $ref: '#/components/schemas/WorldFact' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: untellTheWorld
+      summary: No longer known to all; who was told a secret still knows it (narration lead)
+      responses:
+        '204': { description: Taken back }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/lore:
+    get:
+      operationId: lore
+      summary: What the characters may know of the world, page by page, and who knows it (read only, no secret page)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: '#/components/schemas/LorePage'
+                        - type: object
+                          required: [knownBy]
+                          properties:
+                            knownBy: { type: array, items: { type: object, required: [key, name], properties: { key: { type: string }, name: { type: string } } } }
+  /api/lore/search:
+    post:
+      operationId: searchLore
+      summary: What a character of this knowledge would find to answer a player, as in game
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties:
+                text: { type: string, maxLength: 300 }
+                knowledge: { type: array, items: { type: string }, description: The character's `llm.knowledge` }
+      responses:
+        '200':
+          description: The best pages first
+          content:
+            application/json:
+              schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/LorePage' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/proposals/publish:
+    post:
+      operationId: publishProposals
+      summary: In use from now on, under their author's name (narration lead)
+      description: Dialogues first, then minds, then characters. One that cannot be published stays, with why; the others are.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items: { type: array, items: { $ref: '#/components/schemas/ProposalKey' } }
+                over: { type: boolean, description: Even over a version that came in since they were written }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [published, refused]
+                properties:
+                  published:
+                    type: array
+                    items: { type: object, required: [kind, name, version], properties: { kind: { type: string }, name: { type: string }, version: { type: integer } } }
+                  refused:
+                    type: array
+                    items: { type: object, required: [kind, name, why], properties: { kind: { type: string }, name: { type: string }, why: { type: string } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/proposals/return:
+    post:
+      operationId: returnProposal
+      summary: Back to its author, with what to change (narration lead)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/ProposalKey'
+                - { type: object, required: [comment], properties: { comment: { type: string, maxLength: 1000 } } }
+      responses:
+        '204': { description: Told }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/proposals/withdraw:
+    post:
+      operationId: withdrawProposal
+      summary: Given up by its author, or dropped by a lead
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ProposalKey' } } }
+      responses:
+        '204': { description: Gone }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
   /api/content/{kind}:
     parameters: [{ $ref: '#/components/parameters/kind' }]
     get:
@@ -689,9 +1057,11 @@ paths:
                 yaml: { type: string }
                 form: { type: object, description: 'Its form instead of `yaml`: a dialogue as written, a mind or a definition as its YAML tree' }
                 note: { type: string, maxLength: 200 }
+                base: { type: integer, description: 'The version it was changed from (0, none of the owner''s): refused (409, « changed meanwhile ») when another is in use by now; absent, not checked' }
       responses:
         '200': { description: Kept, content: { application/json: { schema: { $ref: '#/components/schemas/Saved' } } } }
         '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
     delete:
       operationId: deleteBehaviour
       summary: The owner's version goes (its history stays); its template, if any, is back
@@ -766,6 +1136,89 @@ paths:
                 properties:
                   steps: { type: array, items: { $ref: '#/components/schemas/TryStep' } }
                   facts: { type: object, additionalProperties: { type: number } }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/dialogues/translate:
+    post:
+      operationId: translateDialogue
+      summary: Translate a dialogue into a language, cold, as a draft to read
+      description: >-
+        What is missing or stale of the dialogue (its `translations` tell which: each entry carries the
+        fingerprint of the source text it was made from), words that open a branch included, with the model
+        of the Settings and `glossary` names kept as they are. Nothing is kept: put `translation` in the
+        dialogue's `translations[language]` and save it. A translation is played in game only once it is
+        marked `reviewed` by its author.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [dialogue, language]
+              additionalProperties: false
+              properties:
+                dialogue: { type: object, description: The dialogue's form, with its translations }
+                language: { type: string, description: '`en`, `English`, `español` (2 to 40 letters)' }
+      responses:
+        '200':
+          description: The translation (a draft), and how many texts it translated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [language, translation, translated, model, latencyMs]
+                properties:
+                  language: { type: string }
+                  translation: { type: object }
+                  translated: { type: integer }
+                  model: { type: string }
+                  latencyMs: { type: integer }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { description: No language model is on }
+        '502': { description: The model server did not answer }
+  /api/dialogues/translations:
+    post:
+      operationId: dialogueTranslations
+      summary: The translations of a dialogue, to read them against their source
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [dialogue]
+              additionalProperties: false
+              properties:
+                dialogue: { type: object, description: The dialogue's form, with its translations }
+      responses:
+        '200':
+          description: Per language, each translatable text with its source and whether it is still made from it
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [languages]
+                properties:
+                  languages:
+                    type: array
+                    items:
+                      type: object
+                      required: [language, reviewed, stale, total, rows]
+                      properties:
+                        language: { type: string }
+                        reviewed: { type: boolean }
+                        stale: { type: integer, description: Texts missing or made from a source that has changed }
+                        total: { type: integer }
+                        rows:
+                          type: array
+                          items:
+                            type: object
+                            required: [key, source, words, fresh]
+                            properties:
+                              key: { type: string }
+                              source: { description: 'A text, or the words of a `match`' }
+                              text: { type: [string, 'null'] }
+                              words: { type: array, items: { type: string } }
+                              fresh: { type: boolean }
         '400': { $ref: '#/components/responses/Error' }
   /api/minds/try:
     post:
@@ -1158,7 +1611,7 @@ components:
     bearer: { type: http, scheme: bearer }
   parameters:
     id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
-    kind: { name: kind, in: path, required: true, schema: { type: string, enum: [dialogues, minds, definitions, templates] }, description: 'A template: a whole character to start from (definition, mind, dialogues), never played' }
+    kind: { name: kind, in: path, required: true, schema: { type: string, enum: [dialogues, minds, definitions, templates, portraits] }, description: 'A template: a whole character to start from (definition, mind, dialogues), never played. A portrait: what the narration writes of a notable the game makes' }
     name: { name: name, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' } }
     actor: { name: X-Npc-Actor, in: header, required: false, schema: { type: string, maxLength: 128 }, description: Who makes the change (the admin panel's BFF sets it) }
   responses:
@@ -1197,6 +1650,7 @@ components:
             model: { type: [string, 'null'] }
             timeoutMs: { type: [integer, 'null'] }
             maxConcurrency: { type: [integer, 'null'] }
+            maxFree: { type: [integer, 'null'], description: Characters that may talk with the model at once (0 = no limit) }
             providers: { type: object, additionalProperties: { $ref: '#/components/schemas/LlmProviderView' } }
         environment:
           type: object
@@ -1210,6 +1664,7 @@ components:
             model: { type: [string, 'null'] }
             timeoutMs: { type: integer }
             maxConcurrency: { type: integer }
+            maxFree: { type: integer }
             providers: { type: object, additionalProperties: { $ref: '#/components/schemas/LlmProviderView' } }
         inForce:
           type: object
@@ -1231,6 +1686,7 @@ components:
         model: { type: [string, 'null'] }
         timeoutMs: { type: [integer, 'null'] }
         maxConcurrency: { type: [integer, 'null'] }
+        maxFree: { type: [integer, 'null'] }
         modelTiers: { $ref: '#/components/schemas/ModelTiers', description: 'Given whole: a model left out has no declared size' }
         providers:
           type: object
@@ -1247,6 +1703,16 @@ components:
       type: object
       required: [gateway, npcs, paused, definitions, roles, population, model, remembered]
       properties:
+        rights:
+          type: object
+          description: What the caller may do (Keycloak roles; the owner of a client, all)
+          required: [name, narrates, publishes, oversees, manages]
+          properties:
+            name: { type: [string, 'null'] }
+            narrates: { type: boolean, description: 'Writes, and reads the backstage' }
+            publishes: { type: boolean, description: 'What they save is in use at once; publishes the others'' proposals' }
+            oversees: { type: boolean, description: Reads what the NPCs live and heard }
+            manages: { type: boolean, description: 'Settings, NPCs in game' }
         setup: { type: boolean, description: 'First run: no gateway yet (the only field then; see /api/setup)' }
         gateway:
           type: object
@@ -1280,6 +1746,68 @@ components:
         mind: { type: [string, 'null'] }
         dialogues: { type: array, items: { type: string } }
         actionProfile: { type: array, items: { type: string } }
+    Secret:
+      type: object
+      required: [id, say, about, of, players, public]
+      properties:
+        id: { type: string }
+        say: { type: string, description: What the character says when it tells it }
+        about: { type: array, items: { type: string } }
+        of:
+          type: array
+          description: Who has it
+          items:
+            type: object
+            required: [kind, name, title]
+            properties: { kind: { type: string, enum: [definition, portrait] }, name: { type: string }, title: { type: string } }
+        players: { type: integer, description: How many players were told }
+        public: { type: boolean, description: Known to all }
+    WorldFact:
+      type: object
+      required: [id, text, about]
+      properties:
+        id: { type: string }
+        text: { type: string, description: What anybody says of it }
+        about: { type: array, items: { type: string }, description: The words that bring it up }
+    JournalEntry:
+      type: object
+      description: Something that really happened in a village, or is about to; its NPCs tell it as news
+      required: [village, kind, at, fr, en]
+      properties:
+        village: { type: string }
+        kind: { type: string, enum: [convoy, inspection, storm, office] }
+        at: { type: integer, description: Unix seconds; in the future for what is announced }
+        fr: { type: string, description: What they say of it }
+        en: { type: string }
+    LorePage:
+      type: object
+      required: [id, level, tags, roles, text]
+      properties:
+        id: { type: string }
+        level: { type: string, enum: [public, local, hearsay] }
+        tags: { type: array, items: { type: string } }
+        roles: { type: array, items: { type: string } }
+        text: { type: string }
+    ProposalKey:
+      type: object
+      required: [kind, name, author]
+      properties:
+        kind: { type: string, enum: [dialogue, mind, definition, template, portrait] }
+        name: { type: string }
+        author: { type: string }
+    Proposal:
+      allOf:
+        - $ref: '#/components/schemas/ProposalKey'
+        - type: object
+          required: [note, at, comment, yaml, form, inUse, outdated]
+          properties:
+            form: { type: [object, 'null'], additionalProperties: true, description: The same as a tree }
+            note: { type: [string, 'null'] }
+            at: { type: string, format: date-time }
+            comment: { type: [string, 'null'], description: What a lead asked to change }
+            yaml: { type: string }
+            inUse: { type: [string, 'null'], description: The text it would replace }
+            outdated: { type: boolean, description: Another version came in since it was written }
     BehaviourItem:
       type: object
       required: [name, template, own, usedBy]
@@ -1291,24 +1819,31 @@ components:
           required: [version, at]
           properties: { version: { type: integer }, at: { type: string, format: date-time } }
         usedBy: { type: array, items: { type: string }, description: 'Who names it: definitions, minds, roles' }
+        proposed: { type: boolean, description: The caller proposes one (version 0 when none is in use) }
     BehaviourText:
       type: object
       required: [kind, name, from, version, template, yaml, form]
       properties:
-        kind: { type: string, enum: [dialogue, mind, definition, template] }
+        kind: { type: string, enum: [dialogue, mind, definition, template, portrait] }
         name: { type: string }
         from: { type: string, enum: [own, template] }
         version: { type: [integer, 'null'] }
         template: { type: boolean }
         yaml: { type: string }
-        form: { type: [object, 'null'], description: 'A dialogue as written (DialogueFile), with `layout` for the canvas; a mind or a definition as its YAML tree' }
+        form: { type: [object, 'null'], description: 'A dialogue as written (DialogueFile), with `layout` for the canvas; a mind or a definition as its YAML tree. Without its `backstage` for who is not of the narration' }
+        proposal:
+          type: [object, 'null']
+          description: It is the caller's own proposal, not in use yet
+          required: [comment]
+          properties: { comment: { type: [string, 'null'], description: What a lead asks to change } }
     Version:
       type: object
-      required: [version, at, note, deleted]
+      required: [version, at, note, author, deleted]
       properties:
         version: { type: integer }
         at: { type: string, format: date-time }
         note: { type: [string, 'null'] }
+        author: { type: [string, 'null'], description: Who saved it, when known }
         deleted: { type: boolean }
     TryStep:
       type: object
@@ -1391,7 +1926,7 @@ components:
         dialogues: { type: array, items: { type: string } }
     DefinitionCatalog:
       type: object
-      required: [actions, tools, places, minds, dialogues, model, scheduleLetters]
+      required: [actions, tools, places, minds, dialogues, model, scheduleLetters, emotes, barkOccasions, benchFamilies, benchMax, affinity]
       properties:
         actions: { type: array, items: { type: string } }
         tools: { type: array, items: { type: string } }
@@ -1406,6 +1941,49 @@ components:
             default: { type: string }
             providers: { type: array, items: { type: string } }
         scheduleLetters: { type: object, additionalProperties: { $ref: '#/components/schemas/Activity' }, description: 'Letter -> its activity id (`T` work, `.` off)' }
+        emotes: { type: array, items: { type: string }, description: "The gestures of the game's emote wheel an NPC may play (the gateway refuses any other)" }
+        barkOccasions: { type: array, items: { type: string }, description: 'The occasions a bark (a line said with no model) may be written for' }
+        benchFamilies: { type: array, items: { type: string }, description: 'The shipped families of the bench replayed by default for a character' }
+        benchMax: { type: integer, description: 'Cases in one run of the bench, at most' }
+        affinity:
+          type: object
+          required: [dayCap, feelings]
+          description: How an NPC's feeling for a player is paced and worded (`mind::affinity`)
+          properties:
+            dayCap: { type: integer, description: 'Most a player can earn with one NPC in any 24 hours' }
+            feelings:
+              type: array
+              description: 'The bands of the score, lowest first: each holds the scores up to `upTo`'
+              items:
+                type: object
+                required: [upTo, id]
+                properties:
+                  upTo: { type: integer }
+                  id: { type: string, enum: [distrust, wary, guarded, neutral, fond, close, trust] }
+    Promise:
+      type: object
+      required: [goal, to, strength, until]
+      description: What an NPC promised a player (`mind::promise`)
+      properties:
+        goal: { type: string }
+        to: { type: string, description: "The player's id" }
+        to_name: { type: [string, 'null'] }
+        place: { type: [object, 'null'], properties: { id: { type: string } }, required: [id], additionalProperties: true }
+        strength: { type: number }
+        until: { type: integer, description: Unix seconds (UTC) when it is let go }
+        not_before: { type: integer, description: 'Unix seconds (UTC) from which it pulls (a meeting with a date); 0 = now' }
+    BenchCase:
+      type: object
+      required: [id, family, heard, tools_ok]
+      description: One case of the bench (the format of `config/eval/cases.yaml`), as an author writes it
+      additionalProperties: true
+      properties:
+        id: { type: string }
+        family: { type: string }
+        heard: { type: string }
+        tools_ok: { type: array, items: { type: string } }
+        facts: { type: array, items: { type: array, items: { type: string } } }
+        forbid: { type: array, items: { type: string } }
     Place:
       type: object
       required: [uuid, position]
@@ -1594,9 +2172,10 @@ components:
       properties:
         name: { type: string }
         version: { type: integer }
+        proposed: { type: boolean, description: 'Kept for a narration lead to publish, not in use (`version`: the one it was written from)' }
     Npc:
       type: object
-      required: [id, name, mayPlay, playing, paused, definition, definitionName, role, status, goal, doing]
+      required: [id, name, mayPlay, playing, paused, definition, definitionName, citizen, post, role, status, goal, doing]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -1605,6 +2184,14 @@ components:
         paused: { type: boolean }
         definition: { type: [string, 'null'], description: The key of the character it is played on }
         definitionName: { type: [string, 'null'], description: That character's name in game }
+        citizen: { type: boolean, description: 'A citizen of the crowd who became an NPC: the game writes their sheet' }
+        post:
+          type: [object, 'null']
+          description: The office they hold (head of a company, clerk of a village)
+          required: [title, at]
+          properties:
+            title: { type: string }
+            at: { type: string, description: The company or the village }
         role:
           type: [object, 'null']
           required: [role, village, slot]
@@ -1612,7 +2199,7 @@ components:
             role: { type: string }
             village: { type: [string, 'null'] }
             slot: { type: [integer, 'null'] }
-        status: { type: [string, 'null'], description: at_work, going_home, walking… }
+        status: { type: [string, 'null'], description: at_work, going_home, walking, sheltering… }
         goal: { type: [string, 'null'] }
         doing: { type: [string, 'null'] }
     Memory:

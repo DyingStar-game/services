@@ -76,6 +76,12 @@ impl HorizonSender {
         self.tx.send(v).await.map_err(|e| NpcError::WebSocket(format!("send channel closed: {e}")))
     }
 
+    /// Send one of the acts a client may do ([`crate::gateway::act::Act`]), as the game message it stands for:
+    /// the one place that message's shape is written. `my_uuid`: the NPC's own player id (a line is signed with it).
+    pub async fn act(&self, act: &crate::gateway::act::Act, my_uuid: &str) -> Result<()> {
+        self.send("player", "client_action", act.to_message(my_uuid)).await
+    }
+
     /// Test-only constructor.
     #[doc(hidden)]
     pub fn __test_new(tx: mpsc::Sender<Value>) -> Self {

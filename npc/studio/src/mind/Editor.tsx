@@ -1,3 +1,4 @@
+import { saveOver } from '../ui/saveOver';
 import { useEffect, useMemo, useState } from 'react';
 import { api, type MindCatalog } from '../api';
 import { t, tx, type Key } from '../i18n';
@@ -70,7 +71,8 @@ export default function MindEditor({ name, fresh, onClose }: { name: string; fre
     try {
       const moved = await movedSituations(name, m);
       if (moved.length && !(await dialogs.confirm({ title: t('preview.title'), body: movedBody(moved), confirm: t('preview.save') }))) return;
-      const r = await api.save('minds', name, { form: m, note: note.trim() || undefined });
+      const r = await saveOver(dialogs, 'minds', name, { form: m, note: note.trim() || undefined }, version);
+      if (!r) return setMessage({ text: t('conflict.kept'), bad: true });
       setVersion(r.version);
       setFrom('own');
       setDirty(false);
