@@ -5,7 +5,7 @@
 //! session is the gateway's own ([`super::body`]).
 
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
@@ -33,7 +33,8 @@ use uuid::Uuid;
 use super::{
     body::{Body, Live, Request},
     control::{
-        bound_text, check_hello, AckResult, ClientMessage, GameClock, QueryKind, RosterNpc, ServerMessage, MAX_FRAME,
+        bound_text, check_hello, roster_pages, AckResult, ClientMessage, GameClock, QueryKind, RosterNpc,
+        ServerMessage, MAX_FRAME, ROSTER_PAGES,
     },
     link::{self, Link},
     now_s,
@@ -326,8 +327,9 @@ pub async fn listen_webtransport(
 /// Built once per connection: the room its largest variant takes does not matter.
 #[allow(clippy::large_enum_variant)]
 enum Welcome {
-    /// The token's NPCs; the channel then serves its client's requests.
-    Manage(db::gateway_tokens::Token),
+    /// The token's NPCs; the channel then serves its client's requests. `pages`:
+    /// the client reads them in several messages.
+    Manage { token: db::gateway_tokens::Token, pages: bool },
     Play {
         id: Uuid,
         view: RemoteView,
@@ -350,7 +352,9 @@ async fn welcome(st: &AppState, hello: ClientMessage) -> std::result::Result<Wel
     let ClientMessage::Hello { version, capabilities, key, npc, .. } = hello else { return bad("hello expected") };
     let pool = st.mgr.pool();
     let Ok(Some(token)) = db::gateway_tokens::by_key(pool, &key).await else { return bad("unknown key") };
-    let Some(id) = npc else { return Ok(Welcome::Manage(token)) };
+    let Some(id) = npc else {
+        return Ok(Welcome::Manage { token, pages: capabilities.iter().any(|c| c == ROSTER_PAGES) });
+    };
     if !matches!(db::gateway_tokens::plays(pool, &key, id).await, Ok(true)) {
         return bad("this token does not play this NPC");
     }
@@ -390,17 +394,42 @@ const MANAGE_IDLE: Duration = Duration::from_secs(30);
 
 /// The token's NPCs, then its client's requests: declare, release, export,
 /// claim. Each is checked against the token (its NPCs, its limit).
-async fn manage(st: &AppState, token: &db::gateway_tokens::Token, l: &mut Link<ClientMessage, ServerMessage>) {
+async fn manage(
+    st: &AppState,
+    token: &db::gateway_tokens::Token,
+    pages: bool,
+    l: &mut Link<ClientMessage, ServerMessage>,
+) {
     let Ok(npcs) = db::gateway_tokens::roster(st.mgr.pool(), token).await else {
         let _ = l.tx.send(ServerMessage::Refused { reason: "unavailable".into() }).await;
         return;
     };
     let mut roster = Vec::with_capacity(npcs.len());
-    for (id, name, may_play) in npcs {
-        roster.push(roster_npc(st, id, name, may_play).await);
+    // One clock per planet: a token may hold thousands of NPCs.
+    let mut clocks: HashMap<Option<String>, GameClock> = HashMap::new();
+    for (id, name, may_play, planet) in npcs {
+        let clock = match clocks.get(&planet) {
+            Some(c) => *c,
+            None => {
+                let c = GameClock::read(&st.mgr.svc.clock_for(planet.as_deref()).await.2);
+                clocks.insert(planet, c);
+                c
+            }
+        };
+        roster.push(RosterNpc { id, name, clock, may_play });
     }
-    if l.tx.send(ServerMessage::Roster { npcs: roster, max_npcs: token.max_npcs as u32 }).await.is_err() {
+    let messages = roster_pages(roster, token.max_npcs as u32);
+    if messages.len() > 1 && !pages {
+        // It would take the first page for the whole, and forget its other NPCs.
+        warn!(token = %token.label, "gateway client refused: too old for a roster of this size");
+        let reason = "too many NPCs for this client: update it".into();
+        let _ = l.tx.send(ServerMessage::Refused { reason }).await;
         return;
+    }
+    for m in messages {
+        if l.tx.send(m).await.is_err() {
+            return;
+        }
     }
     let by = format!("token {}", token.label);
     for _ in 0..MAX_REQUESTS {
@@ -549,8 +578,8 @@ async fn serve(st: AppState, mut l: Link<ClientMessage, ServerMessage>) {
         _ => String::new(),
     };
     let (id, view, login, planet, spec, vehicles, services, limits) = match welcome(&st, hello).await {
-        Ok(Welcome::Manage(token)) => {
-            manage(&st, &token, &mut l).await;
+        Ok(Welcome::Manage { token, pages }) => {
+            manage(&st, &token, pages, &mut l).await;
             return;
         }
         Ok(Welcome::Play { id, view, login, planet, spec, vehicles, services, limits }) => {

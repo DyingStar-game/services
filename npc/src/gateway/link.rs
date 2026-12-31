@@ -16,6 +16,11 @@ use wtransport::{Connection, RecvStream, SendStream};
 
 use super::control::MAX_FRAME;
 
+/// The peer would refuse it: it is not sent, and whoever wrote it must know.
+fn too_large(bytes: usize) {
+    tracing::error!(bytes, max = MAX_FRAME, "message too large for the gateway's channel: not sent");
+}
+
 const QUEUE: usize = 64;
 /// How long a closing side waits for the other.
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
@@ -68,6 +73,7 @@ where
         while let Some(o) = out_rx.recv().await {
             let Ok(t) = serde_json::to_string(&o) else { continue };
             if t.len() > MAX_FRAME {
+                too_large(t.len());
                 continue;
             }
             match time::timeout(WRITE_TIMEOUT, sink.send(frame(t))).await {
@@ -142,6 +148,7 @@ where
         while let Some(o) = out_rx.recv().await {
             let Ok(b) = serde_json::to_vec(&o) else { continue };
             if b.len() > MAX_FRAME {
+                too_large(b.len());
                 continue;
             }
             if o.lossy() && conn.max_datagram_size().is_some_and(|m| b.len() <= m) {

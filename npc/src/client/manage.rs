@@ -11,7 +11,7 @@ use super::ClientConfig;
 use crate::{
     error::{NpcError, Result},
     gateway::{
-        control::{ClientMessage, RosterNpc, ServerMessage, PROTOCOL_VERSION},
+        control::{ClientMessage, RosterNpc, ServerMessage, PROTOCOL_VERSION, ROSTER_PAGES},
         link::Link,
     },
     npc::provision::Declaration,
@@ -40,15 +40,24 @@ impl Manager {
         let hello = ClientMessage::Hello {
             version: env!("CARGO_PKG_VERSION").into(),
             protocol: PROTOCOL_VERSION,
-            capabilities: Vec::new(),
+            capabilities: vec![ROSTER_PAGES.into()],
             key: cfg.key.clone(),
             npc: None,
         };
         link.tx.send(hello).await.map_err(|_| lost())?;
-        match time::timeout(TIMEOUT, link.rx.recv()).await {
-            Ok(Some(ServerMessage::Roster { npcs, max_npcs })) => Ok(Self { link, next: 0, npcs, max: max_npcs }),
-            Ok(Some(ServerMessage::Refused { reason })) => Err(NpcError::Forbidden(reason)),
-            _ => Err(lost()),
+        // All of it or nothing: an NPC missing from the list is one the client forgets.
+        let mut held = Vec::new();
+        loop {
+            match time::timeout(TIMEOUT, link.rx.recv()).await {
+                Ok(Some(ServerMessage::Roster { npcs, max_npcs, more })) => {
+                    held.extend(npcs);
+                    if !more {
+                        return Ok(Self { link, next: 0, npcs: held, max: max_npcs });
+                    }
+                }
+                Ok(Some(ServerMessage::Refused { reason })) => return Err(NpcError::Forbidden(reason)),
+                _ => return Err(lost()),
+            }
         }
     }
 
@@ -162,7 +171,42 @@ pub fn numbered_name(first: &str, taken: impl Fn(&str) -> bool) -> (String, Stri
 
 #[cfg(test)]
 mod tests {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
     use super::*;
+    use crate::gateway::control::{roster_pages, GameClock};
+
+    /// A gateway that answers one `Hello` with `pages`, then hangs up.
+    async fn answering(pages: Vec<ServerMessage>) -> Result<Manager> {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/gateway/control", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut ws = tokio_tungstenite::accept_async(l.accept().await.unwrap().0).await.unwrap();
+            let hello = ws.next().await.unwrap().unwrap().into_text().unwrap();
+            let ClientMessage::Hello { capabilities, .. } = serde_json::from_str(&hello).unwrap() else { panic!() };
+            assert!(capabilities.iter().any(|c| c == ROSTER_PAGES));
+            for p in pages {
+                ws.send(Message::Text(serde_json::to_string(&p).unwrap())).await.unwrap();
+            }
+            let _ = ws.close(None).await;
+        });
+        Manager::open(&ClientConfig::reaching(vec![url], "k".into(), false)).await
+    }
+
+    #[tokio::test]
+    async fn a_roster_in_several_messages_is_read_whole_or_not_at_all() {
+        let clock = GameClock { day: 0, hour: 1.0, rotation_h: 24.0, rota_days: 7, rate: 1.0 };
+        let npcs: Vec<RosterNpc> = (0..2500)
+            .map(|i| RosterNpc { id: Uuid::new_v4(), name: format!("Prénom Nom-{i}"), clock, may_play: true })
+            .collect();
+        let mut pages = roster_pages(npcs.clone(), 500);
+        assert!(pages.len() > 1);
+        let m = answering(pages.clone()).await.unwrap();
+        assert_eq!((m.npcs, m.max), (npcs, 500));
+        pages.pop();
+        assert!(answering(pages).await.is_err(), "cut short: no partial list");
+    }
 
     #[test]
     fn numbered_names_take_the_first_free_letter() {

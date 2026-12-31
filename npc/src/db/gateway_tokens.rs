@@ -272,12 +272,14 @@ pub async fn npcs(pool: &PgPool, id: Uuid) -> Result<Vec<Uuid>> {
 }
 
 /// The NPCs a token holds, with their names, and whether each may be in game
-/// now: nobody while the global switch is off, nor one barred by moderation.
-pub async fn roster(pool: &PgPool, t: &Token) -> Result<Vec<(Uuid, String, bool)>> {
+/// now: nobody while the global switch is off, nor one barred by moderation; and
+/// the planet each lives on, if set.
+pub async fn roster(pool: &PgPool, t: &Token) -> Result<Vec<(Uuid, String, bool, Option<String>)>> {
     Ok(sqlx::query_as(
         "SELECT n.id, n.display_name,
                 COALESCE((SELECT npcs_enabled FROM settings LIMIT 1), FALSE)
-                AND NOT COALESCE(m.quarantined, FALSE) AND NOT COALESCE(m.banned, FALSE)
+                AND NOT COALESCE(m.quarantined, FALSE) AND NOT COALESCE(m.banned, FALSE),
+                n.planet
          FROM gateway_token_npcs g JOIN npcs n ON n.id = g.npc_id
          LEFT JOIN npc_moderation m ON m.npc_id = n.id
          WHERE g.token_id = $1
@@ -329,9 +331,13 @@ mod tests {
         crate::db::moderation::set_quarantined(&pool, b, true).await.unwrap();
         let off = roster(&pool, &t).await.unwrap();
         assert_eq!(off.len(), 2);
-        assert!(off.iter().all(|(_, _, may)| !may), "global switch off: listed, none may play");
+        assert!(off.iter().all(|(_, _, may, _)| !may), "global switch off: listed, none may play");
         crate::db::settings::set_enabled(&pool, true, None).await.unwrap();
-        let may: Vec<(Uuid, bool)> = roster(&pool, &t).await.unwrap().into_iter().map(|(i, _, m)| (i, m)).collect();
+        sqlx::query("UPDATE npcs SET planet = 'tarsis_3' WHERE id = $1").bind(a).execute(&pool).await.unwrap();
+        let listed = roster(&pool, &t).await.unwrap();
+        let planet = |id| listed.iter().find(|n| n.0 == id).unwrap().3.as_deref();
+        assert_eq!((planet(a), planet(b)), (Some("tarsis_3"), None));
+        let may: Vec<(Uuid, bool)> = listed.iter().map(|(i, _, m, _)| (*i, *m)).collect();
         assert!(may.contains(&(a, true)) && may.contains(&(b, false)), "the quarantined one stays out");
 
         // Handed over to another client.
