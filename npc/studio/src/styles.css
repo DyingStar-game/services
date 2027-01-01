@@ -10,6 +10,7 @@
   --line: #2a2a3a;
   --line-strong: #3a3a4e;
   --accent: #ffba08;
+  --parleur: #38bdf8;
   --accent-ink: #0d0d14;
   --accent-soft: rgba(255, 186, 8, 0.12);
   --ok: #22c55e;
@@ -89,6 +90,13 @@ ol.steps li.on { background: var(--accent-soft); color: var(--accent); font-weig
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 6px; }
 .card.live { border-left: 4px solid var(--ok); }
+.card.parleur { border-style: dashed; border-color: var(--parleur); }
+.card.parleur.live { border-left-style: solid; }
+.card details ul { margin: 4px 0; padding-left: 18px; }
+.tag.parleur { background: color-mix(in srgb, var(--parleur) 18%, transparent); color: var(--parleur); }
+.tag.notable { background: var(--accent-soft); color: var(--accent); }
+.cast { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0 14px; }
+.parleurs { margin-top: 24px; }
 .card h2 { margin: 0; }
 .card .now { margin: 4px 0; }
 .card footer { display: flex; gap: 6px; flex-wrap: wrap; margin-top: auto; }

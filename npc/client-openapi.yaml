@@ -698,10 +698,44 @@ paths:
         '201': { description: Taken, content: { application/json: { schema: { $ref: '#/components/schemas/Npc' } } } }
         '404': { description: Unknown or expired code, $ref: '#/components/responses/Error' }
         '409': { description: Over the limit, or changed hands, $ref: '#/components/responses/Error' }
+  /api/characters/delete:
+    post:
+      operationId: deleteCast
+      summary: Delete characters, what only they named, and their NPCs
+      description: >-
+        The characters named in `keys`, or all of the owner's with `everything` (and then the notables' portraits and
+        the NPCs left without a character). Notables and citizens the game made are never touched.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                keys: { type: array, items: { type: string } }
+                everything: { type: boolean }
+      responses:
+        '200':
+          description: What went
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [characters, npcs, failed]
+                properties:
+                  characters: { type: integer }
+                  npcs: { type: integer }
+                  failed: { type: array, items: { type: object, required: [name, why], properties: { name: { type: string }, why: { type: string } } } }
+        '403': { description: Narration lead role required, $ref: '#/components/responses/Error' }
+        '404': { description: Not a character of yours, $ref: '#/components/responses/Error' }
   /api/backup:
     get:
       operationId: backup
       summary: Everything this client keeps, as one file (behaviours' latest versions, each NPC's memory); nobody is moved
+      parameters:
+        - { name: memories, in: query, required: false, schema: { type: boolean }, description: 'false: without what players told the NPCs, to take the characters to another client' }
+        - { name: keys, in: query, required: false, schema: { type: string }, description: 'Only these characters (keys, comma separated), with their minds and dialogues' }
       responses:
         '200':
           description: The backup
@@ -2175,7 +2209,7 @@ components:
         proposed: { type: boolean, description: 'Kept for a narration lead to publish, not in use (`version`: the one it was written from)' }
     Npc:
       type: object
-      required: [id, name, mayPlay, playing, paused, definition, definitionName, citizen, post, role, status, goal, doing]
+      required: [id, name, mayPlay, playing, paused, definition, definitionName, citizen, profile, post, role, status, goal, doing]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -2185,6 +2219,10 @@ components:
         definition: { type: [string, 'null'], description: The key of the character it is played on }
         definitionName: { type: [string, 'null'], description: That character's name in game }
         citizen: { type: boolean, description: 'A citizen of the crowd who became an NPC: the game writes their sheet' }
+        profile:
+          type: string
+          enum: [character, parleur, citizen, notable]
+          description: 'parleur: only lends its body to the citizens players talk to; citizen: a citizen who became an NPC; notable: a body the universe asked for'
         post:
           type: [object, 'null']
           description: The office they hold (head of a company, clerk of a village)
