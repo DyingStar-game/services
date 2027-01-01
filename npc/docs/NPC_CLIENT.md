@@ -311,7 +311,7 @@ Mémoire : `read_memories`, `forget_memory`, `list_unheard`, `forget_unheard`. T
 `set_llm_settings`, `test_llm`. Planning et villages : `list_schedule_patterns`,
 `get_schedule_pattern`, `save_schedule_pattern`, `delete_schedule_pattern`, `import_schedule`,
 `schedule_legend`, `get_activity_actions`, `set_activity_actions`, `list_villages`,
-`set_workplace`, `delete_workplace`. Sauvegarde : `backup`, `restore`, `delete_characters`. Règle : une route ajoutée à
+`set_workplace`, `delete_workplace`. Sauvegarde : `backup`, `restore`, `delete_characters`, `clear_old_npcs`. Règle : une route ajoutée à
 l'API pour le studio reçoit son outil MCP. Ressources : la documentation des formats
 (`npc://docs/dialogues`, `npc://docs/minds`, `npc://docs/client`). Un comportement invalide
 est refusé avec la raison, pour que l'assistant corrige.
@@ -640,7 +640,9 @@ joueurs** (`GET /api/backup?memories=false`, `&keys=a,b` pour quelques-uns) ; «
 remet dans l'autre client, dont les PNJ sont alors créés dans son jeu. « Tout supprimer » télécharge
 d'abord cet export puis efface les personnages, leurs dialogues, les portraits des notables et leurs
 PNJ (`POST /api/characters/delete`) ; les notables et habitants que le jeu a créés restent. Les parleurs
-ont leur propre section sur cette page.
+ont leur propre section sur cette page. Les PNJ d'avant le studio, désactivés et sans personnage, ne
+s'exportent pas ; « Supprimer les anciens PNJ désactivés » les retire du jeu par paquets de 100
+(`POST /api/npcs/clear-old`).
 
 **Mode simple et avancé.** Le studio commence en mode simple : un personnage se décrit par sa
 personnalité, sa journée, ses buts et son caractère. Le mode avancé (menu de la barre latérale) ajoute

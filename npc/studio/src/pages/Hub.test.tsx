@@ -170,4 +170,21 @@ describe('my NPCs', () => {
     expect(screen.getByText('Paul Roc')).toBeTruthy();
     expect(screen.queryByText('Zoé Vernier')).toBeNull();
   });
+
+  it('deletes the old paused NPCs batch after batch, even with no character', async () => {
+    const npcs = answers['GET /api/npcs'] as { items: Record<string, unknown>[] };
+    let left = 2;
+    const api = mockApi({
+      ...answers,
+      'GET /api/npcs': { max: 10, items: [{ ...npcs.items[0], paused: true }] },
+      'POST /api/npcs/clear-old': () => ({ released: 1, remaining: --left, failed: [] }),
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Supprimer les anciens PNJ désactivés (1)…' }));
+    const ask = screen.getByRole('alertdialog');
+    fireEvent.change(within(ask).getByRole('textbox'), { target: { value: 'TOUT SUPPRIMER' } });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Supprimer pour de bon' }));
+    expect(await screen.findByText('2 anciens PNJ supprimés.')).toBeTruthy();
+    expect(api.writes()).toHaveLength(2);
+  });
 });

@@ -464,6 +464,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/npcs/clear-old": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete the paused NPCs of before the studio, a batch at a time
+         * @description Those paused, never declared by this client and played on no character; parleurs, notables and citizens stay. At most 100 a call: call again while `remaining` is above 0.
+         */
+        post: operations["clearOldNpcs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/backup": {
         parameters: {
             query?: never;
@@ -2860,6 +2880,35 @@ export interface operations {
             403: components["responses"]["Error"];
             /** @description Not a character of yours */
             404: components["responses"]["Error"];
+        };
+    };
+    clearOldNpcs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What went, and what is left */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        released: number;
+                        remaining: number;
+                        failed: {
+                            name: string;
+                            why: string;
+                        }[];
+                    };
+                };
+            };
+            /** @description Narration lead role required */
+            403: components["responses"]["Error"];
         };
     };
     backup: {

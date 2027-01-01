@@ -274,6 +274,7 @@ fn tools() -> Vec<Value> {
         tool("import_npc", "Import an NPC", "Take an NPC another client exported (`package`, as export_npc gave it), optionally played on one of this client's definitions.", json!({ "package": { "type": "object" }, "definition": { "type": "string" } }), &["package"], write.clone()),
         tool("import_behaviour", "Import a behaviour", "Keep a behaviour someone shared (its YAML) as a new version of the owner's. A mind's or definition's name is required; a dialogue's is its id.", json!({ "kind": kind, "yaml": { "type": "string" }, "name": { "type": "string" } }), &["kind", "yaml"], write.clone()),
         tool("backup", "Back up the client", "All the owner's behaviours, and what each NPC remembers, as one JSON document, for restore. To take characters to another client: `memories: false` leaves out what players told them, `keys` (comma separated) takes only those.", json!({ "memories": { "type": "boolean" }, "keys": { "type": "string" } }), &[], read.clone()),
+        tool("clear_old_npcs", "Delete old NPCs", "Delete for good the paused NPCs of before the studio (no character, never declared by this client), 100 at a time: call again while `remaining` is above 0. Ask the owner first.", json!({}), &[], json!({ "readOnlyHint": false, "destructiveHint": true })),
         tool("delete_characters", "Delete characters", "Delete the characters `keys` (or `everything: true`), what only they named, and their NPCs with their memory. Back up first, and ask the owner.", json!({ "keys": { "type": "array", "items": { "type": "string" } }, "everything": { "type": "boolean" } }), &[], json!({ "readOnlyHint": false, "destructiveHint": true })),
         tool("restore", "Restore a backup", "Put a backup (`backup`, as the backup tool gave it) back: each behaviour as a new version (nothing is overwritten), memory and needs of NPCs that have none yet.", json!({ "backup": { "type": "object" } }), &["backup"], write.clone()),
         tool("list_unheard", "Sentences an NPC did not hear", "What was said near an NPC that it did not take in yet.", json!({ "id": id }), &["id"], read.clone()),
@@ -409,6 +410,7 @@ async fn call(api: &Api, name: &str, args: Value, who: &str) -> Result<Value, St
             super::content_delete(st(), Path((kind.clone(), name.clone()))).await.map_err(e)?;
             json!({ "deleted": { "kind": kind, "name": name } })
         }
+        "clear_old_npcs" => super::cast::clear_old(st()).await.map_err(e)?.0,
         "delete_characters" => {
             let b = serde_json::from_value(args.clone()).map_err(|x| x.to_string())?;
             super::cast::delete(st(), Json(b)).await.map_err(e)?.0
@@ -657,7 +659,7 @@ mod tests {
     #[test]
     fn every_tool_is_described_and_called() {
         let names: Vec<String> = tools().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
-        assert_eq!(names.len(), 54);
+        assert_eq!(names.len(), 55);
         for t in tools() {
             assert_eq!(t["inputSchema"]["type"], "object", "{}", t["name"]);
             assert!(t["description"].as_str().is_some_and(|d| d.len() > 10));

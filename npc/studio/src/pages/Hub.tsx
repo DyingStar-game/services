@@ -141,7 +141,8 @@ export default function Hub({ status }: { status: Status | null }) {
   };
   const takeCast = async (keys?: string[]) => {
     try {
-      say(t('hub.castExported', { n: await exportCast(keys) }));
+      const n = await exportCast(keys);
+      say(n ? t('hub.castExported', { n }) : t('hub.nothingToExport'), !n);
     } catch (e) {
       say(explain(e), true);
     }
@@ -172,6 +173,35 @@ export default function Hub({ status }: { status: Status | null }) {
     }
     setBusy(false);
     await loadChars();
+  };
+
+  /** The NPCs of before the studio, paused: a batch after another, until none is left. */
+  const old = npcs.filter((n) => n.paused && !n.definition && n.profile === 'character').length;
+  const clearOld = async () => {
+    const ok = await dialogs.confirm({
+      title: t('hub.clearOldTitle', { n: old }),
+      body: t('hub.clearOldBody'),
+      confirm: t('hub.deleteForGood'),
+      danger: true,
+      typeToConfirm: t('hub.deleteAllWord'),
+    });
+    if (!ok) return;
+    setBusy(true);
+    let done = 0;
+    try {
+      let r;
+      do {
+        r = await api.clearOldNpcs();
+        done += r.released;
+        say(t('hub.clearingOld', { n: done, left: r.remaining }));
+        // Nothing went this time: the game refuses what is left.
+      } while (r.remaining > 0 && r.released > 0);
+      say(r.remaining ? t('hub.notAllDeleted', { names: r.failed.slice(0, 5).map((f) => f.name).join(', ') }) : t('hub.clearedOld', { n: done }), !!r.remaining);
+      setNpcs((await api.npcs()).items);
+    } catch (e) {
+      say(explain(e), true);
+    }
+    setBusy(false);
   };
 
   /** Every character and its NPCs. A copy is downloaded first. */
@@ -459,6 +489,11 @@ export default function Hub({ status }: { status: Status | null }) {
           <button type="button" className="danger" disabled={busy || !chars.length} onClick={() => void deleteAll()}>
             {t('hub.deleteAll')}
           </button>
+          {old > 0 && (
+            <button type="button" className="danger" disabled={busy} onClick={() => void clearOld()}>
+              {t('hub.clearOld', { n: old })}
+            </button>
+          )}
           {busy && (
             <span className="muted small" role="status">
               {t('hub.working')}

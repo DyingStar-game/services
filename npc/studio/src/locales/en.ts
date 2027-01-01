@@ -383,6 +383,12 @@ export const en: Record<Key, string> = {
   "history.version": "Version {version}",
 
   // hub
+  "hub.clearOld": "Delete old paused NPCs ({n})…",
+  "hub.clearOldTitle": "Delete {n} old NPCs for good?",
+  "hub.clearOldBody": "The paused NPCs that have no character (those of before the studio) are deleted from the game, with their role and memories. No export holds them: this cannot be undone. Parleurs, notables and citizens turned NPCs stay. Keep this page open while they are deleted.",
+  "hub.clearingOld": "{n} deleted, {left} left…",
+  "hub.clearedOld": "{n} old NPCs deleted.",
+  "hub.nothingToExport": "No character to export: only the characters written in the studio are exported.",
   "hub.cast": "All NPCs:",
   "hub.exportAll": "Export all",
   "hub.exportShown": "Export those shown ({n})",
