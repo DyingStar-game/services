@@ -65,6 +65,8 @@ pub struct Plan {
     pub village_hour: Option<f64>,
     /// What it does, told before it is planned.
     pub effect: Text,
+    /// Whether one under way may be called off: only when calling it off puts back all it changed.
+    pub stoppable: bool,
 }
 
 /// It happens at an hour of the village's own day, which only who knows its sun can tell.

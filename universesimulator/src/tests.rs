@@ -1185,6 +1185,12 @@ async fn http_villages_and_auth(pool: PgPool) {
     let (_, body) = call(&st, "GET", events, &narrator, None).await;
     assert!(may_all(&body, true));
     assert_eq!(body["kinds"][2]["plan"]["villageHour"], 10.0);
+    // An inspection under way may be stopped; a convoy that has passed may not.
+    for (kind, stopped) in [("inspection", StatusCode::NO_CONTENT), ("convoy", StatusCode::CONFLICT)] {
+        let past: Uuid = sqlx::query_scalar("INSERT INTO planned_events (village_id, kind, starts_at, planned_by) VALUES ($1, $2, now() - interval '1 minute', 'test') RETURNING id").bind(id(V2)).bind(kind).fetch_one(&st.pool).await.unwrap();
+        assert_eq!(call(&st, "DELETE", &format!("{events}/{past}"), &narrator, None).await.0, stopped, "{kind}");
+        sqlx::query("DELETE FROM planned_events WHERE id = $1").bind(past).execute(&st.pool).await.unwrap();
+    }
     assert_eq!(call(&st, "POST", events, &moderator, plan("breakdown", id(V2), None)).await.0, StatusCode::FORBIDDEN);
     assert_eq!(call(&st, "POST", events, &narrator, plan("riot", id(V2), None)).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(call(&st, "POST", events, &narrator, plan("inspection", id(V2), Some(now + 60))).await.0, StatusCode::BAD_REQUEST, "told two hours ahead");

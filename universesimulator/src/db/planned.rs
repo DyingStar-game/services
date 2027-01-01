@@ -87,11 +87,11 @@ pub async fn get(pool: &PgPool, id: Uuid) -> Result<Option<PlannedEvent>> {
     Ok(sqlx::query_as(&format!("SELECT {COLS} FROM {FROM} WHERE p.id = $1 AND p.cancelled_at IS NULL")).bind(id).fetch_optional(pool).await?)
 }
 
-/// Only what has not come yet; returns how many were cancelled.
+/// Never what we have begun: its effects are made. Returns how many were cancelled.
 pub async fn cancel(pool: &PgPool, ids: &[Uuid], by: &str) -> Result<u64> {
     let done = sqlx::query(
         "UPDATE planned_events SET cancelled_at = now(), cancelled_by = $2
-         WHERE id = ANY($1) AND cancelled_at IS NULL AND begun_at IS NULL AND starts_at > now()",
+         WHERE id = ANY($1) AND cancelled_at IS NULL AND begun_at IS NULL",
     )
     .bind(ids)
     .bind(by)

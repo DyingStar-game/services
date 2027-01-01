@@ -2910,7 +2910,7 @@ components:
           description: How people may plan one; null when they may not
     EventPlan:
       type: object
-      required: [allowed, ahead, apart, farthest, villageHour, effect]
+      required: [allowed, ahead, apart, farthest, villageHour, effect, stoppable]
       properties:
         allowed:
           type: boolean
@@ -2929,6 +2929,9 @@ components:
           description: The hour (0 to 24) of the village's own day it comes at, when it has one
         effect:
           $ref: '#/components/schemas/EventText'
+        stoppable:
+          type: boolean
+          description: Whether one under way may be called off
     NewEvent:
       type: object
       additionalProperties: false

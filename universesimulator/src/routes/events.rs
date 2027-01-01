@@ -47,6 +47,7 @@ pub struct PlanTold {
     pub farthest: i64,
     pub village_hour: Option<f64>,
     pub effect: Text,
+    pub stoppable: bool,
 }
 
 fn seconds(hours: f64) -> i64 {
@@ -70,6 +71,7 @@ pub async fn list(State(st): State<AppState>, Extension(c): Extension<Caller>, Q
                 ahead: seconds(p.ahead_h),
                 apart: seconds(p.apart_h),
                 farthest: plan::FARTHEST_DAYS * 86_400,
+                stoppable: p.stoppable,
                 village_hour: p.village_hour,
                 effect: p.effect,
             }),

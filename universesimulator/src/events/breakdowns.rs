@@ -24,6 +24,7 @@ impl Source for Breakdowns {
                 ahead_h: 0.0,
                 apart_h: 0.0,
                 village_hour: None,
+                stoppable: false,
                 effect: Text {
                     en: "A machine of the village stops until a player repairs it. The treasury pays the repair 1,500 credits.",
                     fr: "Une machine du village s'arr\u{ea}te jusqu'\u{e0} ce qu'un joueur la r\u{e9}pare. Le tr\u{e9}sor paie la r\u{e9}paration 1 500 cr\u{e9}dits.",

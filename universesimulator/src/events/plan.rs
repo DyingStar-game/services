@@ -91,16 +91,35 @@ pub async fn plan(st: &AppState, fed: &Federation, by: &Caller, village: Uuid, n
     Ok(made)
 }
 
-/// Calls off what has not begun of these.
+/// Calls off what has not begun of these, and what is under way of a kind that may be stopped.
 async fn cancel(st: &AppState, by: &Caller, events: &[PlannedEvent]) -> Result<()> {
     by.require_narration()?;
-    let ids: Vec<Uuid> = events.iter().map(|e| e.id).collect();
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let mut ids = Vec::new();
+    for event in events {
+        if event.starts_at.unix_timestamp() > now || under_way(st, event, now).await? {
+            ids.push(event.id);
+        }
+    }
     let gone = planned::cancel(&st.pool, &ids, &by.label()).await?;
     if gone == 0 {
         return Err(AppError::conflict("EVENT_BEGUN", "nothing is left to call off"));
     }
     info!(events = ?ids, gone, by = %by.label(), "events called off");
     Ok(())
+}
+
+/// Whether one that has come still goes on and may be stopped.
+async fn under_way(st: &AppState, event: &PlannedEvent, now: i64) -> Result<bool> {
+    let Some(source) = SOURCES.iter().find(|s| {
+        let kind = s.kind();
+        kind.id == event.kind && kind.plan.is_some_and(|p| p.stoppable)
+    }) else {
+        return Ok(false);
+    };
+    let Some(village) = world::get_village(&st.pool, event.village_id).await? else { return Ok(false) };
+    let settings = population::load_settings(&st.pool).await?.for_village(village.id, village.village_type.as_deref());
+    Ok(source.told(event, &settings).to > Some(now))
 }
 
 pub async fn cancel_event(st: &AppState, by: &Caller, id: Uuid) -> Result<()> {

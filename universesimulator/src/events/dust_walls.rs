@@ -115,6 +115,7 @@ impl Source for DustWalls {
                 ahead_h: SHAPE.lead_s / 3600.0,
                 apart_h: 0.5,
                 village_hour: None,
+                stoppable: false,
                 effect: Text {
                     en: "A wall of dust 20 km wide and 1.5 km high runs over the village. Its alarm sounds and every player there sees it. It is over about 13 minutes later.",
                     fr: "Un mur de poussi\u{e8}re de 20 km de large et 1,5 km de haut passe sur le village. L'alarme sonne et tous les joueurs sur place le voient. C'est fini environ 13 minutes plus tard.",

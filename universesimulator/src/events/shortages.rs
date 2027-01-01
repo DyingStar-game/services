@@ -29,6 +29,7 @@ impl Source for Shortages {
                 ahead_h: 0.0,
                 apart_h: 24.0,
                 village_hour: None,
+                stoppable: false,
                 effect: Text {
                     en: "The good the village has most of runs out at once. Deliveries are ordered to bring it back above its threshold, paid by the treasury as usual.",
                     fr: "Le bien dont le village a le plus s'\u{e9}puise d'un coup. Des livraisons sont command\u{e9}es pour revenir au-dessus de son seuil, pay\u{e9}es par le tr\u{e9}sor comme d'habitude.",

@@ -29,6 +29,7 @@ impl Source for Convoys {
                 ahead_h: events::CONVOY_AHEAD_H,
                 apart_h: APART_H,
                 village_hour: Some(HOUR.at),
+                stoppable: false,
                 effect: Text {
                     en: "Refugees come to work in the village, and those who came with the convoy before leave. It is talked of there for days. No money moves.",
                     fr: "Des r\u{e9}fugi\u{e9}s viennent travailler au village, et ceux du convoi pr\u{e9}c\u{e9}dent repartent. On en parle sur place pendant des jours. Aucun argent ne bouge.",
