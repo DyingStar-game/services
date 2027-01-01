@@ -716,7 +716,7 @@ paths:
     get:
       tags:
       - Admin views
-      operationId: listMachines
+      operationId: listVillageMachines
       summary: The machines of the villages the game server listed in the last day
       parameters:
         - {name: village, in: query, schema: {$ref: '#/components/schemas/Uuid'}}
