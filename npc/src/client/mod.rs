@@ -252,7 +252,10 @@ async fn keep_declared(
             }
             Err(e) => {
                 warn!(error = %e, definition = %definition, "NPC not declared");
-                break;
+                // Its name is taken or refused: the others still come. Anything else would fail them all.
+                if !matches!(e, NpcError::Conflict(_) | NpcError::BadRequest(_)) {
+                    break;
+                }
             }
         }
     }

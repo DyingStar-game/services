@@ -173,6 +173,9 @@ export const api = {
   lore: () => call<Reply<'lore'>>('GET', '/api/lore'),
   searchLore: (text: string, knowledge: string[]) => call<Reply<'searchLore'>>('POST', '/api/lore/search', { text, knowledge }),
   backup: () => call<Reply<'backup'>>('GET', '/api/backup'),
+  /** The characters to take to another client: without what players told them; `keys`: only those. */
+  exportCast: (keys?: string[]) => call<Reply<'backup'>>('GET', `/api/backup?memories=false${keys ? `&keys=${enc(keys.join(','))}` : ''}`),
+  deleteCast: (b: Body<'deleteCast'>) => call<Reply<'deleteCast'>>('POST', '/api/characters/delete', b),
   restoreBackup: (file: unknown) => call<Reply<'restoreBackup'>>('POST', '/api/backup/restore', file),
   exportYaml: (kind: string, name: string) => call<string>('GET', `${content(kind, name)}/export`),
   importYaml: (kind: string, yaml: string, name?: string) =>

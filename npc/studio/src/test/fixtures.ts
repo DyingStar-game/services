@@ -23,8 +23,8 @@ export const answers: Record<string, unknown> = {
   'GET /api/npcs': {
     max: 5,
     items: [
-      { id: 'a', name: 'Zoé Vernier', mayPlay: true, playing: true, paused: false, definition: null, role: { role: 'villager', village: 'M1', slot: null }, status: 'walking', goal: 'wander', doing: null },
-      { id: 'b', name: 'Paul Roc', mayPlay: true, playing: false, paused: true, definition: 'garde', definitionName: 'Paul Roc', role: null, status: null, goal: null, doing: null },
+      { id: 'a', name: 'Zoé Vernier', profile: 'character', mayPlay: true, playing: true, paused: false, definition: null, role: { role: 'villager', village: 'M1', slot: null }, status: 'walking', goal: 'wander', doing: null },
+      { id: 'b', name: 'Paul Roc', profile: 'character', mayPlay: true, playing: false, paused: true, definition: 'garde', definitionName: 'Paul Roc', role: null, status: null, goal: null, doing: null },
     ],
   },
   'GET /api/names/check': { free: true },
