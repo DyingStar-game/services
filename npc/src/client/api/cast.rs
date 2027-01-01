@@ -170,29 +170,27 @@ mod tests {
     use super::*;
     use crate::gateway::control::GameClock;
 
-    fn api() -> impl std::future::Future<Output = Api> {
-        async {
-            let shared = Arc::new(Shared {
-                store: Arc::new(crate::client::store::Store::in_memory().await.unwrap()),
-                roles: None,
-                schedule: std::sync::RwLock::new(Arc::new(crate::schedule::Schedule::empty())),
-                workforce: Default::default(),
-                minds: Default::default(),
-                dialogues: Default::default(),
-                social: Default::default(),
-                models: Default::default(),
-                board: Default::default(),
-                overrides: Default::default(),
-            });
-            Api {
-                cfg: Arc::new(ClientConfig::reaching(vec![], "k".into(), false)),
-                shared,
-                token: None,
-                loopback: true,
-                tickets: Default::default(),
-                oidc: None,
-                admin_url: None,
-            }
+    async fn api() -> Api {
+        let shared = Arc::new(Shared {
+            store: Arc::new(crate::client::store::Store::in_memory().await.unwrap()),
+            roles: None,
+            schedule: std::sync::RwLock::new(Arc::new(crate::schedule::Schedule::empty())),
+            workforce: Default::default(),
+            minds: Default::default(),
+            dialogues: Default::default(),
+            social: Default::default(),
+            models: Default::default(),
+            board: Default::default(),
+            overrides: Default::default(),
+        });
+        Api {
+            cfg: Arc::new(ClientConfig::reaching(vec![], "k".into(), false)),
+            shared,
+            token: None,
+            loopback: true,
+            tickets: Default::default(),
+            oidc: None,
+            admin_url: None,
         }
     }
 
