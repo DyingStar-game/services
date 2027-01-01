@@ -11,7 +11,7 @@ use crate::auth::Caller;
 use crate::db::{scenarios::{self as scenarios_db, Scenario, Step}, world::get_village};
 use crate::error::{AppError, Result};
 use tracing::info;
-use crate::db::catalog;
+use crate::db::{catalog, machines as machines_db};
 use crate::events::{self, dust_walls, plan::{self, Wanted}, scenarios, Event, Family, Text, SOURCES};
 use crate::state::AppState;
 
@@ -129,6 +129,30 @@ pub async fn call_dust_wall(State(st): State<AppState>, Extension(c): Extension<
     let Position { x, y, z } = body.position;
     dust_walls::call(&st, &fed, [x, y, z], OffsetDateTime::now_utc().unix_timestamp()).await?;
     info!(x, y, z, by = %c.label(), "dust wall called");
+    Ok(StatusCode::CREATED)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MachinesQuery {
+    pub village: Option<Uuid>,
+    pub id: Option<Uuid>,
+}
+
+pub async fn machines(State(st): State<AppState>, Query(q): Query<MachinesQuery>) -> Result<Json<Value>> {
+    Ok(Json(json!({ "machines": machines_db::seen(&st.pool, q.village, q.id).await? })))
+}
+
+/// The machine someone chose breaks down, and not one the simulator draws. As any breakdown: one at a
+/// time in a village, and the next tick offers its repair.
+pub async fn break_down(State(st): State<AppState>, Extension(c): Extension<Caller>, Path(id): Path<Uuid>) -> Result<StatusCode> {
+    c.require_narration()?;
+    let machine = machines_db::seen(&st.pool, None, Some(id)).await?.pop().ok_or_else(|| AppError::NotFound(format!("machine {id}")))?;
+    if machines_db::seen(&st.pool, Some(machine.village_id), None).await?.iter().any(|m| m.broken) {
+        return Err(AppError::conflict("EVENT_IMPOSSIBLE", "a machine of this village is broken already"));
+    }
+    machines_db::break_machine(&st.pool, id).await?;
+    info!(machine = %id, by = %c.label(), "machine broken");
     Ok(StatusCode::CREATED)
 }
 

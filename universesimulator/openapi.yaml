@@ -712,6 +712,39 @@ paths:
           description: Not of the narration teams
         '409':
           description: No air carries dust there
+  /api/admin/machines:
+    get:
+      tags:
+      - Admin views
+      operationId: listMachines
+      summary: The machines of the villages the game server listed in the last day
+      parameters:
+        - {name: village, in: query, schema: {$ref: '#/components/schemas/Uuid'}}
+        - {name: id, in: query, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '200':
+          description: They
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Machines'
+  /api/admin/machines/{id}/break:
+    post:
+      tags:
+      - Admin views
+      operationId: breakMachine
+      summary: This machine breaks down (narration teams)
+      parameters:
+        - {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '201':
+          description: Broken
+        '403':
+          description: Not of the narration teams
+        '404':
+          description: Not a machine the game server listed lately
+        '409':
+          description: A machine of its village is broken already
   /api/admin/events/{id}:
     delete:
       tags:
@@ -2951,6 +2984,20 @@ components:
         stoppable:
           type: boolean
           description: Whether one under way may be called off
+    Machines:
+      type: object
+      required: [machines]
+      properties:
+        machines:
+          type: array
+          items:
+            type: object
+            required: [id, villageId, kind, broken]
+            properties:
+              id: {$ref: '#/components/schemas/Uuid'}
+              villageId: {$ref: '#/components/schemas/Uuid'}
+              kind: {type: string, description: 'A slug the game gives: crusher, refinery, kiosk...'}
+              broken: {type: boolean}
     NewDustWall:
       type: object
       additionalProperties: false

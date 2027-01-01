@@ -1285,6 +1285,21 @@ async fn http_villages_and_auth(pool: PgPool) {
     assert_eq!(call(&st, "POST", "/api/admin/dust-walls", &moderator, anywhere()).await.0, StatusCode::FORBIDDEN);
     assert_eq!(call(&st, "POST", "/api/admin/dust-walls", &narrator, anywhere()).await.0, StatusCode::CREATED);
     assert_eq!(fake.with(|s| s.items.values().filter(|i| i.object_type == "dust_wall").count()), 2);
+    // A machine someone chose, one at a time in its village.
+    let fed = catalog::list_federations(&st.pool).await.unwrap().remove(0);
+    let (one, other) = (Uuid::new_v4(), Uuid::new_v4());
+    for (machine, kind) in [(one, "crusher"), (other, "refinery")] {
+        crate::db::machines::upsert(&st.pool, machine, fed.id, id(V3), kind).await.unwrap();
+    }
+    let (_, body) = call(&st, "GET", &format!("/api/admin/machines?village={}", id(V3)), &narrator, None).await;
+    assert_eq!(body["machines"].as_array().unwrap().len(), 2, "{body}");
+    let breaks = |machine: Uuid| format!("/api/admin/machines/{machine}/break");
+    assert_eq!(call(&st, "POST", &breaks(one), &moderator, None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&st, "POST", &breaks(Uuid::new_v4()), &narrator, None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(call(&st, "POST", &breaks(one), &narrator, None).await.0, StatusCode::CREATED);
+    assert_eq!(call(&st, "POST", &breaks(other), &narrator, None).await.1["error"], "EVENT_IMPOSSIBLE");
+    let (_, body) = call(&st, "GET", &format!("/api/admin/machines?id={one}"), &narrator, None).await;
+    assert_eq!(body["machines"][0]["broken"], true, "{body}");
     let again = json!({ "villageId": id(V3), "kind": "dust_wall" });
     assert_eq!(call(&st, "POST", events, &narrator, Some(again)).await.1["error"], "EVENT_TOO_CLOSE", "one made already counts");
     // Stopped on the way: what has begun stays, the rest does not come.
