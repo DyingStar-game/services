@@ -53,6 +53,8 @@ pub struct VillageUpdate {
     pub active: Option<bool>,
     /// Must be one of the village's warehouses.
     pub main_warehouse_id: Option<Uuid>,
+    /// Inhabitants from now on; what the village has lived is kept.
+    pub population: Option<i64>,
 }
 
 pub async fn update_village(State(st): State<AppState>, Extension(c): Extension<Caller>, Path(id): Path<Uuid>, Json(body): Json<VillageUpdate>) -> Result<Json<world::Village>> {
@@ -67,6 +69,12 @@ pub async fn update_village(State(st): State<AppState>, Extension(c): Extension<
     }
     if let Some(active) = body.active {
         world::set_village_active(&st.pool, id, active).await?;
+    }
+    if let Some(n) = body.population {
+        if !(0..=1_000_000).contains(&n) {
+            return Err(AppError::BadRequest("population must be between 0 and 1000000".into()));
+        }
+        crate::db::population::set_population(&st.pool, id, n).await?;
     }
     Ok(Json(world::get_village(&st.pool, id).await?.ok_or_else(|| AppError::NotFound(format!("village {id}")))?))
 }

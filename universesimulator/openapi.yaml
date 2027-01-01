@@ -4742,6 +4742,11 @@ components:
         mainWarehouseId:
           $ref: '#/components/schemas/Uuid'
           description: One of the village warehouses
+        population:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          description: Inhabitants from now on; cohorts keep their shares, nothing is started over
     VillageStock:
       type: object
       required:

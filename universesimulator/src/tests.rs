@@ -1906,6 +1906,13 @@ async fn a_test_tier_starts_the_population_over_at_a_size_per_village(pool: PgPo
     simulation::tick(&st, true).await.unwrap();
     let cohorts = db::load_cohorts(&st.pool).await.unwrap();
     assert!(cohorts.values().all(|c| c.total() == 2000), "{cohorts:?}");
+    // A village is given inhabitants without starting over; its ages keep their shares.
+    let here = format!("/api/admin/villages/{}", id(V2));
+    let (status, said) = call(&st, "PUT", &here, &admin, Some(json!({ "population": 1234 }))).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    let (_, facts) = call(&st, "GET", &format!("/api/villages/{}/population", id(V2)), &admin, None).await;
+    assert_eq!(facts["total"], 1234);
+    assert_eq!(call(&st, "PUT", &here, &admin, Some(json!({ "population": -1 }))).await.0, StatusCode::BAD_REQUEST);
 }
 
 #[sqlx::test(migrations = "./migrations")]
