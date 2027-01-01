@@ -1343,6 +1343,13 @@ async fn http_villages_and_auth(pool: PgPool) {
     let (status, body) = call(&st, "PUT", &format!("/api/admin/villages/{}", id(V3)), &admin, Some(json!({ "mainWarehouseId": id(D3B) }))).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["mainWarehouseId"], id(D3B).to_string());
+    // What a game server says of its world is what an admin reads.
+    let report = json!({ "server": { "name": "server1", "players": 2, "zones": [{ "planet": "tarsis_3", "bounds": null }] },
+        "caves": [{ "planet": "tarsis_3", "id": "one", "name": "Grotte 1" }] });
+    let (status, _) = call(&st, "PUT", "/api/internal/game-map", &[SERVICE], Some(report)).await;
+    let held = (crate::db::game_map::servers(&st.pool).await.unwrap(), crate::db::game_map::caves(&st.pool).await.unwrap());
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!((held.0[0].players, held.1[0].plan["name"].clone()), (2, json!("Grotte 1")));
     // A move is ordered by an admin, and given once to the game server that holds the player.
     let player = Uuid::from_u128(0x77);
     let path = format!("/api/admin/players/{player}/move");

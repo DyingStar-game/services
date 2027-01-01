@@ -728,6 +728,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Machines'
+  /api/admin/game-map:
+    get:
+      tags: [admin]
+      operationId: getGameMap
+      summary: The world as the game servers hold it (their zones, the caves)
+      responses:
+        '200':
+          description: Servers heard of in the last 90 s, and the caves last reported
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GameMap' }
   /api/admin/players/{id}/move:
     post:
       tags: [admin]
@@ -4750,6 +4761,12 @@ components:
           description: Where deliveries and production go
         active:
           type: boolean
+    GameMap:
+      type: object
+      required: [servers, caves]
+      properties:
+        servers: { type: array, items: { type: object } }
+        caves: { type: array, items: { type: object } }
     Destination:
       type: object
       additionalProperties: false

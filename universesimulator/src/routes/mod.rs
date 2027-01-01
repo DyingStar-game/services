@@ -1,5 +1,6 @@
 //! REST API: public, player (`/api`), internal (`/api/internal`) and admin (`/api/admin`).
 
+pub mod game_map;
 pub mod admin;
 pub mod damages;
 pub mod deliveries;
@@ -61,6 +62,7 @@ pub fn build(st: AppState) -> Router {
         .route("/damages", put(damages::report))
         .route("/population/presence", put(population::put_presence))
         .route("/player-moves", post(moves::take))
+        .route("/game-map", put(game_map::report))
         .route("/population/kept", put(population::put_kept))
         .route("/population/embodiments", get(population::embodiments))
         .route("/population/embodiments/{id}", put(population::put_embodiment))
@@ -131,6 +133,7 @@ pub fn build(st: AppState) -> Router {
         .route("/machines", get(events::machines))
         .route("/machines/{id}/break", post(events::break_down))
         .route("/players/{id}/move", post(moves::order))
+        .route("/game-map", get(game_map::read))
         .route("/event-runs", post(events::play))
         .route("/event-runs/{id}", delete(events::stop))
         .route("/written-missions", get(written::list).post(written::write))
