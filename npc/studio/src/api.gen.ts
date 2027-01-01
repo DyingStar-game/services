@@ -444,6 +444,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/characters/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete characters, what only they named, and their NPCs
+         * @description The characters named in `keys`, or all of the owner's with `everything` (and then the notables' portraits and the NPCs left without a character). Notables and citizens the game made are never touched.
+         */
+        post: operations["deleteCast"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/backup": {
         parameters: {
             query?: never;
@@ -1790,6 +1810,11 @@ export interface components {
             definitionName: string | null;
             /** @description A citizen of the crowd who became an NPC: the game writes their sheet */
             citizen: boolean;
+            /**
+             * @description parleur: only lends its body to the citizens players talk to; citizen: a citizen who became an NPC; notable: a body the universe asked for
+             * @enum {string}
+             */
+            profile: "character" | "parleur" | "citizen" | "notable";
             /** @description The office they hold (head of a company, clerk of a village) */
             post: {
                 title: string;
@@ -2799,9 +2824,52 @@ export interface operations {
             409: components["responses"]["Error"];
         };
     };
-    backup: {
+    deleteCast: {
         parameters: {
             query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    keys?: string[];
+                    everything?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description What went */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        characters: number;
+                        npcs: number;
+                        failed: {
+                            name: string;
+                            why: string;
+                        }[];
+                    };
+                };
+            };
+            /** @description Narration lead role required */
+            403: components["responses"]["Error"];
+            /** @description Not a character of yours */
+            404: components["responses"]["Error"];
+        };
+    };
+    backup: {
+        parameters: {
+            query?: {
+                /** @description false: without what players told the NPCs, to take the characters to another client */
+                memories?: boolean;
+                /** @description Only these characters (keys, comma separated), with their minds and dialogues */
+                keys?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;

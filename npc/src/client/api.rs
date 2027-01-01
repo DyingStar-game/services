@@ -7,6 +7,7 @@
 //! (`NPC_CLIENT_API_TOKEN`) is required as soon as it listens elsewhere.
 
 mod behaviours;
+mod cast;
 mod lore;
 mod mcp;
 mod proposals;
@@ -336,6 +337,7 @@ fn router(state: Api) -> Router {
             .route("/api/names/suggest", get(suggest_name))
             .route("/api/characters/{key}/rename", post(rename_character))
             .route("/api/characters/talk", post(talk_to_character))
+            .route("/api/characters/delete", post(cast::delete))
             .route("/api/characters/prompt", post(character_prompt))
             .route("/api/characters/bench", post(character_bench))
             .route("/api/characters/persona", post(suggest_persona))
@@ -891,6 +893,13 @@ async fn view(api: &Api, npc: &RosterNpc) -> Result<Value> {
     let role = store.assignment(npc.id).await?.map(|a| json!({ "role": a.role, "village": a.village, "slot": a.slot }));
     let state = api.shared.board.lives.lock().unwrap().get(&npc.id).cloned();
     let summary = state.as_ref().and_then(|s| crate::mind::promise::summary(s));
+    let notable = declared.as_deref().is_some_and(|k| k.starts_with(super::embodiment::KEY_PREFIX));
+    let profile = match () {
+        _ if super::citizen::is_parleur(&npc.name) => "parleur",
+        _ if citizen.is_some() => "citizen",
+        _ if notable => "notable",
+        _ => "character",
+    };
     Ok(json!({
         "id": npc.id,
         "name": npc.name,
@@ -900,6 +909,7 @@ async fn view(api: &Api, npc: &RosterNpc) -> Result<Value> {
         "definition": played.map(|d| d.key().to_string()).or(declared).filter(|_| citizen.is_none()),
         "definitionName": played.map(|d| d.name.clone()).filter(|_| citizen.is_none()),
         "citizen": citizen.is_some(),
+        "profile": profile,
         "post": post,
         "role": role,
         "status": state.as_ref().map(|s| s.status()),
@@ -1131,23 +1141,37 @@ async fn import(State(api): State<Api>, Json(b): Json<ImportBody>) -> Result<(St
 
 /// Everything this client keeps, as one file to put away: its own characters, minds, dialogues
 /// and templates (their latest version) and what each NPC remembers. Unlike an NPC's export,
-/// nothing leaves the client: no transfer code, nobody is moved.
-async fn backup(State(api): State<Api>) -> Result<Response> {
-    let mut content = serde_json::Map::new();
+/// nothing leaves the client: no transfer code, nobody is moved. To take its characters to another
+/// client, `memories=false` leaves out what players told them, and `keys` takes only some.
+async fn backup(State(api): State<Api>, Query(q): Query<BackupQuery>) -> Result<Response> {
+    let mut kept = std::collections::BTreeMap::new();
     for kind in [Kind::Dialogue, Kind::Mind, Kind::Template, Kind::Definition, Kind::Portrait] {
-        let items: Vec<Value> = api
+        let items: Vec<(String, String)> = api
             .shared
             .store
             .latest(kind.key())
             .await?
             .into_iter()
-            .filter_map(|v| v.yaml.map(|y| json!({ "name": v.name, "yaml": proposals::seen(kind, y) })))
+            .filter_map(|v| v.yaml.map(|y| (v.name, proposals::seen(kind, y))))
             .collect();
-        content.insert(kind.key().into(), Value::Array(items));
+        kept.insert(kind.key().to_string(), items);
     }
-    let world = api.shared.store.world_facts().await?;
+    let some: Option<std::collections::HashSet<&str>> = q.keys.as_deref().map(|k| k.split(',').collect());
+    if let Some(keys) = &some {
+        cast::only(&mut kept, keys);
+    }
+    let content: serde_json::Map<String, Value> = kept
+        .into_iter()
+        .map(|(kind, items)| {
+            let items = items.into_iter().map(|(name, yaml)| json!({ "name": name, "yaml": yaml })).collect();
+            (kind, Value::Array(items))
+        })
+        .collect();
+    // Some characters only: not the whole world's story.
+    let world = if some.is_none() { api.shared.store.world_facts().await? } else { Vec::new() };
+    let remembering = if q.memories.unwrap_or(true) && some.is_none() { roster(&api).0 } else { Vec::new() };
     let mut npcs = Vec::new();
-    for n in roster(&api).0 {
+    for n in remembering {
         let p = api.shared.store.package(n.id, &n.name, "").await?;
         npcs.push(
             json!({ "npc": p.npc, "name": p.name, "memories": p.memories, "needs": p.needs, "promises": p.promises }),
@@ -1163,6 +1187,15 @@ async fn backup(State(api): State<Api>) -> Result<Response> {
         .header(header::CONTENT_DISPOSITION, "attachment; filename=\"npc-client-backup.json\"")
         .body(axum::body::Body::from(body))
         .map_err(|e| NpcError::Config(e.to_string()))
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BackupQuery {
+    /// Each NPC's memory and needs in the file (by default).
+    memories: Option<bool>,
+    /// Only these characters, by key, comma separated, with their minds and dialogues.
+    keys: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1395,7 +1428,7 @@ mod tests {
         };
         from.shared.store.unpack(&note).await.unwrap();
 
-        let resp = backup(State(from)).await.unwrap();
+        let resp = backup(State(from), Default::default()).await.unwrap();
         let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
         let file: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(file["content"]["dialogue"].as_array().unwrap().len(), 1, "a deleted one is not kept");

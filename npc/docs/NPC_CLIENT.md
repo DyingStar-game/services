@@ -311,7 +311,7 @@ Mémoire : `read_memories`, `forget_memory`, `list_unheard`, `forget_unheard`. T
 `set_llm_settings`, `test_llm`. Planning et villages : `list_schedule_patterns`,
 `get_schedule_pattern`, `save_schedule_pattern`, `delete_schedule_pattern`, `import_schedule`,
 `schedule_legend`, `get_activity_actions`, `set_activity_actions`, `list_villages`,
-`set_workplace`, `delete_workplace`. Sauvegarde : `backup`, `restore`. Règle : une route ajoutée à
+`set_workplace`, `delete_workplace`. Sauvegarde : `backup`, `restore`, `delete_characters`. Règle : une route ajoutée à
 l'API pour le studio reçoit son outil MCP. Ressources : la documentation des formats
 (`npc://docs/dialogues`, `npc://docs/minds`, `npc://docs/client`). Un comportement invalide
 est refusé avec la raison, pour que l'assistant corrige.
@@ -633,6 +633,14 @@ personnage, esprit, dialogue et modèle, et ce que chaque PNJ retient (souvenirs
 Rien ne quitte le client et personne n'est transféré — à l'inverse de l'export d'un PNJ, qui
 le fait changer de main. `POST /api/backup/restore` remet le tout comme de **nouvelles versions** (rien
 n'est écrasé) et ne rend la mémoire qu'aux PNJ qui n'en ont pas encore. Dans le studio : Réglages → Sauvegarde.
+
+**Emporter les PNJ ailleurs (local → preprod).** Sur « Mes PNJ », « Tout exporter » (ou « Exporter les
+affichés », selon le filtre) donne les personnages et leurs comportements, **sans les souvenirs des
+joueurs** (`GET /api/backup?memories=false`, `&keys=a,b` pour quelques-uns) ; « Importer des PNJ » les
+remet dans l'autre client, dont les PNJ sont alors créés dans son jeu. « Tout supprimer » télécharge
+d'abord cet export puis efface les personnages, leurs dialogues, les portraits des notables et leurs
+PNJ (`POST /api/characters/delete`) ; les notables et habitants que le jeu a créés restent. Les parleurs
+ont leur propre section sur cette page.
 
 **Mode simple et avancé.** Le studio commence en mode simple : un personnage se décrit par sa
 personnalité, sa journée, ses buts et son caractère. Le mode avancé (menu de la barre latérale) ajoute

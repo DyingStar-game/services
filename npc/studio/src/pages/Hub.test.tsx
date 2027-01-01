@@ -56,17 +56,63 @@ describe('my NPCs', () => {
     await waitFor(() => expect(location.hash).toBe('#/characters/garde'));
   });
 
-  it('deletes a character and its NPC together', async () => {
-    const api = mockApi({ ...answers, 'DELETE /api/content/definitions/garde': null, 'DELETE /api/npcs/b': null });
+  it('deletes a character and its NPCs in one call', async () => {
+    const api = mockApi({ ...answers, 'POST /api/characters/delete': { characters: 1, npcs: 1, failed: [] } });
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Supprimer Paul Roc' }));
     const ask = screen.getByRole('alertdialog', { name: 'Supprimer Paul Roc pour de bon ?' });
     fireEvent.change(within(ask).getByLabelText(/tapez « Paul Roc »/), { target: { value: 'Paul Roc' } });
     fireEvent.click(within(ask).getByRole('button', { name: 'Supprimer pour de bon' }));
-    // The character first, or the client would make its NPC again.
-    await waitFor(() =>
-      expect(api.writes().map((w) => w.call)).toEqual(['DELETE /api/content/definitions/garde', 'DELETE /api/npcs/b']),
-    );
+    await waitFor(() => expect(api.writes()).toEqual([{ call: 'POST /api/characters/delete', body: { keys: ['garde'] } }]));
+  });
+
+  it('keeps the parleurs apart, all of a definition on one card', async () => {
+    const parleur = (id: string, name: string, playing: boolean) => ({ id, name, profile: 'parleur', mayPlay: true, playing, paused: false, definition: 'parleur', definitionName: 'Parleur', citizen: false, post: null, role: null, status: null, goal: null, doing: null });
+    const npcs = answers['GET /api/npcs'] as { items: unknown[] };
+    mockApi({
+      ...answers,
+      'GET /api/npcs': { max: 10, items: [...npcs.items, parleur('c', 'Parleur A', true), parleur('d', 'Parleur B', false)] },
+      'GET /api/definitions': { items: [{ key: 'garde', name: 'Paul Roc' }, { key: 'parleur', name: 'Parleur' }] },
+      'GET /api/content/definitions': { items: [{ name: 'garde', own: { version: 1 } }, { name: 'parleur', own: { version: 1 } }] },
+    });
+    render(<App />);
+    const list = await screen.findByRole('list', { name: 'Parleurs' });
+    const card = within(list).getByRole('link', { name: 'Parleur' }).closest('li') as HTMLElement;
+    expect(card.textContent).toContain('2 PNJ');
+    expect(card.textContent).toContain('1 sur 2 en jeu');
+    expect(within(card).getByRole('link', { name: 'Parleur B' })).toBeTruthy();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filtrer : profil' }), { target: { value: 'character' } });
+    expect(screen.queryByRole('list', { name: 'Parleurs' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Exporter les affichés (1)' })).toBeTruthy();
+  });
+
+  it('deletes all only once the words are typed, after a copy is taken', async () => {
+    const api = mockApi({
+      ...answers,
+      'GET /api/backup': { formatVersion: 1, content: { definition: [{ name: 'garde', yaml: '' }] }, npcs: [] },
+      'POST /api/characters/delete': { characters: 1, npcs: 2, failed: [] },
+    });
+    URL.createObjectURL = () => 'blob:x';
+    URL.revokeObjectURL = () => {};
+    render(<App />);
+    await screen.findByRole('link', { name: 'Paul Roc' });
+    fireEvent.click(screen.getByRole('button', { name: 'Tout supprimer…' }));
+    const ask = screen.getByRole('alertdialog', { name: 'Supprimer tous les PNJ pour de bon ?' });
+    fireEvent.change(within(ask).getByRole('textbox'), { target: { value: 'TOUT SUPPRIMER' } });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Supprimer pour de bon' }));
+    await waitFor(() => expect(api.writes()).toEqual([{ call: 'POST /api/characters/delete', body: { everything: true } }]));
+    expect(api.calls.some((c) => c.path === '/api/backup?memories=false')).toBe(true);
+  });
+
+  it('imports a file of NPCs after asking, without anyone’s memories', async () => {
+    const api = mockApi({ ...answers, 'POST /api/backup/restore': { restored: 2, npcsRemembered: 0, skipped: [] } });
+    render(<App />);
+    const input = await screen.findByLabelText('Importer des PNJ…', { selector: 'input' });
+    const file = new File([''], 'pnj.json');
+    file.text = async () => JSON.stringify({ formatVersion: 1, content: { definition: [] }, npcs: [{ npc: 'x' }] });
+    fireEvent.change(input, { target: { files: [file] } });
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Importer des PNJ…' }));
+    await waitFor(() => expect(api.writes()).toEqual([{ call: 'POST /api/backup/restore', body: { formatVersion: 1, content: { definition: [] }, npcs: [] } }]));
   });
 
   it('makes a new NPC from a template and its name, nothing else to fill', async () => {

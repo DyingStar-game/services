@@ -5,23 +5,24 @@ import { NewCharacter, createCharacter, fileOf, templateOf, useTemplates } from 
 import { readFile } from '../character/model';
 import { useMode } from '../mode';
 import { explain, goal, label, role, status as statusLabel, postLabel } from '../labels';
-import { t } from '../i18n';
-import type { DefinitionForm } from '../definition/model';
-import { href, navigate, type Kind } from '../router';
+import { t, tx, type Key } from '../i18n';
+import { href, navigate } from '../router';
 import { useRights } from '../rights';
 import { useDialogs } from '../ui/dialogs';
 import { Notice, type Message } from '../ui/Notice';
 
-/** What a deleted character leaves behind: its mind and dialogues, when nobody else uses them (and none is shipped). */
-async function dropLeft(mind: string | undefined, dialogues: string[]) {
-  const drop = async (kind: Kind, names: string[]) => {
-    const all = (await api.content(kind)).items;
-    for (const n of names) if (all.some((i) => i.name === n && i.own && !i.template && !i.usedBy.length)) await api.remove(kind, n).catch(() => undefined);
-  };
-  const its = mind ? (await api.get<{ dialogues?: string[] }>('minds', mind).catch(() => null))?.form?.dialogues : undefined;
-  if (mind) await drop('minds', [mind]);
-  await drop('dialogues', [...new Set([...dialogues, ...(its ?? [])])]);
-}
+type Profile = Npc['profile'];
+const PROFILE_LABELS: Record<Profile, Key> = {
+  character: tx('hub.profile.character'),
+  parleur: tx('hub.profile.parleur'),
+  notable: tx('hub.profile.notable'),
+  citizen: tx('hub.profile.citizen'),
+};
+const PROFILES = Object.keys(PROFILE_LABELS) as Profile[];
+/** One card: a character and its NPCs in game (none yet, one, or several), or an NPC alone. */
+type Entry = { key: string; name: string; npcs: Npc[]; character: string | undefined; profile: Profile };
+/** The game knows a parleur by the start of its name. */
+const profileOf = (name: string, npc: Npc | undefined): Profile => npc?.profile ?? (name.startsWith('Parleur') ? 'parleur' : 'character');
 
 /**
  * My NPCs: each one a character (`#/characters/<key>`), played in game under its name, live;
@@ -40,9 +41,12 @@ export default function Hub({ status }: { status: Status | null }) {
   const [onOff, setOnOff] = useState<'all' | 'on' | 'off'>('all');
   const [inGame, setInGame] = useState<'all' | 'in' | 'out'>('all');
   const [roleOf, setRoleOf] = useState('');
+  const [profile, setProfile] = useState<'' | Profile>('');
+  const [busy, setBusy] = useState(false);
   const templates = useTemplates();
   const rights = useRights();
   const importInput = useRef<HTMLInputElement>(null);
+  const castInput = useRef<HTMLInputElement>(null);
   const sheetInput = useRef<HTMLInputElement>(null);
   const advanced = useMode() === 'advanced';
   const dialogs = useDialogs();
@@ -67,6 +71,12 @@ export default function Hub({ status }: { status: Status | null }) {
     void loadChars();
     return live(setNpcs, () => {});
   }, []);
+
+  // A character saved a moment ago comes into use at the client's next round: its NPCs then name it.
+  const named = [...new Set(npcs.flatMap((n) => (n.definition ? [n.definition] : [])))].sort().join();
+  useEffect(() => {
+    if (named.split(',').some((k) => k && !chars.some((c) => c.key === k))) void loadChars();
+  }, [named]);
 
   const say = (text: string, bad = false) => setMessage({ text, bad });
   const act = async (f: () => Promise<unknown>, done: string) => {
@@ -101,8 +111,8 @@ export default function Hub({ status }: { status: Status | null }) {
   };
 
   /**
-   * Deleted for good, its name typed back first: its character first (the client would
-   * make it again otherwise), then the NPC in game, with its memory.
+   * Deleted for good, its name typed back first: a character with all its NPCs in game (the client
+   * deletes the character first, or it would make them again), or an NPC alone.
    */
   const release = async (name: string, npc: Npc | undefined, character: string | undefined) => {
     const ok = await dialogs.confirm({
@@ -115,12 +125,76 @@ export default function Hub({ status }: { status: Status | null }) {
     if (!ok) return;
     await act(async () => {
       if (character) {
-        const its = (await api.get<DefinitionForm>('definitions', character).catch(() => null))?.form;
-        await api.remove('definitions', character);
-        await dropLeft(its?.mind, its?.dialogues ?? []);
-      }
-      if (npc) await api.release(npc.id);
+        const r = await api.deleteCast({ keys: [character] });
+        if (r.failed.length) throw new Error(t('hub.notAllDeleted', { names: r.failed.map((f) => f.name).join(', ') }));
+      } else if (npc) await api.release(npc.id);
     }, t('hub.nameDeleted', { name }));
+    await loadChars();
+  };
+
+  const stamp = () => new Date().toISOString().slice(0, 10);
+  /** The characters, their behaviours and the notables' portraits as one file, for another client. */
+  const exportCast = async (keys?: string[]) => {
+    const file = await api.exportCast(keys);
+    download(`pnj-${stamp()}.json`, JSON.stringify(file, null, 2));
+    return file.content.definition?.length ?? 0;
+  };
+  const takeCast = async (keys?: string[]) => {
+    try {
+      say(t('hub.castExported', { n: await exportCast(keys) }));
+    } catch (e) {
+      say(explain(e), true);
+    }
+  };
+
+  const putCast = async (file: File) => {
+    let cast: { content?: Record<string, unknown[]>; npcs?: unknown[] };
+    try {
+      cast = JSON.parse(await file.text());
+    } catch {
+      return say(t('hub.notACastFile'), true);
+    }
+    if (!cast.content) return say(t('hub.notACastFile'), true);
+    const ok = await dialogs.confirm({
+      title: t('hub.importCastTitle'),
+      body: t('hub.importCastBody', { n: cast.content.definition?.length ?? 0, file: file.name }),
+      confirm: t('hub.importCast'),
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      // Players' memories are not carried here (that is the settings' backup).
+      const r = await api.restoreBackup({ ...cast, npcs: [] });
+      const why = r.skipped.map((x) => `${x.name} (${x.why})`).join(' · ');
+      say(why ? t('hub.castImportedSkipped', { n: r.restored, why }) : t('hub.castImported', { n: r.restored }), !!why);
+    } catch (e) {
+      say(explain(e), true);
+    }
+    setBusy(false);
+    await loadChars();
+  };
+
+  /** Every character and its NPCs. A copy is downloaded first. */
+  const deleteAll = async () => {
+    const ok = await dialogs.confirm({
+      title: t('hub.deleteAllTitle'),
+      body: t('hub.deleteAllBody', { n: chars.length }),
+      confirm: t('hub.deleteForGood'),
+      danger: true,
+      typeToConfirm: t('hub.deleteAllWord'),
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await exportCast();
+      const r = await api.deleteCast({ everything: true });
+      const names = r.failed.map((f) => f.name).join(', ');
+      say(names ? t('hub.notAllDeleted', { names }) : t('hub.allDeleted', { n: r.characters, npcs: r.npcs }), !!names);
+      setNpcs((await api.npcs()).items);
+    } catch (e) {
+      say(explain(e), true);
+    }
+    setBusy(false);
     await loadChars();
   };
 
@@ -196,98 +270,131 @@ export default function Hub({ status }: { status: Status | null }) {
   };
 
   const full = status ? status.npcs.held >= status.npcs.max : false;
-  const keys = new Set(chars.map((c) => c.key));
-  const others = npcs.filter((n) => !n.definition || !keys.has(n.definition));
-  const entries = [
-    ...chars.map((c) => ({ key: c.key, name: c.name, npc: npcs.find((n) => n.definition === c.key), character: c.key as string | undefined })),
-    ...others.map((n) => ({ key: n.id, name: n.name, npc: n as Npc | undefined, character: undefined as string | undefined })),
+  const byCharacter = new Map<string, Npc[]>(chars.map((c) => [c.key, []]));
+  const others: Npc[] = [];
+  for (const n of npcs) ((n.definition ? byCharacter.get(n.definition) : undefined) ?? others).push(n);
+  const entries: Entry[] = [
+    ...chars.map((c) => {
+      const its = byCharacter.get(c.key)!;
+      return { key: c.key, name: c.name, npcs: its, character: c.key, profile: profileOf(c.name, its[0]) };
+    }),
+    ...others.map((n) => ({ key: n.id, name: n.name, npcs: [n], character: undefined, profile: profileOf(n.name, n) })),
   ];
+  const profiles = PROFILES.filter((p) => entries.some((e) => e.profile === p));
   const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const words = plain(q).split(/\s+/).filter(Boolean);
-  const roles = [...new Set(entries.map((e) => e.npc?.role?.role).filter((r): r is string => !!r))].sort();
+  const roles = [...new Set(entries.flatMap((e) => e.npcs.map((n) => n.role?.role)).filter((r): r is string => !!r))].sort();
   const shown = entries.filter((e) => {
-    const hay = plain(`${e.name} ${e.npc?.definitionName ?? ''} ${e.npc?.role ? role(e.npc.role.role) : ''} ${e.npc?.role?.village ?? ''} ${e.npc?.post ? postLabel(e.npc.post) : ''}`);
+    const its = e.npcs.map((n) => `${n.name} ${n.definitionName ?? ''} ${n.role ? role(n.role.role) : ''} ${n.role?.village ?? ''} ${n.post ? postLabel(n.post) : ''}`);
+    const hay = plain(`${e.name} ${its.join(' ')}`);
     if (!words.every((w) => hay.includes(w))) return false;
-    if (onOff === 'on' && !(e.npc && !e.npc.paused)) return false;
-    if (onOff === 'off' && !e.npc?.paused) return false;
-    if (inGame === 'in' && !e.npc?.playing) return false;
-    if (inGame === 'out' && e.npc?.playing) return false;
-    return !roleOf || e.npc?.role?.role === roleOf;
+    if (profile && e.profile !== profile) return false;
+    if (onOff === 'on' && !e.npcs.some((n) => !n.paused)) return false;
+    if (onOff === 'off' && !e.npcs.some((n) => n.paused)) return false;
+    if (inGame === 'in' && !e.npcs.some((n) => n.playing)) return false;
+    if (inGame === 'out' && e.npcs.some((n) => n.playing)) return false;
+    return !roleOf || e.npcs.some((n) => n.role?.role === roleOf);
   });
-  const filtering = !!words.length || onOff !== 'all' || inGame !== 'all' || !!roleOf;
+  const filtering = !!words.length || !!profile || onOff !== 'all' || inGame !== 'all' || !!roleOf;
+  const shownChars = shown.flatMap((e) => (e.character ? [e.character] : []));
+  // Parleurs apart: they are not people of the story, only bodies lent to citizens.
+  const parleurs = shown.filter((e) => e.profile === 'parleur');
+  const people = shown.filter((e) => e.profile !== 'parleur');
 
-  /** One card: a character and its NPC in game (if made yet), or an NPC alone. */
-  const card = (key: string, name: string, n: Npc | undefined, character: string | undefined) => (
-    <li key={key} className={`card ${n?.playing ? 'live' : ''}`} aria-labelledby={`npc-${key}`}>
-      <h2 id={`npc-${key}`}>
-        {character || rights.oversees ? <a href={character ? href({ page: 'characters', name: character }) : href({ page: 'npc', id: n!.id })}>{name}</a> : name}
-      </h2>
-      <div className="tags">
-        {n?.role && <span className="tag">{role(n.role.role)}</span>}
-        {n?.post && <span className="tag mine">{postLabel(n.post)}</span>}
-        {n?.citizen && <span className="tag">{t('npc.citizen')}</span>}
-        {!character && n?.definition && <span className="tag">{n.definitionName ?? n.definition}</span>}
-        {character && proposed.has(character) && <span className="tag warn">{t('proposals.tag')}</span>}
-        {n?.paused && <span className="tag warn">{t('hub.paused')}</span>}
-        {n && !n.mayPlay && <span className="tag warn">{t('hub.blockedGame')}</span>}
-      </div>
-      <p className="now">
-        {!n ? (
-          <span className="muted">{t('hub.notInGameYet')}</span>
-        ) : n.playing ? (
-          statusLabel(n.status)
-        ) : n.paused ? (
-          t('hub.pausedNow')
-        ) : (
-          t('hub.outGame')
-        )}
-        {n?.playing && goal(n.goal) && <span className="muted"> {t('hub.wants')} {goal(n.goal)}</span>}
-      </p>
-      <footer>
-        {character && (
-          <button type="button" aria-label={t('hub.editOf', { name })} onClick={() => navigate({ page: 'characters', name: character })}>
-            {t('hub.edit')}
-          </button>
-        )}
-        {character && (
-          <button type="button" disabled={full} aria-label={t('hub.duplicateOf', { name })} onClick={() => void duplicate(character, name)}>
-            {t('hub.duplicate')}
-          </button>
-        )}
-        {character && (
-          <button type="button" aria-label={t('hub.exportOf', { name })} onClick={() => void exportSheet(character)}>
-            {t('character.export')}
-          </button>
-        )}
-        {character && !full && rights.publishes && (
-          <button type="button" aria-label={t('hub.duplicateManyOf', { name })} onClick={() => void duplicateMany(character, name)}>
-            {t('hub.duplicateMany')}
-          </button>
-        )}
-        {n &&
-          rights.manages &&
-          (n.paused ? (
-            <button type="button" aria-label={t('hub.resumeOf', { name })} onClick={() => act(() => api.resume(n.id), t('hub.resumes', { name }))}>
-              {t('hub.resume')}
-            </button>
+  const card = ({ key, name, npcs: its, character, profile: kind }: Entry) => {
+    const n = its[0];
+    const many = its.length > 1;
+    const playing = its.filter((x) => x.playing).length;
+    const paused = its.filter((x) => x.paused).length;
+    const all = (f: (id: string) => Promise<unknown>) => Promise.all(its.map((x) => f(x.id)));
+    return (
+      <li key={key} className={`card ${kind} ${playing ? 'live' : ''}`} aria-labelledby={`npc-${key}`}>
+        <h2 id={`npc-${key}`}>
+          {character || rights.oversees ? <a href={character ? href({ page: 'characters', name: character }) : href({ page: 'npc', id: n.id })}>{name}</a> : name}
+        </h2>
+        <div className="tags">
+          {kind !== 'character' && <span className={`tag ${kind}`}>{t(PROFILE_LABELS[kind])}</span>}
+          {many && <span className="tag">{t('hub.npcCount', { n: its.length })}</span>}
+          {n?.role && <span className="tag">{role(n.role.role)}</span>}
+          {n?.post && <span className="tag mine">{postLabel(n.post)}</span>}
+          {!character && n?.definition && kind !== 'parleur' && <span className="tag">{n.definitionName ?? n.definition}</span>}
+          {character && proposed.has(character) && <span className="tag warn">{t('proposals.tag')}</span>}
+          {paused > 0 && <span className="tag warn">{many ? t('hub.pausedCount', { n: paused }) : t('hub.paused')}</span>}
+          {its.some((x) => !x.mayPlay) && <span className="tag warn">{t('hub.blockedGame')}</span>}
+        </div>
+        <p className="now">
+          {!n ? (
+            <span className="muted">{t('hub.notInGameYet')}</span>
+          ) : many ? (
+            t('hub.inGameCount', { n: playing, total: its.length })
+          ) : n.playing ? (
+            statusLabel(n.status)
+          ) : n.paused ? (
+            t('hub.pausedNow')
           ) : (
-            <button type="button" aria-label={t('hub.pauseOf', { name })} onClick={() => act(() => api.pause(n.id), t('hub.namePaused', { name }))}>
-              {t('hub.pause')}
+            t('hub.outGame')
+          )}
+          {!many && n?.playing && goal(n.goal) && <span className="muted"> {t('hub.wants')} {goal(n.goal)}</span>}
+        </p>
+        {many && (
+          <details>
+            <summary>{t('hub.itsNpcs')}</summary>
+            <ul>
+              {its.map((x) => (
+                <li key={x.id}>
+                  {rights.oversees ? <a href={href({ page: 'npc', id: x.id })}>{x.name}</a> : x.name}{' '}
+                  <span className="muted small">{x.playing ? statusLabel(x.status) : x.paused ? t('hub.pausedNow') : t('hub.outGame')}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        <footer>
+          {character && (
+            <button type="button" aria-label={t('hub.editOf', { name })} onClick={() => navigate({ page: 'characters', name: character })}>
+              {t('hub.edit')}
             </button>
-          ))}
-        {n && rights.manages && (
-          <button type="button" aria-label={t('hub.giveOf', { name })} onClick={() => handOver(n)}>
-            {t('hub.give')}
-          </button>
-        )}
-        {rights.manages && (
-          <button type="button" className="danger" aria-label={t('hub.deleteOf', { name })} onClick={() => void release(name, n, character)}>
-            {t('common.delete')}
-          </button>
-        )}
-      </footer>
-    </li>
-  );
+          )}
+          {character && kind !== 'parleur' && (
+            <button type="button" disabled={full} aria-label={t('hub.duplicateOf', { name })} onClick={() => void duplicate(character, name)}>
+              {t('hub.duplicate')}
+            </button>
+          )}
+          {character && (
+            <button type="button" aria-label={t('hub.exportOf', { name })} onClick={() => void exportSheet(character)}>
+              {t('character.export')}
+            </button>
+          )}
+          {character && kind !== 'parleur' && !full && rights.publishes && (
+            <button type="button" aria-label={t('hub.duplicateManyOf', { name })} onClick={() => void duplicateMany(character, name)}>
+              {t('hub.duplicateMany')}
+            </button>
+          )}
+          {n &&
+            rights.manages &&
+            (paused === its.length ? (
+              <button type="button" aria-label={t('hub.resumeOf', { name })} onClick={() => act(() => all(api.resume), t('hub.resumes', { name }))}>
+                {t('hub.resume')}
+              </button>
+            ) : (
+              <button type="button" aria-label={t('hub.pauseOf', { name })} onClick={() => act(() => all(api.pause), t('hub.namePaused', { name }))}>
+                {t('hub.pause')}
+              </button>
+            ))}
+          {n && !many && rights.manages && (
+            <button type="button" aria-label={t('hub.giveOf', { name })} onClick={() => handOver(n)}>
+              {t('hub.give')}
+            </button>
+          )}
+          {rights.manages && (
+            <button type="button" className="danger" aria-label={t('hub.deleteOf', { name })} onClick={() => void release(name, n, character)}>
+              {t('common.delete')}
+            </button>
+          )}
+        </footer>
+      </li>
+    );
+  };
 
   return (
     <section aria-labelledby="hub-title">
@@ -328,11 +435,52 @@ export default function Hub({ status }: { status: Status | null }) {
       <Notice message={message ?? (templates.error ? { text: templates.error, bad: true } : null)} onClose={() => setMessage(null)} />
       {advanced && <Dashboard />}
       <p className="muted">{t('hub.intro')}</p>
+      {rights.manages && (
+        <div className="cast" role="group" aria-label={t('hub.cast')}>
+          <span className="muted small">{t('hub.cast')}</span>
+          <button type="button" disabled={busy || (filtering && !shownChars.length)} onClick={() => void takeCast(filtering ? shownChars : undefined)}>
+            {filtering ? t('hub.exportShown', { n: shownChars.length }) : t('hub.exportAll')}
+          </button>
+          <button type="button" disabled={busy} onClick={() => castInput.current?.click()}>
+            {t('hub.importCast')}
+          </button>
+          <input
+            ref={castInput}
+            type="file"
+            accept=".json"
+            hidden
+            aria-label={t('hub.importCast')}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) void putCast(f);
+            }}
+          />
+          <button type="button" className="danger" disabled={busy || !chars.length} onClick={() => void deleteAll()}>
+            {t('hub.deleteAll')}
+          </button>
+          {busy && (
+            <span className="muted small" role="status">
+              {t('hub.working')}
+            </span>
+          )}
+        </div>
+      )}
       {creating && templates.items && <NewCharacter templates={templates.items} onCancel={() => setCreating(false)} />}
       {chars.length === 0 && npcs.length === 0 && <p className="muted">{t('hub.noNpcYetCreate')}</p>}
       {entries.length > 1 && (
         <div className="filters" role="search" aria-label={t('hub.search')}>
           <input type="search" value={q} placeholder={t('hub.searchPlaceholder')} aria-label={t('hub.search')} onChange={(e) => setQ(e.target.value)} />
+          {profiles.length > 1 && (
+            <select value={profile} aria-label={t('hub.filterProfile')} onChange={(e) => setProfile(e.target.value as typeof profile)}>
+              <option value="">{t('hub.allProfiles')}</option>
+              {profiles.map((p) => (
+                <option key={p} value={p}>
+                  {t(PROFILE_LABELS[p])}
+                </option>
+              ))}
+            </select>
+          )}
           <select value={onOff} aria-label={t('hub.filterOnOff')} onChange={(e) => setOnOff(e.target.value as typeof onOff)}>
             <option value="all">{t('hub.allStates')}</option>
             <option value="on">{t('hub.onlyOn')}</option>
@@ -362,6 +510,7 @@ export default function Hub({ status }: { status: Status | null }) {
               className="small"
               onClick={() => {
                 setQ('');
+                setProfile('');
                 setOnOff('all');
                 setInGame('all');
                 setRoleOf('');
@@ -373,9 +522,20 @@ export default function Hub({ status }: { status: Status | null }) {
         </div>
       )}
       {filtering && shown.length === 0 && <p className="muted">{t('hub.nothingMatches')}</p>}
-      <ul className="cards" aria-label={t('common.myNpcs')}>
-        {shown.map((e) => card(e.key, e.name, e.npc, e.character))}
-      </ul>
+      {people.length > 0 && (
+        <ul className="cards" aria-label={t('common.myNpcs')}>
+          {people.map(card)}
+        </ul>
+      )}
+      {parleurs.length > 0 && (
+        <section className="parleurs" aria-labelledby="parleurs-title">
+          <h2 id="parleurs-title">{t('hub.parleurs')}</h2>
+          <p className="muted small">{t('hub.parleursIntro')}</p>
+          <ul className="cards" aria-label={t('hub.parleurs')}>
+            {parleurs.map(card)}
+          </ul>
+        </section>
+      )}
     </section>
   );
 }

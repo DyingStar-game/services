@@ -273,7 +273,8 @@ fn tools() -> Vec<Value> {
         tool("export_npc", "Export an NPC", "Everything of an NPC (definition, memory, needs, promises) as a package another client can import.", json!({ "id": id }), &["id"], read.clone()),
         tool("import_npc", "Import an NPC", "Take an NPC another client exported (`package`, as export_npc gave it), optionally played on one of this client's definitions.", json!({ "package": { "type": "object" }, "definition": { "type": "string" } }), &["package"], write.clone()),
         tool("import_behaviour", "Import a behaviour", "Keep a behaviour someone shared (its YAML) as a new version of the owner's. A mind's or definition's name is required; a dialogue's is its id.", json!({ "kind": kind, "yaml": { "type": "string" }, "name": { "type": "string" } }), &["kind", "yaml"], write.clone()),
-        tool("backup", "Back up the client", "All the owner's behaviours, and what each NPC remembers, as one JSON document, for restore.", json!({}), &[], read.clone()),
+        tool("backup", "Back up the client", "All the owner's behaviours, and what each NPC remembers, as one JSON document, for restore. To take characters to another client: `memories: false` leaves out what players told them, `keys` (comma separated) takes only those.", json!({ "memories": { "type": "boolean" }, "keys": { "type": "string" } }), &[], read.clone()),
+        tool("delete_characters", "Delete characters", "Delete the characters `keys` (or `everything: true`), what only they named, and their NPCs with their memory. Back up first, and ask the owner.", json!({ "keys": { "type": "array", "items": { "type": "string" } }, "everything": { "type": "boolean" } }), &[], json!({ "readOnlyHint": false, "destructiveHint": true })),
         tool("restore", "Restore a backup", "Put a backup (`backup`, as the backup tool gave it) back: each behaviour as a new version (nothing is overwritten), memory and needs of NPCs that have none yet.", json!({ "backup": { "type": "object" } }), &["backup"], write.clone()),
         tool("list_unheard", "Sentences an NPC did not hear", "What was said near an NPC that it did not take in yet.", json!({ "id": id }), &["id"], read.clone()),
         tool("forget_unheard", "Forget unheard sentences", "Erase one unheard sentence (`key`), or all of an NPC's. Ask the owner first.", json!({ "id": id, "key": { "type": "string" } }), &["id"], json!({ "readOnlyHint": false, "destructiveHint": true })),
@@ -408,6 +409,10 @@ async fn call(api: &Api, name: &str, args: Value, who: &str) -> Result<Value, St
             super::content_delete(st(), Path((kind.clone(), name.clone()))).await.map_err(e)?;
             json!({ "deleted": { "kind": kind, "name": name } })
         }
+        "delete_characters" => {
+            let b = serde_json::from_value(args.clone()).map_err(|x| x.to_string())?;
+            super::cast::delete(st(), Json(b)).await.map_err(e)?.0
+        }
         "forget_memory" => {
             let id = npc_id(&args)?;
             if args.get("all").and_then(Value::as_bool) == Some(true) {
@@ -501,7 +506,8 @@ async fn call(api: &Api, name: &str, args: Value, who: &str) -> Result<Value, St
             super::content_import(st(), Path(need(&args, "kind")?), Json(body)).await.map_err(e)?.1 .0
         }
         "backup" => {
-            let r = super::backup(st()).await.map_err(e)?;
+            let q = serde_json::from_value(args.clone()).map_err(|x| x.to_string())?;
+            let r = super::backup(st(), Query(q)).await.map_err(e)?;
             let bytes = axum::body::to_bytes(r.into_body(), 64 * 1024 * 1024).await.map_err(|x| x.to_string())?;
             serde_json::from_slice(&bytes).map_err(|x| x.to_string())?
         }
@@ -651,7 +657,7 @@ mod tests {
     #[test]
     fn every_tool_is_described_and_called() {
         let names: Vec<String> = tools().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
-        assert_eq!(names.len(), 53);
+        assert_eq!(names.len(), 54);
         for t in tools() {
             assert_eq!(t["inputSchema"]["type"], "object", "{}", t["name"]);
             assert!(t["description"].as_str().is_some_and(|d| d.len() > 10));
