@@ -728,6 +728,23 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Machines'
+  /api/admin/players/{id}/move:
+    post:
+      tags: [admin]
+      operationId: movePlayer
+      summary: Move a player or an NPC that is in the game
+      description: The game server takes the order within seconds; untaken after a minute, it is dropped.
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/Uuid' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Destination'
+      responses:
+        '202':
+          description: Ordered
   /api/admin/machines/{id}/break:
     post:
       tags:
@@ -4733,6 +4750,17 @@ components:
           description: Where deliveries and production go
         active:
           type: boolean
+    Destination:
+      type: object
+      additionalProperties: false
+      required: [planet, x, y, z]
+      properties:
+        planet:
+          type: string
+          description: The planet's name in the game
+        x: { type: number }
+        y: { type: number }
+        z: { type: number }
     VillageUpdate:
       type: object
       additionalProperties: false

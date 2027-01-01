@@ -1343,6 +1343,16 @@ async fn http_villages_and_auth(pool: PgPool) {
     let (status, body) = call(&st, "PUT", &format!("/api/admin/villages/{}", id(V3)), &admin, Some(json!({ "mainWarehouseId": id(D3B) }))).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["mainWarehouseId"], id(D3B).to_string());
+    // A move is ordered by an admin, and given once to the game server that holds the player.
+    let player = Uuid::from_u128(0x77);
+    let path = format!("/api/admin/players/{player}/move");
+    let to = json!({ "planet": "tarsis_3", "x": 0.0, "y": 5.0, "z": 0.0 });
+    let admin = [("x-player-id", "00000000-0000-0000-0000-0000000000ad"), ("x-player-roles", "admin")];
+    assert_eq!(call(&st, "POST", &path, &admin, Some(to.clone())).await.0, StatusCode::ACCEPTED);
+    let held = [player];
+    let taken = crate::db::moves::take(&st.pool, &held).await.unwrap();
+    assert_eq!((taken.len(), taken[0].y), (1, 1.0));
+    assert!(crate::db::moves::take(&st.pool, &held).await.unwrap().is_empty());
 }
 
 #[sqlx::test(migrations = "./migrations")]

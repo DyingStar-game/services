@@ -9,6 +9,7 @@ pub mod forecast;
 pub mod health;
 pub mod inspections;
 pub mod machines;
+pub mod moves;
 pub mod population;
 pub mod reads;
 pub mod views;
@@ -59,6 +60,7 @@ pub fn build(st: AppState) -> Router {
         .route("/breakdowns/{id}/repaired", put(machines::repaired))
         .route("/damages", put(damages::report))
         .route("/population/presence", put(population::put_presence))
+        .route("/player-moves", post(moves::take))
         .route("/population/kept", put(population::put_kept))
         .route("/population/embodiments", get(population::embodiments))
         .route("/population/embodiments/{id}", put(population::put_embodiment))
@@ -128,6 +130,7 @@ pub fn build(st: AppState) -> Router {
         .route("/dust-walls", post(events::call_dust_wall))
         .route("/machines", get(events::machines))
         .route("/machines/{id}/break", post(events::break_down))
+        .route("/players/{id}/move", post(moves::order))
         .route("/event-runs", post(events::play))
         .route("/event-runs/{id}", delete(events::stop))
         .route("/written-missions", get(written::list).post(written::write))

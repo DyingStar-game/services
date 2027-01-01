@@ -8,6 +8,7 @@ pub mod history;
 pub mod issuers;
 pub mod inspections;
 pub mod machines;
+pub mod moves;
 pub mod orders;
 pub mod planned;
 pub mod population;
