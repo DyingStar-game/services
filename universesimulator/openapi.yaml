@@ -693,6 +693,25 @@ paths:
           $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
+  /api/admin/dust-walls:
+    post:
+      tags:
+      - Admin views
+      operationId: callDustWall
+      summary: Calls a wall of dust anywhere on the planet of the villages (narration teams)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewDustWall'
+      responses:
+        '201':
+          description: Called; it runs over the place a few minutes later
+        '403':
+          description: Not of the narration teams
+        '409':
+          description: No air carries dust there
   /api/admin/events/{id}:
     delete:
       tags:
@@ -2932,6 +2951,20 @@ components:
         stoppable:
           type: boolean
           description: Whether one under way may be called off
+    NewDustWall:
+      type: object
+      additionalProperties: false
+      required: [position]
+      properties:
+        position:
+          type: object
+          additionalProperties: false
+          description: Where it is to pass, in the frame of the body
+          required: [x, y, z]
+          properties:
+            x: {type: number}
+            y: {type: number}
+            z: {type: number}
     NewEvent:
       type: object
       additionalProperties: false

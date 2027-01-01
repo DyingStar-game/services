@@ -1280,6 +1280,11 @@ async fn http_villages_and_auth(pool: PgPool) {
     let walls = fake.with(|s| s.items.values().filter(|i| i.object_type == "dust_wall").cloned().collect::<Vec<_>>());
     assert_eq!(walls.len(), 1);
     assert_eq!((walls[0].uuid_field("parent_id"), &walls[0].data["born_at"]), (Some(id(PLANET)), &json!((now + 15) as f64)));
+    // One called anywhere on the planet, away from any village, by who may narrate.
+    let anywhere = || Some(json!({ "position": { "x": 0.0, "y": 0.0, "z": 6_000_000.0 } }));
+    assert_eq!(call(&st, "POST", "/api/admin/dust-walls", &moderator, anywhere()).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&st, "POST", "/api/admin/dust-walls", &narrator, anywhere()).await.0, StatusCode::CREATED);
+    assert_eq!(fake.with(|s| s.items.values().filter(|i| i.object_type == "dust_wall").count()), 2);
     let again = json!({ "villageId": id(V3), "kind": "dust_wall" });
     assert_eq!(call(&st, "POST", events, &narrator, Some(again)).await.1["error"], "EVENT_TOO_CLOSE", "one made already counts");
     // Stopped on the way: what has begun stays, the rest does not come.

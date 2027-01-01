@@ -125,6 +125,7 @@ pub fn build(st: AppState) -> Router {
     let events = Router::new()
         .route("/events", get(events::list).post(events::plan))
         .route("/events/{id}", delete(events::cancel))
+        .route("/dust-walls", post(events::call_dust_wall))
         .route("/event-runs", post(events::play))
         .route("/event-runs/{id}", delete(events::stop))
         .route("/written-missions", get(written::list).post(written::write))

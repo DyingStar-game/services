@@ -57,17 +57,23 @@ impl Shape {
     }
 }
 
+/// A place of a body, in its frame.
+pub type At = [f64; 3];
+
+fn of_village(village: &Village) -> Option<At> {
+    Some([village.x?, village.y?, village.z?])
+}
+
 /// Latitude and longitude as the game counts them, and the distance to the centre of the body.
-fn place(village: &Village) -> Option<(f64, f64, f64)> {
-    let (x, y, z) = (village.x?, village.y?, village.z?);
+fn place([x, y, z]: At) -> Option<(f64, f64, f64)> {
     let radius = (x * x + y * y + z * z).sqrt();
     (radius > 0.0).then(|| ((y / radius).asin().to_degrees(), -z.atan2(x).to_degrees(), radius))
 }
 
 /// The object the game makes when an admin calls a wall (`ForcedDustWall.spawn_data`), [now] in unix seconds.
-fn wall(village: &Village, body: Uuid, wind: [f64; 2], now: f64) -> Option<PoiItem> {
+fn wall(at: At, body: Uuid, wind: [f64; 2], now: f64) -> Option<PoiItem> {
     let s = &*SHAPE;
-    let (lat, lon, radius) = place(village)?;
+    let (lat, lon, radius) = place(at)?;
     let force = wind[0].hypot(wind[1]);
     let [east, north] = if force < s.calm { [0.0, 1.0] } else { wind.map(|w| w / force) };
     let away = s.speed * s.lead_s + s.lead_share() * (s.depth + s.spread * s.speed * s.lead_s);
@@ -78,7 +84,7 @@ fn wall(village: &Village, body: Uuid, wind: [f64; 2], now: f64) -> Option<PoiIt
         data: json!({
             "scenename": s.scene,
             "parent_id": body,
-            "position": { "x": village.x, "y": village.y, "z": village.z },
+            "position": { "x": at[0], "y": at[1], "z": at[2] },
             "rotation": { "x": 0, "y": 0, "z": 0 },
             "origin_lon": lon - (east * away / wide).to_degrees(),
             "origin_lat": lat - (north * away / radius).to_degrees(),
@@ -96,9 +102,9 @@ fn wall(village: &Village, body: Uuid, wind: [f64; 2], now: f64) -> Option<PoiIt
     })
 }
 
-/// The wind over a village and the body it is on; None where there is no air, or no place.
-async fn wind(st: &AppState, fed: &Federation, village: &Village) -> Result<Option<(Uuid, [f64; 2])>> {
-    let Some((lat, lon, _)) = place(village) else { return Ok(None) };
+/// The wind over a place and the body it is on; None where there is no air, or no place.
+async fn wind(st: &AppState, fed: &Federation, at: At) -> Result<Option<(Uuid, [f64; 2])>> {
+    let Some((lat, lon, _)) = place(at) else { return Ok(None) };
     let Some(body) = st.clients.persistence.find_planet(&fed.planet_internal_name).await? else { return Ok(None) };
     Ok(st.clients.weather.wind(body, lat, lon).await?.map(|wind| (body, wind)))
 }
@@ -139,7 +145,11 @@ impl Source for DustWalls {
     }
 
     async fn refusal(&self, st: &AppState, fed: &Federation, village: &Village) -> Result<Option<&'static str>> {
-        Ok(wind(st, fed, village).await?.is_none().then_some("no air carries dust there"))
+        let blows = match of_village(village) {
+            Some(at) => wind(st, fed, at).await?.is_some(),
+            None => false,
+        };
+        Ok((!blows).then_some("no air carries dust there"))
     }
 
     fn begins_ahead_h(&self) -> Option<f64> {
@@ -147,46 +157,39 @@ impl Source for DustWalls {
     }
 
     async fn begin(&self, st: &AppState, fed: &Federation, village: &Village, _: &PlannedEvent, now: i64) -> Result<()> {
-        let blown = wind(st, fed, village).await?;
-        let made = blown.and_then(|(body, wind)| wall(village, body, wind, now as f64)).ok_or_else(|| AppError::conflict("EVENT_IMPOSSIBLE", "no air carries dust there"))?;
-        st.clients.persistence.create_item(&made).await
+        match of_village(village) {
+            Some(at) => call(st, fed, at, now).await,
+            None => Err(no_air()),
+        }
     }
+}
+
+fn no_air() -> AppError {
+    AppError::conflict("EVENT_IMPOSSIBLE", "no air carries dust there")
+}
+
+/// Makes a wall that runs over [at] a few minutes from now.
+pub async fn call(st: &AppState, fed: &Federation, at: At, now: i64) -> Result<()> {
+    let blown = wind(st, fed, at).await?;
+    let made = blown.and_then(|(body, wind)| wall(at, body, wind, now as f64)).ok_or_else(no_air)?;
+    st.clients.persistence.create_item(&made).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn village() -> Village {
-        Village {
-            id: Uuid::nil(),
-            code: String::new(),
-            name: String::new(),
-            federation_id: Uuid::nil(),
-            political_entity_id: Uuid::nil(),
-            village_type: None,
-            population: 0,
-            radius_m: None,
-            x: None,
-            y: None,
-            z: None,
-            main_warehouse_id: None,
-            active: true,
-            refines: false,
-        }
-    }
-
     #[test]
     fn a_wall_starts_upwind_and_leaves_after_its_tail() {
         let r = 6_000_000.0;
         // On the equator, at the game's longitude 90.
-        let village = Village { x: Some(0.0), y: Some(0.0), z: Some(-r), ..village() };
-        let made = wall(&village, Uuid::nil(), [3.0, 0.0], 1000.0).unwrap().data;
+        let at = [0.0, 0.0, -r];
+        let made = wall(at, Uuid::nil(), [3.0, 0.0], 1000.0).unwrap().data;
         let n = |key: &str| made[key].as_f64().unwrap();
         assert_eq!((n("east"), n("north"), n("origin_lat")), (1.0, 0.0, 0.0));
         let metres = (90.0 - n("origin_lon")).to_radians() * r;
         assert!((2700.0..3900.0).contains(&metres), "{metres} m to the west");
         assert!((900.0..1200.0).contains(&(n("dies_at") - n("born_at"))));
-        assert_eq!(wall(&village, Uuid::nil(), [0.2, 0.0], 0.0).unwrap().data["north"], 1.0, "in a calm, from the south");
+        assert_eq!(wall(at, Uuid::nil(), [0.2, 0.0], 0.0).unwrap().data["north"], 1.0, "in a calm, from the south");
     }
 }

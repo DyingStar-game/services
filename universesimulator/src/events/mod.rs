@@ -4,7 +4,7 @@
 pub mod begin;
 pub mod breakdowns;
 pub mod convoys;
-mod dust_walls;
+pub mod dust_walls;
 pub mod inspections;
 pub mod plan;
 pub mod scenarios;
