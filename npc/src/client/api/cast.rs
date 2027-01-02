@@ -144,25 +144,62 @@ pub(super) async fn delete(State(api): State<Api>, Json(b): Json<DeleteCast>) ->
         }
     }
 
-    // Their NPCs, over one channel.
-    let mut released = 0usize;
-    let mut failed = Vec::new();
-    if !leaving.is_empty() {
-        let mut m = manage::Manager::open(&api.cfg).await?;
-        for n in leaving {
-            match m.release(n.id).await {
-                Ok(()) => {
-                    store.drop_npc(n.id).await?;
-                    api.shared.board.roster.lock().unwrap().0.retain(|x| x.id != n.id);
-                    released += 1;
-                }
-                Err(e) => failed.push(json!({ "name": n.name, "why": e.to_string() })),
-            }
-        }
-    }
+    let (released, failed) = release_all(&api, leaving).await?;
     api.shared.board.wake.notify_one();
     info!(characters = doomed.len(), npcs = released, "characters deleted");
     Ok(Json(json!({ "characters": doomed.len(), "npcs": released, "failed": failed })))
+}
+
+/// Released by one call at most: thousands take minutes, more than one request should last.
+const CLEAR_AT_ONCE: usize = 100;
+
+/// The NPCs of before the studio: paused, never declared by this client, played on no character. Neither the game's
+/// notables and citizens nor parleurs.
+async fn old_npcs(api: &Api) -> Result<Vec<RosterNpc>> {
+    let store = &api.shared.store;
+    let paused = store.paused().await?;
+    let declared: HashMap<Uuid, String> = store.declared().await?.into_iter().collect();
+    let defs = api.defs();
+    let old = |n: &RosterNpc| {
+        paused.contains(&n.id)
+            && !declared.contains_key(&n.id)
+            && !crate::client::citizen::is_parleur(&n.name)
+            && crate::client::definition_for(&defs, n, &declared).is_none()
+    };
+    Ok(roster(api).0.into_iter().filter(old).collect())
+}
+
+/// Delete old NPCs, a batch at a time: asked again while `remaining` is left.
+pub(super) async fn clear_old(State(api): State<Api>) -> Result<Json<Value>> {
+    may_publish()?;
+    let mut old = old_npcs(&api).await?;
+    let total = old.len();
+    old.truncate(CLEAR_AT_ONCE);
+    let (released, failed) = release_all(&api, old).await?;
+    info!(released, remaining = total - released, "old NPCs deleted");
+    Ok(Json(json!({ "released": released, "remaining": total - released, "failed": failed })))
+}
+
+/// Their NPCs, over one channel: how many went, and why the others did not.
+async fn release_all(api: &Api, npcs: Vec<RosterNpc>) -> Result<(usize, Vec<Value>)> {
+    let mut released = 0;
+    let mut failed = Vec::new();
+    if npcs.is_empty() {
+        return Ok((released, failed));
+    }
+    let mut m = manage::Manager::open(&api.cfg).await?;
+    for n in npcs {
+        match m.release(n.id).await {
+            Ok(()) => {
+                api.shared.store.drop_npc(n.id).await?;
+                api.shared.board.roster.lock().unwrap().0.retain(|x| x.id != n.id);
+                released += 1;
+            }
+            Err(e) => failed.push(json!({ "name": n.name, "why": e.to_string() })),
+        }
+    }
+    api.shared.board.wake.notify_one();
+    Ok((released, failed))
 }
 
 #[cfg(test)]
@@ -278,5 +315,21 @@ mod tests {
         assert_eq!(r["characters"], 1);
         assert!(names(&api, Kind::Definition).await.is_empty() && names(&api, Kind::Dialogue).await.is_empty());
         assert!(api.defs().is_empty());
+    }
+
+    /// Only what was there before the studio: paused, and neither declared here nor a parleur.
+    #[tokio::test]
+    async fn old_npcs_are_the_paused_ones_of_no_character() {
+        let api = api().await;
+        let clock = GameClock { day: 0, hour: 0.0, rotation_h: 25.0, rota_days: 5, rate: 1.0 };
+        let npc = |name: &str| RosterNpc { id: Uuid::new_v4(), name: name.into(), clock, may_play: true };
+        let (old, playing, notable, parleur) = (npc("Old One"), npc("Still Here"), npc("A Mayor"), npc("Parleur A"));
+        let all = [old.clone(), playing, notable.clone(), parleur.clone()];
+        api.shared.board.roster.lock().unwrap().0.extend(all);
+        for n in [&old, &notable, &parleur] {
+            api.shared.store.set_paused(n.id, true).await.unwrap();
+        }
+        api.shared.store.declare(notable.id, &format!("{}x", embodiment::KEY_PREFIX)).await.unwrap();
+        assert_eq!(old_npcs(&api).await.unwrap(), [old]);
     }
 }

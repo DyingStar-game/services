@@ -729,6 +729,26 @@ paths:
                   failed: { type: array, items: { type: object, required: [name, why], properties: { name: { type: string }, why: { type: string } } } }
         '403': { description: Narration lead role required, $ref: '#/components/responses/Error' }
         '404': { description: Not a character of yours, $ref: '#/components/responses/Error' }
+  /api/npcs/clear-old:
+    post:
+      operationId: clearOldNpcs
+      summary: Delete the paused NPCs of before the studio, a batch at a time
+      description: >-
+        Those paused, never declared by this client and played on no character; parleurs, notables and citizens stay.
+        At most 100 a call: call again while `remaining` is above 0.
+      responses:
+        '200':
+          description: What went, and what is left
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [released, remaining, failed]
+                properties:
+                  released: { type: integer }
+                  remaining: { type: integer }
+                  failed: { type: array, items: { type: object, required: [name, why], properties: { name: { type: string }, why: { type: string } } } }
+        '403': { description: Narration lead role required, $ref: '#/components/responses/Error' }
   /api/backup:
     get:
       operationId: backup

@@ -338,6 +338,7 @@ fn router(state: Api) -> Router {
             .route("/api/characters/{key}/rename", post(rename_character))
             .route("/api/characters/talk", post(talk_to_character))
             .route("/api/characters/delete", post(cast::delete))
+            .route("/api/npcs/clear-old", post(cast::clear_old))
             .route("/api/characters/prompt", post(character_prompt))
             .route("/api/characters/bench", post(character_bench))
             .route("/api/characters/persona", post(suggest_persona))

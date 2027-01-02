@@ -382,6 +382,12 @@ export const fr = {
   "history.version": "Version {version}",
 
   // hub
+  "hub.clearOld": "Supprimer les anciens PNJ désactivés ({n})…",
+  "hub.clearOldTitle": "Supprimer {n} anciens PNJ pour de bon ?",
+  "hub.clearOldBody": "Les PNJ désactivés qui n’ont pas de personnage (ceux d’avant le studio) sont supprimés du jeu, avec leur rôle et leurs souvenirs. Aucun export ne les contient : ce n’est pas réversible. Les parleurs, les notables et les habitants devenus PNJ restent. Gardez cette page ouverte pendant la suppression.",
+  "hub.clearingOld": "{n} supprimé(s), {left} restant(s)…",
+  "hub.clearedOld": "{n} anciens PNJ supprimés.",
+  "hub.nothingToExport": "Aucun personnage à exporter : seuls les personnages écrits dans le studio s’exportent.",
   "hub.cast": "Tous les PNJ :",
   "hub.exportAll": "Tout exporter",
   "hub.exportShown": "Exporter les affichés ({n})",
