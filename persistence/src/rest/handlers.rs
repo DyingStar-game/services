@@ -16,6 +16,7 @@ use crate::{
     },
     error::AppError,
     websocket::{
+        handlers::learn_body,
         messages::{BridgeEventEnvelope, GenericPropsRequest, Item, PutItemRequest, Vec3},
         server::AppState,
     },
@@ -110,7 +111,8 @@ pub async fn create_item(
         rotation,
     };
 
-    upsert_single_item(&state.session, &state.queries, &item).await?;
+    learn_body(&state, &item);
+    upsert_single_item(&state.session, &state.queries, &state.bodies, &item).await?;
     state.cache.insert(item.clone());
 
     // Notify all active WebSocket connections.
@@ -224,7 +226,8 @@ pub async fn put_item(
         rotation,
     };
 
-    upsert_single_item(&state.session, &state.queries, &item).await?;
+    learn_body(&state, &item);
+    upsert_single_item(&state.session, &state.queries, &state.bodies, &item).await?;
     state.cache.insert(item.clone());
 
     // Notify all active WebSocket connections.
@@ -247,8 +250,9 @@ pub async fn delete_item(
     State(state): State<AppState>,
     Path(uuid): Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
-    delete_item_by_uuid(&state.session, &state.queries, &uuid).await?;
+    // The cache first: a flush ending between the two would bring the item back.
     state.cache.remove(&uuid);
+    delete_item_by_uuid(&state.session, &state.queries, &uuid).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

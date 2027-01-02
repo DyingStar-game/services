@@ -11,13 +11,13 @@ use std::{
     net::SocketAddr,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
 use tokio::{
     net::TcpListener,
-    sync::{broadcast, watch},
+    sync::{broadcast, watch, Semaphore},
     task::JoinHandle,
     time,
 };
@@ -28,9 +28,13 @@ use scylla::client::session::Session;
 use crate::{
     cache::DualCache,
     config::Config,
-    db::{connection::connect, queries::Queries},
+    db::{
+        connection::connect,
+        places::{self, Bodies},
+        queries::{type_index_built, view_built, Queries},
+    },
     rest::build_rest_router,
-    websocket::server::{AppState, build_router},
+    websocket::server::{build_router, AppState, MAX_READS},
 };
 
 #[tokio::main]
@@ -61,6 +65,11 @@ async fn main() -> anyhow::Result<()> {
     );
     let queries = Arc::new(Queries::prepare(&session, &config.scylla_keyspace).await?);
 
+    // Before anything is written: the place of an item depends on the planets known.
+    let keyspace = &config.scylla_keyspace;
+    let by_index = type_index_built(&session, keyspace).await.unwrap_or(false);
+    let bodies = Arc::new(places::load_bodies(&session, &queries, keyspace, by_index).await?);
+
     // Shared dual-cache instance.
     let cache = DualCache::new();
 
@@ -75,12 +84,22 @@ async fn main() -> anyhow::Result<()> {
         cache.clone(),
         Arc::clone(&session),
         Arc::clone(&queries),
+        Arc::clone(&bodies),
         Arc::clone(&config),
         shutdown_rx,
     );
 
     let type_index_ready = Arc::new(AtomicBool::new(false));
     spawn_type_index_watch(Arc::clone(&session), Arc::clone(&config), Arc::clone(&type_index_ready));
+
+    let placing = Arc::new(AtomicUsize::new(1)); // the one started here
+    spawn_placing(
+        Arc::clone(&session),
+        Arc::clone(&queries),
+        Arc::clone(&bodies),
+        Arc::clone(&config),
+        Arc::clone(&placing),
+    );
 
     // Build and start the axum server.
     let state = AppState {
@@ -90,6 +109,9 @@ async fn main() -> anyhow::Result<()> {
         config: Arc::clone(&config),
         broadcaster,
         type_index_ready,
+        bodies,
+        placing,
+        reads: Arc::new(Semaphore::new(MAX_READS)),
     };
 
     let ws_addr = SocketAddr::from(([0, 0, 0, 0], config.ws_port));
@@ -156,7 +178,7 @@ fn spawn_type_index_watch(session: Arc<Session>, config: Arc<Config>, ready: Arc
         let mut interval = time::interval(time::Duration::from_secs(5));
         loop {
             interval.tick().await;
-            match crate::db::queries::type_index_built(&session, &config.scylla_keyspace).await {
+            match type_index_built(&session, &config.scylla_keyspace).await {
                 Ok(true) => {
                     ready.store(true, Ordering::Relaxed);
                     info!("object_def index built: searches by type use it");
@@ -169,13 +191,45 @@ fn spawn_type_index_watch(session: Arc<Session>, config: Arc<Config>, ready: Arc
     });
 }
 
-/// Spawn a background task that swaps the dual-cache and flushes the drained
-/// items to ScyllaDB every `config.cache_flush_interval_secs` seconds, and once more when
-/// `shutdown` turns true, then ends.
+/// Spawn a background task that gives their place to the items written before places existed, waits
+/// for the view by place to be built, then takes itself off `placing`: the database can be read by
+/// place.
+fn spawn_placing(
+    session: Arc<Session>,
+    queries: Arc<Queries>,
+    bodies: Arc<Bodies>,
+    config: Arc<Config>,
+    placing: Arc<AtomicUsize>,
+) {
+    tokio::spawn(async move {
+        let keyspace = &config.scylla_keyspace;
+        while let Err(e) = places::place_existing_items(&session, &queries, keyspace, &bodies).await {
+            warn!("Placing the items stopped: {e:#}. Starting again in 30 s");
+            time::sleep(time::Duration::from_secs(30)).await;
+        }
+        let mut interval = time::interval(time::Duration::from_secs(5));
+        loop {
+            interval.tick().await;
+            match view_built(&session, keyspace, places::PLACES_VIEW).await {
+                Ok(true) => {
+                    placing.fetch_sub(1, Ordering::Relaxed);
+                    info!("Items can be read by place");
+                    return;
+                }
+                Ok(false) => info!("View by place still building"),
+                Err(e) => warn!("Cannot read the status of the view by place: {e:#}"),
+            }
+        }
+    });
+}
+
+/// Spawn a background task that writes the items waiting in the cache to ScyllaDB every
+/// `config.cache_flush_interval_secs` seconds, and once more when `shutdown` turns true, then ends.
 fn spawn_flush_task(
     cache: DualCache,
     session: Arc<Session>,
     queries: Arc<Queries>,
+    bodies: Arc<Bodies>,
     config: Arc<Config>,
     mut shutdown: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
@@ -191,9 +245,9 @@ fn spawn_flush_task(
             // A signal arriving during a flush is seen on the next turn: the last flush then
             // runs right after the current one, never alongside it.
             tokio::select! {
-                _ = interval.tick() => flush(&cache, &session, &queries).await,
+                _ = interval.tick() => flush(&cache, &session, &queries, &bodies).await,
                 _ = shutdown.changed() => {
-                    flush(&cache, &session, &queries).await;
+                    flush(&cache, &session, &queries, &bodies).await;
                     info!("Last flush done");
                     return;
                 }
@@ -202,20 +256,23 @@ fn spawn_flush_task(
     })
 }
 
-/// Write the items waiting in the cache to ScyllaDB.
-async fn flush(cache: &DualCache, session: &Session, queries: &Queries) {
-    let pending = cache.pending_count();
-    if pending == 0 {
+/// Write the items waiting in the cache to ScyllaDB. They stay readable in the cache meanwhile.
+async fn flush(cache: &DualCache, session: &Session, queries: &Queries, bodies: &Bodies) {
+    let items = cache.start_flush();
+    if items.is_empty() {
         info!("Flush tick: cache empty, nothing to write");
         return;
     }
 
-    info!("Flush tick: draining {pending} item(s) from cache");
-    let items = cache.swap_and_drain();
-
-    if let Err(e) = crate::db::queries::batch_upsert_items(session, queries, items).await {
-        warn!("Cache flush error: {e}");
-    } else {
-        info!("Flush complete: wrote {pending} item(s) to ScyllaDB");
+    let count = items.len();
+    info!("Flush tick: writing {count} item(s) from cache");
+    let failed = crate::db::queries::batch_upsert_items(session, queries, bodies, items).await;
+    for uuid in cache.deleted_while_writing() {
+        if let Err(e) = crate::db::queries::delete_item_by_uuid(session, queries, &uuid).await {
+            warn!("Item {uuid}, deleted during the flush, may come back: {e:#}");
+        }
     }
+    let written = count - failed.len();
+    cache.end_flush(failed);
+    info!("Flush complete: wrote {written} item(s) to ScyllaDB");
 }
