@@ -1,31 +1,36 @@
-use std::sync::Arc;
+use std::{sync::atomic::Ordering, time::Duration};
 
 use axum::extract::ws::{Message, WebSocket};
-use futures::{SinkExt, StreamExt};
-use scylla::client::session::Session;
-use tokio::sync::broadcast;
+use futures::{stream::SplitSink, SinkExt, StreamExt};
+use tokio::sync::{broadcast, mpsc};
 use tracing::{debug, info, warn, error};
 
 use serde_json::Value;
 
 use crate::{
-    cache::DualCache,
-    config::Config,
-    db::queries::{delete_item_by_uuid, get_item_by_uuid, stream_all_items, Queries},
-    websocket::messages::{BridgeEventEnvelope, GenericPropsRequest, Item, UpdateObjectRequest},
+    db::{
+        places::place_again_on,
+        queries::{delete_item_by_uuid, get_item_by_uuid},
+    },
+    websocket::{
+        messages::{BridgeEventEnvelope, GenericPropsRequest, GetTypesRequest, Item, UpdateObjectRequest},
+        places,
+        server::AppState,
+    },
 };
 
+/// How long the items of a new body wait when placing them failed.
+const PLACE_AGAIN_AFTER: Duration = Duration::from_secs(5);
+
 /// Handle a single WebSocket connection for its entire lifetime.
-pub async fn handle_socket(
-    socket: WebSocket,
-    session: Arc<Session>,
-    queries: Arc<Queries>,
-    cache: DualCache,
-    config: Arc<Config>,
-    broadcaster: broadcast::Sender<String>,
-) {
-    let (mut sender, mut receiver) = socket.split();
-    let mut bcast_rx = broadcaster.subscribe();
+pub async fn handle_socket(socket: WebSocket, state: AppState) {
+    let (sender, mut receiver) = socket.split();
+    let mut bcast_rx = state.broadcaster.subscribe();
+    // What this loop sends, and what the requests running beside it answer.
+    let (notices, notices_rx) = mpsc::unbounded_channel::<String>();
+    let (outbox, answers_rx) = mpsc::channel::<String>(places::OUTBOX_MESSAGES);
+    tokio::spawn(write_socket(sender, notices_rx, answers_rx));
+    let AppState { session, queries, cache, .. } = &state;
 
     loop {
         tokio::select! {
@@ -56,20 +61,31 @@ pub async fn handle_socket(
 
                 match envelope.name.as_str() {
                     "get_all_items" => {
-                        if let Err(e) = handle_get_all_items(
-                            &mut sender,
-                            &session,
-                            &config,
-                        )
-                        .await
-                        {
-                            error!("get_all_items error: {e}");
-                        }
+                        places::spawn(&state, &outbox, "get_all_items", places::get_items(state.clone(), outbox.clone(), None))
                     }
+                    "get_types" => match serde_json::from_value::<GetTypesRequest>(envelope.payload) {
+                        Ok(request) => {
+                            places::spawn(&state, &outbox, "get_types", places::get_items(state.clone(), outbox.clone(), Some(request.types)))
+                        }
+                        Err(e) => error!("get_types: invalid payload: {e}"),
+                    },
+                    "get_places" => match serde_json::from_value(envelope.payload) {
+                        Ok(request) => {
+                            places::spawn(&state, &outbox, "get_places", places::get_places(state.clone(), outbox.clone(), request))
+                        }
+                        Err(e) => error!("get_places: invalid payload: {e}"),
+                    },
+                    "find_places" => match serde_json::from_value(envelope.payload) {
+                        Ok(request) => {
+                            places::spawn(&state, &outbox, "find_places", places::find_places(state.clone(), outbox.clone(), request))
+                        }
+                        Err(e) => error!("find_places: invalid payload: {e}"),
+                    },
                     "update_item" => {
                         match serde_json::from_value::<Item>(envelope.payload) {
                             Ok(item) => {
                                 debug!("Caching update for item uuid={}", item.uuid);
+                                learn_body(&state, &item);
                                 cache.insert(item);
                             }
                             Err(e) => {
@@ -102,7 +118,7 @@ pub async fn handle_socket(
                                 // to DB), then DB (covers items not in cache).
                                 let existing = match cache.get(&req.object_uuid) {
                                     Some(item) => Some(item),
-                                    None => match get_item_by_uuid(&session, &queries, &req.object_uuid).await {
+                                    None => match get_item_by_uuid(session, queries, &req.object_uuid).await {
                                         Ok(opt) => opt,
                                         Err(e) => {
                                             error!("{}: DB lookup error for uuid={}: {e}", envelope.name, req.object_uuid);
@@ -172,6 +188,7 @@ pub async fn handle_socket(
                                     object_data: vec![Value::Object(data_map)],
                                 };
                                 info!("Caching new object uuid={} type={}", item.uuid, item.object_type);
+                                learn_body(&state, &item);
                                 cache.insert(item);
                             }
                             Err(e) => {
@@ -186,7 +203,7 @@ pub async fn handle_socket(
                                 // Drop it from the write-back cache first so a pending flush
                                 // cannot resurrect it, then remove it from ScyllaDB.
                                 cache.remove(&req.object_uuid);
-                                if let Err(e) = delete_item_by_uuid(&session, &queries, &req.object_uuid).await {
+                                if let Err(e) = delete_item_by_uuid(session, queries, &req.object_uuid).await {
                                     error!("delete_object: failed to delete uuid={}: {e}", req.object_uuid);
                                 }
                             }
@@ -199,7 +216,7 @@ pub async fn handle_socket(
                         debug!("Player spawn event received");
                         match serde_json::from_value::<GenericPropsRequest>(envelope.payload) {
                             Ok(req) if req.object_type == "player" => {
-                                match get_item_by_uuid(&session, &queries, &req.object_uuid).await {
+                                match get_item_by_uuid(session, queries, &req.object_uuid).await {
                                     Ok(Some(item)) => {
                                         info!("Player found in DB: uuid={} type={}", item.uuid, item.object_type);
                                         let mut data_map = item
@@ -246,7 +263,7 @@ pub async fn handle_socket(
                                                 "object_data": Value::Object(data_map),
                                             }),
                                         };
-                                        let _ = send_json(&mut sender, &resp).await;
+                                        notify(&notices, &resp);
                                     }
                                     Ok(None) => {
                                         warn!("player_spawn: player not found in DB for uuid={}", req.object_uuid);
@@ -270,7 +287,7 @@ pub async fn handle_socket(
                                                 }
                                             }),
                                         };
-                                        let _ = send_json(&mut sender, &resp).await;
+                                        notify(&notices, &resp);
                                     }
                                     Err(e) => {
                                         error!("player_spawn: DB query error: {e}");
@@ -295,7 +312,7 @@ pub async fn handle_socket(
             result = bcast_rx.recv() => {
                 match result {
                     Ok(text) => {
-                        let _ = sender.send(Message::Text(text.into())).await;
+                        let _ = notices.send(text);
                     }
                     Err(broadcast::error::RecvError::Lagged(n)) => {
                         warn!("WS broadcast: client lagged, {n} notification(s) dropped");
@@ -309,57 +326,68 @@ pub async fn handle_socket(
     info!("WebSocket connection closed");
 }
 
-/// Stream all items from the database back to the client in chunks of `config.chunk_size`, each
-/// sent as soon as it is full: only one database page and one chunk are held in memory, whatever
-/// the number of items (collecting ~20 000 of them first killed the service at 128Mi).
-async fn handle_get_all_items(
-    sender: &mut futures::stream::SplitSink<WebSocket, Message>,
-    session: &Session,
-    config: &Config,
-) -> Result<(), crate::error::AppError> {
-    info!("Handling get_all_items request");
-
-    let chunk_size = config.chunk_size.max(1);
-    let mut items = stream_all_items(session, &config.scylla_keyspace).await?;
-    let mut chunk: Vec<Value> = Vec::with_capacity(chunk_size);
-    let mut total_items = 0;
-    let mut total_chunks = 0;
+/// Writes to the socket, what the reading loop sends first. In its own task, so that a write waiting
+/// for Horizon never stops the reading: Horizon reads and writes in one loop, and each waited for
+/// the other for good once both directions were full.
+async fn write_socket(
+    mut sender: SplitSink<WebSocket, Message>,
+    mut notices: mpsc::UnboundedReceiver<String>,
+    mut answers: mpsc::Receiver<String>,
+) {
     loop {
-        let next = items.next().await;
-        if let Some(ref item) = next {
-            chunk.push(item_to_bridge_json(item));
-            total_items += 1;
-        }
-        if chunk.len() >= chunk_size || (next.is_none() && !chunk.is_empty()) {
-            let resp = BridgeEventEnvelope {
-                event_type: "plugin".to_string(),
-                namespace: Some("genericprops".to_string()),
-                name: "items_chunk".to_string(),
-                payload: serde_json::json!({ "items": std::mem::take(&mut chunk), "chunk_index": total_chunks }),
-            };
-            send_json(sender, &resp).await?;
-            total_chunks += 1;
-        }
-        if next.is_none() {
-            break;
+        let text = tokio::select! {
+            biased;
+            Some(text) = notices.recv() => text,
+            Some(text) = answers.recv() => text,
+            else => return,
+        };
+        if let Err(e) = sender.send(Message::Text(text.into())).await {
+            debug!("WebSocket send error: {e}");
+            return;
         }
     }
+}
 
-    let end = BridgeEventEnvelope {
-        event_type: "plugin".to_string(),
-        namespace: Some("genericprops".to_string()),
-        name: "items_end".to_string(),
-        payload: serde_json::json!({ "total_chunks": total_chunks, "total_items": total_items }),
-    };
-    send_json(sender, &end).await?;
+/// Queues `value` for the socket.
+fn notify(notices: &mpsc::UnboundedSender<String>, value: &BridgeEventEnvelope) {
+    match serde_json::to_string(value) {
+        Ok(text) => {
+            let _ = notices.send(text); // closed: the client left
+        }
+        Err(e) => error!("{}: unwritable answer: {e}", value.name),
+    }
+}
 
-    info!("Sent {total_chunks} chunk(s) to client");
-    Ok(())
+/// Takes note of a new planet, moon or star: items then get their place on it. Those recorded
+/// before it (the database lost its worlds, Horizon sends them again at each start) were placed
+/// as if inside an ordinary item, where nothing would ever look for them.
+pub fn learn_body(state: &AppState, item: &Item) {
+    if !state.bodies.learn(&item.object_type, &item.uuid) {
+        return;
+    }
+    // Before the next request is read: Horizon asks for the ground of its worlds right behind them.
+    state.placing.fetch_add(1, Ordering::Relaxed);
+    let state = state.clone();
+    let body = item.uuid.clone();
+    tokio::spawn(async move {
+        // Until nothing is left: an item on its way to the database was still placed as before.
+        loop {
+            match place_again_on(&state.session, &state.queries, &state.bodies, &body).await {
+                Ok(0) => break,
+                Ok(placed) => info!("{placed} item(s) placed on {body}, known only now"),
+                Err(e) => {
+                    error!("Placing the items of {body} stopped: {e:#}. Starting again in {PLACE_AGAIN_AFTER:?}");
+                    tokio::time::sleep(PLACE_AGAIN_AFTER).await;
+                }
+            }
+        }
+        state.placing.fetch_sub(1, Ordering::Relaxed);
+    });
 }
 
 /// An item as the bridge expects it in an `items_chunk`: its data with the parent, scene,
 /// position and rotation merged in.
-fn item_to_bridge_json(item: &Item) -> Value {
+pub(super) fn item_to_bridge_json(item: &Item) -> Value {
     let mut data_map = item.object_data.first().and_then(|v| v.as_object()).cloned().unwrap_or_default();
     if let Some(ref v) = item.parent_id {
         data_map.insert("parent_id".to_string(), serde_json::json!(v));
@@ -378,17 +406,4 @@ fn item_to_bridge_json(item: &Item) -> Value {
         "object_uuid": item.uuid,
         "object_data": Value::Object(data_map),
     })
-}
-
-/// Serialise a response to JSON and send it as a WebSocket text message.
-async fn send_json<T: serde::Serialize>(
-    sender: &mut futures::stream::SplitSink<WebSocket, Message>,
-    value: &T,
-) -> Result<(), crate::error::AppError> {
-    let text = serde_json::to_string(value)?;
-    sender
-        .send(Message::Text(text.into()))
-        .await
-        .map_err(|e| crate::error::AppError::WebSocket(e.to_string()))?;
-    Ok(())
 }

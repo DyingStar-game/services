@@ -43,6 +43,26 @@ pub struct UpdateObjectRequest {
     pub object_data: serde_json::Value,
 }
 
+/// `get_types`: every item of these types.
+#[derive(Debug, Deserialize)]
+pub struct GetTypesRequest {
+    pub types: Vec<String>,
+}
+
+/// `get_places`: what these places hold, and everything inside it (see `db::places`).
+#[derive(Debug, Deserialize)]
+pub struct GetPlacesRequest {
+    pub request_id: String,
+    pub places: Vec<String>,
+}
+
+/// `find_places`: where these items are.
+#[derive(Debug, Deserialize)]
+pub struct FindPlacesRequest {
+    pub request_id: String,
+    pub uuids: Vec<String>,
+}
+
 // ─── REST request messages ─────────────────────────────────────────────────
 
 /// Request body for PUT /items/{uuid}.

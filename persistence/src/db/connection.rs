@@ -39,6 +39,7 @@ pub async fn connect(
     // Create items table.
     // `data` is stored as TEXT (JSON-serialised Vec<serde_json::Value>).
     // `position` and `rotation` are stored as TEXT (JSON-serialised Vec3).
+    // `place` is where the item is, computed from its parent and position (see `places`).
     session
         .query_unpaged(
             format!(
@@ -49,7 +50,8 @@ pub async fn connect(
                     parent_id  TEXT, \
                     scenename  TEXT, \
                     position   TEXT, \
-                    rotation   TEXT \
+                    rotation   TEXT, \
+                    place      TEXT \
                 )"
             ),
             (),
@@ -58,6 +60,7 @@ pub async fn connect(
         .context("Failed to create items table")?;
 
     crate::db::queries::create_type_index(&session, keyspace).await?;
+    crate::db::places::create_schema(&session, keyspace).await?;
 
     info!("Keyspace '{keyspace}' and table 'items' are ready");
     Ok(session)
