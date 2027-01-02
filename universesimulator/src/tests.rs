@@ -1185,6 +1185,12 @@ async fn http_villages_and_auth(pool: PgPool) {
     let (_, body) = call(&st, "GET", events, &narrator, None).await;
     assert!(may_all(&body, true));
     assert_eq!(body["kinds"][2]["plan"]["villageHour"], 10.0);
+    // An inspection under way may be stopped; a convoy that has passed may not.
+    for (kind, stopped) in [("inspection", StatusCode::NO_CONTENT), ("convoy", StatusCode::CONFLICT)] {
+        let past: Uuid = sqlx::query_scalar("INSERT INTO planned_events (village_id, kind, starts_at, planned_by) VALUES ($1, $2, now() - interval '1 minute', 'test') RETURNING id").bind(id(V2)).bind(kind).fetch_one(&st.pool).await.unwrap();
+        assert_eq!(call(&st, "DELETE", &format!("{events}/{past}"), &narrator, None).await.0, stopped, "{kind}");
+        sqlx::query("DELETE FROM planned_events WHERE id = $1").bind(past).execute(&st.pool).await.unwrap();
+    }
     assert_eq!(call(&st, "POST", events, &moderator, plan("breakdown", id(V2), None)).await.0, StatusCode::FORBIDDEN);
     assert_eq!(call(&st, "POST", events, &narrator, plan("riot", id(V2), None)).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(call(&st, "POST", events, &narrator, plan("inspection", id(V2), Some(now + 60))).await.0, StatusCode::BAD_REQUEST, "told two hours ahead");
@@ -1274,6 +1280,26 @@ async fn http_villages_and_auth(pool: PgPool) {
     let walls = fake.with(|s| s.items.values().filter(|i| i.object_type == "dust_wall").cloned().collect::<Vec<_>>());
     assert_eq!(walls.len(), 1);
     assert_eq!((walls[0].uuid_field("parent_id"), &walls[0].data["born_at"]), (Some(id(PLANET)), &json!((now + 15) as f64)));
+    // One called anywhere on the planet, away from any village, by who may narrate.
+    let anywhere = || Some(json!({ "position": { "x": 0.0, "y": 0.0, "z": 6_000_000.0 } }));
+    assert_eq!(call(&st, "POST", "/api/admin/dust-walls", &moderator, anywhere()).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&st, "POST", "/api/admin/dust-walls", &narrator, anywhere()).await.0, StatusCode::CREATED);
+    assert_eq!(fake.with(|s| s.items.values().filter(|i| i.object_type == "dust_wall").count()), 2);
+    // A machine someone chose, one at a time in its village.
+    let fed = catalog::list_federations(&st.pool).await.unwrap().remove(0);
+    let (one, other) = (Uuid::new_v4(), Uuid::new_v4());
+    for (machine, kind) in [(one, "crusher"), (other, "refinery")] {
+        crate::db::machines::upsert(&st.pool, machine, fed.id, id(V3), kind).await.unwrap();
+    }
+    let (_, body) = call(&st, "GET", &format!("/api/admin/machines?village={}", id(V3)), &narrator, None).await;
+    assert_eq!(body["machines"].as_array().unwrap().len(), 2, "{body}");
+    let breaks = |machine: Uuid| format!("/api/admin/machines/{machine}/break");
+    assert_eq!(call(&st, "POST", &breaks(one), &moderator, None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&st, "POST", &breaks(Uuid::new_v4()), &narrator, None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(call(&st, "POST", &breaks(one), &narrator, None).await.0, StatusCode::CREATED);
+    assert_eq!(call(&st, "POST", &breaks(other), &narrator, None).await.1["error"], "EVENT_IMPOSSIBLE");
+    let (_, body) = call(&st, "GET", &format!("/api/admin/machines?id={one}"), &narrator, None).await;
+    assert_eq!(body["machines"][0]["broken"], true, "{body}");
     let again = json!({ "villageId": id(V3), "kind": "dust_wall" });
     assert_eq!(call(&st, "POST", events, &narrator, Some(again)).await.1["error"], "EVENT_TOO_CLOSE", "one made already counts");
     // Stopped on the way: what has begun stays, the rest does not come.
@@ -1317,6 +1343,23 @@ async fn http_villages_and_auth(pool: PgPool) {
     let (status, body) = call(&st, "PUT", &format!("/api/admin/villages/{}", id(V3)), &admin, Some(json!({ "mainWarehouseId": id(D3B) }))).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["mainWarehouseId"], id(D3B).to_string());
+    // What a game server says of its world is what an admin reads.
+    let report = json!({ "server": { "name": "server1", "players": 2, "zones": [{ "planet": "tarsis_3", "bounds": null }] },
+        "caves": [{ "planet": "tarsis_3", "id": "one", "name": "Grotte 1" }] });
+    let (status, _) = call(&st, "PUT", "/api/internal/game-map", &[SERVICE], Some(report)).await;
+    let held = (crate::db::game_map::servers(&st.pool).await.unwrap(), crate::db::game_map::caves(&st.pool).await.unwrap());
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!((held.0[0].players, held.1[0].plan["name"].clone()), (2, json!("Grotte 1")));
+    // A move is ordered by an admin, and given once to the game server that holds the player.
+    let player = Uuid::from_u128(0x77);
+    let path = format!("/api/admin/players/{player}/move");
+    let to = json!({ "planet": "tarsis_3", "x": 0.0, "y": 5.0, "z": 0.0 });
+    let admin = [("x-player-id", "00000000-0000-0000-0000-0000000000ad"), ("x-player-roles", "admin")];
+    assert_eq!(call(&st, "POST", &path, &admin, Some(to.clone())).await.0, StatusCode::ACCEPTED);
+    let held = [player];
+    let taken = crate::db::moves::take(&st.pool, &held).await.unwrap();
+    assert_eq!((taken.len(), taken[0].y), (1, 1.0));
+    assert!(crate::db::moves::take(&st.pool, &held).await.unwrap().is_empty());
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -1880,6 +1923,13 @@ async fn a_test_tier_starts_the_population_over_at_a_size_per_village(pool: PgPo
     simulation::tick(&st, true).await.unwrap();
     let cohorts = db::load_cohorts(&st.pool).await.unwrap();
     assert!(cohorts.values().all(|c| c.total() == 2000), "{cohorts:?}");
+    // A village is given inhabitants without starting over; its ages keep their shares.
+    let here = format!("/api/admin/villages/{}", id(V2));
+    let (status, said) = call(&st, "PUT", &here, &admin, Some(json!({ "population": 1234 }))).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    let (_, facts) = call(&st, "GET", &format!("/api/villages/{}/population", id(V2)), &admin, None).await;
+    assert_eq!(facts["total"], 1234);
+    assert_eq!(call(&st, "PUT", &here, &admin, Some(json!({ "population": -1 }))).await.0, StatusCode::BAD_REQUEST);
 }
 
 #[sqlx::test(migrations = "./migrations")]

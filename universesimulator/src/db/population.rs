@@ -814,6 +814,27 @@ async fn upsert_posts(db: &mut sqlx::PgConnection, village: Uuid, posts: &[(&str
     .await?;
     Ok(())
 }
+/// Gives a village that many inhabitants without starting it over: its cohorts, once founded, keep
+/// their shares (what rounding leaves goes to the adults). Notables, posts and funds are untouched.
+pub async fn set_population(pool: &PgPool, village: Uuid, population: i64) -> Result<()> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("UPDATE villages SET population = $2, updated_at = now() WHERE id = $1").bind(village).bind(population).execute(&mut *tx).await?;
+    let rows: Vec<(String, i64)> = sqlx::query_as("SELECT stage, count FROM population_cohorts WHERE village_id = $1 FOR UPDATE").bind(village).fetch_all(&mut *tx).await?;
+    let total: i64 = rows.iter().map(|(_, n)| n).sum();
+    if !rows.is_empty() {
+        let mut left = population;
+        for (stage, count) in rows.iter().filter(|(stage, _)| stage != "adult") {
+            let share = if total > 0 { (i128::from(*count) * i128::from(population) / i128::from(total)) as i64 } else { 0 };
+            left -= share;
+            sqlx::query("UPDATE population_cohorts SET count = $3 WHERE village_id = $1 AND stage = $2").bind(village).bind(stage).bind(share).execute(&mut *tx).await?;
+        }
+        sqlx::query("INSERT INTO population_cohorts (village_id, stage, count) VALUES ($1, 'adult', $2) ON CONFLICT (village_id, stage) DO UPDATE SET count = $2")
+            .bind(village).bind(left).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Starts the population over (a test tier): the cohorts, the notables with their funds, posts, transfers and
 /// embodiments are emptied, and with `per_village` the villages get that many inhabitants, from which the engine
 /// founds its cohorts at the next tick. With `village` only that village starts over (its tier alone); without,

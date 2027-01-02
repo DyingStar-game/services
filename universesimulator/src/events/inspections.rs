@@ -22,6 +22,7 @@ impl Source for Inspections {
                 ahead_h: events::AHEAD_H,
                 apart_h: 24.0,
                 village_hour: None,
+                stoppable: true,
                 effect: Text {
                     en: "An officer and their patrols come to the village: its people change their day while they are there. No money moves.",
                     fr: "Un officier et ses patrouilles viennent au village : les habitants changent leur journ\u{e9}e tant qu'ils sont l\u{e0}. Aucun argent ne bouge.",

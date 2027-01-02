@@ -134,6 +134,32 @@ pub async fn villages_with_machines(pool: &PgPool, federation: Uuid) -> Result<u
     Ok(n as usize)
 }
 
+/// A machine the game server still lists.
+#[derive(Debug, sqlx::FromRow, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Machine {
+    pub id: Uuid,
+    pub village_id: Uuid,
+    pub kind: String,
+    pub broken: bool,
+}
+
+/// Those listed in the last day, of a village, or the one of an id; all without either.
+pub async fn seen(pool: &PgPool, village: Option<Uuid>, id: Option<Uuid>) -> Result<Vec<Machine>> {
+    Ok(sqlx::query_as(
+        "SELECT m.id, m.village_id, m.kind,
+                EXISTS (SELECT 1 FROM machine_breakdowns b WHERE b.machine_id = m.id AND b.repaired_at IS NULL) AS broken
+         FROM machines m
+         WHERE m.seen_at > now() - INTERVAL '1 day'
+           AND ($1::uuid IS NULL OR m.village_id = $1) AND ($2::uuid IS NULL OR m.id = $2)
+         ORDER BY m.kind, m.id",
+    )
+    .bind(village)
+    .bind(id)
+    .fetch_all(pool)
+    .await?)
+}
+
 pub async fn break_machine(pool: &PgPool, machine: Uuid) -> Result<()> {
     sqlx::query("INSERT INTO machine_breakdowns (machine_id) VALUES ($1) ON CONFLICT DO NOTHING").bind(machine).execute(pool).await?;
     Ok(())

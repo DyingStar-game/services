@@ -10,7 +10,9 @@ use super::reads::federation;
 use crate::auth::Caller;
 use crate::db::{scenarios::{self as scenarios_db, Scenario, Step}, world::get_village};
 use crate::error::{AppError, Result};
-use crate::events::{self, plan::{self, Wanted}, scenarios, Event, Family, Text, SOURCES};
+use tracing::info;
+use crate::db::{catalog, machines as machines_db};
+use crate::events::{self, dust_walls, plan::{self, Wanted}, scenarios, Event, Family, Text, SOURCES};
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -47,6 +49,7 @@ pub struct PlanTold {
     pub farthest: i64,
     pub village_hour: Option<f64>,
     pub effect: Text,
+    pub stoppable: bool,
 }
 
 fn seconds(hours: f64) -> i64 {
@@ -70,6 +73,7 @@ pub async fn list(State(st): State<AppState>, Extension(c): Extension<Caller>, Q
                 ahead: seconds(p.ahead_h),
                 apart: seconds(p.apart_h),
                 farthest: plan::FARTHEST_DAYS * 86_400,
+                stoppable: p.stoppable,
                 village_hour: p.village_hour,
                 effect: p.effect,
             }),
@@ -101,6 +105,55 @@ pub async fn plan(State(st): State<AppState>, Extension(c): Extension<Caller>, J
 pub async fn cancel(State(st): State<AppState>, Extension(c): Extension<Caller>, Path(id): Path<Uuid>) -> Result<StatusCode> {
     plan::cancel_event(&st, &c, id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewDustWall {
+    /// Where it is to pass, in the frame of the body.
+    pub position: Position,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Position {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
+/// A wall of dust anywhere on the planet of the villages, not only over one of them.
+pub async fn call_dust_wall(State(st): State<AppState>, Extension(c): Extension<Caller>, Json(body): Json<NewDustWall>) -> Result<StatusCode> {
+    c.require_narration()?;
+    let fed = catalog::list_federations(&st.pool).await?.into_iter().next().ok_or_else(|| AppError::NotFound("federation".into()))?;
+    let Position { x, y, z } = body.position;
+    dust_walls::call(&st, &fed, [x, y, z], OffsetDateTime::now_utc().unix_timestamp()).await?;
+    info!(x, y, z, by = %c.label(), "dust wall called");
+    Ok(StatusCode::CREATED)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MachinesQuery {
+    pub village: Option<Uuid>,
+    pub id: Option<Uuid>,
+}
+
+pub async fn machines(State(st): State<AppState>, Query(q): Query<MachinesQuery>) -> Result<Json<Value>> {
+    Ok(Json(json!({ "machines": machines_db::seen(&st.pool, q.village, q.id).await? })))
+}
+
+/// The machine someone chose breaks down, and not one the simulator draws. As any breakdown: one at a
+/// time in a village, and the next tick offers its repair.
+pub async fn break_down(State(st): State<AppState>, Extension(c): Extension<Caller>, Path(id): Path<Uuid>) -> Result<StatusCode> {
+    c.require_narration()?;
+    let machine = machines_db::seen(&st.pool, None, Some(id)).await?.pop().ok_or_else(|| AppError::NotFound(format!("machine {id}")))?;
+    if machines_db::seen(&st.pool, Some(machine.village_id), None).await?.iter().any(|m| m.broken) {
+        return Err(AppError::conflict("EVENT_IMPOSSIBLE", "a machine of this village is broken already"));
+    }
+    machines_db::break_machine(&st.pool, id).await?;
+    info!(machine = %id, by = %c.label(), "machine broken");
+    Ok(StatusCode::CREATED)
 }
 
 /// Several events under one name.

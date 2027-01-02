@@ -1,5 +1,6 @@
 //! Database access. Rows are serialised in camelCase, like the other game services' APIs.
 
+pub mod game_map;
 pub mod catalog;
 pub mod connection;
 pub mod damages;
@@ -8,6 +9,7 @@ pub mod history;
 pub mod issuers;
 pub mod inspections;
 pub mod machines;
+pub mod moves;
 pub mod orders;
 pub mod planned;
 pub mod population;

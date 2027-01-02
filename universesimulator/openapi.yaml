@@ -693,6 +693,86 @@ paths:
           $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
+  /api/admin/dust-walls:
+    post:
+      tags:
+      - Admin views
+      operationId: callDustWall
+      summary: Calls a wall of dust anywhere on the planet of the villages (narration teams)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewDustWall'
+      responses:
+        '201':
+          description: Called; it runs over the place a few minutes later
+        '403':
+          description: Not of the narration teams
+        '409':
+          description: No air carries dust there
+  /api/admin/machines:
+    get:
+      tags:
+      - Admin views
+      operationId: listVillageMachines
+      summary: The machines of the villages the game server listed in the last day
+      parameters:
+        - {name: village, in: query, schema: {$ref: '#/components/schemas/Uuid'}}
+        - {name: id, in: query, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '200':
+          description: They
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Machines'
+  /api/admin/game-map:
+    get:
+      tags: [admin]
+      operationId: getGameMap
+      summary: The world as the game servers hold it (their zones, the caves)
+      responses:
+        '200':
+          description: Servers heard of in the last 90 s, and the caves last reported
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GameMap' }
+  /api/admin/players/{id}/move:
+    post:
+      tags: [admin]
+      operationId: movePlayer
+      summary: Move a player or an NPC that is in the game
+      description: The game server takes the order within seconds; untaken after a minute, it is dropped.
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/Uuid' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Destination'
+      responses:
+        '202':
+          description: Ordered
+  /api/admin/machines/{id}/break:
+    post:
+      tags:
+      - Admin views
+      operationId: breakMachine
+      summary: This machine breaks down (narration teams)
+      parameters:
+        - {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '201':
+          description: Broken
+        '403':
+          description: Not of the narration teams
+        '404':
+          description: Not a machine the game server listed lately
+        '409':
+          description: A machine of its village is broken already
   /api/admin/events/{id}:
     delete:
       tags:
@@ -2910,7 +2990,7 @@ components:
           description: How people may plan one; null when they may not
     EventPlan:
       type: object
-      required: [allowed, ahead, apart, farthest, villageHour, effect]
+      required: [allowed, ahead, apart, farthest, villageHour, effect, stoppable]
       properties:
         allowed:
           type: boolean
@@ -2929,6 +3009,37 @@ components:
           description: The hour (0 to 24) of the village's own day it comes at, when it has one
         effect:
           $ref: '#/components/schemas/EventText'
+        stoppable:
+          type: boolean
+          description: Whether one under way may be called off
+    Machines:
+      type: object
+      required: [machines]
+      properties:
+        machines:
+          type: array
+          items:
+            type: object
+            required: [id, villageId, kind, broken]
+            properties:
+              id: {$ref: '#/components/schemas/Uuid'}
+              villageId: {$ref: '#/components/schemas/Uuid'}
+              kind: {type: string, description: 'A slug the game gives: crusher, refinery, kiosk...'}
+              broken: {type: boolean}
+    NewDustWall:
+      type: object
+      additionalProperties: false
+      required: [position]
+      properties:
+        position:
+          type: object
+          additionalProperties: false
+          description: Where it is to pass, in the frame of the body
+          required: [x, y, z]
+          properties:
+            x: {type: number}
+            y: {type: number}
+            z: {type: number}
     NewEvent:
       type: object
       additionalProperties: false
@@ -4650,6 +4761,23 @@ components:
           description: Where deliveries and production go
         active:
           type: boolean
+    GameMap:
+      type: object
+      required: [servers, caves]
+      properties:
+        servers: { type: array, items: { type: object } }
+        caves: { type: array, items: { type: object } }
+    Destination:
+      type: object
+      additionalProperties: false
+      required: [planet, x, y, z]
+      properties:
+        planet:
+          type: string
+          description: The planet's name in the game
+        x: { type: number }
+        y: { type: number }
+        z: { type: number }
     VillageUpdate:
       type: object
       additionalProperties: false
@@ -4659,6 +4787,11 @@ components:
         mainWarehouseId:
           $ref: '#/components/schemas/Uuid'
           description: One of the village warehouses
+        population:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          description: Inhabitants from now on; cohorts keep their shares, nothing is started over
     VillageStock:
       type: object
       required:
